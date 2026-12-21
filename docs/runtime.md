@@ -53,7 +53,9 @@ Use `std.text` for `normalize_text` and `display_width`. The latter sums
 code point widths. Use `Time.in_zone` from `std.time` for the offset of a
 named zone at that instant. Use `parse_local_time` to turn a calendar date
 and time in a named zone into a timestamp. It reports skipped and repeated
-local times as distinct errors. These operations load ICU at runtime.
+local times as distinct errors. The runtime reads [generated tables](../std/text_tables.c)
+for Unicode and named zones. `make text-data` regenerates them from
+[verified inputs](../std/data/inputs.mk).
 
 `std.net` provides `unix_listen` and `unix_connect` for filesystem sockets.
 The listener owner removes the socket path. `std.terminal` provides

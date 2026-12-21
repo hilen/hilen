@@ -8,6 +8,11 @@ TemplateHead {
 
 Resolver {
     resolve_use(index: I64, id: I64) -> Result {
+        if (program.functions[id].name == "pool" or program.functions[id].name == "connect") and program.files[file].package != "db" and program.files[program.functions[id].site.file].package == "db" {
+            if names.find(1, "sqlite.open_database") >= 0 and names.find(1, "postgres.open_database") >= 0 {
+                return Err(error_at(index, "choose sqlite or postgres for this connection"))
+            }
+        }
         if program.functions[id].deferred {
             caller = site_at(index)
             uses.append(caller)

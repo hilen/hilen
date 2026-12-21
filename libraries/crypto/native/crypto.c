@@ -1,171 +1,161 @@
-#include "hilen_crypto.h"
-#include <limits.h>
-#include <openssl/evp.h>
-#include <openssl/rand.h>
+void mbedtls_platform_zeroize(void *data, size_t size) {
+    crypto_wipe(data, size);
+}
 
 HashState hl_sha_start(void) {
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    if (ctx && EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1) return ctx;
-    EVP_MD_CTX_free(ctx);
+    mbedtls_sha256_context *ctx = hl_alloc(sizeof *ctx);
+    if (!ctx) return NULL;
+    mbedtls_sha256_init(ctx);
+    if (!mbedtls_sha256_starts(ctx, 0)) return ctx;
+    hl_sha_free(ctx);
     return NULL;
 }
 
 void hl_sha_free(HashState state) {
-    EVP_MD_CTX_free(state);
+    mbedtls_sha256_free(state);
+    hl_free(state);
 }
 
 bool hl_sha_update(HashState state, const uint8_t *bytes, size_t count) {
-    return !count || EVP_DigestUpdate(state, bytes, count) == 1;
+    return !count || !mbedtls_sha256_update(state, bytes, count);
 }
 
 bool hl_sha_finish(HashState state, uint8_t *out, size_t size) {
     if (size != 32) return false;
-    EVP_MD_CTX *copy = EVP_MD_CTX_new();
-    unsigned length = 0;
-    bool ok = copy && EVP_MD_CTX_copy_ex(copy, state) == 1 &&
-              EVP_DigestFinal_ex(copy, out, &length) == 1 && length == size;
-    EVP_MD_CTX_free(copy);
-    return ok;
+    mbedtls_sha256_context copy;
+    mbedtls_sha256_init(&copy);
+    mbedtls_sha256_clone(&copy, state);
+    int status = mbedtls_sha256_finish(&copy, out);
+    mbedtls_sha256_free(&copy);
+    return !status;
 }
 
 bool hl_secure_bytes(uint8_t *out, size_t size) {
-    return !size || RAND_bytes_ex(NULL, out, size, 0) == 1;
+    return !size || (size <= INT_MAX && hl_disk_random((char *)out, (int)size) == (int)size);
+}
+
+static int crypto_random(void *unused, uint8_t *out, size_t size) {
+    return hl_secure_bytes(out, size) ? 0 : MBEDTLS_ERR_ECP_RANDOM_FAILED;
+}
+
+static void ed_key_pair(const uint8_t *seed, uint8_t *public_key, uint8_t *secret) {
+    uint8_t copy[32];
+    memcpy(copy, seed, sizeof copy);
+    crypto_ed25519_key_pair(secret, public_key, copy);
 }
 
 bool hl_ed_public(const uint8_t *seed, size_t count, uint8_t *out, size_t size) {
     if (count != 32 || size != 32) return false;
-    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, seed, count);
-    bool ok = key && EVP_PKEY_get_raw_public_key(key, out, &size) == 1 && size == 32;
-    EVP_PKEY_free(key);
-    return ok;
+    uint8_t secret[64];
+    ed_key_pair(seed, out, secret);
+    crypto_wipe(secret, sizeof secret);
+    return true;
 }
 
 bool hl_ed_sign(const uint8_t *seed, size_t count, const uint8_t *message, size_t length,
                 uint8_t *out, size_t size) {
     if (count != 32 || size != 64) return false;
-    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, seed, count);
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    bool ok = key && ctx && EVP_DigestSignInit(ctx, NULL, NULL, NULL, key) == 1 &&
-              EVP_DigestSign(ctx, out, &size, length ? message : (const uint8_t *)"", length) == 1 &&
-              size == 64;
-    EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(key);
-    return ok;
+    uint8_t secret[64], public_key[32];
+    ed_key_pair(seed, public_key, secret);
+    crypto_ed25519_sign(out, secret, length ? message : (const uint8_t *)"", length);
+    crypto_wipe(secret, sizeof secret);
+    return true;
 }
 
 int32_t hl_ed_verify(const uint8_t *key, size_t count, const uint8_t *data, size_t length,
                      const uint8_t *sig, size_t size) {
-    if (count != 32 || size != 64) return 0;
-    EVP_PKEY *pub = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, key, count);
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    int result = -1;
-    if (pub && ctx && EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, pub) == 1)
-        result = EVP_DigestVerify(ctx, sig, size, length ? data : (const uint8_t *)"", length);
-    EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(pub);
-    return result;
+    return count == 32 && size == 64 &&
+        !crypto_ed25519_check(sig, key, length ? data : (const uint8_t *)"", length);
 }
 
 bool hl_encode64(const uint8_t *data, size_t count, uint8_t *out, size_t size) {
-    if (count > INT_MAX / 4 * 3 || size != 4 * ((count + 2) / 3) + 1) return false;
-    return !count || EVP_EncodeBlock(out, data, (int)count) == (int)size - 1;
+    size_t written = 0;
+    return size && !mbedtls_base64_encode(out, size, &written, data, count) && written == size - 1;
 }
 
 int64_t hl_decode64(const uint8_t *data, size_t count, uint8_t *out, size_t size) {
     if (!count) return 0;
-    if (count > INT_MAX || count % 4 || size != count / 4 * 3) return -1;
-    int n = EVP_DecodeBlock(out, data, (int)count);
-    if (n <= 0) return -1;
-    return n - (data[count - 1] == '=') - (data[count - 2] == '=');
+    size_t written = 0;
+    return mbedtls_base64_decode(out, size, &written, data, count) ? -1 : (int64_t)written;
 }
-
-#include <openssl/ec.h>
-#include <openssl/hmac.h>
-#include <openssl/pem.h>
-#include <string.h>
 
 bool hl_digest(int32_t bits, bool keyed, const uint8_t *key, size_t length,
                const uint8_t *data, size_t count, uint8_t *out, size_t size) {
-    const EVP_MD *md = bits == 160 ? EVP_sha1() : bits == 256 ? EVP_sha256() :
-                       bits == 384 ? EVP_sha384() : bits == 512 ? EVP_sha512() : NULL;
-    if (!md || length > INT_MAX || size != (size_t)EVP_MD_get_size(md)) return false;
-    unsigned n = 0;
-    if (keyed) return HMAC(md, key ? key : (const uint8_t *)"", (int)length, data, count, out, &n) && n == size;
-    return EVP_Digest(data, count, out, &n, md, NULL) == 1 && n == size;
+    mbedtls_md_type_t type = bits == 160 ? MBEDTLS_MD_SHA1 : bits == 256 ? MBEDTLS_MD_SHA256 :
+        bits == 384 ? MBEDTLS_MD_SHA384 : bits == 512 ? MBEDTLS_MD_SHA512 : MBEDTLS_MD_NONE;
+    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(type);
+    if (!md || size != mbedtls_md_get_size(md)) return false;
+    if (!count) data = (const uint8_t *)"";
+    if (!length) key = (const uint8_t *)"";
+    return keyed ? !mbedtls_md_hmac(md, key, length, data, count, out) : !mbedtls_md(md, data, count, out);
 }
 
-static int no_password(char *buf, int size, int rw, void *arg) { return 0; }
-
-static EVP_PKEY *p256_key(const uint8_t *pem, size_t len, bool signing) {
-    if (!len || len > INT_MAX) return NULL;
-    BIO *bio = BIO_new_mem_buf(pem, (int)len);
-    if (!bio) return NULL;
-    EVP_PKEY *key = signing ? PEM_read_bio_PrivateKey(bio, NULL, no_password, NULL)
-                            : PEM_read_bio_PUBKEY(bio, NULL, no_password, NULL);
-    BIO_free(bio);
-    char group[80];
-    if (!key || !EVP_PKEY_is_a(key, "EC") ||
-        !EVP_PKEY_get_group_name(key, group, sizeof group, NULL) ||
-        OBJ_txt2nid(group) != NID_X9_62_prime256v1) {
-        EVP_PKEY_free(key);
-        return NULL;
-    }
-    return key;
+static mbedtls_ecp_keypair *p256_key(mbedtls_pk_context *pk, const uint8_t *pem, size_t len, bool signing) {
+    if (!len || len >= INT_MAX || memchr(pem, 0, len)) return NULL;
+    uint8_t *text = hl_alloc(len + 1);
+    if (!text) return NULL;
+    memcpy(text, pem, len);
+    text[len] = 0;
+    int status = signing ? mbedtls_pk_parse_key(pk, text, len + 1, NULL, 0, crypto_random, NULL)
+                         : mbedtls_pk_parse_public_key(pk, text, len + 1);
+    crypto_wipe(text, len + 1);
+    hl_free(text);
+    if (status || !mbedtls_pk_can_do(pk, MBEDTLS_PK_ECDSA)) return NULL;
+    mbedtls_ecp_keypair *key = mbedtls_pk_ec(*pk);
+    return key && key->grp.id == MBEDTLS_ECP_DP_SECP256R1 ? key : NULL;
 }
 
 bool hl_p256_sign(const uint8_t *pem, size_t len, const uint8_t *data, size_t count,
                   uint8_t *out, size_t size) {
     if (size != 64) return false;
-    EVP_PKEY *key = p256_key(pem, len, true);
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    unsigned char der[80];
-    size_t n = sizeof der;
-    const unsigned char *p = der;
-    ECDSA_SIG *sig = NULL;
-    bool ok = key && ctx && EVP_DigestSignInit(ctx, NULL, EVP_sha256(), NULL, key) == 1 &&
-              EVP_DigestSign(ctx, der, &n, data, count) == 1 &&
-              (sig = d2i_ECDSA_SIG(NULL, &p, n)) &&
-              BN_bn2binpad(ECDSA_SIG_get0_r(sig), out, 32) == 32 &&
-              BN_bn2binpad(ECDSA_SIG_get0_s(sig), out + 32, 32) == 32;
-    ECDSA_SIG_free(sig);
-    EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(key);
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    mbedtls_ecp_keypair *key = p256_key(&pk, pem, len, true);
+    mbedtls_mpi r, s;
+    mbedtls_mpi_init(&r);
+    mbedtls_mpi_init(&s);
+    uint8_t hash[32];
+    bool ok = key && !mbedtls_sha256(data, count, hash, 0) &&
+        !mbedtls_ecdsa_sign(&key->grp, &r, &s, &key->d, hash, sizeof hash, crypto_random, NULL) &&
+        !mbedtls_mpi_write_binary(&r, out, 32) && !mbedtls_mpi_write_binary(&s, out + 32, 32);
+    mbedtls_mpi_free(&r);
+    mbedtls_mpi_free(&s);
+    mbedtls_pk_free(&pk);
     return ok;
 }
 
 int32_t hl_p256_verify(const uint8_t *pem, size_t len, const uint8_t *data, size_t count,
                        const uint8_t *bytes, size_t size) {
     if (size != 64) return 0;
-    EVP_PKEY *key = p256_key(pem, len, false);
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    ECDSA_SIG *sig = ECDSA_SIG_new();
-    BIGNUM *r = BN_bin2bn(bytes, 32, NULL), *s = BN_bin2bn(bytes + 32, 32, NULL);
-    int status = -1;
-    if (sig && r && s && ECDSA_SIG_set0(sig, r, s)) {
-        unsigned char *der = NULL;
-        int n = i2d_ECDSA_SIG(sig, &der);
-        if (key && ctx && n > 0 && EVP_DigestVerifyInit(ctx, NULL, EVP_sha256(), NULL, key) == 1)
-            status = EVP_DigestVerify(ctx, der, n, data, count);
-        OPENSSL_free(der);
-    } else {
-        BN_free(r);
-        BN_free(s);
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    mbedtls_ecp_keypair *key = p256_key(&pk, pem, len, false);
+    mbedtls_mpi r, s;
+    mbedtls_mpi_init(&r);
+    mbedtls_mpi_init(&s);
+    uint8_t hash[32];
+    int result = -1;
+    if (key && !mbedtls_sha256(data, count, hash, 0) &&
+        !mbedtls_mpi_read_binary(&r, bytes, 32) && !mbedtls_mpi_read_binary(&s, bytes + 32, 32)) {
+        int status = mbedtls_ecdsa_verify(&key->grp, hash, sizeof hash, &key->Q, &r, &s);
+        result = !status ? 1 : status == MBEDTLS_ERR_ECP_VERIFY_FAILED ? 0 : -1;
     }
-    ECDSA_SIG_free(sig);
-    EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(key);
-    return status;
+    mbedtls_mpi_free(&r);
+    mbedtls_mpi_free(&s);
+    mbedtls_pk_free(&pk);
+    return result;
 }
 
 bool hl_legacy_des(const uint8_t *key, size_t keys, const uint8_t *iv, size_t ivs,
                    const uint8_t *data, size_t count, bool encrypt, uint8_t *out, size_t capacity) {
-    if (keys != 24 || ivs != 8 || !count || count % 8 || count > INT_MAX || capacity < count + 8) return false;
-    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
-    int n = 0, tail = 0;
-    bool ok = ctx && EVP_CipherInit_ex(ctx, EVP_des_ede3_cbc(), NULL, key, iv, encrypt) == 1 &&
-        EVP_CIPHER_CTX_set_padding(ctx, 0) == 1 &&
-        EVP_CipherUpdate(ctx, out, &n, data, (int)count) == 1 &&
-        EVP_CipherFinal_ex(ctx, out + n, &tail) == 1 && (size_t)(n + tail) == count;
-    EVP_CIPHER_CTX_free(ctx);
+    if (keys != 24 || ivs != 8 || !count || count % 8 || capacity < count) return false;
+    mbedtls_des3_context ctx;
+    mbedtls_des3_init(&ctx);
+    uint8_t vector[8];
+    memcpy(vector, iv, sizeof vector);
+    int status = encrypt ? mbedtls_des3_set3key_enc(&ctx, key) : mbedtls_des3_set3key_dec(&ctx, key);
+    bool ok = !status && !mbedtls_des3_crypt_cbc(&ctx, encrypt ? MBEDTLS_DES_ENCRYPT : MBEDTLS_DES_DECRYPT,
+                                                 count, vector, data, out);
+    mbedtls_des3_free(&ctx);
     return ok;
 }

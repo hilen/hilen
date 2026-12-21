@@ -9,6 +9,23 @@
 #include "thread.h"
 #include "time.h"
 
+HILEN_CALL int32_t hl_utc_parts(int64_t seconds, int32_t *parts) {
+    time_t stamp = seconds;
+    struct tm value;
+#ifdef _WIN32
+    if (gmtime_s(&value, &stamp)) return 0;
+#else
+    if (!gmtime_r(&stamp, &value)) return 0;
+#endif
+    parts[0] = value.tm_year;
+    parts[1] = value.tm_mon;
+    parts[2] = value.tm_mday;
+    parts[3] = value.tm_hour;
+    parts[4] = value.tm_min;
+    parts[5] = value.tm_sec;
+    return 1;
+}
+
 HILEN_CALL double hilen_clock() {
     struct timespec now = {};
     clock_gettime(CLOCK_MONOTONIC, &now);

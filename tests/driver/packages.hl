@@ -157,10 +157,17 @@ binary_only_case(driver: Driver) -> Result {
 test binary_only_releases_link_without_sources {
     driver_case([
             "calc/hilen.toml": "[package]\nname = 'calc'\nversion = '1.0.0'\n"
-            "calc/export.hl": "seven\n"
-            "calc/calc.hl": "seven -> I64 = 7\n"
+            "calc/export.hl": "Box\nseven\n"
+            "calc/src/nested/calc.hl": `import C <answer.h> <value.h> { calc_value -> I64 }
+            Inner { value: I64 = calc_value }
+            Box { inner: Inner = Inner {} }
+            seven(box: Box) = box.inner.value + embed_text("../../word").size
+            `
+            "calc/word": "abc"
+            "calc/native/answer.h": "#include <value.h>\n"
+            "calc/native/value.h": "#pragma once\n#include <stdint.h>\nstatic inline int64_t calc_value(void) \{ return 4; }\n"
             "app/hilen.toml": "[package]\nname = 'demo'\n[dependencies]\ncalc = '1.0.0'\n"
-            "app/main.hl": "main \{ print(calc.seven()) }\n"
+            "app/main.hl": "main \{ print(calc.seven(calc.Box \{})) }\n"
         ], binary_only_case)!
 }
 
@@ -184,11 +191,27 @@ test missing_binary_builds_once_and_package_commands_edit_the_manifest {
         ], fallback_case)!
 }
 
+test portable_c_rebuilds_from_the_source_release {
+    driver_case([
+            "calc/hilen.toml": "[package]\nname = 'calc'\nversion = '1.0.0'\nportable-c = 'value.c'\n"
+            "calc/export.hl": "seven\n"
+            "calc/calc.hl": "import C <value.h> \{ calc_value -> I64 }\nseven -> I64 = calc_value\n"
+            "calc/native/value.h": "#include <stdint.h>\nint64_t calc_value(void);\n"
+            "calc/native/value.c": "int64_t calc_value(void) \{ return 7; }\n"
+            "hilen.toml": "[package]\nname = 'demo'\n"
+            "main.hl": "main \{ print(calc.seven()) }\n"
+        ], fallback_case)!
+}
+
 native_package_case(driver: Driver) -> Result {
     repository = current_folder?
-    package_success(driver, ["publish" "{repository}/libraries/tls" "{repository}/target/package-tls"])?
+    package_success(driver, ["publish" "--binary-only" "{repository}/libraries/tls"])?
     package_success(driver, ["run" "app"])?
-    linked = capture("/usr/bin/otool", ["-L" driver.path("app/target/app")])?
+    linked = if platform == "macos" {
+        capture("/usr/bin/otool", ["-L" driver.path("app/target/app")])?
+    } else {
+        capture("readelf", ["-d" driver.path("app/target/app")])?
+    }
     if linked.code != 0 or linked.output.contains("libssl") or linked.output.contains("libcrypto") {
         return Err(linked.output + linked.errors)
     }
@@ -197,8 +220,8 @@ native_package_case(driver: Driver) -> Result {
 
 database_package_case(driver: Driver) -> Result {
     repository = current_folder?
-    package_success(driver, ["publish" "{repository}/libraries/db" "{repository}/target/package-db"])?
-    package_success(driver, ["publish" "{repository}/target/release-sqlite" "{repository}/target/package-sqlite"])?
+    package_success(driver, ["publish" "--binary-only" "{repository}/libraries/db"])?
+    package_success(driver, ["publish" "--binary-only" "{repository}/target/release-sqlite"])?
     output = package_success(driver, ["run" "app"])?
     if output != "database passed\n" {
         return Err(output)
@@ -207,18 +230,16 @@ database_package_case(driver: Driver) -> Result {
 }
 
 test published_sqlite_runs_database_migrations_and_queries {
-    if file_exists("target/package-sqlite/libhilen_sqlite.a") {
-        driver_case([
-                "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb = '1.1.0'\nsqlite = '1.1.0'\n"
-                "app/main.hl": embed_text("../sources/database/main.hl")
-                "app/builder.hl": embed_text("../sources/database/builder.hl")
-                "app/sqlite.hl": embed_text("../sources/database/sqlite.hl")
-            ], database_package_case)!
-    }
+    driver_case([
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb = '1.1.0'\nsqlite = '1.1.0'\n"
+            "app/main.hl": embed_text("../sources/database/main.hl")
+            "app/builder.hl": embed_text("../sources/database/builder.hl")
+            "app/sqlite.hl": embed_text("../sources/database/sqlite.hl")
+        ], database_package_case)!
 }
 
 test a_local_library_passes_on_native_registry_paths {
-    if platform == "macos" and file_exists("target/package-tls/libhilen_tls.a") {
+    if platform == "macos" or platform == "linux" {
         driver_case([
                 "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nlocal = \{ path = '../local' }\n"
                 "app/main.hl": "main \{ local.close() }\n"
@@ -230,7 +251,7 @@ test a_local_library_passes_on_native_registry_paths {
 }
 
 test published_tls_needs_no_dynamic_openssl {
-    if platform == "macos" and file_exists("target/package-tls/libhilen_tls.a") {
+    if platform == "macos" or platform == "linux" {
         driver_case([
                 "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ntls = '1.2.0'\n"
                 "app/main.hl": "main \{ tls.close_idle(\"localhost\", 443, \"\") }\n"

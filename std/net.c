@@ -164,6 +164,57 @@ HILEN_CALL void tcp_release(HilenSocket *s) {
 }
 HILEN_CALL int32_t tcp_fd(HilenSocket *s) { return s->fd; }
 
+HILEN_CALL HilenSocket *hl_net_duplicate(int32_t fd) {
+#ifdef _WIN32
+    return nullptr;
+#else
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    return copy < 0 ? failed(-1) : owned(copy);
+#endif
+}
+
+HILEN_CALL int32_t hl_net_peer_port(int32_t fd) {
+    struct sockaddr_storage peer = {};
+    socklen_t size = sizeof peer;
+    if (getpeername(fd, (struct sockaddr *)&peer, &size)) return -1;
+    if (peer.ss_family == AF_INET) return ntohs(((struct sockaddr_in *)&peer)->sin_port);
+    if (peer.ss_family == AF_INET6) return ntohs(((struct sockaddr_in6 *)&peer)->sin6_port);
+    return -1;
+}
+
+HILEN_CALL int32_t hl_net_retry(void) {
+    return failure == EAGAIN || failure == EWOULDBLOCK || failure == EINTR;
+}
+
+HILEN_CALL int32_t hl_net_idle(int32_t fd) {
+    char byte;
+    if (recv(fd, &byte, 1, MSG_PEEK) >= 0) return 0;
+    int error = socket_error();
+    return error == EAGAIN || error == EWOULDBLOCK;
+}
+
+HILEN_CALL char *hl_net_roots(void) {
+    const char *path = getenv("SSL_CERT_FILE");
+    const char *paths[] = {"/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt",
+                           "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-bundle.crt"};
+    FILE *file = NULL;
+    if (path && *path) file = fopen(path, "rb");
+    else for (size_t i = 0; !file && i < sizeof paths / sizeof *paths; i++) file = fopen(paths[i], "rb");
+    if (!file) return NULL;
+    long length = fseek(file, 0, SEEK_END) ? -1 : ftell(file);
+    char *data = NULL;
+    if (length > 0 && length <= 16 * 1024 * 1024 && !fseek(file, 0, SEEK_SET)) {
+        data = malloc((size_t)length + 1);
+        if (data && fread(data, 1, length, file) == (size_t)length) data[length] = 0;
+        else {
+            free(data);
+            data = NULL;
+        }
+    }
+    fclose(file);
+    return data;
+}
+
 HILEN_CALL int64_t tcp_port(HilenSocket *s) {
     struct sockaddr_storage addr = {};
     socklen_t len = sizeof addr;

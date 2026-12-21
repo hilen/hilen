@@ -23,6 +23,8 @@ HILEN_CALL void hl_child_eof(HilenChild *child);
 HILEN_CALL int32_t hl_child_signal(HilenChild *child, int32_t force);
 HILEN_CALL int32_t hl_child_poll(HilenChild *child);
 HILEN_CALL const char *hl_child_error();
+HILEN_CALL char *hl_filter(const char *program, const char *operation, const uint8_t *input, size_t count);
+HILEN_CALL void hl_filter_free(char *value);
 
 typedef struct Captured {
     uint8_t code;

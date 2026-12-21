@@ -1,0 +1,42 @@
+schema(conn: db.Database) -> Result {
+    conn.run("CREATE TABLE fruit (id INTEGER PRIMARY KEY, name TEXT, data BLOB)", [])
+}
+
+main {
+    conn = sqlite.open_database("fruit.db")?
+    mode = conn.query("PRAGMA journal_mode = WAL", [])?
+    if mode[0].get("journal_mode")?.encoded != "\"delete\"" {
+        exit(1)
+    }
+    conn.run("PRAGMA temp_store = FILE", [])?
+    conn.run("PRAGMA temp.cache_size = 2", [])?
+    conn.run("CREATE TEMP TABLE scratch AS WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<64) SELECT i, randomblob(16384) AS data FROM n", [])?
+    temp = conn.query("SELECT sum(length(data)) AS bytes, datetime('now') IS NOT NULL AS clock FROM scratch", [])?
+    if temp[0].get("bytes")?.encoded != "1048576" or temp[0].get("clock")?.encoded != "1" {
+        exit(1)
+    }
+    db.migrate(conn, 1, schema)?
+    conn.begin?
+    bytes: [U8] = [0 255 12]
+    conn.run("INSERT INTO fruit VALUES (1, $1, $2)", [db.bind("pear") db.bind(bytes)])?
+    other = sqlite.open_database("fruit.db")?
+    other.run("INSERT INTO fruit VALUES (2, NULL, NULL)", []) {
+        Ok { exit(1) }
+        Err(reason) {
+            if not reason.contains("locked") {
+                exit(1)
+            }
+        }
+    }
+    conn.commit?
+    other.run("INSERT INTO fruit VALUES (2, NULL, NULL)", [])?
+    conn.begin?
+    conn.run("DELETE FROM fruit", [])?
+    conn.rollback?
+    truncated = conn.query("PRAGMA journal_mode = TRUNCATE", [])?
+    if truncated[0].get("journal_mode")?.encoded != "\"truncate\"" {
+        exit(1)
+    }
+    conn.run("UPDATE fruit SET name = 'apple' WHERE id = 1", [])?
+    conn.run("UPDATE fruit SET name = 'pear' WHERE id = 1", [])?
+}

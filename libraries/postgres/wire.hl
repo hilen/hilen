@@ -1,0 +1,284 @@
+import std.json
+
+import C <hilen_pg.h> {
+    PgHandle = PgHandle
+    pg_url PgHandle -> CText
+    pg_socket(link: PgHandle, host: Text, port: I64, seconds: F64) -> Bool
+    pg_read(link: PgHandle, mut data: [U8]) -> Bool
+    pg_write(link: PgHandle, data: [U8]) -> Bool
+    pg_error(link: PgHandle, message: Text)
+    pg_ready(link: PgHandle, state: U8)
+    pg_sql PgHandle -> CText
+    pg_count PgHandle -> I64
+    pg_kind(link: PgHandle, index: I64) -> I32
+    pg_length(link: PgHandle, index: I64) -> I64
+    pg_copy(link: PgHandle, index: I64, mut data: [U8])
+    pg_columns(link: PgHandle, count: I64) -> Bool
+    pg_name(link: PgHandle, index: I64, name: Text) -> Bool
+    pg_row PgHandle -> Bool
+    pg_value(link: PgHandle, index: I64, kind: I32, data: [U8]) -> Bool
+}
+
+Packet {
+    bytes: [U8] = []
+    at: I64 = 0
+    tag: U8 = 0
+}
+
+Packet {
+    put(value: I64, width: I64) {
+        for i = 0..width {
+            bytes.append(U8((value shr (8 * (width - i - 1))) and 255))
+        }
+    }
+
+    string(value: Text) {
+        bytes += value.bytes
+        bytes.append(0)
+    }
+
+    add(kind: U8, body: Packet) {
+        if kind != 0 {
+            bytes.append(kind)
+        }
+        put(body.bytes.count + 4, 4)
+        bytes += body.bytes
+    }
+
+    send(link: PgHandle) -> Result {
+        if not pg_write(link, bytes) {
+            return Err("PostgreSQL write failed")
+        }
+        Ok
+    }
+
+    number(width: I64) -> Result<I64> {
+        if width > bytes.count - at {
+            return Err("truncated PostgreSQL number")
+        }
+        n = 0
+        for i = 0..width {
+            n = n * 256 + I64(bytes[at])
+            at++
+        }
+        Ok(n)
+    }
+
+    take(size: I64) -> Result<[U8]> {
+        if size < 0 or size > bytes.count - at {
+            return Err("truncated PostgreSQL field")
+        }
+        if size == 0 {
+            return Ok([])
+        }
+        at += size
+        Ok(bytes.slice(at - size, at - 1).clone())
+    }
+
+    text -> Result<Text> {
+        end = at
+        while end < bytes.count and bytes[end] != 0 {
+            end++
+        }
+        if end == bytes.count {
+            return Err("unterminated PostgreSQL text")
+        }
+        value = Text.from_bytes(take(end - at)?)?
+        at++
+        Ok(value)
+    }
+
+    problem -> Result<Text> {
+        message = "PostgreSQL error"
+        while at < bytes.count {
+            key = number(1)?
+            if key == 0 {
+                break
+            }
+            value = text?
+            if key == 'M' {
+                message = value
+            }
+        }
+        Ok(message)
+    }
+}
+
+buffer(size: I64) -> [U8] {
+    data: [U8] = []
+    data.reserve(size)
+    for i = 0..size {
+        data.append(0)
+    }
+    data
+}
+
+receive(link: PgHandle) -> Result<Packet> {
+    head: [U8] = [0 0 0 0 0]
+    if not pg_read(link, head) {
+        return Err("PostgreSQL connection closed")
+    }
+    prefix = Packet { bytes: head at: 1 }
+    size = prefix.number(4)? - 4
+    if size < 0 or size > 67108864 {
+        return Err("invalid PostgreSQL message length")
+    }
+    data = buffer(size)
+    if size > 0 and not pg_read(link, data) {
+        return Err("truncated PostgreSQL message")
+    }
+    Ok(Packet { tag: prefix.bytes[0] bytes: data })
+}
+
+parameter(link: PgHandle, i: I64) -> Result<[U8]> {
+    data = buffer(pg_length(link, i))
+    pg_copy(link, i, data)
+    kind = pg_kind(link, i)
+    if kind == 13 or kind == 14 {
+        micros: I64 = from_json(Text.from_bytes(data)?)?
+        if micros < -9222425352054775808 {
+            return Err("PostgreSQL timestamp out of range")
+        }
+        binary = Packet {}
+        binary.put(micros - 946684800000000, 8)
+        return Ok(binary.bytes)
+    }
+    Ok(data)
+}
+
+request(link: PgHandle) -> Result {
+    types = [0 0 20 701 16 17 1009 1005 1007 1016 1021 1022 1000 1114 1184 114 3802]
+    count = pg_count(link)
+    parse = Packet {}
+    parse.string("")
+    parse.string(pg_sql(link))
+    parse.put(count, 2)
+    bind = Packet {}
+    bind.put(0, 2)
+    bind.put(count, 2)
+    for i = 0..count {
+        kind = I64(pg_kind(link, i))
+        parse.put(types[kind], 4)
+        if kind == 5 or kind == 13 or kind == 14 {
+            bind.put(1, 2)
+        } else {
+            bind.put(0, 2)
+        }
+    }
+    bind.put(count, 2)
+    for i = 0..count {
+        if pg_kind(link, i) == 0 {
+            bind.put(-1, 4)
+        } else {
+            data = parameter(link, i)?
+            bind.put(data.count, 4)
+            bind.bytes += data
+        }
+    }
+    bind.put(0, 2)
+    out = Packet {}
+    out.add('P', parse)
+    out.add('B', bind)
+    out.add('D', Packet { bytes: ['P' 0] })
+    out.add('E', Packet { bytes: [0 0 0 0 0] })
+    out.add('S', Packet {})
+    out.send(link)
+}
+
+describe(link: PgHandle, body: Packet) -> Result<[I64]> {
+    count = body.number(2)?
+    if not pg_columns(link, count) {
+        return Err("cannot allocate PostgreSQL columns")
+    }
+    types: [I64] = []
+    for i = 0..count {
+        if not pg_name(link, i, body.text?) {
+            return Err("cannot copy PostgreSQL column name")
+        }
+        body.number(4)?
+        body.number(2)?
+        types.append(body.number(4)?)
+        body.number(2)?
+        body.number(4)?
+        if body.number(2)? != 0 {
+            return Err("unexpected binary PostgreSQL column")
+        }
+    }
+    Ok(types)
+}
+
+read_row(link: PgHandle, types: [I64], body: Packet) -> Result {
+    if body.number(2)? != types.count or types.is_empty or not pg_row(link) {
+        return Err("invalid PostgreSQL row")
+    }
+    for i = 0..types.count {
+        size = body.number(4)?
+        if size != 4294967295 {
+            read_cell(link, i, types[i], body.take(size)?)?
+        }
+    }
+    if body.at != body.bytes.count {
+        return Err("extra bytes in PostgreSQL row")
+    }
+    Ok
+}
+
+responses(link: PgHandle) -> Result {
+    types: [I64] = []
+    error = ""
+    while true {
+        body = receive(link)?
+        if body.tag == 'T' {
+            types = describe(link, body)?
+        } else if body.tag == 'D' {
+            read_row(link, types, body)?
+        } else if body.tag == 'E' {
+            error = body.problem?
+        } else if body.tag == 'Z' {
+            if body.bytes.count != 1 or not "ITE".bytes.contains(body.bytes[0]) {
+                return Err("invalid PostgreSQL transaction status")
+            }
+            pg_ready(link, body.bytes[0])
+            if not error.is_empty {
+                return Err(error)
+            }
+            return Ok
+        } else if not "12nCINSAt".bytes.contains(body.tag) {
+            return Err("unsupported PostgreSQL response {body.tag}")
+        }
+    }
+    Ok
+}
+
+exchange(link: PgHandle) -> Bool {
+    request(link) {
+        Err(reason) {
+            pg_error(link, reason)
+            return false
+        }
+        Ok {}
+    }
+    responses(link) {
+        Err(reason) {
+            pg_error(link, reason)
+            false
+        }
+        Ok true
+    }
+}
+
+maintenance(link: PgHandle, action: I32) -> Bool {
+    queries = ["SELECT 1" "ROLLBACK" "DISCARD ALL"]
+    body = Packet {}
+    body.string(queries[I64(action)].clone())
+    out = Packet {}
+    out.add('Q', body)
+    out.send(link) {
+        Err(_) { return false }
+        Ok {}
+    }
+    responses(link) {
+        Ok true
+        Err(_) false
+    }
+}

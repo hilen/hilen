@@ -1,0 +1,9 @@
+main {
+    conn = sqlite.open_database("fruit.db")?
+    conn.run("PRAGMA cache_size = 2", [])?
+    conn.begin?
+    conn.run("DELETE FROM fruit", [])?
+    conn.run("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<64) INSERT INTO fruit SELECT i, 'unfinished', randomblob(16384) FROM n", [])?
+    // Leave dirty pages and the rollback journal for the next process.
+    exit(73)
+}

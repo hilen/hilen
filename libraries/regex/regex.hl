@@ -1,4 +1,4 @@
-import C "hilen_regex" <hilen_regex.h> {
+import C <hilen_regex.h> {
     PatternHandle = RegexHandle
     GroupsHandle = MatchHandle
     hl_regex_compile Text -> PatternHandle?
@@ -43,6 +43,9 @@ Pattern {
     search(input: Text, start: I64) -> Result<Match?> {
         if start < 0 or start > input.size or input.contains(letter(0)) {
             return Err("invalid search input")
+        }
+        if start < input.size and 128 <= input.byte(start) < 192 {
+            return Err("search starts inside a character")
         }
         hl_regex_find(handle, input, start) {
             None {

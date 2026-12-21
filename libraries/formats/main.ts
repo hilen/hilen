@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-import {readFile, writeFile} from "node:fs/promises"
+import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises"
+import {existsSync} from "node:fs"
+import {tmpdir} from "node:os"
+import {join} from "node:path"
 import {buffer} from "node:stream/consumers"
 import {gzipSync, gunzipSync} from "node:zlib"
 import {createPatch, applyPatch} from "diff"
@@ -7,8 +10,9 @@ import {zipSync, unzipSync} from "fflate"
 import tar from "tar-stream"
 import PostalMime from "postal-mime"
 import plist from "plist"
-import {PDFContentStream, PDFDocument, PDFRawStream, decodePDFRawStream, rgb} from "pdf-lib"
+import {PDFContentStream, PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream, rgb} from "pdf-lib"
 import {chromium} from "playwright-core"
+import fontPath from "./node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf"
 
 type Box = {page:number, x:number, y:number, width:number, height:number}
 type Edit = {source:string, output:string, swaps:Record<string,string>, boxes:Box[]}
@@ -74,13 +78,32 @@ async function edit(options:Edit) {
     const utf16 = (text:string) => Buffer.from(text,"utf16le").swap16().toString("latin1")
     for (const page of document.getPages()) {
         if (!Object.keys(options.swaps).length) break
-        const streams = page.node.normalizedEntries().Contents
+        const {Contents:streams, Font:fonts} = page.node.normalizedEntries()
+        const winAnsi = new Set(fonts.keys().filter(key => {
+            const font = fonts.lookup(key)
+            return font instanceof PDFDict && String(font.lookup(PDFName.of("Encoding"))) === "/WinAnsiEncoding"
+        }).map(key => key.toString()))
         for (let i=0; i<streams.size(); i++) {
             const stream = streams.lookup(i)
             if (stream instanceof PDFContentStream) continue
             if (!(stream instanceof PDFRawStream)) throw Error("invalid page stream")
             const content = Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1")
             let changed = content
+            let simple = false
+            changed = changed.replace(/(\/[^\s/]+)\s+[-.\d]+\s+Tf|<([\da-f]+)>\s+Tj/gi,(token,font,hex) => {
+                if (font) {
+                    simple = winAnsi.has(font)
+                    return token
+                }
+                if (!simple || hex.length % 2) return token
+                let text = Buffer.from(hex,"hex").toString("latin1")
+                for (const [before,after] of Object.entries(options.swaps)) {
+                    if (!before || /[^\x20-\x7e]/.test(before)) continue
+                    if (text.includes(before) && /[^\x20-\x7e]/.test(after)) throw Error("unsupported font encoding for replacement")
+                    text = text.replaceAll(before,()=>after)
+                }
+                return "<"+Buffer.from(text,"latin1").toString("hex")+"> Tj"
+            })
             for (const [before,after] of Object.entries(options.swaps)) {
                 if (!before) throw Error("empty search string")
                 changed = changed.replaceAll(utf16(before),()=>utf16(after))
@@ -96,51 +119,82 @@ async function edit(options:Edit) {
 }
 
 async function render(data:Render) {
-    const browser = await chromium.launch({executablePath:process.env.HILEN_CHROMIUM,headless:true})
+    let folder: string | undefined
     try {
-        const page = await browser.newPage({javaScriptEnabled:false,serviceWorkers:"block"})
-        const base = "https://hilen.invalid/"
-        const resources = new Map<string,{contentType:string, body:Buffer}>()
-        const embedded: Record<string,string> = Object.create(null)
-        for (const [key, resource] of Object.entries(data.options?.resources ?? {})) {
-            const url = new URL(key, base)
-            url.hash = ""
-            const body = Buffer.from(resource.bytes)
-            const contentType = resource.content_type
-            if (url.protocol === "cid:") {
-                if (!/^[\w.+-]+\/[\w.+-]+$/.test(contentType)) throw Error("invalid embedded resource media type")
-                embedded[decodeURIComponent(url.href)] = `data:${contentType};base64,${body.toString("base64")}`
-            } else if (url.protocol === "http:" || url.protocol === "https:") {
-                resources.set(url.href, {contentType, body})
-            } else throw Error("unsupported render resource URL")
+        const env = {...process.env}
+        if (process.platform === "linux" && !env.FONTCONFIG_FILE && !existsSync("/etc/fonts/fonts.conf")) {
+            folder = await mkdtemp(join(tmpdir(),"hilen-fonts-"))
+            const font = fontPath.startsWith("data:") ? Buffer.from(fontPath.split(",")[1],"base64") : await readFile(fontPath)
+            await writeFile(join(folder,"DejaVuSans.ttf"),font)
+            env.FONTCONFIG_FILE = join(folder,"fonts.conf")
+            await writeFile(env.FONTCONFIG_FILE,'<fontconfig><dir prefix="relative">.</dir><cachedir prefix="relative">.</cachedir></fontconfig>')
         }
-        await page.route("**/*",route => {
-            const resource = resources.get(route.request().url())
-            return resource ? route.fulfill(resource) : route.abort()
-        })
-        if (data.options?.screen) await page.emulateMedia({media:"screen"})
-        let html = data.html
-        if (Object.keys(embedded).length) {
-            html = await page.evaluate(({source, urls}) => {
-                const doc = new DOMParser().parseFromString(source, "text/html")
-                for (const node of doc.querySelectorAll("[src], [href], [poster], [background]")) {
-                    for (const name of ["src", "href", "poster", "background"]) {
-                        const value = node.getAttribute(name)
-                        if (!value?.startsWith("cid:")) continue
-                        let key = value
-                        try { key = decodeURIComponent(value) } catch {}
-                        if (Object.hasOwn(urls, key)) node.setAttribute(name, urls[key])
-                    }
+        const browser = await chromium.launch({executablePath:process.env.HILEN_CHROMIUM,headless:true,env})
+        try {
+            await renderPage(browser,data)
+        } finally { await browser.close() }
+    } finally {
+        if (folder) await rm(folder,{recursive:true,force:true})
+    }
+}
+
+async function renderPage(browser:Awaited<ReturnType<typeof chromium.launch>>, data:Render) {
+    const page = await browser.newPage({javaScriptEnabled:false,serviceWorkers:"block"})
+    const base = "https://hilen.invalid/"
+    const resources = new Map<string,{contentType:string, body:Buffer}>()
+    const embedded: Record<string,string> = Object.create(null)
+    for (const [key, resource] of Object.entries(data.options?.resources ?? {})) {
+        const url = new URL(key, base)
+        url.hash = ""
+        const body = Buffer.from(resource.bytes)
+        const contentType = resource.content_type
+        if (url.protocol === "cid:") {
+            if (!/^[\w.+-]+\/[\w.+-]+$/.test(contentType)) throw Error("invalid embedded resource media type")
+            embedded[decodeURIComponent(url.href)] = `data:${contentType};base64,${body.toString("base64")}`
+        } else if (url.protocol === "http:" || url.protocol === "https:") {
+            resources.set(url.href, {contentType, body})
+        } else throw Error("unsupported render resource URL")
+    }
+    const missing = new Set<string>()
+    await page.route("**/*",route => {
+        const resource = resources.get(route.request().url())
+        if (!resource) missing.add(route.request().url())
+        return resource ? route.fulfill(resource) : route.abort()
+    })
+    if (data.options?.screen) await page.emulateMedia({media:"screen"})
+    let html = data.html
+    if (Object.keys(embedded).length) {
+        html = await page.evaluate(({source, urls}) => {
+            const doc = new DOMParser().parseFromString(source, "text/html")
+            for (const node of doc.querySelectorAll("[src], [href], [poster], [background]")) {
+                for (const name of ["src", "href", "poster", "background"]) {
+                    const value = node.getAttribute(name)
+                    if (!value?.startsWith("cid:")) continue
+                    let key = value
+                    try { key = decodeURIComponent(value) } catch {}
+                    if (Object.hasOwn(urls, key)) node.setAttribute(name, urls[key])
                 }
-                return (doc.doctype ? new XMLSerializer().serializeToString(doc.doctype) : "") + doc.documentElement.outerHTML
-            }, {source:html, urls:embedded})
-        }
-        const style = String(data.css).replace(/<\/style/gi,"<\\/style")
-        const baseTag = resources.size ? `<base href="${base}">` : ""
-        await page.setContent(`${baseTag}<style>${style}</style>${html}`,{timeout:15000})
-        if (data.image) await page.screenshot({path:data.output,type:"png",fullPage:true})
-        else await page.pdf({path:data.output,printBackground:true,preferCSSPageSize:true})
-    } finally { await browser.close() }
+            }
+            return (doc.doctype ? new XMLSerializer().serializeToString(doc.doctype) : "") + doc.documentElement.outerHTML
+        }, {source:html, urls:embedded})
+    }
+    const style = String(data.css).replace(/<\/style/gi,"<\\/style")
+    await page.setContent(`<base href="${base}"><style>${style}</style>${html}`,{timeout:15000})
+    await page.evaluate(async () => { await document.fonts.ready })
+    if (missing.size) throw Error("missing render resource: "+[...missing][0])
+    if (data.image) await page.screenshot({path:data.output,type:"png",fullPage:true})
+    else await page.pdf({path:data.output,printBackground:true,preferCSSPageSize:true})
+}
+
+function plistValue(value:unknown): unknown {
+    if (value === null || value === undefined) throw Error("unsupported property list value")
+    if (Buffer.isBuffer(value)) return Array.from(value)
+    if (value instanceof Date) return value.toISOString()
+    if (Array.isArray(value)) return value.map(plistValue)
+    if (typeof value === "object") {
+        return Object.fromEntries(Object.entries(value).map(([key,item]) => [key,plistValue(item)]))
+    }
+    return value
 }
 
 async function run(command:string, input:string) {
@@ -156,8 +210,8 @@ async function run(command:string, input:string) {
             if (result === false) throw Error("patch does not apply")
             return result
         }
-        case "plist.write": return plist.build(data)
-        case "plist.read": return plist.parse(data)
+        case "plist.write": return plist.build(plistValue(data))
+        case "plist.read": return plistValue(plist.parse(data))
         case "mail": {
             const message = await PostalMime.parse(await readFile(data))
             return {subject:message.subject ?? "", sender:message.from?.address ?? "",
@@ -178,7 +232,7 @@ async function run(command:string, input:string) {
 }
 
 try {
-    const value = await run(process.argv[2],await readFile(process.argv[3],"utf8"))
+    const value = await run(process.argv[2],process.argv[3] ? await readFile(process.argv[3],"utf8") : (await buffer(process.stdin)).toString("utf8"))
     process.stdout.write(JSON.stringify(value ?? null))
 } catch (error) {
     console.error(error instanceof Error ? error.message : "format error")

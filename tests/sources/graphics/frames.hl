@@ -1,0 +1,47 @@
+import std.time
+
+main {
+    feed = Heap.new(ui.CameraFrame {})
+    source = ui.Camera { latest: feed.weak }
+    pixels: [U8] = [255 0 0 255 0 255 0 255 0 0 255 255 0 0 0 255]
+    source.publish(pixels, 2, 2)?
+    photo = source.take_photo(ui.PhotoFormat.Jpeg)?
+    picture = ui.image(photo.bytes)?
+    if picture.width != 2 or picture.height != 2 {
+        exit(1)
+    }
+    feed = Heap.new(ui.CameraFrame {})
+    source.take_photo(ui.PhotoFormat.Jpeg) {
+        Ok(_) exit(2)
+        Err(reason) {
+            if reason != "camera disconnected" {
+                exit(3)
+            }
+        }
+    }
+    gif: [U8] = [71 73 70 56 57 97 1 0 1 0 128 0 0 0 0 0 255 255 255 44 0 0 0 0 1 0 1 0 0 2 2 68 1 0 59]
+    image = ui.image(gif)?
+    if image.width != 1 or image.height != 1 {
+        exit(4)
+    }
+    canvas = ui.new_canvas(64, 64, 64, 64)?
+    canvas.fill(64, 64, gm.color(0, 0, 1))
+    batch = ui.RenderBatch {}
+    batch.rectangles.append(ui.UniformRect { box: gm.rect(4, 4, 24, 24) tint: gm.color(1, 0, 0) })
+    batch.submit(canvas)
+    if batch.drawn != 1 or ui.hl_canvas_rgb(canvas.handle, 16, 16) != gm.rgb(255, 0, 0).packed {
+        exit(5)
+    }
+    device = gpu.request_device?
+    start = now
+    while not device.ready? {
+        if now - start > 10 {
+            exit(6)
+        }
+    }
+    surface = device.offscreen(64, 64)?
+    if not canvas.present(surface)? {
+        exit(7)
+    }
+    print("frames")
+}

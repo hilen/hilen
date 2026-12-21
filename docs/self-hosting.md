@@ -13,7 +13,7 @@ Run `make install` from the repository root on macOS or Linux. It installs
 First [install.sh](../bootstrap/install.sh) looks for a C compiler that
 knows `-std=c23`. On Linux it installs what is missing with apt, dnf or
 pacman, through sudo: GCC 14 or newer with its C++ library, binutils,
-diffutils, the C library headers and ICU. On macOS the compiler comes with the Xcode command line
+diffutils and the C library headers. On macOS the compiler comes with the Xcode command line
 tools. The script links the compiler, `as`, `ld` and `cat` into
 `target/tools`.
 
@@ -47,6 +47,27 @@ and imports.
 Debian 13, Fedora and Arch Linux, then builds and runs a program with the
 installed `hl`. It also links a program with `-lstdc++` through the `cc`
 that `hl` puts first on the search path.
+
+## Graphics toolchains
+
+With sibling checkouts of `window`, `gpu` and `ui`, the
+[graphics targets](../bootstrap/graphics.mk) build their native packages
+in that order on Apple silicon and Linux x86-64. `make install` copies
+the libraries beside the compiler under `lib/hilen/graphics`. The launcher
+uses its own location to find them. A checkout without these projects
+or a prepared graphics folder can still install the console compiler.
+
+`make graphics-toolchain` produces an archive under `target`. Extract
+`bin` and `lib` under the same prefix and put its `bin` on the search
+path. The app builder needs a C23 toolchain and system headers.
+The app does not need the sibling projects. On Linux, Cairo and the
+display and Vulkan drivers are runtime dependencies.
+
+On a Linux host with a Nix store, the release target builds the compiler
+in [Debian](../bootstrap/graphics.Dockerfile) so its loader is available
+outside the build machine. The native graphics archives must be built
+first. See [the installation checks](roadmap/graphics.md#repeat-the-desktop-checks)
+for the isolated builds and offline tests.
 
 ## Linux compiler image
 
@@ -96,17 +117,12 @@ that the compiler rejects a call to a private function.
 Run `make check-full` only for major compiler changes. It runs
 `make test-driver` and checks spelling.
 
-Run `make test-driver` to build the compiler, build the native
-network library and run the Hilen packages. On macOS set `OPENSSL_PREFIX`
-to the OpenSSL installation if it differs from
-`/opt/homebrew/opt/openssl@3`. On Linux the first run builds OpenSSL from
-source. See [programs in a browser](browser.md#tests) for the browser tests.
-
-`make package-tls` checks the OpenSSL source archive against the digest
-in the Makefile and builds the static libraries from source. Run it before
-`make check-full` to include the test of the packaged library on Apple silicon.
-Run `make package-libraries` before `make check-full` to also test migrations
-and queries with the packaged SQLite driver.
+Run `make test-driver` to build the compiler, prepare TLS, crypto
+and SQLite and run the Hilen packages. The [TLS build](../libraries/tls/native/inputs.mk)
+uses the verified sources in the [crypto build](../libraries/crypto/native/inputs.mk).
+`make package-tls` also copies the license. See [programs in a browser](browser.md#tests)
+for the browser tests and [packages](packages.md#prepare-the-official-packages)
+for the separate library checks.
 
 The test runner sets `HILEN_TEST_COMPILER` to the verified executable.
 The [self-compilation test](../tests/self_host/main.hl) repeats the

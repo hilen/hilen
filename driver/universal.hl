@@ -205,10 +205,14 @@ compile_object(cc: Text, target: Text, folder: Text, flags: [Text]) -> Result<[U
 }
 
 compile_unit(cc: Text, target: Text, folder: Text, flags: [Text], source: Text, file: Text) -> Result<[U8]> {
-    arguments = ["-std=c23" "-c" source "-o" file.clone()]
+    arguments = ["-std=c23" "-nostdlibinc" "-c" source "-o" file.clone()]
     separate = false
     for flag in flags {
-        if separate or optimization(flag) or flag.starts_with("-I") or flag.starts_with("-D") or flag.starts_with("-U") or flag.starts_with("-idirafter") or flag == "-include" or flag == "-isystem" {
+        if not separate and flag.starts_with("-I") and flag.size > 2 {
+            arguments.append("-idirafter" + flag.part(2, flag.size - 1))
+        } else if not separate and (flag == "-isystem" or flag == "-I") {
+            arguments.append("-idirafter")
+        } else if separate or optimization(flag) or flag.starts_with("-D") or flag.starts_with("-U") or flag.starts_with("-idirafter") or flag == "-include" {
             arguments.append(flag.clone())
         }
         separate = not separate and (flag == "-I" or flag == "-D" or flag == "-U" or flag == "-include" or flag == "-isystem")
@@ -230,7 +234,7 @@ compile_unit(cc: Text, target: Text, folder: Text, flags: [Text], source: Text, 
     } else {
         arguments += ["--target=wasm32-wasip1-threads" "-pthread" "-matomics" "-mbulk-memory" "-Wno-atomic-alignment"]
     }
-    status = run_with(cc, arguments, folder, [:])?
+    status = run_with(cc, arguments, folder, ["CPATH": "" "C_INCLUDE_PATH": ""])?
     if status != 0 {
         return Err("cannot build {target} library object, {cc} exited with status {status}")
     }

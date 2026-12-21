@@ -72,7 +72,7 @@ build_https(root: Text, compiler: Text, name: Text, source: Text, manifest: Text
     config = manifest.split("../../../libraries").join("{repository}/libraries")
     write_file(join_path(folder, "hilen.toml"), config)?
     result = capture_with(compiler, [
-            "-I{repository}/libraries/tls/native" "-L{repository}/target/native" name
+            "-I{repository}/libraries/tls/native" name
         ], root, ["XDG_CACHE_HOME": join_path(root, ".cache")])?
     if result.code != 0 {
         return Err(result.errors)
@@ -278,7 +278,7 @@ stream_transfer(root: Text, compiler: Text) -> Result {
     write_file(join_path(folder, "main.hl"), embed_text("../sources/transfer/main.hl"))?
     config = embed_text("../sources/transfer/hilen.toml").split("../../../libraries").join("{repo}/libraries")
     write_file(join_path(folder, "hilen.toml"), config)?
-    build = capture_with(compiler, ["-O2" "-I{repo}/libraries/tls/native" "-I{repo}/libraries/crypto/native" "-L{repo}/target/native" "transfer"], root, [:])?
+    build = capture_with(compiler, ["-O2" "-I{repo}/libraries/tls/native" "-I{repo}/libraries/crypto/native" "transfer"], root, [:])?
     if build.code != 0 {
         return Err(build.errors)
     }

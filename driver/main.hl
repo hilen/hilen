@@ -10,7 +10,7 @@ cache_folder -> Result<Text> {
     Ok(join_path(home?, ".cache"))
 }
 
-compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolchain) -> [Text] {
+compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolchain) -> Result<[Text]> {
     arguments = if generated.needs_runtime {
         ["-std=c23" "-ffunction-sections" "-fdata-sections" "-pthread"]
     } else {
@@ -31,18 +31,18 @@ compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolcha
     }
     for key in generated.objects.keys.sorted { arguments.append("{key}.o") }
     for flag in flags { arguments.append(flag.clone()) }
+    arguments += runtime_links(generated.libraries, flags, tools.target)?
     arguments.append("std/libhilen.a")
-    for lib in generated.libraries { arguments.append("-l{lib}") }
     if generated.needs_runtime or mobile_target(tools.target) or tools.target == "web" or tools.target == "windows" {
         for flag in tools.links { arguments.append(flag.clone()) }
     }
     arguments.append("-lm")
     arguments.append("-o")
     arguments.append("program")
-    arguments
+    Ok(arguments)
 }
 
-build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: Text, tools: Toolchain) -> Result {
+write_generated(output: Text, generated: compiler.GeneratedC) -> Result {
     write_file(join_path(output, "program.h"), generated.header)?
     write_file(join_path(output, "program.c"), generated.source)?
     for part in generated.parts.keys.sorted {
@@ -50,6 +50,11 @@ build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: 
         make_folder(parent_folder(path))?
         write_file(path, generated.parts[part])?
     }
+    Ok
+}
+
+build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: Text, tools: Toolchain) -> Result {
+    write_generated(output, generated)?
     folder = join_path(output, "std")
     make_folder(folder)?
     for file in tools.files {
@@ -263,7 +268,8 @@ compile(words: [Text]) -> Result<U8> {
         if at != words.count {
             return Err("a library builds in its own project folder")
         }
-        return build_library(project, options.arguments)
+        native = join_path(project.folder, "native")
+        return build_library(project, options.arguments, native)
     }
     if execute and start != "main" and has_test(project, start) {
         if web {
@@ -286,6 +292,7 @@ compile(words: [Text]) -> Result<U8> {
     }
     project.prepare_links(program)?
     generated = compiler.generate_build(program, module, mobile.is_empty and not web and not project.objects.keys.is_empty and at == words.count)?
+    project.add_portable_c(generated, "")?
     if generated.source.contains("hilen_machine.h") {
         identity = object_identity?
         generated.source = "#define HILEN_APP_VERSION {json(project.build_version)}\n#define HILEN_COMPILER_VERSION {json(identity)}\n" + generated.source
@@ -301,10 +308,13 @@ compile(words: [Text]) -> Result<U8> {
     } else {
         native_tools
     }
-    if not generated.specializations.is_empty {
-        generated.objects[".templates"] = template_object(generated, options.arguments, tools)?
+    flags = options.arguments.clone()
+    if generated.external_headers {
+        flags.insert(0, "-I.headers")
     }
-    arguments = compiler_arguments(generated, options.arguments, tools)
+    if not generated.specializations.is_empty {
+        generated.objects[".templates"] = template_object(generated, flags, tools)?
+    }
     if not mobile.is_empty and (at < words.count or not passed.is_empty or start != "main") {
         return Err("mobile builds take a project folder and no extra arguments")
     }
@@ -314,6 +324,7 @@ compile(words: [Text]) -> Result<U8> {
         if not read_folder(output)?.is_empty {
             return Err("{output}: output folder must be empty")
         }
+        arguments = compiler_arguments(generated, flags, tools)?
         build(output, generated, arguments, compiler_version(tools)?, tools)?
         return Ok(0)
     }
@@ -331,7 +342,7 @@ compile(words: [Text]) -> Result<U8> {
     } else {
         "{project.name}-{start}"
     }
-    cached = cached_program(root.clone(), name, project.sources, generated, options.arguments, execute or project.script, tools)?
+    cached = cached_program(root.clone(), name, project.sources, generated, flags, execute or project.script, tools)?
     if not mobile.is_empty {
         path = mobile_package(root.clone(), mobile.clone(), name.clone(), cached.program)?
         print(path)

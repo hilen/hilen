@@ -35,11 +35,6 @@ find_compiler() {
     return 1
 }
 
-# ICU is opened at run time for named time zones, see load_icu in std/machine.c.
-has_icu() {
-    /sbin/ldconfig -p 2>/dev/null | grep -q 'libicuuc\.so\.[0-9]'
-}
-
 # Every program hl starts inherits the PATH of install_hl, so a Rust build there links C++ with this compiler.
 links_cxx() {
     case "$("$1" -print-file-name=libstdc++.so)" in
@@ -50,7 +45,7 @@ links_cxx() {
 
 install_apt() {
     as_root apt-get update
-    packages="gcc clang binutils libc6-dev libicu-dev tar gzip diffutils"
+    packages="gcc clang binutils libc6-dev tar gzip diffutils"
     # The plain gcc of Ubuntu 24.04 is GCC 13, which does not know -std=c23.
     for name in gcc-16 gcc-15 gcc-14; do
         if apt-cache show "$name" >/dev/null 2>&1; then
@@ -67,11 +62,11 @@ install_packages() {
     elif command -v apt-get >/dev/null 2>&1; then
         install_apt
     elif command -v dnf >/dev/null 2>&1; then
-        as_root dnf install -y gcc clang binutils glibc-devel libstdc++-devel libatomic libicu tar gzip diffutils
+        as_root dnf install -y gcc clang binutils glibc-devel libstdc++-devel libatomic tar gzip diffutils
     elif command -v pacman >/dev/null 2>&1; then
-        as_root pacman -S --needed --noconfirm gcc clang binutils icu tar gzip diffutils
+        as_root pacman -S --needed --noconfirm gcc clang binutils tar gzip diffutils
     else
-        fail "install GCC 14 or newer with its C++ library, binutils, diffutils, the C library headers and ICU, then run make install again"
+        fail "install GCC 14 or newer with its C++ library, binutils, diffutils, the C library headers, then run make install again"
     fi
 }
 
@@ -82,7 +77,7 @@ tools() {
     printf 'int main(void) { return 0; }\n' > "$probe/main.c"
     if [ "$(uname -s)" = Linux ]; then
         libraries=-latomic
-        if ! find_compiler >/dev/null || ! links_cxx "$(find_compiler)" || ! command -v "${HILEN_CLANG:-clang}" >/dev/null || [ ! -x /usr/bin/ar ] || ! has_icu || ! command -v cmp >/dev/null; then
+        if ! find_compiler >/dev/null || ! links_cxx "$(find_compiler)" || ! command -v "${HILEN_CLANG:-clang}" >/dev/null || [ ! -x /usr/bin/ar ] || ! command -v cmp >/dev/null; then
             install_packages
         fi
         [ -x /usr/bin/ar ] || fail "hilen needs /usr/bin/ar"
@@ -103,17 +98,53 @@ install_hl() {
     destination=$2
     compiler=$(readlink "$3/cc")
     mkdir -p "$(dirname "$destination")"
-    rm -f "$destination"
-    if [ "$compiler" = "$(command -v cc || true)" ]; then
+    home="$(cd "$(dirname "$destination")/.." && pwd)/lib/hilen"
+    graphics=${4:-}
+    if [ -d "$graphics" ]; then
+        for name in window gpu ui; do
+            test -s "$graphics/libhilen_$name.a" || fail "missing $graphics/libhilen_$name.a"
+        done
+        if [ "$(uname -s)" = Linux ]; then
+            cairo=$("$compiler" -print-file-name=libcairo.so.2)
+            if [ ! -f "$cairo" ]; then
+                cairo="$(pkg-config --variable=libdir cairo 2>/dev/null || true)/libcairo.so.2"
+            fi
+            test -f "$cairo" || fail "Linux graphics needs the Cairo runtime, libcairo.so.2"
+        fi
+        mkdir -p "$home/graphics"
+        for file in "$graphics"/libhilen_*.a "$graphics"/*-LICENSE.txt; do
+            if [ -f "$file" ]; then install -m 644 "$file" "$home/graphics/"; fi
+        done
+        if [ "$(uname -s)" = Linux ]; then
+            ln -sfn "$cairo" "$home/graphics/libcairo.so.2"
+            for package in x11 xext xscrnsaver xcursor xfixes xi xrandr xrender wayland-client wayland-cursor wayland-egl xkbcommon vulkan; do
+                directory=$(pkg-config --variable=libdir "$package" 2>/dev/null || true)
+                case "$directory" in
+                    /nix/store/*) printf '%s\n' "$directory" ;;
+                esac
+            done | sort -u > "$home/graphics/loader-paths"
+        fi
+    fi
+    if [ "$compiler" = "$(command -v cc || true)" ] && [ ! -d "$home/graphics" ]; then
+        rm -f "$destination"
         install -m 755 "$built" "$destination"
         return
     fi
-    # hl runs cc from PATH, so a newer compiler than the system cc goes first on PATH.
-    home="$(cd "$(dirname "$destination")/.." && pwd)/lib/hilen"
     mkdir -p "$home/bin"
     install -m 755 "$built" "$home/hl"
-    ln -sfn "$compiler" "$home/bin/cc"
-    printf '#!/bin/sh\nPATH="%s/bin:$PATH" exec "%s/hl" "$@"\n' "$home" "$home" > "$destination"
+    if [ "$compiler" != "$(command -v cc || true)" ]; then
+        ln -sfn "$compiler" "$home/bin/cc"
+    elif [ -L "$home/bin/cc" ]; then
+        rm -f "$home/bin/cc"
+    fi
+    rm -f "$destination"
+    cat > "$destination" <<'EOF'
+#!/bin/sh
+root=$(CDPATH= cd -- "${0%/*}/../lib/hilen" && pwd -P) || exit 1
+if [ -d "$root/graphics" ]; then export HILEN_GRAPHICS_RUNTIME="$root/graphics"; fi
+if [ -x "$root/bin/cc" ]; then PATH="$root/bin:$PATH"; fi
+exec "$root/hl" "$@"
+EOF
     chmod 755 "$destination"
 }
 
@@ -122,7 +153,7 @@ tools)
     tools "$2"
     ;;
 install)
-    install_hl "$2" "$3" "$4"
+    install_hl "$2" "$3" "$4" "${5:-}"
     ;;
 *)
     fail "usage: install.sh tools <folder> | install.sh install <built hl> <destination> <folder>"

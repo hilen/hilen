@@ -1,0 +1,167 @@
+import std.system
+import std.file
+
+import C <hilen_pg.h> {
+    pg_backend_key(link: PgHandle, data: [U8]) -> Bool
+    pg_secure(link: PgHandle, host: Text, trust: Text) -> Bool
+}
+
+settings(url: Text) -> Result<[Text: Text]> {
+    options: [Text: Text] = [:]
+    i = 0
+    while i < url.size {
+        if url.byte(i) == ' ' or url.byte(i) == '\t' {
+            i++
+            continue
+        }
+        start = i
+        while i < url.size and url.byte(i) != '=' {
+            i++
+        }
+        if i == url.size or start == i {
+            return Err("expected a PostgreSQL key=value setting")
+        }
+        key = url.part(start, i - 1).trim.clone()
+        if not ["host" "port" "user" "dbname" "password" "connect_timeout" "sslmode" "sslrootcert" "application_name"].contains(key) {
+            return Err("unsupported PostgreSQL connection setting")
+        }
+        i++
+        while i < url.size and url.byte(i) == ' ' {
+            i++
+        }
+        quoted = i < url.size and url.byte(i) == 39
+        if quoted {
+            i++
+        }
+        value = ""
+        start = i
+        while i < url.size {
+            ch = url.byte(i)
+            if quoted and ch == 39 or not quoted and (ch == ' ' or ch == '\t') {
+                break
+            }
+            if ch == '\\' {
+                value += url.part(start, i - 1)
+                i++
+                start = i
+            }
+            i++
+        }
+        if i > url.size or quoted and i == url.size {
+            return Err("invalid PostgreSQL connection setting")
+        }
+        value += url.part(start, i - 1)
+        if quoted {
+            i++
+        }
+        options[key] = value
+    }
+    Ok(options)
+}
+
+setting(options: [Text: Text], key: Text, variable: Text, fallback: Text) -> Text {
+    if options.contains(key) {
+        return options[key].clone()
+    }
+    env(variable).value_or(fallback)
+}
+
+pg_start(link: PgHandle) -> Result {
+    options = settings(pg_url(link))?
+    host = setting(options, "host", "PGHOST", "/tmp")
+    user = setting(options, "user", "PGUSER", env("USER").value_or(""))
+    database = setting(options, "dbname", "PGDATABASE", user.clone())
+    port_text = setting(options, "port", "PGPORT", "5432")
+    timeout = setting(options, "connect_timeout", "PGCONNECT_TIMEOUT", "10")
+    port = digits(port_text, 0, port_text.size)?
+    seconds = digits(timeout, 0, timeout.size)?
+    if port < 1 or port > 65535 or seconds < 1 or user.is_empty or database.is_empty {
+        return Err("invalid PostgreSQL connection settings")
+    }
+    local = host.starts_with("/")
+    mode = setting(options, "sslmode", "PGSSLMODE", "prefer")
+    if not ["disable" "prefer" "require" "verify-full"].contains(mode) {
+        return Err("unsupported PostgreSQL sslmode")
+    }
+    if local {
+        if mode != "disable" and mode != "prefer" {
+            return Err("PostgreSQL TLS requires a TCP connection")
+        }
+        host += "/.s.PGSQL.{port}"
+    }
+    if not pg_socket(link, host, port, F64(seconds)) {
+        return Err("cannot connect to PostgreSQL")
+    }
+    if not local and mode != "disable" {
+        root = setting(options, "sslrootcert", "PGSSLROOTCERT", "")
+        trust = ""
+        if not root.is_empty and root != "system" {
+            trust = read_file(root)?
+            if trust.is_empty {
+                return Err("empty PostgreSQL root certificate")
+            }
+        }
+        if not pg_secure(link, host, trust) {
+            return Err("PostgreSQL TLS negotiation or certificate verification failed")
+        }
+    }
+    hello = Packet {}
+    hello.put(196608, 4)
+    hello.string("user")
+    hello.string(user)
+    hello.string("database")
+    hello.string(database)
+    hello.string("client_encoding")
+    hello.string("UTF8")
+    hello.string("DateStyle")
+    hello.string("ISO")
+    hello.string("application_name")
+    hello.string(setting(options, "application_name", "PGAPPNAME", "hilen"))
+    hello.bytes.append(0)
+    out = Packet {}
+    out.add(0, hello)
+    out.send(link)?
+    authenticated = false
+    challenged = false
+    while true {
+        body = receive(link)?
+        if body.tag == 'R' {
+            method = body.number(4)?
+            if authenticated or challenged and method != 0 {
+                return Err("unexpected PostgreSQL authentication request")
+            }
+            if method == 10 {
+                challenged = true
+                scram(link, body, setting(options, "password", "PGPASSWORD", ""))?
+                continue
+            }
+            if method != 0 {
+                return Err("unsupported PostgreSQL authentication method {method}")
+            }
+            authenticated = true
+        } else if body.tag == 'Z' {
+            if not authenticated or body.bytes.count != 1 or body.bytes[0] != 'I' {
+                return Err("invalid PostgreSQL startup response")
+            }
+            pg_ready(link, 'I')
+            return Ok
+        } else if body.tag == 'K' {
+            if not authenticated or not pg_backend_key(link, body.bytes) {
+                return Err("invalid PostgreSQL cancellation key")
+            }
+        } else if body.tag == 'E' {
+            return Err(body.problem?)
+        } else if not "SN".bytes.contains(body.tag) {
+            return Err("unexpected PostgreSQL startup response")
+        }
+    }
+    Ok
+}
+
+startup(link: PgHandle) -> Bool = pg_start(link) {
+    Ok true
+    Err(reason) {
+        pg_error(link, reason)
+        false
+    }
+}

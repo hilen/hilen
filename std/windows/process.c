@@ -281,3 +281,8 @@ HILEN_CALL Result_Captured Captured_execute(TextView program, const Array *argum
     if (code < 0) return (Result_Captured){.tag = RESULT_ERR, .as.Err = {Text_of_c(hl_child_error())}};
     return (Result_Captured){.tag = RESULT_OK, .as.Ok = {result}};
 }
+
+HILEN_CALL char *hl_filter(const char *program, const char *operation, const uint8_t *input, size_t count) {
+    return NULL;
+}
+HILEN_CALL void hl_filter_free(char *value) {}

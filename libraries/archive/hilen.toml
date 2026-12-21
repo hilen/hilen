@@ -2,5 +2,4 @@
 name = "archive"
 version = "0.1.0"
 
-[dependencies]
-formats = { path = "../formats" }
+portable-c = "engine.c"

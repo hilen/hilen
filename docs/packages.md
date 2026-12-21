@@ -55,7 +55,10 @@ concurrency can reuse a separate object for package specializations.
 
 ## Windows, graphics and views
 
-These packages ship native libraries for Apple silicon Macs.
+The [graphics toolchains](self-hosting.md#graphics-toolchains) supply
+native libraries on Apple silicon and Linux x86-64. The
+[graphics tests](roadmap/graphics.md#what-runs) use local binary-only
+releases. Check the registry separately for public availability.
 
 - [window](https://github.com/hilen/window) 0.3.0 provides windows, display sizes, pointer events and key presses and releases.
 - [gpu](https://github.com/hilen/gpu) 0.3.0 renders to a window or an offscreen texture.
@@ -79,8 +82,9 @@ for a DNS name. Certificate and hostname checks stay enabled.
 Set `log.Settings.syslog` to send entries through the system logger.
 `crypto.legacy_triple_des_cbc` accepts whole blocks for legacy devices.
 
-The archive, diff, mail, plist, pdf and html packages use the shared
-`hilen-formats` program. Run `make install-formats` with Node and npm
+The mail, plist, pdf and html packages use the shared
+`hilen-formats` program. Archive and diff run without that service.
+Run `make install-formats` with Node, npm and Bun
 installed. Keep the checkout in place and put `$HOME/.local/bin` on PATH.
 `HILEN_FORMATS` selects another executable. The HTML renderer uses headless
 Chromium with page scripts disabled. Use `html.render_pdf_with` and
@@ -146,24 +150,19 @@ published build cannot be replaced. Existing locks retain their checksums.
 
 ## Prepare the official packages
 
-Run `make package-libraries` on each target. On Apple silicon set `PG_PREFIX` to the
-PostgreSQL installation and `PG_LICENSE` to its copyright file if they
-are outside `target/pg` and `target/pg-build`. The build needs the static
-PostgreSQL libraries and headers.
+Run `make package-libraries` to prepare portable C inputs and release
+folders. The `portable-c` field names a file under `native`. The compiler
+builds it with the Hilen code for each object target. Universal archives
+can carry the interface headers needed by dependent libraries. Use
+`make package-scripts` for the regular expression and XML inputs alone.
 
-On Linux x64 use a C23 compiler, GNU Make, GNU ar, Perl, Bison, Flex,
-the SQLite and PostgreSQL development packages and their license files.
-The Linux recipe uses Debian paths and builds static OpenSSL and libpq
-from source.
+The [database targets](../Makefile), [secure package tests](../tests/sources/secure/packages.mk)
+and [document tests](../tests/sources/documents/packages.mk) show the
+dependency order and which manifests require versioned copies. Use a
+fresh local `HILEN_REGISTRY` for verification. A binary-only upload takes
+the project folder without a separate native folder. Source releases
+also need their declared portable C file.
 
-Publish `tls`, `crypto` and `db` from `libraries/<name>`. Then publish
-`web`, `sqlite` and `postgres` from `target/release-<name>`. These copies
-pin the versions of their dependencies. For every package except `web`,
-pass `target/package-<name>` as the native folder to `hl publish --official`.
-
-## Script libraries
-
-Use `regex` for extended regular expressions and `xml` for streaming events.
-The XML library links Expat. Both `jwt` and `otp` depend on `crypto`.
-Run `make package-scripts` for the native regex and XML files. Publish
-`jwt` and `otp` from their versioned release folders after `crypto`.
+Check dependency versions and licenses before publishing. The
+[distribution checklist](roadmap/portable-libraries.md#distribution)
+covers signed indexes, old locks and release compatibility.

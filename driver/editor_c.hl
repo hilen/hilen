@@ -199,6 +199,7 @@ editor_c_view(uri: Text, docs: [Text: Text]) -> Result<EditorView> {
         ""
     }
     program = compiler.check_entry(project.files, start)?
+    program.bundled_headers = project.bundled_headers
     original = program.files[0].tree.source.clone()
     if library {
         name = file_name(uri.split("?")[0])
@@ -209,7 +210,11 @@ editor_c_view(uri: Text, docs: [Text: Text]) -> Result<EditorView> {
     }
     generated = compiler.generate_c(program)?
     result = EditorView { uri: editor_uri(destination) }
-    lines = generated.source.split("#include \"program.h\"").join(generated.header).lines
+    code = generated.source.split("#include \"program.h\"").join(generated.header)
+    for path in generated.parts.keys {
+        code = code.split("#include \"{path}\"").join(generated.parts[path])
+    }
+    lines = code.lines
     result.starts = editor_c_starts(original, lines)
     result.text = lines.join("\n") + "\n"
     write_editor_view(destination, result.text)?

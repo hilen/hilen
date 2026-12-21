@@ -1,4 +1,4 @@
-{ callPackage, lib, stdenv, makeWrapper, icu, hilen ? callPackage ./default.nix {} }:
+{ callPackage, lib, stdenv, makeWrapper, hilen ? callPackage ./default.nix {} }:
 
 { pname, version, src, entry ? "main.hl", runtimeInputs ? [], buildInputs ? [], flags ? [] }:
 stdenv.mkDerivation {
@@ -21,7 +21,6 @@ stdenv.mkDerivation {
   installPhase = ''
     install -Dm755 "$TMPDIR/compiled/program" "$out/bin/$pname"
     wrapProgram "$out/bin/$pname" \
-      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ icu ]} \
       ${lib.optionalString (runtimeInputs != []) "--prefix PATH : ${lib.makeBinPath runtimeInputs}"}
   '';
 }

@@ -1,0 +1,18 @@
+import C <entropy.h> {
+    deny_entropy_file -> I32
+}
+
+main {
+    if crypto.secure_bytes(1)?.count != 1 or deny_entropy_file != 0 {
+        exit(1)
+    }
+    crypto.secure_bytes(32) {
+        Ok(_) exit(2)
+        Err(reason) {
+            if reason != "cannot generate random bytes" {
+                exit(3)
+            }
+        }
+    }
+    print("entropy failure passed")
+}

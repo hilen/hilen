@@ -1,0 +1,26 @@
+import std.system
+
+probe -> Result {
+    reject = env("EXPECT_REJECTION").value_or("")
+    postgres.open_database("dbname=postgres connect_timeout=4") {
+        Ok(conn) {
+            if not reject.is_empty {
+                return Err("accepted {reject}")
+            }
+            rows = conn.query("SELECT ssl, version FROM pg_stat_ssl WHERE pid = pg_backend_pid()", [])?
+            if rows.count != 1 or rows[0].get("ssl")?.encoded != "true" {
+                return Err("PostgreSQL connection is not encrypted")
+            }
+            print(rows[0].get("version")?.encoded)
+        }
+        Err(reason) {
+            if reject.is_empty or not reason.contains(reject) {
+                return Err(reason)
+            }
+            print("rejected {reject}")
+        }
+    }
+    Ok
+}
+
+main { probe? }

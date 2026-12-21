@@ -12,6 +12,7 @@ void hl_tls_retain(TlsSettings settings);
 void hl_tls_release(TlsSettings settings);
 TlsClient hl_tls_accept(TlsSettings settings, int32_t fd);
 TlsClient hl_tls_connect(int32_t fd, const char *host, const char *trust);
+TlsClient hl_tls_reconnect(TlsClient original, int32_t fd);
 int64_t hl_tls_read_into(TlsClient client, uint8_t *data, size_t count, double seconds);
 int32_t hl_tls_write_bytes(TlsClient client, const uint8_t *data, size_t count, double seconds);
 void hl_tls_clone(TlsClient client);

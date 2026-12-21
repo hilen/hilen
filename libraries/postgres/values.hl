@@ -1,0 +1,127 @@
+digits(text: Text, start: I64, count: I64) -> Result<I64> {
+    if start < 0 or count < 1 or count > 9 or start + count > text.size {
+        return Err("invalid PostgreSQL number")
+    }
+    value = 0
+    for i = start..start + count {
+        ch = text.byte(i)
+        if ch < '0' or ch > '9' {
+            return Err("expected a decimal digit")
+        }
+        value = value * 10 + I64(ch) - 48
+    }
+    Ok(value)
+}
+
+timestamp(text: Text) -> Result<I64> {
+    if text.size < 19 or text.byte(4) != '-' or text.byte(7) != '-' or text.byte(10) != ' ' or text.byte(13) != ':' or text.byte(16) != ':' {
+        return Err("unsupported PostgreSQL timestamp")
+    }
+    year = digits(text, 0, 4)?
+    month = digits(text, 5, 2)?
+    day = digits(text, 8, 2)?
+    hour = digits(text, 11, 2)?
+    minute = digits(text, 14, 2)?
+    second = digits(text, 17, 2)?
+    at = 19
+    fraction = 0
+    if at < text.size and text.byte(at) == '.' {
+        at++
+        scale = 100000
+        while at < text.size and '0' <= text.byte(at) <= '9' {
+            fraction += digits(text, at, 1)? * scale
+            scale = scale / 10
+            at++
+        }
+    }
+    zone = 0
+    if at < text.size and (text.byte(at) == '+' or text.byte(at) == '-') {
+        negative = text.byte(at) == '-'
+        zone = digits(text, at + 1, 2)? * 3600
+        at += 3
+        for scale in [60 1] {
+            if at < text.size and text.byte(at) == ':' {
+                zone += digits(text, at + 1, 2)? * scale
+                at += 3
+            }
+        }
+        if negative {
+            zone = -zone
+        }
+    }
+    if at != text.size or year == 0 or month < 1 or month > 12 or day < 1 or day > 31 {
+        return Err("unsupported PostgreSQL timestamp")
+    }
+    if month <= 2 {
+        year = year - 1
+        month += 12
+    }
+    days = year * 365 + year / 4 - year / 100 + year / 400 + (153 * (month - 3) + 2) / 5 + day - 1 - 719468
+    Ok((days * 86400 + hour * 3600 + minute * 60 + second - zone) * 1000000 + fraction)
+}
+
+hex_digit(byte: U8) -> Result<I64> {
+    if '0' <= byte <= '9' {
+        return Ok(I64(byte) - 48)
+    }
+    if 'a' <= byte <= 'f' {
+        return Ok(I64(byte) - 87)
+    }
+    Err("invalid PostgreSQL binary data")
+}
+
+binary_value(data: [U8]) -> Result<[U8]> {
+    if data.count < 2 or data[0] != '\\' or data[1] != 'x' or data.count % 2 != 0 {
+        return Err("expected hexadecimal bytea")
+    }
+    raw: [U8] = []
+    raw.reserve(data.count / 2 - 1)
+    i = 2
+    while i < data.count {
+        raw.append(U8(hex_digit(data[i])? * 16 + hex_digit(data[i + 1])?))
+        i += 2
+    }
+    Ok(raw)
+}
+
+column_kind(oid: I64) -> I32 {
+    ids = [0 0 20 701 16 17 1009 1005 1007 1016 1021 1022 1000 1114 1184 114 3802]
+    if oid == 21 or oid == 23 {
+        return 2
+    }
+    if oid == 700 {
+        return 3
+    }
+    if oid == 1014 or oid == 1015 {
+        return 6
+    }
+    for i = 2..ids.count {
+        if ids[i] == oid {
+            return I32(i)
+        }
+    }
+    1
+}
+
+read_cell(link: PgHandle, column: I64, oid: I64, data: [U8]) -> Result {
+    kind = column_kind(oid)
+    if kind == 4 {
+        if data.count != 1 or data[0] != 't' and data[0] != 'f' {
+            return Err("invalid PostgreSQL boolean")
+        }
+        if data[0] == 't' {
+            data = "true".bytes
+        } else {
+            data = "false".bytes
+        }
+    } else if kind == 5 {
+        data = binary_value(data)?
+    } else if kind == 13 or kind == 14 {
+        micros = timestamp(Text.from_bytes(data)?)?
+        data = "{micros}".bytes
+    }
+    if not pg_value(link, column, kind, data) {
+        return Err("cannot allocate PostgreSQL value")
+    }
+    Ok
+}

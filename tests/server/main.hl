@@ -1,8 +1,8 @@
 COMPLETIONS = `print eprint expect refuse if else while for break continue return true false and or
 not xor shl shr spawn detach F32 F64 I8 I16 I32 I64 I128 U8 U16 U32 U64 U128 Bool
 Text PI sin cos tan asin acos atan atan2 sinh cosh tanh exp log log2 log10 sqrt floor
-ceil round trunc abs min max C I Option Result Heap Weak hl_date_part hl_named_zone hl_from_named_local hl_local_zone hl_date_format parse_iso8601 parse_local_time from_unix Time clock sleep now time
-hl_unicode display_width normalize_text letter Set random seed Captured stack_trace on_failure clear_failure_handler env read_line read_input args exit platform hostname
+ceil round trunc abs min max C I Option Result Heap Weak hl_date_part hl_zone_id hl_zone_field hl_zone_change hl_zone_offset hl_local_zone hl_date_format parse_iso8601 parse_local_time from_unix zone_offset_at Time clock sleep now time
+UnicodeScalars Normalization hl_char_properties hl_decomposition hl_composition display_width compose_pair normalize_text letter Set random seed Captured stack_trace on_failure clear_failure_handler env read_line read_input args exit platform hostname
 run capture run_with capture_with PtyHandle TerminalSize PseudoTerminal hl_pty_open hl_pty_drop hl_pty_retain hl_pty_fd hl_pty_read hl_pty_write hl_isatty hl_dimension hl_terminal_raw hl_key hl_background
 is_terminal terminal_size terminal_raw read_key terminal_background cursor_at terminal_style open_pty
 SampleHandle BuildInfo SystemInfo hl_watch_shutdown hl_shutdown_signal hl_restore_signals hl_build_version hl_build_time hl_build_compiler hl_sample hl_sample_free hl_os hl_version hl_architecture hl_cpu_model hl_logical hl_physical hl_memory_total hl_memory_free hl_memory_available hl_resident hl_uptime hl_cpu_seconds hl_sample_time build_info watch_shutdown shutdown_signal restore_signals system_info

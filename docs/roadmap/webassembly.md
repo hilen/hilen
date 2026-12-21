@@ -8,11 +8,13 @@ the library source files removed. See the
 
 ## Remaining work
 
-- Define how a browser implementation supplies a function declared in
-  `import C`. Route calls that change the page to its main thread.
+- Follow the [graphics implementation order](graphics.md#browser-implementation-order).
+  Resolve supported imports, attach a canvas, deliver input, read back a
+  rendered image and run the panel. Keep unsupported native dependencies
+  as explicit build errors.
 - Implement the [web client](../../libraries/web) through `fetch`.
 - Verify that the [registry](registry.md) installs a universal release
   into a browser project and reuses the locked object offline.
 - Define storage, reload and quota behavior for browser apps.
-- Implement browser window and rendering services as described in the
-  [graphics plan](gpu.md#in-the-browser).
+- Record [browser results](graphics.md#5-verify-browser-support) for each engine.
+  Keep a successful WebAssembly link separate from a rendered frame.

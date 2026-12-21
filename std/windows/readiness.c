@@ -11,7 +11,8 @@ static int32_t wait_socket(int fd, bool writing, double seconds, HilenSocket *li
         if ((listener && listener->stopped) || hilen_task_cancelled()) return -1;
         double left = end - hilen_clock();
         if (left <= 0) return 0;
-        int ms = left > 0.01 ? 10 : (int)(left * 1000) + 1;
+        int ms = __builtin_isinf(left) && !hilen_task_running() && !listener ? -1 :
+                 left > 0.01 ? 10 : (int)(left * 1000) + 1;
         int ready = WSAPoll(&item, 1, ms);
         if (ready > 0) return (item.revents & POLLNVAL) ? -1 : 1;
         if (ready < 0 && WSAGetLastError() != WSAEINTR) return -1;

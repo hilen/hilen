@@ -3,7 +3,7 @@ import std.time
 import std.file
 import std.thread
 
-import C "hilen_tls" <hilen_tls.h> {
+import C <hilen_tls.h> {
     SettingsHandle = TlsSettings
     ClientHandle = TlsClient
     OutboundHandle = TlsOutbound

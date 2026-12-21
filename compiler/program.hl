@@ -109,6 +109,7 @@ TypedProgram {
     module: Text = ""
     tests: [I64] = []
     headers: [Text] = []
+    bundled_headers: [Text: Text] = [:]
     libraries: [Text] = []
     files: [SourceUnit]
     types: [ProgramType]

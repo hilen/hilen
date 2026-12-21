@@ -3,7 +3,7 @@ portable_identity -> Text = "portable-arm64-1-{OBJECT_COMPILER.hash}-{OBJECT_RUN
 portable_flags -> [Text] = [
     "--target=aarch64-unknown-linux-gnu" "-ffreestanding" "-ffixed-x18" "-fsigned-char"
     "-fno-stack-protector" "-fstack-clash-protection" "-mno-outline-atomics"
-    "-fno-math-errno" "-fPIE" "-fno-omit-frame-pointer" "-mfix-cortex-a53-835769"
+    "-fno-math-errno" "-fPIE" "-fno-omit-frame-pointer" "-mfix-cortex-a53-835769" "-fno-jump-tables"
 ]
 
 ObjectBytes {
@@ -211,7 +211,12 @@ ElfObject {
             }
             entries.put(kind, 1)
             entries.put(sections[index].order, 1)
-            entries.put(0, 2)
+            // N_ALT_ENTRY keeps an interior symbol in the same atom as the section base.
+            if value != 0 and (sections[index].flags and 4) == 0 and not sections[index].debug {
+                entries.put(512, 2)
+            } else {
+                entries.put(0, 2)
+            }
             entries.put(sections[index].address + value, 8)
         }
         Ok

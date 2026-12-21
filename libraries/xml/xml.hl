@@ -1,13 +1,12 @@
-import C "hilen_xml" <hilen_xml.h> {
+import C <hilen_xml.h> {
     ReaderHandle = XmlHandle
     hl_xml_free ReaderHandle
     hl_xml_feed(handle: ReaderHandle, chunk: [U8], final: Bool) -> Bool
     hl_xml_error ReaderHandle -> CText
+    hl_xml_line ReaderHandle -> I64
+    hl_xml_column ReaderHandle -> I64
     hl_xml_field(handle: ReaderHandle, index: I64) -> CText?
     hl_xml_next ReaderHandle -> Bool
-}
-
-import C "expat" <hilen_xml.h> {
     hl_xml_new -> ReaderHandle?
 }
 
@@ -23,7 +22,7 @@ Reader { handle: ReaderHandle }
 
 reader -> Result<Reader> {
     hl_xml_new {
-        None Err("cannot allocate XML parser")
+        None Err("cannot initialize XML parser or its random seed")
         Some(raw) Ok(Reader { handle: raw })
     }
 }
@@ -44,7 +43,8 @@ Reader {
 
     feed(chunk: [U8], final: Bool) -> Result<[Event]> {
         if not hl_xml_feed(handle, chunk, final) {
-            return Err(hl_xml_error(handle))
+            reason: Text = hl_xml_error(handle)
+            return Err("{reason} at line {hl_xml_line(handle)}, column {hl_xml_column(handle)}")
         }
         result: [Event] = []
         while true {

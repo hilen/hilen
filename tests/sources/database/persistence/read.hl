@@ -1,0 +1,20 @@
+repeated(conn: db.Database) -> Result {
+    Err("migration repeated after reopening")
+}
+
+main {
+    conn = sqlite.open_database("fruit.db")?
+    check = conn.query("PRAGMA integrity_check", [])?
+    if check.count != 1 or check[0].get("integrity_check")?.encoded != "\"ok\"" {
+        exit(1)
+    }
+    db.migrate(conn, 1, repeated)?
+    rows = conn.query("SELECT name, data FROM fruit ORDER BY id", [])?
+    if rows.count != 2 or rows[0].get("name")?.encoded != "\"pear\"" or rows[0].get("data")?.encoded != "[0,255,12]" {
+        exit(1)
+    }
+    if rows[1].get("name")?.encoded != "null" or rows[1].get("data")?.encoded != "null" {
+        exit(1)
+    }
+    print("reopened fruit.db")
+}

@@ -1,0 +1,13 @@
+*
+!Makefile
+!bootstrap/
+!compiler/
+!driver/
+!std/
+!libraries/
+!tests/sources/*/packages.mk
+**/target/
+**/node_modules/
+!target/
+target/*
+!target/graphics-linux-x86_64/

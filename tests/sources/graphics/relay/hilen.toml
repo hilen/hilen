@@ -1,0 +1,6 @@
+[package]
+name = "relay"
+version = "1.0.0"
+
+[dependencies]
+gm = "0.1.0"

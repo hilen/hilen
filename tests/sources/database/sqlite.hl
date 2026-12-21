@@ -13,6 +13,21 @@ release_failed(pool: db.Pool) -> Result {
 }
 
 check_arrays(conn: db.Database) -> Result {
+    numbers = conn.query("SELECT $2 AS high, $1 AS low, $3 AS fraction, $2 AS repeated;  ", [db.bind(-9223372036854775808) db.bind(9223372036854775807) db.bind(-13.25)])?
+    if numbers.count != 1 or numbers[0].get("high")?.encoded != "9223372036854775807" or numbers[0].get("low")?.encoded != "-9223372036854775808" {
+        return Err("SQLite changed a signed integer")
+    }
+    if numbers[0].get("fraction")?.encoded != "-13.25" or numbers[0].get("repeated")?.encoded != "9223372036854775807" {
+        return Err("SQLite changed a repeated parameter or decimal")
+    }
+    conn.query("SELECT $01", [db.bind(1)]) {
+        Ok(_) { return Err("SQLite accepted a leading zero") }
+        Err(reason) {
+            if reason != "expected consecutive $1, $2 parameters" {
+                return Err(reason)
+            }
+        }
+    }
     values: [I64] = [1 2]
     conn.query("SELECT $1", [db.bind(values)]) {
         Ok(_) Err("SQLite accepted a PostgreSQL array")

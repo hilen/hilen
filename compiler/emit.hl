@@ -383,10 +383,16 @@ CEmitter {
     c_imports -> Text {
         result = ""
         for path in program.headers {
-            if path == "math.h" and not program.module.is_empty {
+            if program.bundled_headers.contains(path) {
+                result += "#include \".headers/{path}\"\n"
+            }
+            else if path == "math.h" and not program.module.is_empty {
                 for name in ["sin" "cos" "tan" "asin" "acos" "atan" "atan2" "sinh" "cosh" "tanh" "exp" "log" "log2" "log10" "sqrt" "pow" "floor" "ceil" "round" "trunc" "fabs" "fmin" "fmax" "fmod" "hypot"] {
                     result += "#define {name} __builtin_{name}\n#define {name}f __builtin_{name}f\n"
                 }
+            }
+            else if path == "hilen_auth.h" {
+                result += "#include \"std/auth.h\"\n"
             }
             else if path == "hilen_net.h" {
                 result += "#include \"std/hilen_net.h\"\n"
@@ -673,6 +679,11 @@ generate_build(program: TypedProgram, name: Text, split_templates: Bool) -> Resu
     emitter.split_templates = split_templates and emitter.program.headers.is_empty and not single
     emitter.prepare_project(name)
     emitter.generate(runtime)?
+    for path in emitter.program.headers {
+        if emitter.program.bundled_headers.contains(path) {
+            emitter.split_units[".headers/{path}"] = emitter.program.bundled_headers[path].clone()
+        }
+    }
     if single and not emitter.named.is_empty {
         emitter.source = emitter.header + emitter.source
         emitter.header = ""

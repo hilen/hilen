@@ -9,6 +9,28 @@ _Atomic int64_t hilen_live = 0;
 
 _Atomic int64_t hilen_clones = 0;
 
+HILEN_CALL void *hilen_storage(size_t count, size_t size) {
+    void *data = calloc(count, size);
+    if (data) hilen_live++;
+    return data;
+}
+
+HILEN_CALL void *hilen_resize_storage(void *data, size_t size) {
+    if (!size) {
+        hilen_drop_storage(data);
+        return nullptr;
+    }
+    if (!data) return hilen_storage(1, size);
+    return realloc(data, size);
+}
+
+HILEN_CALL void hilen_drop_storage(void *data) {
+    if (data) {
+        hilen_live--;
+        free(data);
+    }
+}
+
 static void hilen_tell_live() {
     fprintf(stderr, "lists left: %lld\n", (long long)hilen_live);
 }

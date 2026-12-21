@@ -1,0 +1,30 @@
+import std.time
+import std.file
+
+main {
+    device = gpu.request_device?
+    start = now
+    while not device.ready? {
+        if now - start > 10 {
+            exit(1)
+        }
+    }
+    screen = window.open("Surface test", 320, 240, false)?
+    surface = device.surface(screen)?
+    pipeline = device.pipeline(read_file("triangle.wgsl")?)?
+    if not surface.draw(pipeline, 3)? {
+        exit(2)
+    }
+    before_w = screen.pixel_width
+    before_h = screen.pixel_height
+    screen.resize(480, 320)?
+    while screen.width != 480 or screen.height != 320 or screen.pixel_width == before_w or screen.pixel_height == before_h {
+        if screen.poll == window.Event.Close or now - start > 15 {
+            exit(3)
+        }
+    }
+    if not surface.draw(pipeline, 3)? {
+        exit(4)
+    }
+    print("presented and resized")
+}

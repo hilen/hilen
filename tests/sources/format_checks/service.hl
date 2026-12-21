@@ -1,0 +1,68 @@
+import std.system
+import std.file
+
+Record { label: Text bytes: [U8] }
+Nested { items: [Record] active: Bool }
+Stored { date: Text bytes: [U8] }
+
+main {
+    service = env("HILEN_FORMATS").value_or("hilen-formats")
+    set_env("HILEN_FORMATS", "/missing/format-service")?
+    formats.invoke("plist.write", "true") {
+        Ok(_) exit(1)
+        Err(why) {
+            if why != "format service unavailable" {
+                exit(2)
+            }
+        }
+    }
+    set_env("HILEN_FORMATS", service)?
+    set_env("TMPDIR", "/missing/format-temp")?
+    text = "Žemė"
+    for i = 0..15 {
+        text += text.clone()
+    }
+    value = Nested { items: [Record { label: text.clone() bytes: [0 128 255] }] active: true }
+    xml = plist.encode(value)?
+    copy = plist.decode<Nested>(xml)?
+    if copy.items[0].label != text or copy.items[0].bytes[1] != 128 or not copy.active {
+        exit(3)
+    }
+    stored = plist.decode<Stored>(`<plist version="1.0"><dict><key>date</key><date>2024-01-02T03:04:05Z</date><key>bytes</key><data>AP+A</data></dict></plist>`)?
+    if stored.date != "2024-01-02T03:04:05.000Z" or stored.bytes.count != 3 or stored.bytes[1] != 255 {
+        exit(8)
+    }
+    formats.invoke("plist.write", "null") {
+        Ok(_) exit(9)
+        Err(_) {}
+    }
+    write_file("bad.pdf", "not a document")?
+    pdf.pages("bad.pdf") {
+        Ok(_) exit(4)
+        Err(_) {}
+    }
+    pdf.create("before.pdf", "Original")?
+    pdf.edit("before.pdf", "after.pdf", ["Original": "Replaced"], [])?
+    if pdf.pages("after.pdf")? != 1 {
+        exit(5)
+    }
+    unset_env("TMPDIR")?
+    html.render_png(`<img src="absent.png">`, "", "absent.png") {
+        Ok { exit(10) }
+        Err(reason) {
+            if not reason.contains("missing render resource") {
+                print(reason)
+                exit(11)
+            }
+        }
+    }
+    set_env("HILEN_CHROMIUM", "/missing/browser")?
+    html.render_png("<p>hi</p>", "", "missing.png") {
+        Ok { exit(6) }
+        Err(_) {}
+    }
+    if file_exists("missing.png") {
+        exit(7)
+    }
+    print("service passed")
+}

@@ -32,8 +32,9 @@ return an `Err`, like `cannot read notes.txt: a browser has no files`.
 Functions with no `Result` give an empty answer, so `file_exists` is `false`
 and `env` is `None`. `read_line` gives `None`. `platform` is `web`.
 
-Local time comes from the browser. Named time zones, `normalize_text` and
-`display_width` return an `Err`, since a page has no ICU.
+Local time comes from the browser. The runtime includes the shared
+[Unicode and time zone data](../std/text_tables.c). Browser behavior
+at zone transitions and Unicode boundaries needs target-specific tests.
 
 Scripts that start with `#!` run in a page only with `hl run`. Tests run only
 on this machine. The driver links the WebAssembly object from a

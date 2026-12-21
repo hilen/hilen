@@ -27,9 +27,9 @@ main {
     if settings.label != "a&b" or not settings.enabled {
         exit(4)
     }
-    write_file(path.clone(), "Subject: hello\nContent-Type: multipart/mixed; boundary=part\n\n--part\nContent-Type: text/plain\n\nok\n--part\nContent-Type: application/octet-stream\nContent-Disposition: attachment; filename=a\nContent-Transfer-Encoding: base64\n\neA==\n--part--\n")?
+    write_file(path.clone(), "Subject: =?UTF-8?Q?=C5=BDem=C4=97?=\nContent-Type: multipart/mixed; boundary=part\n\n--part\nContent-Type: text/plain\n\nok\n--part\nContent-Type: application/octet-stream\nContent-Disposition: attachment; filename=a\nContent-Transfer-Encoding: base64\n\neA==\n--part--\n")?
     message = mail.parse(path.clone())?
-    if message.subject != "hello" or Text.from_bytes(message.attachments[0].bytes)? != "x" {
+    if message.subject != "Žemė" or message.text.trim != "ok" or message.attachments[0].name != "a" or Text.from_bytes(message.attachments[0].bytes)? != "x" {
         exit(5)
     }
     pdf.create(path.clone(), "hello")?
@@ -42,7 +42,8 @@ main {
         exit(7)
     }
     html.render_png("<p>hi</p>", "", output.clone())?
-    if read_bytes(output.clone())?[0] != 137 {
+    image = read_bytes(output.clone())?
+    if image.count < 24 or image[0] != 137 or image[18] != 5 or image[19] != 0 or image[22] != 2 or image[23] != 208 {
         exit(8)
     }
     markup = `<link rel="stylesheet" href="layout.css"><p>First</p><p class="next">Second</p>`

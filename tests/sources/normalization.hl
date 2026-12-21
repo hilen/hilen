@@ -1,0 +1,53 @@
+import std.text
+import std.file
+import std.time
+
+decode_points(field: Text) -> Text {
+    text = ""
+    for item in field.words {
+        value = 0
+        for byte in item.bytes {
+            digit = if byte <= '9' {
+                I64(byte) - 48
+            } else {
+                I64(byte) - 55
+            }
+            value = value * 16 + digit
+        }
+        text += letter(value)
+    }
+    text
+}
+
+main {
+    total = 0
+    for line in read_file("target/text-data/NormalizationTest.txt")?.lines {
+        if line.is_empty or line.starts_with("#") or line.starts_with("@") {
+            continue
+        }
+        fields = line.split(";")
+        cases: [Text] = []
+        for i = 0..5 {
+            cases.append(decode_points(fields[i]))
+        }
+        for i = 0..5 {
+            base = if i < 3 {
+                1
+            } else {
+                3
+            }
+            if normalize_text(cases[i].clone(), "NFC")? != cases[base] or normalize_text(cases[i].clone(), "NFD")? != cases[base + 1] or normalize_text(cases[i].clone(), "NFKC")? != cases[3] or normalize_text(cases[i].clone(), "NFKD")? != cases[4] {
+                print(line)
+                exit(1)
+            }
+        }
+        total++
+    }
+    if total < 19000 or display_width("界é🦊" + letter(8205))? != 5 {
+        exit(2)
+    }
+    if parse_local_time("2500-07-01T10:00:00", "Europe/Vilnius")?.zone != 10800 or parse_local_time("2500-01-01T10:00:00", "Australia/Sydney")?.zone != 39600 {
+        exit(3)
+    }
+    print("{total} normalization cases passed")
+}

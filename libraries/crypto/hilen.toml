@@ -1,3 +1,4 @@
 [package]
 name = "crypto"
+portable-c = "engine.c"
 version = "1.1.0"

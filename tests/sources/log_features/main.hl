@@ -36,6 +36,7 @@ main {
     make_folder("target")?
     verify("target/log-feature-{now.stamp}.txt")?
     verify_background("target/log-async-{now.stamp}.txt")?
+    verify_shutdown("target/log-shutdown-{now.stamp}.txt")?
     print("logging passed")
 }
 
@@ -75,4 +76,32 @@ verify_background(path: Text) -> Result {
     remove_file(path)?
     remove_file(archive)?
     Ok
+}
+
+write_batch(writer: log.Logger) -> Result {
+    for i = 0..32 {
+        writer.write(Info, "event {i}", [:])?
+    }
+    Ok
+}
+
+verify_shutdown(path: Text) -> Result {
+    writer = log.logger(log.Settings { console: false path: path.clone() background: true })?
+    first = Thread.spawn(writer.clone(), write_batch)
+    second = Thread.spawn(writer.clone(), write_batch)
+    first.join?
+    second.join?
+    writer.shutdown?
+    if read_file(path.clone())?.trim.lines.count != 64 {
+        return Err("buffered records lost")
+    }
+    set_permissions(path.clone(), 292)?
+    readonly = log.logger(log.Settings { console: false path: path.clone() })?
+    result = readonly.write(Info, "rejected", [:])
+    set_permissions(path.clone(), 384)?
+    remove_file(path)?
+    result {
+        Ok Err("read-only log accepted a write")
+        Err(_) Ok
+    }
 }

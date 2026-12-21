@@ -23,8 +23,3 @@ void hl_pty_drop(HilenPty *pty) {}
 int32_t hl_pty_fd(HilenPty *pty, int32_t slave) { return -1; }
 int64_t hl_pty_read(HilenPty *pty, uint8_t *data, size_t count, int32_t timeout) { return -1; }
 int64_t hl_pty_write(HilenPty *pty, const uint8_t *data, size_t count) { return -1; }
-
-// The answers of a machine with no ICU.
-int64_t hl_named_zone(int64_t stamp, const char *name) { return INT64_MAX; }
-int64_t hl_from_named_local(int64_t wall, const char *name) { return INT64_MAX; }
-int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size) { return -1; }

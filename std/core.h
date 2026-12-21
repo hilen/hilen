@@ -18,6 +18,7 @@ typedef void (HILEN_CALL *HilenExitHandler)(void);
 HILEN_CALL void hl_at_exit(HilenExitHandler run);
 HILEN_CALL const char *hl_variable(const char *name);
 HILEN_CALL double hl_parse_real(const char *bytes, size_t size);
+HILEN_CALL int64_t hl_parse_i64(const char *text);
 HILEN_CALL void hl_wide_divide(const unsigned __int128 *left, const unsigned __int128 *right,
                     unsigned __int128 *out, int32_t remainder);
 HILEN_CALL void hl_wide_from_real(double magnitude, unsigned __int128 *out);

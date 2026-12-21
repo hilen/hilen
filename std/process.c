@@ -496,3 +496,61 @@ int32_t hl_group_send(HilenChild *child, int32_t number) {
     pthread_mutex_unlock(&child->lock);
     return status;
 }
+
+HILEN_CALL char *hl_filter(const char *program, const char *operation, const uint8_t *input, size_t count) {
+    static const uint8_t paths[] = "\0pipe\0pipe\0pipe";
+    HilenChild *child = hl_child_open(program, (const uint8_t *)operation, strlen(operation) + 1,
+                                      NULL, 0, paths, sizeof paths, false);
+    if (!child) return NULL;
+    hilen_bytes result[2] = {};
+    struct pollfd fds[] = {{child->output, POLLIN, 0}, {child->errors, POLLIN, 0}, {child->input, POLLOUT, 0}};
+    size_t sent = 0;
+    int status = 0;
+    char *reply = NULL;
+    while (fds[0].fd >= 0 || fds[1].fd >= 0 || fds[2].fd >= 0) {
+        if (fds[2].fd >= 0 && sent == count) {
+            hl_child_eof(child);
+            fds[2].fd = -1;
+            continue;
+        }
+        if (poll(fds, 3, -1) < 0) {
+            if (errno == EINTR) continue;
+            goto done;
+        }
+        if (fds[2].revents) {
+            int64_t n = hl_child_write(child, input, count, sent);
+            if (n > 0) sent += n;
+            else if (n != -2) {
+                hl_child_eof(child);
+                fds[2].fd = -1;
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            if (!fds[i].revents) continue;
+            uint8_t bytes[16384];
+            int64_t n = hl_child_read(child, i, bytes, sizeof bytes);
+            if (n == -1) goto done;
+            if (!n) fds[i].fd = -1;
+            if (n > 0) hilen_add_bytes(&result[i], (const char *)bytes, (size_t)n);
+        }
+    }
+    while (waitpid(child->pid, &status, 0) < 0) {
+        if (errno != EINTR) goto done;
+    }
+    child->pid = 0;
+    bool ok = sent == count && WIFEXITED(status) && !WEXITSTATUS(status);
+    hilen_bytes answer = result[ok ? 0 : 1];
+    reply = malloc(answer.length + 2);
+    if (reply) {
+        reply[0] = ok ? '+' : '-';
+        if (answer.length) memcpy(reply + 1, answer.bytes, answer.length);
+        reply[answer.length + 1] = 0;
+    }
+done:
+    free(result[0].bytes);
+    free(result[1].bytes);
+    hl_child_drop(child);
+    return reply;
+}
+
+HILEN_CALL void hl_filter_free(char *value) { free(value); }

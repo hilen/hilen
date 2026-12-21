@@ -1,4 +1,5 @@
 Manifest {
+    portable_c: Text = ""
     identity: Text = ""
     indirect: Set<Text> = Set<Text>()
     version: Text = ""
@@ -65,7 +66,7 @@ manifest_field(reader: TomlReader, index: I64, table: Text, field: Text) -> Resu
         return Err(reader.problem(node.start, "expected a {table} table"))
     }
     for key in node.children.keys.sorted {
-        if table == "package" and key == "version" and reader.nodes[node.children[key]].kind == "text" {
+        if table == "package" and (key == "version" or key == "portable-c") and reader.nodes[node.children[key]].kind == "text" {
             continue
         }
         if key != field {
@@ -110,6 +111,13 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
     }
     manifest = Manifest { name: package.scalar.clone() paths: [:] profiles: profiles source: reader.text.clone() }
     fields = reader.nodes[entries["package"]].children
+    if fields.contains("portable-c") {
+        file = reader.nodes[fields["portable-c"]]
+        if not file.scalar.ends_with(".c") or not release_file(file.scalar) {
+            return Err(reader.problem(file.start, "expected a C file name in native"))
+        }
+        manifest.portable_c = file.scalar.clone()
+    }
     if fields.contains("version") {
         manifest.version = reader.nodes[fields["version"]].scalar.clone()
         if not valid_version(manifest.version.clone()) {

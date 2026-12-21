@@ -1,12 +1,21 @@
 # C files and library folders in a project
 
-- `import C "sqlite3"` links the library as `-lsqlite3`. Published
-  [packages](../packages.md) can supply static libraries and headers.
-  A build compiles the generated C and links the cached runtime.
-  A project cannot name C files of its own in the manifest.
-- Needed: the project file names C files, which the build compiles with `cc`
-  and links into the program, and folders that hold the C libraries it links.
-- Blocks: the [GPU library](gpu.md) on native. Its wrapper is a C file, and
-  Dawn is not a library of the system. Also pidigits in
-  [the benchmarks](../../benchmarks/README.md), GMP is in `/opt/homebrew/lib`
-  on kotik.
+A library can name one source file under `native` with `portable-c`.
+The [archive builder](../../driver/archive.hl) compiles it with the
+generated code for each object target. A universal archive can include
+interface headers. An `import C` with a library name also requests a
+link dependency. The [graphics runtime](../../driver/graphics.hl) resolves
+the installed window, GPU and view libraries for native apps.
+
+## Remaining work
+
+- [ ] Define how a project declares multiple C files, include directories
+  and library folders. Resolve paths relative to the manifest. Reject
+  conflicting headers, missing files and duplicate symbols before linking.
+- [ ] Separate code compiled for every target from code that needs a system
+  framework. Exercise the same project as a source dependency and as a
+  compiled package with the source folder absent.
+- [ ] Verify cache reuse after an app edit. Replace one header, library
+  or build flag and check that only affected outputs change. Test the
+  [graphics package fixtures](../../tests/sources/graphics) and the
+  [GMP benchmark](../../benchmarks/README.md) with no global include path.

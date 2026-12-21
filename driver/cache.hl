@@ -249,21 +249,16 @@ build_image(temporary: Text, output: Text, generated: compiler.GeneratedC, argum
 }
 
 archive_inputs(arguments: [Text]) -> Result<Text> {
-    folders: [Text] = []
+    folders = library_folders(arguments)
     libraries: [Text] = []
-    for i = 0..arguments.count {
-        argument = arguments[i]
-        if argument == "-L" and i + 1 < arguments.count {
-            folders.append(arguments[i + 1].clone())
-        }
-        else if argument.starts_with("-L") and argument.size > 2 {
-            folders.append(argument.part(2, argument.size - 1).clone())
-        }
-        else if argument.starts_with("-l") and argument.size > 2 {
+    stamp = BuildStamp {}
+    for argument in arguments {
+        if argument.starts_with("/") and argument.ends_with(".a") {
+            stamp.record(digest_file(argument)?)
+        } else if argument.starts_with("-l") and argument.size > 2 {
             libraries.append(argument.part(2, argument.size - 1).clone())
         }
     }
-    stamp = BuildStamp {}
     for library in libraries {
         for folder in folders {
             path = join_path(folder, "lib{library}.a")
@@ -279,7 +274,7 @@ archive_inputs(arguments: [Text]) -> Result<Text> {
 
 build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text], execute: Bool, tools: Toolchain) -> Result<Cached> {
     pieces = generated.parts.keys.sorted
-    arguments = compiler_arguments(generated, flags, tools)
+    arguments = compiler_arguments(generated, flags, tools)?
     stamp = build_stamp(sources, generated, arguments, tools) + archive_inputs(arguments)?
     version = compiler_version(tools)?
     prefix = ".c/{name}/"

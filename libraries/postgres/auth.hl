@@ -1,0 +1,144 @@
+import C <hilen_auth.h> {
+    hl_auth_digest(key: [U8], data: [U8], mut out: [U8]) -> Bool
+    hl_auth_derive(password: [U8], salt: [U8], iterations: I64, mut out: [U8]) -> Bool
+}
+
+import C <hilen_pg.h> {
+    pg_nonce(mut out: [U8]) -> Bool
+    pg_verify(expected: [U8], actual: [U8]) -> Bool
+}
+
+ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+encode64(data: [U8]) -> Text {
+    bits = 0
+    value = 0
+    text = ""
+    for byte in data {
+        value = (value shl 8) or I64(byte)
+        bits += 8
+        while bits >= 6 {
+            bits = bits - 6
+            text += letter(I64(ALPHABET.byte((value shr bits) and 63)))
+        }
+        value = value and 63
+    }
+    if bits > 0 {
+        text += letter(I64(ALPHABET.byte((value shl (6 - bits)) and 63)))
+    }
+    while text.size % 4 != 0 {
+        text += "="
+    }
+    text
+}
+
+decode64(text: Text) -> Result<[U8]> {
+    if text.size > 1368 or text.is_empty or text.size % 4 != 0 {
+        return Err("invalid SCRAM base64 length")
+    }
+    data: [U8] = []
+    bits = 0
+    value = 0
+    for byte in text.bytes {
+        if byte == '=' {
+            break
+        }
+        i = 0
+        while i < 64 and ALPHABET.byte(i) != byte {
+            i++
+        }
+        if i == 64 {
+            return Err("invalid SCRAM base64 character")
+        }
+        value = (value shl 6) or i
+        bits += 6
+        if bits >= 8 {
+            bits = bits - 8
+            data.append(U8((value shr bits) and 255))
+            value = value and 255
+        }
+    }
+    if encode64(data) != text {
+        return Err("invalid SCRAM base64 padding")
+    }
+    Ok(data)
+}
+
+digest(key: [U8], data: [U8]) -> Result<[U8]> {
+    out = buffer(32)
+    if not hl_auth_digest(key, data, out) {
+        return Err("SHA-256 unavailable")
+    }
+    Ok(out)
+}
+
+auth_data(link: PgHandle, code: I64) -> Result<Text> {
+    body = receive(link)?
+    if body.tag == 'E' {
+        return Err(body.problem?)
+    }
+    if body.tag != 'R' or body.number(4)? != code or body.bytes.count > 8192 {
+        return Err("unexpected SCRAM message")
+    }
+    Text.from_bytes(body.take(body.bytes.count - 4)?)
+}
+
+scram(link: PgHandle, methods: Packet, password: Text) -> Result {
+    supported = false
+    while methods.at < methods.bytes.count {
+        mechanism = methods.text?
+        if mechanism == "SCRAM-SHA-256" {
+            supported = true
+        }
+    }
+    if not supported or password.is_empty {
+        return Err("PostgreSQL requires a password and SCRAM-SHA-256")
+    }
+    random_bytes = buffer(18)
+    if not pg_nonce(random_bytes) {
+        return Err("cannot generate a SCRAM nonce")
+    }
+    nonce = encode64(random_bytes)
+    bare = "n=,r={nonce}"
+    first = "n,,{bare}"
+    body = Packet {}
+    body.string("SCRAM-SHA-256")
+    body.put(first.size, 4)
+    body.bytes += first.bytes
+    initial = Packet {}
+    initial.add('p', body)
+    initial.send(link)?
+    challenge = auth_data(link, 11)?
+    parts = challenge.split(",")
+    if parts.count != 3 or not parts[0].starts_with("r={nonce}") or parts[0].size <= nonce.size + 2 or not parts[1].starts_with("s=") or not parts[2].starts_with("i=") {
+        return Err("invalid PostgreSQL SCRAM challenge")
+    }
+    salt = decode64(parts[1].part(2, parts[1].size - 1))?
+    iterations = digits(parts[2], 2, parts[2].size - 2)?
+    if iterations < 4096 or iterations > 1000000 {
+        return Err("unsupported SCRAM iteration count")
+    }
+    salted = buffer(32)
+    if not hl_auth_derive(password.bytes, salt, iterations, salted) {
+        return Err("PostgreSQL password derivation failed")
+    }
+    final = "c=biws,{parts[0]}"
+    message = "{bare},{challenge},{final}"
+    client = digest(salted, "Client Key".bytes)?
+    stored = digest([], client)?
+    signature = digest(stored, message.bytes)?
+    proof: [U8] = []
+    for i = 0..32 {
+        proof.append(client[i] xor signature[i])
+    }
+    server = digest(salted, "Server Key".bytes)?
+    expected = digest(server, message.bytes)?
+    response = Packet {}
+    response.add('p', Packet { bytes: "{final},p={encode64(proof)}".bytes })
+    response.send(link)?
+    reply = auth_data(link, 12)?
+    if not reply.starts_with("v=") or not pg_verify(expected, decode64(reply.part(2, reply.size - 1))?) {
+        return Err("PostgreSQL server signature mismatch")
+    }
+    Ok
+}

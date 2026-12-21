@@ -2,11 +2,10 @@
 
 Portable libraries are the [highest priority on the roadmap](index.md#highest-priority).
 
-**Make the database libraries portable first.** Start with the shared
-`db` code and SQLite. Use a file that survives closing and reopening the
-app. Then exercise PostgreSQL against a real server. Both tests must work
-from compiled packages with the library sources and host database libraries
-absent.
+The next task is to [link the browser window service](graphics.md#1-link-one-browser-app).
+Keep the same archives across systems. Verify the platform services,
+installer and app separately. A packaged native library can still require
+a platform implementation on the target.
 
 - **Evidence**. [What works](#what-works) and [how to test each library](#test-for-each-library).
 - **Libraries**. [Native dependencies](#native-dependencies) and [graphics](#graphics).
@@ -20,7 +19,8 @@ A normal library build produces one `.hllib` with `arm64`, `x86_64` and
 Each app selects one object and links its own runtime. The app still needs
 a build and a package for its operating system.
 
-The [archive writer and reader](../../driver/archive.hl) use `HILENST3`.
+The [archive writer and reader](../../driver/archive.hl) use `HILENST3`
+for universal objects and `HILENST4` when the archive carries headers.
 The file contains the package name, public view, compiler signatures,
 exports, dependency requirements, native link names, three objects and
 a checksum. The [object selector](../../driver/universal.hl) checks the
@@ -115,11 +115,9 @@ or pack a separate C archive for every operating system into a library.
 Compile portable C with the same target rules as generated code. Put
 system calls, native handles and platform services behind runtime functions.
 
-Start with the file-backed SQLite test. The next independent groups are
-crypto, parsers and formats. Finish the TLS work before checking encrypted
-PostgreSQL connections and the web client. Run the graphics work after
-the window and rendering backends are available. Keep the compatibility
-and registry checks for each group as it becomes usable.
+The [package targets](../../Makefile) prepare portable sources and
+isolated test registries. A test fixture identifies a check to run.
+Record its result for each target before marking that target complete.
 
 ### 1. Shared C support and databases
 
@@ -129,40 +127,40 @@ and registry checks for each group as it becomes usable.
   the portable interface from headers supplied by the build machine.
   Check the [project C build plan](c-build.md) and [C imports](import-c.md).
   Make a test fail if a host header changes a target's data layout.
-- [ ] **[db](../../libraries/db)**. Inspect
-  [database.c](../../libraries/db/native/database.c) and the shared header.
-  Move thread creation, locks, timeouts and thread-local error storage
-  behind the runtime. Define who owns each connection, query, row and
-  returned buffer. Test parameter binding, nulls, binary values, pool
-  exhaustion, cancellation, rollback and reuse after a failed query.
-- [ ] **[sqlite](../../libraries/sqlite)**. The
-  [driver](../../libraries/sqlite/driver.hl) requests `hilen_sqlite` and
-  `sqlite3`. Build SQLite with `SQLITE_OS_OTHER=1`. Implement its virtual
-  file system through the runtime, including reads at an offset, writes,
-  truncation, sync, locking, temporary files, time and randomness. Start
-  with an in-memory query, then migrate a file, commit, close, reopen and
-  verify the rows. Test competing writers, a read-only file and recovery
-  after an interrupted transaction. Decide which journal modes the file
-  layer supports before advertising them.
-- [ ] **[postgres](../../libraries/postgres)**. The
-  [driver](../../libraries/postgres/driver.h) uses libpq. Move the client
-  protocol to Hilen. Keep its public `db` interface. Cover connection setup,
-  authentication, TLS, parameter encoding, rows, arrays, timestamps, JSON,
-  transactions, cancellation and server errors. Test against a disposable
-  PostgreSQL instance. Reconnect after a dropped socket and verify that
-  a failed transaction cannot leak into the next pool user.
-- [ ] Run one app with both drivers. Verify that each connection uses the
-  intended driver and that the link has no duplicate symbols. Repeat from
-  registry packages with no system SQLite or libpq available.
+- [ ] **[db](../../libraries/db)**. Inspect ownership across
+  [database.c](../../libraries/db/native/database.c) and the
+  [runtime synchronization interface](../../std/hilen_sync.h). Exercise
+  binding, nulls, binary values, pool exhaustion, timeout, cancellation,
+  rollback and reuse after a failed query. Count live handles after close.
+- [ ] **[sqlite](../../libraries/sqlite)**. The [configuration](../../libraries/sqlite/native/config.h)
+  sets `SQLITE_OS_OTHER` and omits write-ahead logging. Check the
+  [file implementation](../../libraries/sqlite/native/vfs.c) against
+  [runtime storage](../../std/storage.c) on each target. Run the
+  [persistence fixtures](../../tests/sources/database/persistence) in
+  separate processes. Check recovery after interruption, a read-only
+  database, competing writers, temporary files, sync failures and locks
+  released by process exit.
+- [ ] **[postgres](../../libraries/postgres)**. Check the Hilen
+  [startup](../../libraries/postgres/startup.hl), [wire protocol](../../libraries/postgres/wire.hl)
+  and [value conversions](../../libraries/postgres/values.hl) against
+  a disposable server. Cover authentication, encrypted transport,
+  hostname checks, arrays, timestamps, JSON and error recovery. Drop a
+  socket in a transaction, cancel a query and verify the next pool user
+  receives a usable connection.
+- [ ] Run `make test-database-packages` and the [encrypted server checks](../../tests/sources/secure/packages.mk).
+  Verify that the [two-driver app](../../tests/sources/database/persistence/both.hl)
+  reads different expected rows from SQLite and PostgreSQL. Inspect the
+  link map for duplicate symbols and host SQLite or libpq dependencies.
 
 ### 2. Crypto, TLS and their consumers
 
 - [ ] **[crypto](../../libraries/crypto)** and **[tls](../../libraries/tls)**.
-  Inventory the OpenSSL calls and platform files used by the wrappers.
-  Keep the portable part separate from entropy, clocks, threads, sockets,
-  certificate stores and file access. Check the planned small OpenSSL fork
-  against the actual build inputs. Keep its version, configuration, license
-  and update procedure with the dependency.
+  Review the pinned [Mbed TLS and Monocypher inputs](../../libraries/crypto/native/inputs.mk)
+  and [TLS build](../../libraries/tls/native/inputs.mk). Check licenses,
+  digest verification, reproducible preprocessing and the update procedure.
+  Exercise entropy, clocks, threads, sockets, certificate stores and file
+  access on each target. Keep the certificate tools used by the tests
+  separate from libraries loaded by the application.
 - [ ] Run known-answer and interoperability tests for the exported hashes,
   signatures, message authentication and encodings. Check invalid inputs,
   streaming updates and cleanup after errors. Verify that failure to obtain
@@ -180,31 +178,27 @@ and registry checks for each group as it becomes usable.
 
 ### 3. XML, regular expressions and Unicode
 
-- [ ] **[xml](../../libraries/xml)**. Port Expat and the wrapper. Replace
-  direct access to system debug output and the random seed. Compare streamed
-  and whole-document parsing, escaping and serialization. Check malformed
-  input, callback order, error locations and cleanup.
-- [ ] **[regex](../../libraries/regex)**. The native wrapper uses the host
-  POSIX regular expression library. Choose a portable implementation after
-  comparing syntax, captures, offsets and Unicode behavior with existing
-  callers. Test invalid patterns, empty matches, optional groups and
-  multibyte text on every target.
-- [ ] **Unicode and time zones**. [machine.c](../../std/machine.c) still
-  loads ICU at runtime. Inventory the operations used by
-  [text](../../std/unicode.hl) and [calendar](../../std/calendar.hl).
-  The plan is to implement them in Hilen. Decide how to ship and update
-  Unicode and time-zone data. Test all four normalization forms, display
-  width, unknown zones, daylight saving gaps and repeated local times.
-  Run without an installed ICU library and without a library search path
-  supplied by the developer's shell.
+- [ ] **[xml](../../libraries/xml)**. Compare the [portable Expat build](../../libraries/xml/native/inputs.mk)
+  with the expected event order for streamed and whole documents. Check
+  escaping, serialization, malformed input, callback errors and cleanup.
+- [ ] **[regex](../../libraries/regex)**. The [build](../../libraries/regex/native/inputs.mk)
+  uses musl sources. Check captures, byte offsets, empty matches,
+  optional groups, invalid patterns and multibyte text on every target.
+  Run both parsers with the [parser fixture](../../tests/sources/parsers/main.hl).
+- [ ] **Unicode and time zones**. Regenerate the [tables](../../std/data/inputs.mk)
+  from verified inputs. Check all four normalization forms, display width,
+  unknown zones, transition boundaries, skipped and repeated local times.
+  Run [normalization](../../tests/sources/normalization.hl) without ICU.
+  Verify the generated data range and behavior outside it on each target.
 
 ### 4. File formats
 
-[formats](../../libraries/formats/formats.hl) writes a temporary file and
-runs `hilen-formats` or the command named by `HILEN_FORMATS`. The
-[Node helper](../../libraries/formats/main.ts) and its
-[dependencies](../../libraries/formats/package.json) are part of the audit.
-Compiling the Hilen wrapper alone leaves this process dependency in place.
+[formats](../../libraries/formats/formats.hl) sends requests to a child
+process through the runtime. HTML, mail, PDF and plist use this service.
+Archive and diff have separate implementations. The
+[document package tests](../../tests/sources/documents/packages.mk)
+exercise both groups. Keep service availability and archive portability
+as separate results.
 
 - [ ] **formats**. List the operation names, inputs, outputs and errors.
   Move the operations into portable code or a platform service. Test with
@@ -229,24 +223,21 @@ Compiling the Hilen wrapper alone leaves this process dependency in place.
 
 ## Graphics
 
-Keep the sibling projects in dependency order. Use the versions named by
-their manifests and record the revisions used for verification. The
-[graphics plan](gpu.md) describes the native wrapper and browser approach.
+Follow the [graphics roadmap](graphics.md) for the full test procedure
+and remaining work. The native toolchains include the window, rendering
+and view libraries. The compiler selects them in [runtime links](../../driver/graphics.hl).
+The application still needs system services on its target.
 
-- [ ] `../libs/gm`. Build the geometry and color types first. Check public
-  layouts, operations, value returns and round trips through another library.
-- [ ] `../window`. Audit `hilen_window`. Check creation, resize, input,
-  scale changes, close and reopening. Include app suspension on phones.
-- [ ] `../gpu` depends on `window`. Audit `hilen_gpu`. Verify device and
-  surface creation, shader compilation, buffer upload, drawing and readback
-  of known pixels. Cover resize, resource release and device loss.
-- [ ] `../ui` depends on all three. Inventory `hilen_ui` calls for text,
-  input, images, drawing, media, camera and window services. Run a small
-  app from compiled dependencies and test layout, text entry, image loading,
-  redraw, input and close. Check unavailable permissions and services.
-- [ ] Test the platform backends separately. Keep the Hilen interfaces and
-  portable objects identical across systems. Verify the browser path with
-  real events and rendered pixels.
+- [x] Run the same local registry on Apple silicon and Linux x86-64.
+  Build two geometry consumers and exercise compiled window, rendering
+  and view packages after offline edits.
+- [x] Run the [clean Debian test](../../tests/install/graphics.mk).
+  Separate the C toolchain needed to build from the runtime dependencies.
+- [ ] Implement [browser imports and event delivery](graphics.md#1-link-one-browser-app),
+  then [WebGPU rendering](graphics.md#3-render-and-recover) and
+  [view services](graphics.md#4-run-views-with-the-same-packages).
+- [ ] Complete the [desktop and device checks](graphics.md#desktop-and-device-work-still-open).
+  Record each native backend separately from the browser engines.
 
 ## Platform checks
 
@@ -331,7 +322,7 @@ checks do not establish compatibility between released compiler versions.
   calls. Check that an implementation-only update works and a changed
   signature or layout is rejected. Two builds of one revision are
   insufficient evidence.
-- [ ] Keep fixtures for `HILENST2`, `HILENST3` and the
+- [ ] Keep fixtures for `HILENST2`, `HILENST3`, `HILENST4` and the
   [legacy export reader](../../driver/library_file.hl). Test missing,
   reordered, truncated and corrupt objects, wrong architecture, unknown
   versions and old lock files. Keep reading a public view separate from

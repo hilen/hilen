@@ -1,0 +1,50 @@
+Panel: ui.View {
+    field: ui.TextField
+    picture: ui.ImageView
+    swatch: ui.Container
+}
+
+Panel {
+    setup {
+        field.place.frame(16, 16, 184, 44)
+        picture.place.frame(212, 16, 44, 44)
+        swatch.place.frame(16, 76, 240, 48)
+        swatch.interaction.touch_enabled = true
+        swatch.set_color(gm.color(1, 0, 0))
+    }
+
+    swatch_tapped {
+        swatch.set_color(gm.color(0, 0, 1))
+    }
+}
+
+test panel_uses_installed_graphics {
+    canvas = ui.new_canvas(32, 32, 32, 32)?
+    canvas.fill(32, 32, gm.color(0, 1, 0))
+    expect(ui.hl_canvas_rgb(canvas.handle, 16, 16) == gm.rgb(0, 255, 0).packed)
+}
+
+main {
+    scene = ui.new_test<Panel>("panel", 272, 140, 1)?
+    icon = ui.image(`<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44"><rect width="44" height="44" fill="#00ff00"/></svg>`.bytes)?
+    scene.root.picture.set_image(icon)
+    scene.check_color(234, 38, gm.rgb(0, 255, 0), 0)?
+    scene.check_color(64, 96, gm.rgb(255, 0, 0), 0)?
+    ui.select_view(scene.root, "field")
+    scene.type_text("green")
+    if scene.root.field.text != "green" {
+        exit(1)
+    }
+    scene.inject_touches("64 96 b\n64 96 e")?
+    scene.resize(320, 160)?
+    scene.check_color(64, 96, gm.rgb(0, 0, 255), 0)?
+    frame = scene.checkpoint(-1, -1)?
+    for qoi in [false true] {
+        packed = frame.pack(qoi)?
+        copy = packed.unpack?
+        if ui.hl_canvas_rgb(copy.handle, 64, 96) != gm.rgb(0, 0, 255).packed {
+            exit(2)
+        }
+    }
+    print("panel")
+}

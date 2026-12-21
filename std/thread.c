@@ -5,7 +5,9 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
+#include "hilen_sync.h"
 #include "memory.h"
 #include "print.h"
 #include "thread.h"
@@ -33,6 +35,105 @@ static void *allocate(size_t size) {
 static void dispose(void *ptr) {
     hilen_live--;
     free(ptr);
+}
+
+typedef struct Monitor {
+    pthread_mutex_t lock;
+    pthread_cond_t available;
+} Monitor;
+
+HILEN_CALL HilenMonitor hilen_monitor_new(void) {
+    Monitor *m = allocate(sizeof(Monitor));
+    check(pthread_mutex_init(&m->lock, nullptr));
+    check(pthread_cond_init(&m->available, nullptr));
+    return m;
+}
+
+HILEN_CALL void hilen_monitor_drop(HilenMonitor monitor) {
+    Monitor *m = monitor;
+    check(pthread_cond_destroy(&m->available));
+    check(pthread_mutex_destroy(&m->lock));
+    dispose(m);
+}
+
+HILEN_CALL void hilen_monitor_lock(HilenMonitor monitor) {
+    Monitor *m = monitor;
+    check(pthread_mutex_lock(&m->lock));
+}
+
+HILEN_CALL void hilen_monitor_unlock(HilenMonitor monitor) {
+    Monitor *m = monitor;
+    check(pthread_mutex_unlock(&m->lock));
+}
+
+HILEN_CALL int64_t hilen_monitor_deadline(int32_t milliseconds) {
+    struct timespec now;
+    check(clock_gettime(CLOCK_REALTIME, &now));
+    return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec + (int64_t)milliseconds * 1000000;
+}
+
+HILEN_CALL bool hilen_monitor_wait(HilenMonitor monitor, int64_t deadline) {
+    Monitor *m = monitor;
+    struct timespec end = {.tv_sec = deadline / 1000000000, .tv_nsec = deadline % 1000000000};
+    int status = pthread_cond_timedwait(&m->available, &m->lock, &end);
+    if (status == ETIMEDOUT) return false;
+    check(status);
+    return true;
+}
+
+HILEN_CALL void hilen_monitor_signal(HilenMonitor monitor) {
+    Monitor *m = monitor;
+    check(pthread_cond_signal(&m->available));
+}
+
+typedef struct NativeThread {
+    pthread_t thread;
+    HilenThreadFn run;
+    void *input;
+    _Atomic uint64_t done;
+} NativeThread;
+
+static void *run_native(void *arg) {
+    NativeThread *task = arg;
+    task->run(task->input);
+    task->done = 1;
+    hilen_task_notify();
+    return nullptr;
+}
+
+HILEN_CALL bool hilen_run_blocking(HilenThreadFn run, HilenThreadFn interrupt, void *input) {
+    if (!hilen_task_running()) {
+        run(input);
+        return true;
+    }
+    NativeThread *task = allocate(sizeof(NativeThread));
+    task->run = run;
+    task->input = input;
+    if (pthread_create(&task->thread, nullptr, run_native, task)) {
+        dispose(task);
+        return false;
+    }
+    if (!task->done) hilen_task_park(&task->done, 0, true);
+    if (!task->done) {
+        interrupt(input);
+        // The worker still owns the input until it acknowledges cancellation.
+        hilen_task_park(&task->done, 0, false);
+    }
+    check(pthread_join(task->thread, nullptr));
+    dispose(task);
+    return true;
+}
+
+static thread_local char thread_error[1024];
+
+HILEN_CALL void hilen_set_thread_error(const char *reason) {
+    size_t size = strnlen(reason, sizeof(thread_error) - 1);
+    memcpy(thread_error, reason, size);
+    thread_error[size] = 0;
+}
+
+HILEN_CALL const char *hilen_thread_error(void) {
+    return thread_error;
 }
 
 static void *create(size_t size, void (*destroy)(void *)) {

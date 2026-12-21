@@ -116,7 +116,7 @@ static int32_t wait_for(int32_t fd, bool writing, double seconds, HilenSocket *l
         for (;;) {
             double left = end - hilen_clock();
             if (left <= 0) return 0;
-            int ms = left > 3600 ? 3600000 : (int)(left * 1000) + 1;
+            int ms = __builtin_isinf(left) ? -1 : left > 3600 ? 3600000 : (int)(left * 1000) + 1;
             int n = poll(&item, 1, ms);
             if (n > 0) return (item.revents & POLLNVAL) ? -1 : 1;
             if (n < 0 && errno != EINTR) return -1;
@@ -135,7 +135,8 @@ static int32_t wait_for(int32_t fd, bool writing, double seconds, HilenSocket *l
     }
     watches = &watch;
     pthread_mutex_unlock(&lock);
-    hilen_task_park_until(&watch.ready, end);
+    if (__builtin_isinf(end)) hilen_task_park(&watch.ready, 0, true);
+    else hilen_task_park_until(&watch.ready, end);
     pthread_mutex_lock(&lock);
     Watch **link = &watches;
     while (*link != &watch) link = &(*link)->next;

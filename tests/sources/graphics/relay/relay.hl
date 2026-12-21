@@ -1,0 +1,7 @@
+shift(box: gm.Rect, offset: gm.Point) {
+    gm.rect(box.x + offset.x, box.y + offset.y, box.width, box.height)
+}
+
+fade(value: gm.Color) = value.with_alpha(0.25)
+
+pack(value: gm.Rgb) = gm.unpack_color(value.packed)

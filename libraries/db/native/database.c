@@ -1,254 +1,244 @@
-#include "hilen_db.h"
+#include "../std/hilen_sync.h"
+#include "../std/memory.h"
+#include "../std/thread.h"
 #include <limits.h>
-#include <pthread.h>
 #include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
 
-typedef enum Kind : int32_t { NIL, STRING, INTEGER, REAL, BOOLEAN, BYTES, TEXTS, SHORTS, INTS, LONGS, FLOATS, DOUBLES, BOOLS, PG_TIMESTAMP, PG_TIMESTAMPTZ, PG_JSON, PG_JSONB } Kind;
-typedef struct Cell {
-    Kind kind;
-    char *data;
-    size_t size;
-} Cell;
-
-typedef struct Pool {
+typedef struct DbCorePool {
     atomic_size_t refs;
-    pthread_mutex_t lock;
-    pthread_cond_t available;
+    const DbDriver *driver;
+    HilenMonitor lock;
     char *url;
     int64_t timeout, limit, opened, idle;
     void *connections[];
-} Pool;
+} DbCorePool;
 
-typedef struct Session {
+typedef struct DbCoreSession {
     atomic_size_t refs;
-    pthread_mutex_t lock;
-    Pool *pool;
+    HilenGate gate;
+    DbCorePool *pool;
     void *connection;
-} Session;
+} DbCoreSession;
 
-typedef struct Query {
-    Session *session;
-    char *sql, *error;
-    int count, bound, columns;
-    size_t rows, capacity;
-    Cell *params, *cells;
-    char **names;
-    pthread_t thread;
+typedef struct DbCoreQuery {
+    DbCoreSession *session;
+    DbRequest request;
     bool started;
-    atomic_bool done;
-} Query;
+} DbCoreQuery;
 
-static _Thread_local char message[1024];
+static char *db_string(const char *text) {
+    size_t size = __builtin_strlen(text) + 1;
+    char *copy = hilen_storage(1, size);
+    if (copy) __builtin_memcpy(copy, text, size);
+    return copy;
+}
 
-static bool fail(Query *q, const char *reason) {
+bool hl_db_fail(DbRequest *q, const char *reason) {
     if (!q->error) {
-        q->error = strdup(reason);
-        if (!q->error) abort();
+        q->error = db_string(reason);
+        if (!q->error) hilen_stop("cannot allocate database error");
     }
     return false;
 }
 
-static bool assign_cell(Cell *cell, Kind kind, const void *data, size_t length) {
+bool hl_db_assign(DbCell *cell, DbKind kind, const void *data, size_t length) {
     if (length > INT_MAX || (length && !data)) return false;
     cell->kind = kind;
-    if (kind == NIL) return true;
-    cell->data = malloc(length + 1);
+    if (kind == DB_NIL) return true;
+    cell->data = hilen_storage(1, length + 1);
     if (!cell->data) return false;
-    if (length) memcpy(cell->data, data, length);
+    if (length) __builtin_memcpy(cell->data, data, length);
     cell->data[length] = 0;
     cell->size = length;
     return true;
 }
 
-static bool columns(Query *q, int count) {
+bool hl_db_columns(DbRequest *q, int count) {
     if (!count) return true;
-    q->names = calloc(count, sizeof(char *));
-    if (!q->names) return fail(q, "cannot allocate columns");
+    q->names = hilen_storage(count, sizeof(char *));
+    if (!q->names) return hl_db_fail(q, "cannot allocate columns");
     q->columns = count;
     return true;
 }
 
-static Cell *next_row(Query *q) {
+DbCell *hl_db_next_row(DbRequest *q) {
     if (q->rows == q->capacity) {
         size_t n = q->capacity ? q->capacity * 2 : 8;
-        if (!q->columns || n > SIZE_MAX / sizeof(Cell) / q->columns) return NULL;
-        Cell *cells = realloc(q->cells, n * q->columns * sizeof(Cell));
+        if (!q->columns || n > SIZE_MAX / sizeof(DbCell) / q->columns) return NULL;
+        DbCell *cells = hilen_resize_storage(q->cells, n * q->columns * sizeof(DbCell));
         if (!cells) return NULL;
         q->cells = cells;
         q->capacity = n;
     }
-    Cell *row = q->cells + q->rows++ * q->columns;
-    memset(row, 0, q->columns * sizeof(Cell));
+    DbCell *row = q->cells + q->rows++ * q->columns;
+    __builtin_memset(row, 0, q->columns * sizeof(DbCell));
     return row;
 }
 
-#if defined(HILEN_SQLITE)
-#include "../../sqlite/driver.h"
-#elif defined(HILEN_POSTGRES)
-#include "../../postgres/driver.h"
-#else
-#error Select one database driver
-#endif
+bool hl_db_column_name(DbRequest *q, int index, const char *name) {
+    if (!name || !(q->names[index] = db_string(name))) return hl_db_fail(q, "cannot read column name");
+    return true;
+}
 
-const char *hl_db_error(void) { return message; }
+const char *hl_db_error(void) { return hilen_thread_error(); }
 
-DbPool hl_pool(const char *url, int64_t limit, int64_t timeout) {
+DbPool hl_db_new(const DbDriver *driver, const char *url, int64_t limit, int64_t timeout) {
     if (limit < 1 || limit > 65535 || timeout < 0 || timeout > INT_MAX) return NULL;
-    Pool *p = calloc(1, sizeof(Pool) + limit * sizeof(void *));
+    DbCorePool *p = hilen_storage(1, sizeof(DbCorePool) + limit * sizeof(void *));
     if (!p) return NULL;
-    p->url = strdup(url);
-    if (!p->url) { free(p); return NULL; }
+    p->url = db_string(url);
+    if (!p->url) { hilen_drop_storage(p); return NULL; }
     p->refs = 1;
+    p->driver = driver;
     p->limit = limit;
     p->timeout = timeout;
-    pthread_mutex_init(&p->lock, NULL);
-    pthread_cond_init(&p->available, NULL);
+    p->lock = hilen_monitor_new();
     return p;
 }
 
-void hl_pool_retain(DbPool pool) { atomic_fetch_add(&((Pool *)pool)->refs, 1); }
+void hl_pool_retain(DbPool pool) { atomic_fetch_add(&((DbCorePool *)pool)->refs, 1); }
 
 void hl_pool_drop(DbPool pool) {
-    Pool *p = pool;
+    DbCorePool *p = pool;
     if (atomic_fetch_sub(&p->refs, 1) != 1) return;
-    while (p->idle) disconnect_db(p->connections[--p->idle]);
-    pthread_mutex_destroy(&p->lock);
-    pthread_cond_destroy(&p->available);
-    free(p->url);
-    free(p);
+    while (p->idle) p->driver->disconnect(p->connections[--p->idle]);
+    hilen_monitor_drop(p->lock);
+    hilen_drop_storage(p->url);
+    hilen_drop_storage(p);
 }
 
 DbSession hl_acquire(DbPool pool) {
-    Pool *p = pool;
-    Session *s = calloc(1, sizeof(Session));
-    if (!s) { strcpy(message, "cannot allocate session"); return NULL; }
-    struct timespec end;
-    clock_gettime(CLOCK_REALTIME, &end);
-    end.tv_sec += p->timeout / 1000;
-    end.tv_nsec += p->timeout % 1000 * 1000000;
-    end.tv_sec += end.tv_nsec / 1000000000;
-    end.tv_nsec %= 1000000000;
-    pthread_mutex_lock(&p->lock);
+    DbCorePool *p = pool;
+    DbCoreSession *s = hilen_storage(1, sizeof(DbCoreSession));
+    if (!s) { hilen_set_thread_error("cannot allocate session"); return NULL; }
+    int64_t end = hilen_monitor_deadline(p->timeout);
+    hilen_monitor_lock(p->lock);
     while (!p->idle && p->opened == p->limit) {
-        if (pthread_cond_timedwait(&p->available, &p->lock, &end)) {
-            pthread_mutex_unlock(&p->lock);
-            strcpy(message, "database pool timeout");
-            free(s);
+        if (!hilen_monitor_wait(p->lock, end) && !p->idle && p->opened == p->limit) {
+            hilen_monitor_unlock(p->lock);
+            hilen_set_thread_error("database pool timeout");
+            hilen_drop_storage(s);
             return NULL;
         }
     }
     if (p->idle) s->connection = p->connections[--p->idle];
     else p->opened++;
-    pthread_mutex_unlock(&p->lock);
-    if (s->connection && !healthy(s->connection)) {
-        disconnect_db(s->connection);
+    hilen_monitor_unlock(p->lock);
+    if (s->connection && !p->driver->healthy(s->connection)) {
+        p->driver->disconnect(s->connection);
         s->connection = NULL;
     }
-    if (!s->connection) s->connection = connect_db(p->url);
+    if (!s->connection) s->connection = p->driver->connect(p->url);
     if (!s->connection) {
-        pthread_mutex_lock(&p->lock);
+        hilen_monitor_lock(p->lock);
         p->opened--;
-        pthread_cond_signal(&p->available);
-        pthread_mutex_unlock(&p->lock);
-        free(s);
+        hilen_monitor_signal(p->lock);
+        hilen_monitor_unlock(p->lock);
+        hilen_drop_storage(s);
         return NULL;
     }
     s->pool = p;
     s->refs = 1;
     atomic_fetch_add(&p->refs, 1);
-    pthread_mutex_init(&s->lock, NULL);
+    s->gate = hl_semaphore(1);
     return s;
 }
 
-void hl_retain(DbSession session) { atomic_fetch_add(&((Session *)session)->refs, 1); }
+void hl_retain(DbSession session) { atomic_fetch_add(&((DbCoreSession *)session)->refs, 1); }
 
 void hl_release(DbSession session) {
-    Session *s = session;
+    DbCoreSession *s = session;
     if (atomic_fetch_sub(&s->refs, 1) != 1) return;
-    Pool *p = s->pool;
-    bool reuse = reset_db(s->connection);
-    if (!reuse) disconnect_db(s->connection);
-    pthread_mutex_lock(&p->lock);
+    DbCorePool *p = s->pool;
+    bool reuse = p->driver->reset(s->connection);
+    if (!reuse) p->driver->disconnect(s->connection);
+    hilen_monitor_lock(p->lock);
     if (reuse) p->connections[p->idle++] = s->connection;
     else p->opened--;
-    pthread_cond_signal(&p->available);
-    pthread_mutex_unlock(&p->lock);
-    pthread_mutex_destroy(&s->lock);
-    free(s);
+    hilen_monitor_signal(p->lock);
+    hilen_monitor_unlock(p->lock);
+    hl_gate_drop(s->gate);
+    hilen_drop_storage(s);
     hl_pool_drop(p);
 }
 
 void hl_query_drop(DbQuery query) {
-    Query *q = query;
-    if (q->started) pthread_join(q->thread, NULL);
-    for (int i = 0; i < q->bound; i++) free(q->params[i].data);
-    for (int i = 0; i < q->columns; i++) free(q->names[i]);
-    for (size_t i = 0; i < q->rows * q->columns; i++) free(q->cells[i].data);
-    free(q->cells);
-    free(q->names);
-    free(q->params);
-    free(q->sql);
-    free(q->error);
+    DbCoreQuery *q = query;
+    for (int i = 0; i < q->request.bound; i++) hilen_drop_storage(q->request.params[i].data);
+    for (int i = 0; i < q->request.columns; i++) hilen_drop_storage(q->request.names[i]);
+    for (size_t i = 0; i < q->request.rows * q->request.columns; i++) hilen_drop_storage(q->request.cells[i].data);
+    hilen_drop_storage(q->request.cells);
+    hilen_drop_storage(q->request.names);
+    hilen_drop_storage(q->request.params);
+    hilen_drop_storage(q->request.sql);
+    hilen_drop_storage(q->request.error);
     hl_release(q->session);
-    free(q);
+    hilen_drop_storage(q);
 }
 
 DbQuery hl_query(DbSession session, const char *sql, int64_t count) {
     if (count < 0 || count > 65535) return NULL;
-    Query *q = calloc(1, sizeof(Query));
+    DbCoreQuery *q = hilen_storage(1, sizeof(DbCoreQuery));
     if (!q) return NULL;
     q->session = session;
+    q->request.connection = q->session->connection;
     atomic_fetch_add(&q->session->refs, 1);
-    q->sql = strdup(sql);
-    q->count = count;
-    if (count) q->params = calloc(count, sizeof(Cell));
-    if (!q->sql || (count && !q->params)) { hl_query_drop(q); return NULL; }
+    q->request.sql = db_string(sql);
+    q->request.count = count;
+    if (count) q->request.params = hilen_storage(count, sizeof(DbCell));
+    if (!q->request.sql || (count && !q->request.params)) { hl_query_drop(q); return NULL; }
     return q;
 }
 
 bool hl_bind(DbQuery query, int32_t type, const uint8_t *bytes, size_t length) {
-    Query *q = query;
-    if (q->bound >= q->count || type < NIL || type > PG_JSONB) return false;
-    if (type != BYTES && length && memchr(bytes, 0, length)) return false;
-    if (!assign_cell(&q->params[q->bound], type, bytes, length)) return false;
-    q->bound++;
+    DbCoreQuery *q = query;
+    if (q->request.bound >= q->request.count || type < DB_NIL || type > DB_PG_JSONB) return false;
+    if (length && !bytes) return false;
+    if (type != DB_BYTES) {
+        for (size_t i = 0; i < length; i++) if (!bytes[i]) return false;
+    }
+    if (!hl_db_assign(&q->request.params[q->request.bound], type, bytes, length)) return false;
+    q->request.bound++;
     return true;
 }
 
-static void *run_query(void *arg) {
-    Query *q = arg;
-    pthread_mutex_lock(&q->session->lock);
-    driver_query(q);
-    pthread_mutex_unlock(&q->session->lock);
-    atomic_store(&q->done, true);
-    return NULL;
+static HILEN_CALL void run_query(void *arg) {
+    DbCoreQuery *q = arg;
+    if (!atomic_load(&q->request.cancelled)) q->session->pool->driver->query(&q->request);
+}
+
+static HILEN_CALL void interrupt_query(void *arg) {
+    DbCoreQuery *q = arg;
+    atomic_store(&q->request.cancelled, true);
+    q->session->pool->driver->interrupt(q->session->connection);
 }
 
 bool hl_execute(DbQuery query, bool background) {
-    Query *q = query;
-    if (q->bound != q->count || q->started || q->done) return false;
-    if (background) {
-        if (pthread_create(&q->thread, NULL, run_query, q)) return false;
-        q->started = true;
-    } else run_query(q);
-    return true;
+    DbCoreQuery *q = query;
+    if (q->request.bound != q->request.count || q->started) return false;
+    q->started = true;
+    HilenSlot slot = hl_permit(q->session->gate, true);
+    if (!slot) return false;
+    bool ok = !hilen_task_cancelled();
+    if (ok && background) {
+        ok = hilen_run_blocking(run_query, interrupt_query, q);
+    } else if (ok) {
+        run_query(q);
+    }
+    hl_slot_drop(slot);
+    return ok && !q->request.cancelled;
 }
 
-bool hl_done(DbQuery query) { return atomic_load(&((Query *)query)->done); }
-const char *hl_failure(DbQuery query) { return ((Query *)query)->error; }
-int64_t hl_rows(DbQuery query) { return ((Query *)query)->rows; }
-int64_t hl_columns(DbQuery query) { return ((Query *)query)->columns; }
-const char *hl_name(DbQuery query, int64_t col) { return ((Query *)query)->names[col]; }
-static Cell *at(Query *q, int64_t row, int64_t col) { return &q->cells[row * q->columns + col]; }
-int32_t hl_kind(DbQuery query, int64_t row, int64_t col) { return at(query, row, col)->kind; }
-int64_t hl_size(DbQuery query, int64_t row, int64_t col) { return at(query, row, col)->size; }
+const char *hl_failure(DbQuery query) { return ((DbCoreQuery *)query)->request.error; }
+int64_t hl_rows(DbQuery query) { return ((DbCoreQuery *)query)->request.rows; }
+int64_t hl_columns(DbQuery query) { return ((DbCoreQuery *)query)->request.columns; }
+const char *hl_name(DbQuery query, int64_t col) { return ((DbCoreQuery *)query)->request.names[col]; }
+static DbCell *db_at(DbCoreQuery *q, int64_t row, int64_t col) { return &q->request.cells[row * q->request.columns + col]; }
+int32_t hl_kind(DbQuery query, int64_t row, int64_t col) { return db_at(query, row, col)->kind; }
+int64_t hl_size(DbQuery query, int64_t row, int64_t col) { return db_at(query, row, col)->size; }
 bool hl_copy(DbQuery query, int64_t row, int64_t col, uint8_t *data, size_t length) {
-    Cell *cell = at(query, row, col);
+    DbCell *cell = db_at(query, row, col);
     if (length != cell->size) return false;
-    if (length) memcpy(data, cell->data, length);
+    if (length) __builtin_memcpy(data, cell->data, length);
     return true;
 }

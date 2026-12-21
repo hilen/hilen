@@ -1,7 +1,10 @@
 # GPU library
 
-The [gpu package](https://github.com/hilen/gpu) runs on Apple silicon Macs.
-Other targets are Windows, Linux, iOS, Android and browsers.
+The [gpu package](https://github.com/hilen/gpu) uses wgpu-native on
+macOS and Linux. See the [graphics roadmap](graphics.md) for tested
+configurations, the browser implementation order and open device checks.
+The [pixel test](https://github.com/hilen/gpu/blob/main/tests/pixels.c)
+checks shader drawing, image transfer and behavior after device destruction.
 
 ## The choice
 
@@ -146,8 +149,8 @@ strings. The wrapper gives `webgpu.h` that same shape.
 
 ### In the browser
 
-- The flat functions are written again in TypeScript over `navigator.gpu`, as
-  the imports of the WebAssembly module of the program.
+- Implement the flat functions in TypeScript over `navigator.gpu` as
+  WebAssembly imports. Follow the [browser tasks](graphics.md#browser-implementation-order).
 - A handle is the index of a JavaScript object in a table.
 - `main` runs in a Web Worker. A call that gives a promise, like the one for
   the device, waits through JavaScript Promise Integration, see

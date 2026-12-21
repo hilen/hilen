@@ -198,6 +198,7 @@ compare_command(words: [Text]) -> Result<U8> {
     program = compiler.check_entry(project.files.clone(), "main")?
     project.prepare_links(program)?
     generated = compiler.generate_project(program, project.name.clone())?
+    project.add_portable_c(generated, "")?
     generated.objects = project.objects
     root = join_path(project.folder, "target")
     entries: [Comparison] = []

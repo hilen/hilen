@@ -1,0 +1,17 @@
+main {
+    local = sqlite.open_database(":memory:")?
+    server = postgres.open_database("dbname=postgres")?
+    local.run("CREATE TABLE sample (id INTEGER)", [])?
+    server.run("CREATE TEMP TABLE sample (id BIGINT)", [])?
+    local.run("INSERT INTO sample VALUES ($1)", [db.bind(17)])?
+    server.run("INSERT INTO sample VALUES ($1)", [db.bind(42)])?
+    rows = local.query("SELECT id, sqlite_version() AS version FROM sample", [])?
+    remote = server.query("SELECT id, current_database() AS name FROM sample", [])?
+    if rows.count != 1 or rows[0].get("id")?.encoded != "17" {
+        exit(1)
+    }
+    if remote.count != 1 or remote[0].get("id")?.encoded != "42" or remote[0].get("name")?.encoded != "\"postgres\"" {
+        exit(1)
+    }
+    print("both drivers passed")
+}

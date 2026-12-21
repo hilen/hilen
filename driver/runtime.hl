@@ -44,6 +44,8 @@ RUNTIME_STD_H = `#ifndef HILEN_STD_H
 `
 
 RUNTIME_ABI_H = embed_text("../std/abi.h")
+RUNTIME_AUTH_H = embed_text("../std/auth.h")
+RUNTIME_AUTH_C = embed_text("../std/auth.c")
 RUNTIME_NET_C = embed_text("../std/net.c")
 RUNTIME_READY_C = embed_text("../std/readiness.c")
 RUNTIME_NET_H = embed_text("../std/hilen_net.h")
@@ -64,6 +66,8 @@ RUNTIME_HEAP_C = embed_text("../std/heap.c")
 RUNTIME_HEAP_H = embed_text("../std/heap.h")
 RUNTIME_HOST_C = embed_text("../std/host.c")
 RUNTIME_MACHINE_C = embed_text("../std/machine.c")
+RUNTIME_TEXT_TABLES = embed_text("../std/text_tables.c")
+RUNTIME_TEXT_DATA = embed_text("../std/text_data.h")
 RUNTIME_MACHINE_H = embed_text("../std/hilen_machine.h")
 RUNTIME_MEMORY_C = embed_text("../std/memory.c")
 RUNTIME_MEMORY_H = embed_text("../std/memory.h")
@@ -88,6 +92,9 @@ RUNTIME_UNICODE = embed_text("../std/unicode.h")
 RUNTIME_TEXT_H = embed_text("../std/text.h")
 RUNTIME_THREAD_C = embed_text("../std/thread.c")
 RUNTIME_THREAD_H = embed_text("../std/thread.h")
+RUNTIME_SYNC_H = embed_text("../std/hilen_sync.h")
+RUNTIME_STORAGE_H = embed_text("../std/storage.h")
+RUNTIME_STORAGE_C = embed_text("../std/storage.c")
 RUNTIME_TIME_C = embed_text("../std/time.c")
 RUNTIME_TIME_H = embed_text("../std/time.h")
 
@@ -107,6 +114,8 @@ RuntimeFile {
 runtime_files -> [RuntimeFile] {
     [
         RuntimeFile { name: "abi.h" code: RUNTIME_ABI_H }
+        RuntimeFile { name: "auth.h" code: RUNTIME_AUTH_H }
+        RuntimeFile { name: "auth.c" code: RUNTIME_AUTH_C }
         RuntimeFile { name: "hilen_net.h" code: RUNTIME_NET_H }
         RuntimeFile { name: "net.c" code: RUNTIME_NET_C }
         RuntimeFile { name: "readiness.c" code: RUNTIME_READY_C }
@@ -127,6 +136,8 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "heap.h" code: RUNTIME_HEAP_H }
         RuntimeFile { name: "host.c" code: RUNTIME_HOST_C }
         RuntimeFile { name: "machine.c" code: RUNTIME_MACHINE_C }
+        RuntimeFile { name: "text_tables.c" code: RUNTIME_TEXT_TABLES }
+        RuntimeFile { name: "text_data.h" code: RUNTIME_TEXT_DATA }
         RuntimeFile { name: "hilen_machine.h" code: RUNTIME_MACHINE_H }
         RuntimeFile { name: "memory.c" code: RUNTIME_MEMORY_C }
         RuntimeFile { name: "memory.h" code: RUNTIME_MEMORY_H }
@@ -154,6 +165,9 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "text.h" code: RUNTIME_TEXT_H }
         RuntimeFile { name: "thread.c" code: RUNTIME_THREAD_C }
         RuntimeFile { name: "thread.h" code: RUNTIME_THREAD_H }
+        RuntimeFile { name: "hilen_sync.h" code: RUNTIME_SYNC_H }
+        RuntimeFile { name: "storage.h" code: RUNTIME_STORAGE_H }
+        RuntimeFile { name: "storage.c" code: RUNTIME_STORAGE_C }
         RuntimeFile { name: "time.c" code: RUNTIME_TIME_C }
         RuntimeFile { name: "time.h" code: RUNTIME_TIME_H }
     ]

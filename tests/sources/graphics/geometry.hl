@@ -1,0 +1,19 @@
+main {
+    box = gm.rect(-3.5, 2, 19, 8)
+    if box.origin.x != -3.5 or box.origin.y != 2 or box.size.width != 19 or box.size.height != 8 {
+        exit(1)
+    }
+    if box.center.x != 6 or box.center.y != 6 or not box.contains(-3.5, 2) or box.contains(15.5, 2) {
+        exit(2)
+    }
+    next = gm.Rect {}
+    next.below(box, 3)
+    if not gm.same_rect(next, gm.rect(-3.5, 13, 19, 8)) or box.intersects(next) {
+        exit(3)
+    }
+    value = gm.hex("#20a0fF")?
+    if value.bytes.hex_text != "#20a0ff" or value.alpha != 1 {
+        exit(4)
+    }
+    print("geometry")
+}

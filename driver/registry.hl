@@ -198,14 +198,15 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool) -
         if not release_file(name) or is_symlink(source) {
             return Err("unsupported source name {name}")
         }
+        if binary_only and name != "hilen.toml" {
+            continue
+        }
         path = join_path(work, name.clone())
         if file_exists(path) {
             return Err("duplicate package source name {name}")
         }
         copy_file(source.clone(), path.clone())?
-        if not binary_only or name == "hilen.toml" {
-            index += "{digest_file(path)?} {name}\n"
-        }
+        index += "{digest_file(path)?} {name}\n"
     }
     if not native.is_empty {
         for item in read_folder(native)?.sorted {
@@ -220,28 +221,58 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool) -
             index += "{digest_file(path)?} {item}\n"
         }
     }
-    project = load_project(work)?
+    if not binary_only and not data.portable_c.is_empty {
+        name = data.portable_c.clone()
+        original = join_path(folder, "native/{name}")
+        path = join_path(work, name.clone())
+        if is_symlink(original) or is_symlink(join_path(folder, "native")) {
+            return Err("{original}: portable C cannot be a symlink")
+        }
+        if file_exists(path) {
+            if digest_file(path)? != digest_file(original)? {
+                return Err("conflicting portable C file {name}")
+            }
+        } else {
+            copy_file(original, path.clone())?
+            index += "{digest_file(path)?} {name}\n"
+        }
+    }
+    project = if binary_only {
+        project_with_sources(work, [:], "", folder)?
+    } else {
+        load_project(work)?
+    }
     if project.has_main or project.exports.is_empty {
         return Err("publish needs a library with exports")
     }
     project.add_readers?
     if not target.is_empty {
-        status = build_library(project, ["-O2" "-I{resolve_path(work)?}"])?
+        status = build_library(project, ["-O2" "-I{resolve_path(work)?}"], join_path(folder, "native"))?
         if status != 0 {
             return Ok(status)
         }
         path = join_path(work, "{target}.hllib")
         rename(join_path(work, "{data.name}.hllib"), path.clone())?
+        if not binary_only and not data.portable_c.is_empty {
+            file = LibraryFile { data: read_bytes(path)? at: 0 }
+            archive = file.native?
+            for name in archive.headers.keys.sorted {
+                header = join_path(work, name.clone())
+                if file_exists(header) {
+                    if read_file(header)? != archive.headers[name] {
+                        return Err("conflicting portable header {name}")
+                    }
+                } else {
+                    write_file(header, archive.headers[name])?
+                    index += "{digest_file(header)?} {name}\n"
+                }
+            }
+        }
         if binary_only {
             file = LibraryFile { data: read_bytes(path)? at: 0 }
             archive = file.native?
             archive.display = archive.signatures.clone()
             archive.save(path.clone())?
-            for input in inputs {
-                if input.ends_with(".hl") {
-                    remove_file(join_path(work, file_name(input)))?
-                }
-            }
         }
         index += "{digest_file(path)?} {target}.hllib\n"
         remove_cache_folder(join_path(work, "target"))?
@@ -406,7 +437,7 @@ Resolution {
             }
             project = project_for_target(source.clone(), [:], identity.clone())?
             project.add_readers?
-            if build_library(project, ["-O2" "-I{resolve_path(source)?}"])? != 0 {
+            if build_library(project, ["-O2" "-I{resolve_path(source)?}"], source)? != 0 {
                 return Err("cannot build {key}")
             }
         }

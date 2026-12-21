@@ -1,42 +1,137 @@
 import C <hilen_machine.h> {
-    hl_unicode(data: [U8], form: I32, mut output: [U8]) -> I64
+    hl_char_properties(code: I64) -> I64
+    hl_decomposition(index: I64) -> I64
+    hl_composition(first: I64, second: I64) -> I64
+}
+
+UnicodeScalars { text: Text at: I64 = 0 }
+
+UnicodeScalars {
+    next_scalar -> I64 {
+        first = I64(text.byte(at))
+        at++
+        if first < 128 {
+            return first
+        }
+        value = if first < 224 {
+            first and 31
+        } else if first < 240 {
+            first and 15
+        } else {
+            first and 7
+        }
+        while at < text.size and (text.byte(at) and 192) == 128 {
+            value = value * 64 + I64(text.byte(at) and 63)
+            at++
+        }
+        value
+    }
 }
 
 display_width(value: Text) -> Result<I64> {
-    buffer: [U8] = []
-    width = hl_unicode(value.bytes, 0, buffer)
-    if width < 0 {
-        return Err("Unicode width unavailable")
+    input = UnicodeScalars { text: value }
+    width = 0
+    while input.at < input.text.size {
+        width += hl_char_properties(input.next_scalar) % 4
     }
     Ok(width)
 }
 
+Normalization {
+    compatibility: Bool
+    codes: [I64] = []
+    classes: [I64] = []
+}
+
+Normalization {
+    ordered(code: I64, rank: I64) {
+        i = codes.count
+        codes.append(code)
+        classes.append(rank)
+        if rank != 0 {
+            while i > 0 and classes[i - 1] > rank {
+                codes[i] = codes[i - 1]
+                classes[i] = classes[i - 1]
+                i = i - 1
+            }
+            codes[i] = code
+            classes[i] = rank
+        }
+    }
+
+    decompose(code: I64) {
+        if 44032 <= code < 55204 {
+            syllable = code - 44032
+            ordered(4352 + syllable / 588, 0)
+            ordered(4449 + syllable / 28 % 21, 0)
+            if syllable % 28 != 0 {
+                ordered(4519 + syllable % 28, 0)
+            }
+        } else {
+            data = hl_char_properties(code)
+            index = data / 2048
+            if index == 0 or not compatibility and data / 1024 % 2 == 1 {
+                ordered(code, data / 4 % 256)
+            } else {
+                for i = 0..hl_decomposition(index) {
+                    decompose(hl_decomposition(index + 1 + i))
+                }
+            }
+        }
+    }
+
+    compose -> I64 {
+        starter = -1
+        previous = 0
+        length = 0
+        for i = 0..codes.count {
+            code = codes[i]
+            rank = classes[i]
+            if starter >= 0 and (previous == 0 or previous < rank) {
+                merged = compose_pair(codes[starter], code)
+                if merged >= 0 {
+                    codes[starter] = merged
+                    continue
+                }
+            }
+            if rank == 0 {
+                starter = length
+            }
+            previous = rank
+            codes[length] = code
+            length++
+        }
+        length
+    }
+}
+
+compose_pair(first: I64, second: I64) -> I64 {
+    if 4352 <= first < 4371 and 4449 <= second < 4470 {
+        return 44032 + (first - 4352) * 588 + (second - 4449) * 28
+    }
+    if 44032 <= first < 55204 and (first - 44032) % 28 == 0 and 4520 <= second < 4547 {
+        return first + second - 4519
+    }
+    hl_composition(first, second)
+}
+
 normalize_text(value: Text, form: Text) -> Result<Text> {
-    mode: I32 = 0
-    if form == "NFD" {
-        mode = 2
-    }
-    if form == "NFKD" {
-        mode = 3
-    }
-    if form == "NFC" {
-        mode = 4
-    }
-    if form == "NFKC" {
-        mode = 5
-    }
-    if mode == 0 {
+    if not ["NFC" "NFD" "NFKC" "NFKD"].contains(form) {
         return Err("unknown normalization form")
     }
-    buffer: [U8] = []
-    length = hl_unicode(value.bytes, mode, buffer)
-    if length < 0 {
-        return Err("Unicode normalization unavailable")
+    input = UnicodeScalars { text: value }
+    state = Normalization { compatibility: form.starts_with("NFK") }
+    while input.at < input.text.size {
+        state.decompose(input.next_scalar)
     }
-    buffer.reserve(length)
-    for i = 0..length { buffer.append(0) }
-    if hl_unicode(value.bytes, mode, buffer) != length {
-        return Err("normalization failed")
+    length = if form.ends_with("C") {
+        state.compose
+    } else {
+        state.codes.count
     }
-    Text.from_bytes(buffer)
+    result = ""
+    for i = 0..length {
+        result += letter(state.codes[i])
+    }
+    Ok(result)
 }

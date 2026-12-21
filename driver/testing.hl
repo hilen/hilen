@@ -48,7 +48,11 @@ run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U
     }
     project.prepare_links(program)?
     generated = compiler.generate_c(program)?
+    project.add_portable_c(generated, "")?
     generated.objects = project.objects
+    if generated.external_headers {
+        flags.insert(0, "-I.headers")
+    }
     root = join_path(project.folder, "target")
     cached = cached_program(root, "{project.name}-tests", project.sources, generated, flags, true, native_tools)?
     if selection.build_only {

@@ -1,24 +1,25 @@
-#include "hilen_regex.h"
-#include <regex.h>
-#include <stdatomic.h>
-#include <stdlib.h>
-#include <string.h>
-
 typedef struct Pattern {
     atomic_int refs;
     regex_t compiled;
 } Pattern;
 
-static thread_local char error[256];
+const char *hl_regex_error(void) { return hilen_thread_error(); }
 
-const char *hl_regex_error(void) { return error; }
+static void regex_error(int status) {
+    const char *reason = messages;
+    while (status > 0 && *reason) {
+        reason += strlen(reason) + 1;
+        status--;
+    }
+    hilen_set_thread_error(*reason ? reason : "regular expression error");
+}
 
 RegexHandle hl_regex_compile(const char *pattern) {
     Pattern *p = calloc(1, sizeof *p);
-    if (!p) { strcpy(error, "allocation failed"); return NULL; }
+    if (!p) { regex_error(REG_ESPACE); return NULL; }
     int status = regcomp(&p->compiled, pattern, REG_EXTENDED);
     if (status) {
-        regerror(status, &p->compiled, error, sizeof error);
+        regex_error(status);
         free(p);
         return NULL;
     }
@@ -48,11 +49,11 @@ MatchHandle hl_regex_find(RegexHandle handle, const char *input, int64_t start) 
     Pattern *p = handle;
     size_t count = hl_match_count(p);
     regmatch_t *values = calloc(count, sizeof *values);
-    if (!values) { strcpy(error, "allocation failed"); return NULL; }
+    if (!values) { regex_error(REG_ESPACE); return NULL; }
     int status = regexec(&p->compiled, input + start, count, values, start ? REG_NOTBOL : 0);
     if (status) {
-        error[0] = 0;
-        if (status != REG_NOMATCH) regerror(status, &p->compiled, error, sizeof error);
+        if (status == REG_NOMATCH) hilen_set_thread_error("");
+        else regex_error(status);
         free(values);
         return NULL;
     }

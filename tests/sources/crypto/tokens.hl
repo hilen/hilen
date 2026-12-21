@@ -1,0 +1,52 @@
+Claims { iss: Text exp: I64 }
+
+main {
+    key = "12345678901234567890".bytes
+    if otp.hotp(key, 0, 6)? != "755224" {
+        exit(1)
+    }
+    if otp.totp(crypto.base32(key), 59, 30, 8)? != "94287082" {
+        exit(1)
+    }
+    if crypto.base32("foo".bytes) != "MZXW6===" or crypto.base64url([255 255])? != "__8" {
+        exit(1)
+    }
+    if crypto.hex(crypto.sha1("abc".bytes)?) != "a9993e364706816aba3e25717850c26c9cd0d89d" {
+        exit(1)
+    }
+    if crypto.sha384(key)?.count != 48 or crypto.sha512(key)?.count != 64 {
+        exit(1)
+    }
+    if not otp.provision("Company", "test user", "MZXW6")?.contains("test%20user") {
+        exit(1)
+    }
+    private = `-----BEGIN PRIVATE KEY-----
+    MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg4z26P65FC87wufsz
+    6qKAquB4p+3HenvbcfYVUyczphShRANCAATEnsDOr56pdrZ/ks0t8E/JKMVSWbeQ
+    3wytad5pMSadBcRTItmSn1xInZwpRbGT71mC5iERR1ydmmpaUdGecIRy
+    -----END PRIVATE KEY-----
+    `
+    public = `-----BEGIN PUBLIC KEY-----
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExJ7Azq+eqXa2f5LNLfBPySjFUlm3
+    kN8MrWneaTEmnQXEUyLZkp9cSJ2cKUWxk+9ZguYhEUdcnZpqWlHRnnCEcg==
+    -----END PUBLIC KEY-----
+    `
+    signature = crypto.unhex("162f1ece315a3658563e4ccded132cf039befa328fe5a83463813529283bff3bdadf26a77cba8d2826fe570245e224d4827158706038264bf43ded688506c963")?
+    if not crypto.p256_verify(public, "abc".bytes, signature)? or crypto.p256_verify(public, [], signature)? {
+        exit(2)
+    }
+    jwt.verify<Claims>("broken", public, 59) { Ok(_) exit(3) Err(_) {} }
+    token = jwt.sign(Claims { iss: "issuer" exp: 60 }, "test", private)?
+    result: Claims = jwt.verify<Claims>(token, public, 59)?
+    if result.iss != "issuer" {
+        exit(1)
+    }
+    jwt.verify<Claims>(token, public, 60) { Ok(_) exit(1) Err(_) {} }
+    jwt.verify<Claims>(token + "x", public, 59) { Ok(_) exit(1) Err(_) {} }
+    seed_bytes = crypto.secure_bytes(32)?
+    signed = jwt.sign_ed25519(Claims { iss: "example" exp: 60 }, "test", seed_bytes)?
+    if jwt.verify_ed25519<Claims>(signed, crypto.ed25519_public(seed_bytes)?, 59)?.iss != "example" {
+        exit(1)
+    }
+    print("packages passed")
+}

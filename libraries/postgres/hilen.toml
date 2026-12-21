@@ -1,6 +1,8 @@
 [package]
 name = "postgres"
+portable-c = "driver.c"
 version = "1.1.0"
 
 [dependencies]
 db = { path = "../db" }
+tls = { path = "../tls" }

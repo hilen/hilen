@@ -1,14 +1,161 @@
-import std.json
+import std.math
 
-Change { name: Text before: Text after: Text }
-Patch { before: Text patch: Text }
+patch_lines(text: Text) -> [Text] {
+    pieces = text.split("\n")
+    lines: [Text] = []
+    for i = 0..pieces.count {
+        if i + 1 < pieces.count {
+            lines.append(pieces[i] + "\n")
+        } else if not pieces[i].is_empty {
+            lines.append(pieces[i].clone())
+        }
+    }
+    lines
+}
+
+patch_line(prefix: Text, value: Text) -> Text {
+    if value.ends_with("\n") {
+        return prefix + value
+    }
+    prefix + value + "\n\\ No newline at end of file\n"
+}
 
 unified(name: Text, before: Text, after: Text) -> Result<Text> {
-    input = Change { name: name before: before after: after }
-    from_json<Text>(formats.invoke("diff", json(input))?)
+    if name.contains("\n") or name.contains(letter(13)) {
+        return Err("invalid patch name")
+    }
+    result = "--- {name}\n+++ {name}\n"
+    if before == after {
+        return Ok(result)
+    }
+    old = patch_lines(before)
+    fresh = patch_lines(after)
+    same = 0
+    while same < old.count and same < fresh.count and old[same] == fresh[same] {
+        same++
+    }
+    tail = 0
+    while tail < old.count - same and tail < fresh.count - same and old[old.count - 1 - tail] == fresh[fresh.count - 1 - tail] {
+        tail++
+    }
+    start = max(0, same - 3)
+    context = min(3, tail)
+    removed = old.count - tail + context - start
+    added = fresh.count - tail + context - start
+    left = start + min(1, removed)
+    right = start + min(1, added)
+    result += "@@ -{left},{removed} +{right},{added} @@\n"
+    for i = start..same {
+        result += patch_line(" ", old[i].clone())
+    }
+    for i = same..old.count - tail {
+        result += patch_line("-", old[i].clone())
+    }
+    for i = same..fresh.count - tail {
+        result += patch_line("+", fresh[i].clone())
+    }
+    for i = old.count - tail..old.count - tail + context {
+        result += patch_line(" ", old[i].clone())
+    }
+    Ok(result)
+}
+
+Span { start: I64 count: I64 }
+
+patch_number(text: Text) -> Result<I64> {
+    if text.is_empty or text.size > 16 {
+        return Err("invalid patch number")
+    }
+    number = 0
+    for byte in text.bytes {
+        if byte < '0' or byte > '9' {
+            return Err("invalid patch number")
+        }
+        number = number * 10 + I64(byte) - 48
+    }
+    Ok(number)
+}
+
+patch_span(text: Text, prefix: Text) -> Result<Span> {
+    if not text.starts_with(prefix) or text.size < 2 {
+        return Err("invalid patch range")
+    }
+    values = text.part(1, text.size - 1).split(",")
+    if values.count > 2 {
+        return Err("invalid patch range")
+    }
+    start = patch_number(values[0].clone())?
+    count = 1
+    if values.count == 2 {
+        count = patch_number(values[1].clone())?
+    }
+    Ok(Span { start: start - min(count, 1) count: count })
 }
 
 apply(before: Text, patch: Text) -> Result<Text> {
-    input = Patch { before: before patch: patch }
-    from_json<Text>(formats.invoke("patch", json(input))?)
+    source = patch_lines(before)
+    lines = patch_lines(patch)
+    at = 0
+    while at < lines.count and (lines[at].starts_with("Index: ") or lines[at].starts_with("===") or lines[at].starts_with("diff ") or lines[at].starts_with("index ")) {
+        at++
+    }
+    if at + 2 > lines.count or not lines[at].starts_with("--- ") or not lines[at + 1].starts_with("+++ ") {
+        return Err("invalid patch header")
+    }
+    at += 2
+    consumed = 0
+    written = 0
+    result = ""
+    while at < lines.count {
+        words = lines[at].words
+        if words.count < 4 or words[0] != "@@" or words[3] != "@@" {
+            return Err("invalid patch hunk")
+        }
+        left = patch_span(words[1].clone(), "-")?
+        right = patch_span(words[2].clone(), "+")?
+        if left.start < consumed or left.start > source.count {
+            return Err("patch does not apply")
+        }
+        while consumed < left.start {
+            result += source[consumed]
+            consumed++
+            written++
+        }
+        if written != right.start {
+            return Err("invalid output range")
+        }
+        at++
+        while at < lines.count and not lines[at].starts_with("@@ ") {
+            line = lines[at].clone()
+            at++
+            if line.size < 2 or not ["+" "-" " "].contains(line.part(0, 0)) {
+                return Err("invalid patch line")
+            }
+            value = line.part(1, line.size - 1).clone()
+            if at < lines.count and lines[at].trim == "\\ No newline at end of file" {
+                if value.size < 2 or not value.ends_with("\n") {
+                    return Err("invalid newline marker")
+                }
+                value = value.part(0, value.size - 2).clone()
+                at++
+            }
+            if line.byte(0) != '+' {
+                if consumed >= source.count or source[consumed] != value {
+                    return Err("patch does not apply")
+                }
+                consumed++
+            }
+            if line.byte(0) != '-' {
+                result += value
+                written++
+            }
+        }
+        if consumed != left.start + left.count or written != right.start + right.count {
+            return Err("patch length mismatch")
+        }
+    }
+    for i = consumed..source.count {
+        result += source[i]
+    }
+    Ok(result)
 }

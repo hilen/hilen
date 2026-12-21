@@ -1,21 +1,23 @@
 # Databases
 
-Run `hl add db` and add one driver with `hl add sqlite` or `hl add postgres`.
-The macOS arm64 and Linux x64 packages include the native drivers.
-The compiler rejects a project that includes both drivers.
-The [SQLite example](../examples/libraries/sqlite) shows the project layout.
+Add `db` and the driver packages the app needs. The
+[SQLite example](../examples/libraries/sqlite) shows the project layout.
+When using both drivers, select each explicitly with `sqlite.open_database`
+or `postgres.open_database`. See the [two-driver test](../tests/sources/database/persistence/both.hl).
 
 ## Build a driver from source
 
-Run these commands from the repository root.
+Run `make sqlite` to prepare SQLite with the
+[Hilen file system](../libraries/sqlite/native/vfs.c). The build uses
+rollback journals and omits write-ahead logging. Run `make postgres`
+to prepare TLS and the PostgreSQL release folder. The client implements
+the [wire protocol](../libraries/postgres/wire.hl) in Hilen. The application
+does not link a system copy of SQLite or libpq.
 
-- For SQLite, run `make sqlite`. The client needs SQLite headers and `libsqlite3`.
-- For PostgreSQL, set `PG_PREFIX` to the PostgreSQL installation folder and
-  run `make postgres`. The default folder is `target/pg`.
-
-Pass `-Ilibraries/db/native -Ltarget/native` to `hl run` before the project
-path. For PostgreSQL also pass `-I"$PG_PREFIX/include" -L"$PG_PREFIX/lib"`.
-The PostgreSQL driver links [libpq](https://www.postgresql.org/docs/current/libpq.html).
+The server tools are needed for tests against a local PostgreSQL instance.
+Set `PG_PREFIX` to its installation prefix if it differs from `target/pg`.
+`make test-database-packages` exercises the compiled packages, including
+persistence across processes and both drivers in the same app.
 
 ## Connections and queries
 

@@ -1,5 +1,6 @@
 OBJECT_MAGIC = "HILENST2"
 UNIVERSAL_MAGIC = "HILENST3"
+HEADER_MAGIC = "HILENST4"
 LIBRARY_ABI = "hilen-abi-1"
 INDIRECT_ABI = "hilen-abi-1+indirect"
 UNIVERSAL_FILE = "universal.hllib"
@@ -27,6 +28,7 @@ Requirement {
 }
 
 ObjectArchive {
+    headers: [Text: Text] = [:]
     needs: [Requirement]
     links: [Text]
     identity: Text
@@ -45,12 +47,15 @@ object_stamp(bytes: [U8]) -> I64 {
 }
 
 LibraryFile {
-    store(bytes: [U8]) {
-        size = bytes.count
+    store_size(size: I64) {
         for i = 0..8 {
             data.append(U8(size % 256))
             size = size / 256
         }
+    }
+
+    store(bytes: [U8]) {
+        store_size(bytes.count)
         for byte in bytes { data.append(byte) }
     }
 
@@ -58,8 +63,11 @@ LibraryFile {
         if data.count < OBJECT_MAGIC.size {
             return Err("missing library header")
         }
-        universal = data[7] == '3'
-        magic = if universal {
+        bundled = data[7] == '4'
+        universal = data[7] == '3' or bundled
+        magic = if bundled {
+            HEADER_MAGIC
+        } else if universal {
             UNIVERSAL_MAGIC
         } else {
             OBJECT_MAGIC
@@ -90,6 +98,17 @@ LibraryFile {
         }
         links = text?.lines
         if universal {
+            headers: [Text: Text] = [:]
+            if bundled {
+                total = number?
+                for i = 0..total {
+                    name = text?
+                    if not interface_header(name) or headers.contains(name) {
+                        return Err("invalid or duplicate library header {name}")
+                    }
+                    headers[name] = text?
+                }
+            }
             objects: [Text: [U8]] = [:]
             for target in library_targets {
                 if text? != target {
@@ -110,7 +129,7 @@ LibraryFile {
             if text? != "{checksum}" or at != data.count {
                 return Err("library object checksum mismatch")
             }
-            return Ok(ObjectArchive { needs: needs links: links identity: identity package: package display: display signatures: signatures names: names objects: objects })
+            return Ok(ObjectArchive { headers: headers needs: needs links: links identity: identity package: package display: display signatures: signatures names: names objects: objects })
         }
         stamp = text?
         size = frame?
@@ -142,6 +161,8 @@ ObjectArchive {
     encoded -> [U8] {
         magic = if objects.is_empty {
             OBJECT_MAGIC
+        } else if not headers.is_empty {
+            HEADER_MAGIC
         } else {
             UNIVERSAL_MAGIC
         }
@@ -151,11 +172,7 @@ ObjectArchive {
         file.store(display.bytes)
         file.store(signatures.bytes)
         file.store(names.bytes)
-        count = needs.count
-        for i = 0..8 {
-            file.data.append(U8(count % 256))
-            count = count / 256
-        }
+        file.store_size(needs.count)
         for item in needs {
             file.store(item.name.bytes)
             file.store(item.api.bytes)
@@ -165,6 +182,13 @@ ObjectArchive {
             file.store("{object_stamp(object)}".bytes)
             file.store(object)
         } else {
+            if not headers.is_empty {
+                file.store_size(headers.keys.count)
+                for name in headers.keys.sorted {
+                    file.store(name.bytes)
+                    file.store(headers[name].bytes)
+                }
+            }
             for target in library_targets {
                 file.store(target.bytes)
                 file.store(objects[target])
@@ -177,6 +201,30 @@ ObjectArchive {
 }
 
 Project {
+    add_portable_c(generated: compiler.GeneratedC, library_native: Text) -> Result {
+        if library_native.is_empty and loaded.contains("db") and loaded.contains("postgres") and not loaded.contains("sqlite") {
+            generated.source = "#define HILEN_POSTGRES_DEFAULT\n" + generated.source
+        }
+        for key in portable_c.keys.sorted {
+            if not library_native.is_empty and key != name {
+                continue
+            }
+            directory = if library_native.is_empty {
+                join_path(loaded[key].clone(), "native")
+            } else {
+                library_native.clone()
+            }
+            path = join_path(directory, portable_c[key].clone())
+            if is_symlink(directory) or is_symlink(path) {
+                return Err("{path}: portable C cannot be a symlink")
+            }
+            part = ".native/{key}.c"
+            generated.parts[part.clone()] = read_file(path)?
+            generated.source += "\n#include \"{part}\"\n"
+        }
+        Ok
+    }
+
     interface_text(program: compiler.TypedProgram, key: Text) -> Result<Text> {
         library_interface(program, key, false)
     }
@@ -202,6 +250,7 @@ Project {
     }
 
     prepare_links(program: compiler.TypedProgram) -> Result {
+        program.bundled_headers = bundled_headers.clone()
         for item in requirements {
             if library_interface(program, item.name.clone(), item.signatures)? != item.api {
                 return Err("`{item.owner}` was built with another `{item.name}`, build `{item.owner}` again")
@@ -238,6 +287,12 @@ Project {
         if archive.package != key {
             return Err("{path}: expected library {key}, found {archive.package}")
         }
+        for name in archive.headers.keys {
+            if bundled_headers.contains(name) and bundled_headers[name] != archive.headers[name] {
+                return Err("{path}: conflicting library header {name}")
+            }
+            bundled_headers[name.clone()] = archive.headers[name].clone()
+        }
         unit = source_unit(path.clone(), archive.signatures.clone())?
         for item in archive.needs {
             if not siblings.contains(item.name) {
@@ -265,36 +320,84 @@ Project {
     }
 }
 
-build_library(project: Project, flags: [Text]) -> Result<U8> {
+interface_header(name: Text) -> Bool = name.ends_with(".h") and release_file(name)
+
+sqlite_interface(output: Text, flags: [Text]) -> Result {
+    for flag in flags {
+        if flag.starts_with("-I") and flag.size > 2 and file_exists(join_path(flag.part(2, flag.size - 1), "sqlite3.h")) {
+            return Ok
+        }
+    }
+    header = "/usr/include/sqlite3.h"
+    if platform == "macos" {
+        sdk = capture("/usr/bin/xcrun", ["--show-sdk-path"])?
+        if sdk.code != 0 {
+            return Err(sdk.errors)
+        }
+        header = join_path(sdk.output.trim, "usr/include/sqlite3.h")
+    }
+    if file_exists(header) {
+        directory = join_path(output, ".sqlite")
+        make_folder(directory)?
+        copy_file(header, join_path(directory, "sqlite3.h"))?
+        flags.append("-idirafter.sqlite")
+    }
+    Ok
+}
+
+build_library(project: Project, flags: [Text], native: Text) -> Result<U8> {
     program = compiler.check_entry(project.files.clone(), "")?
     project.prepare_links(program)?
+    headers: [Text: Text] = [:]
+    for name in program.headers {
+        if not interface_header(name) {
+            continue
+        }
+        path = join_path(native, name.clone())
+        if not file_exists(path) {
+            continue
+        }
+        if is_symlink(path) or is_symlink(native) {
+            return Err("{path}: library headers cannot be symlinks")
+        }
+        code = read_file(path)?
+        if program.bundled_headers.contains(name) and program.bundled_headers[name] != code {
+            return Err("{path}: conflicting library header {name}")
+        }
+        headers[name.clone()] = code.clone()
+        program.bundled_headers[name.clone()] = code
+    }
     needs: [Requirement] = []
     imports = project.files[0].imports.clone()
     for key in imports {
         api = project.library_interface(program, key.clone(), true)?
         needs.append(Requirement { owner: project.name.clone() name: key.clone() api: api })
     }
-    view = LibraryView { program: program sources: project.sources exports: project.exports.clone() private: Set<Text>() }
+    view = LibraryView { program: program sources: project.sources.clone() exports: project.exports.clone() private: Set<Text>() }
     display = view.public_text?
     view.signatures = true
     signatures = view.public_text?
     view.program.module = project.name.clone()
     generated = compiler.generate_c(view.program)?
+    if project.portable_c.contains(project.name) {
+        flags.append("-I{resolve_path(native)?}")
+    }
+    project.add_portable_c(generated, native)?
     output = join_path(project.folder, "target/.c/{project.name}/object-{now.stamp}-{I64(random * 1000000000)}")
     make_folder(output)?
     if not read_folder(output)?.is_empty {
         return Err("{output}: build folder must be empty")
     }
-    write_file(join_path(output, "program.h"), generated.header)?
-    write_file(join_path(output, "program.c"), generated.source)?
+    write_generated(output, generated)?
     write_runtime(output)?
     names = project.exports.join("\n")
     path = join_path(project.folder, "{project.name}.hllib")
-    archive = ObjectArchive { needs: needs links: generated.libraries package: project.name identity: LIBRARY_ABI display: display signatures: signatures names: names }
+    archive = ObjectArchive { headers: headers needs: needs links: generated.libraries package: project.name identity: LIBRARY_ABI display: display signatures: signatures names: names }
     if generated.portable_arguments {
         archive.identity = INDIRECT_ABI
     }
     if generated.external_headers {
+        flags.insert(0, "-I.headers")
         for flag in project.profiles.debug.flags {
             if flag.starts_with("-I") and flag.size > 2 and not flags.contains(flag) {
                 flags.append(flag.clone())
@@ -306,16 +409,9 @@ build_library(project: Project, flags: [Text]) -> Result<U8> {
                 flags.append("-I{directory}")
             }
         }
-        include = if platform == "macos" {
-            sdk = capture("/usr/bin/xcrun", ["--show-sdk-path"])?
-            if sdk.code != 0 {
-                return Err(sdk.errors)
-            }
-            join_path(sdk.output.trim, "usr/include")
-        } else {
-            "/usr/include"
-        }
-        flags.append("-idirafter{include}")
+    }
+    if archive.links.contains("sqlite3") {
+        sqlite_interface(output, flags)?
     }
     cc = library_compiler?
     for target in library_targets {

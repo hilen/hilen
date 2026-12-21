@@ -1,2 +1,4 @@
+also = ["../window", "../gpu", "../ui", "../libs/gm"]
+
 # Built per machine, so they must not travel.
 skip = [".venv", "__pycache__", ".ruff_cache"]

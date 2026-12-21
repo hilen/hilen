@@ -1,0 +1,16 @@
+main {
+    conn = sqlite.open_database("fruit.db")?
+    rows = conn.query("SELECT name FROM fruit WHERE id = 1", [])?
+    if rows.count != 1 or rows[0].get("name")?.encoded != "\"pear\"" {
+        exit(1)
+    }
+    conn.run("DELETE FROM fruit", []) {
+        Ok { exit(1) }
+        Err(reason) {
+            if not reason.contains("readonly") {
+                exit(1)
+            }
+        }
+    }
+    print("read-only file passed")
+}

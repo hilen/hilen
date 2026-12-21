@@ -2,11 +2,12 @@
 
 ## Highest priority
 
-[Portable libraries](portable-libraries.md) come first. The next task is
-to make the shared `db` code and SQLite work from compiled packages alone.
-Verify that data survives closing and reopening the app, then test PostgreSQL
-against a real server.
+The next [portable library](portable-libraries.md) task is
+[browser graphics](graphics.md). Start by linking a compiled `window`
+package in a browser. Open a canvas, deliver a pointer event to Hilen
+and close it. Then add WebGPU drawing and the view tests.
 
+- [Graphics checks](graphics.md#what-runs) See what ran on macOS and Linux and what remains on each platform.
 - [Native dependencies](portable-libraries.md#native-dependencies) Track each library and its tests.
 - [Portable debugging](portable-libraries.md#debugging) Check stack traces, source mapping and unused code on each target.
 - [Stable ABI](portable-libraries.md#stable-abi) Link libraries built by different Hilen compiler versions.
@@ -15,9 +16,9 @@ against a real server.
 ## Other roadmap items
 
 - [Project C files](c-build.md) Compile C sources and search project library folders.
-- [Native graphics](gpu.md#the-flat-wrapper) Use wgpu-native through a C wrapper on macOS.
+- [Native graphics](graphics.md#desktop-and-device-work-still-open) Verify physical displays, Wayland and device services.
 - [Browser builds](webassembly.md) Add C imports, the web client and packages to programs in a browser.
-- [Browser graphics](gpu.md#in-the-browser) Implement the same wrapper in TypeScript over WebGPU.
+- [Rendering design](gpu.md) Keep the native and browser implementations on the same interface.
 - [Windows, iOS and Android](platforms.md) Verify physical devices, signing and platform services.
 - [`import C`](import-c.md) Support structs, callbacks and raw pointers.
 - [Performance](performance.md) Profile the benchmark where Hilen trails most.

@@ -1,11 +1,60 @@
 import std.json
+import std.thread
+import std.time
+
+async cancel_query(conn: db.Database) -> Result {
+    watcher = postgres.open_database("dbname=postgres")?
+    rows = conn.query("SELECT pg_backend_pid() AS pid", [])?
+    pid = rows[0].get("pid")?
+    watcher.run("SET lock_timeout = '3s'", [])?
+    conn.run("SET statement_timeout = '10s'", [])?
+    conn.run("SELECT pg_advisory_lock(pg_backend_pid(), 1)", [])?
+    watcher.run("SELECT pg_advisory_lock($1::int, 2)", [pid.clone()])?
+    // Lock 1 signals entry. Lock 2 holds the query. Lock 3 releases on transaction end.
+    running = spawn conn.run_async("DO $$ BEGIN PERFORM pg_advisory_xact_lock(pg_backend_pid(), 3); PERFORM pg_advisory_unlock(pg_backend_pid(), 1); PERFORM pg_advisory_lock(pg_backend_pid(), 2); END $$", [])
+    watcher.run_async("SELECT pg_advisory_lock($1::int, 1)", [pid.clone()]).await?
+    if running.finished {
+        return Err("PostgreSQL query ended before cancellation")
+    }
+    started = clock
+    running.cancel()
+    watcher.run_async("SELECT pg_advisory_xact_lock($1::int, 3)", [pid]).await?
+    if clock - started >= 3.0 {
+        return Err("PostgreSQL cancellation exceeded the lock timeout")
+    }
+    Ok
+}
+
+failed_transaction(pool: db.Pool) -> Result {
+    conn = pool.acquire?
+    conn.begin?
+    conn.run("CREATE TEMP TABLE leaked (id INTEGER)", [])?
+    conn.run("SELECT 1 / 0", []) {
+        Ok { return Err("division by zero succeeded") }
+        Err(reason) {
+            if not reason.contains("division by zero") {
+                return Err(reason)
+            }
+        }
+    }
+    Ok
+}
+
+check_reuse(pool: db.Pool) -> Result {
+    conn = pool.acquire?
+    conn.run("CREATE TEMP TABLE leaked (id INTEGER)", [])?
+    cancel_query(conn).join
+}
 
 test_pool -> Result<db.Pool> {
     postgres.open_database("host=/dev/null dbname=unavailable connect_timeout=1") {
         Ok(_) { return Err("opened invalid connection") }
         Err(_) {}
     }
-    postgres.open_pool("dbname=postgres", 1, 10)
+    pool = postgres.open_pool("dbname=postgres", 1, 10)?
+    failed_transaction(pool)?
+    check_reuse(pool)?
+    Ok(pool)
 }
 
 release_failed(pool: db.Pool) -> Result {

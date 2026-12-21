@@ -1,0 +1,18 @@
+import std.time
+import std.file
+
+main {
+    device = gpu.request_device?
+    start = now
+    while not device.ready? {
+        if now - start > 10 {
+            exit(1)
+        }
+    }
+    pipeline = device.pipeline(read_file("triangle.wgsl")?)?
+    surface = device.offscreen(256, 256)?
+    if not surface.draw(pipeline, 3)? {
+        exit(2)
+    }
+    print("rendered")
+}

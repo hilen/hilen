@@ -25,6 +25,9 @@ typedef struct hilen_bytes {
 } hilen_bytes;
 
 HILEN_CALL void hilen_add_bytes(hilen_bytes *to, const char *bytes, size_t length);
+HILEN_CALL void *hilen_storage(size_t count, size_t size);
+HILEN_CALL void *hilen_resize_storage(void *data, size_t size);
+HILEN_CALL void hilen_drop_storage(void *data);
 
 #define HILEN_HASH_START 0x9e3779b97f4a7c15u
 

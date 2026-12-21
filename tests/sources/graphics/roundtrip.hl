@@ -1,0 +1,15 @@
+main {
+    box = relay.shift(gm.rect(-7, 9.5, 10, 4), gm.Point { x: 2 y: -3 })
+    if not gm.same_rect(box, gm.rect(-5, 6.5, 10, 4)) {
+        exit(1)
+    }
+    value = relay.fade(gm.color(0.5, 0.75, 1))
+    if value.r != 0.5 or value.g != 0.75 or value.b != 1 or value.alpha != 0.25 {
+        exit(2)
+    }
+    bytes = relay.pack(gm.rgb(231, 1, 125))
+    if bytes.red != 231 or bytes.green != 1 or bytes.blue != 125 {
+        exit(3)
+    }
+    print("roundtrip")
+}

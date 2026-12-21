@@ -1,0 +1,34 @@
+main {
+    key = crypto.unhex("133457799bbcdff1133457799bbcdff1133457799bbcdff1")?
+    iv = crypto.unhex("0000000000000000")?
+    data = crypto.unhex("0123456789abcdef")?
+    cipher = crypto.legacy_triple_des_cbc(key.clone(), iv.clone(), data, true)?
+    if crypto.hex(cipher.clone()) != "85e813540f0ab405" {
+        exit(1)
+    }
+    if crypto.hex(crypto.legacy_triple_des_cbc(key, iv, cipher, false)?) != "0123456789abcdef" {
+        exit(2)
+    }
+    state = crypto.sha256_start?
+    state.update("a".bytes)?
+    if crypto.hex(state.digest?) != "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb" {
+        exit(3)
+    }
+    state.update("bc".bytes)?
+    if crypto.hex(state.digest?) != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+        exit(4)
+    }
+    if crypto.hex(crypto.sha384("abc".bytes)?) != "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7" {
+        exit(5)
+    }
+    if crypto.hex(crypto.sha512("abc".bytes)?) != "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f" {
+        exit(6)
+    }
+    if crypto.hex(crypto.hmac(256, "key".bytes, "The quick brown fox jumps over the lazy dog".bytes)?) != "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8" {
+        exit(7)
+    }
+    crypto.p256_sign("invalid", []) { Ok(_) exit(8) Err(_) {} }
+    crypto.ed25519_sign([], []) { Ok(_) exit(9) Err(_) {} }
+    crypto.unbase64("AR==") { Ok(_) exit(10) Err(_) {} }
+    print("vectors passed")
+}

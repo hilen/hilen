@@ -17,7 +17,6 @@ import C <hilen_db.h> {
     hl_query_drop QueryHandle
     hl_bind(query: QueryHandle, kind: I32, data: [U8]) -> Bool
     hl_execute(query: QueryHandle, background: Bool) -> Bool
-    hl_done QueryHandle -> Bool
     hl_failure QueryHandle -> CText?
     hl_rows QueryHandle -> I64
     hl_columns QueryHandle -> I64
@@ -278,7 +277,6 @@ Database {
 
     async query_async(sql_literal: Text, values: [Value]) -> Result<[Row]> {
         statement = start_query(handle, sql_literal, values, true)?
-        while not hl_done(statement.handle) { sleep(0.001).await }
         statement.result
     }
 
@@ -320,7 +318,6 @@ Database {
 
     async run_async(sql_literal: Text, values: [Value]) -> Result {
         statement = start_query(handle, sql_literal, values, true)?
-        while not hl_done(statement.handle) { sleep(0.001).await }
         statement.result?
         Ok
     }

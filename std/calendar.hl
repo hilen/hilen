@@ -1,7 +1,9 @@
 import C <hilen_machine.h> {
     hl_date_part(input: Text, offset: Bool) -> I64
-    hl_named_zone(stamp: I64, name: Text) -> I64
-    hl_from_named_local(wall: I64, name: Text) -> I64
+    hl_zone_id(name: Text) -> I64
+    hl_zone_field(id: I64, field: I64) -> I64
+    hl_zone_change(index: I64) -> I64
+    hl_zone_offset(index: I64) -> I64
     hl_local_zone(stamp: I64) -> I64
     hl_date_format(stamp: I64, zone: I64, format: Text) -> CText
 }
@@ -19,17 +21,27 @@ parse_local_time(input: Text, zone: Text) -> Result<Time> {
     if zone.contains(letter(0)) {
         return Err("invalid time zone")
     }
-    stamp = hl_from_named_local(wall.stamp, zone)
-    if stamp == 9223372036854775807 {
+    id = hl_zone_id(zone)
+    if id < 0 {
         return Err("time zone unavailable")
     }
-    if stamp == 9223372036854775806 {
+    found = false
+    answer = wall.clone()
+    for shift in [-86400000 0 86400000] {
+        offset = zone_offset_at(id, wall.stamp + shift)
+        stamp = wall.stamp - offset * 1000
+        if zone_offset_at(id, stamp) == offset {
+            if found and answer.stamp != stamp {
+                return Err("ambiguous local time")
+            }
+            answer = Time { stamp: stamp zone: offset }
+            found = true
+        }
+    }
+    if not found {
         return Err("nonexistent local time")
     }
-    if stamp == 9223372036854775805 {
-        return Err("ambiguous local time")
-    }
-    Ok(Time { stamp: stamp zone: (wall.stamp - stamp) / 1000 })
+    Ok(answer)
 }
 
 from_unix(seconds: I64) -> Result<Time> {
@@ -52,11 +64,11 @@ Time {
         if name.contains(letter(0)) {
             return Err("invalid time zone")
         }
-        offset = hl_named_zone(stamp, name)
-        if offset > 86400 {
+        id = hl_zone_id(name)
+        if id < 0 {
             return Err("unknown time zone")
         }
-        Ok(Time { stamp: stamp zone: offset })
+        Ok(Time { stamp: stamp zone: zone_offset_at(id, stamp) })
     }
 
     format_time(pattern: Text) -> Result<Text> {
@@ -90,4 +102,34 @@ Time {
         }
         Ok(date + "{sign}{hours / 10}{hours % 10}:{minutes / 10}{minutes % 10}")
     }
+}
+
+zone_offset_at(id: I64, stamp: I64) -> I64 {
+    second = stamp / 1000
+    if stamp % 1000 < 0 {
+        second = second - 1
+    }
+    first = hl_zone_field(id, 0)
+    end = hl_zone_field(id, 1)
+    if (first == end or second > hl_zone_change(end - 1)) and hl_zone_field(id, 4) != 0 {
+        first = hl_zone_field(id, 3)
+        end = hl_zone_field(id, 4)
+        // Gregorian weekdays and leap years repeat every 400 years.
+        cycle = 12622780800
+        second = 946684800 + ((second - 946684800) % cycle + cycle) % cycle
+    }
+    lo = first
+    hi = end
+    while lo < hi {
+        middle = (lo + hi) / 2
+        if hl_zone_change(middle) <= second {
+            lo = middle + 1
+        } else {
+            hi = middle
+        }
+    }
+    if lo == first {
+        return hl_zone_field(id, 2)
+    }
+    hl_zone_offset(lo - 1)
 }

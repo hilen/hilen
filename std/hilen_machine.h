@@ -59,9 +59,13 @@ HILEN_CALL int32_t hl_key(int32_t timeout);
 HILEN_CALL const char *hl_background(int32_t timeout);
 
 HILEN_CALL int64_t hl_date_part(const char *input, int32_t offset);
-HILEN_CALL int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size);
-HILEN_CALL int64_t hl_named_zone(int64_t stamp, const char *name);
-HILEN_CALL int64_t hl_from_named_local(int64_t wall, const char *name);
+HILEN_CALL int64_t hl_char_properties(int64_t code);
+HILEN_CALL int64_t hl_decomposition(int64_t index);
+HILEN_CALL int64_t hl_composition(int64_t first, int64_t second);
+HILEN_CALL int64_t hl_zone_id(const char *name);
+HILEN_CALL int64_t hl_zone_field(int64_t id, int64_t field);
+HILEN_CALL int64_t hl_zone_change(int64_t index);
+HILEN_CALL int64_t hl_zone_offset(int64_t index);
 typedef struct HilenPty HilenPty;
 HILEN_CALL HilenPty *hl_pty_open(void);
 HILEN_CALL void hl_pty_drop(HilenPty *pty);

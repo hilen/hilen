@@ -1,0 +1,154 @@
+TarBlock { bytes: [U8] = [] }
+
+TarBlock {
+    field(at: I64, text: Text) {
+        for i = 0..text.size {
+            bytes[at + i] = text.byte(i)
+        }
+    }
+
+    octal(at: I64, digits: I64, number: I64) {
+        value = number
+        for i = 0..digits {
+            bytes[at + digits - 1 - i] = U8(value % 8 + 48)
+            value = value / 8
+        }
+    }
+
+    checksum(at: I64) -> I64 {
+        total = 0
+        for i = 0..512 {
+            if 148 <= i < 156 {
+                total += 32
+            } else {
+                total += I64(bytes[at + i])
+            }
+        }
+        total
+    }
+
+    number(at: I64, length: I64) -> Result<I64> {
+        value = 0
+        ended = false
+        for i = 0..length {
+            digit = bytes[at + i]
+            if digit == 0 or digit == 32 {
+                if value != 0 or digit == 0 {
+                    ended = true
+                }
+            } else if ended or digit < '0' or digit > '7' {
+                return Err("invalid tar number")
+            } else {
+                value = value * 8 + I64(digit) - 48
+            }
+        }
+        Ok(value)
+    }
+
+    name_at(at: I64, length: I64) -> Result<Text> {
+        end = at
+        while end < at + length and bytes[end] != 0 {
+            end++
+        }
+        if end == at {
+            return Ok("")
+        }
+        Text.from_bytes(bytes.slice(at, end - 1).clone())
+    }
+}
+
+make_tar(files: [Text: [U8]]) -> Result<[U8]> {
+    result: [U8] = []
+    for name in files.keys.sorted {
+        header = TarBlock {}
+        for i = 0..512 {
+            header.bytes.append(0)
+        }
+        if name.size <= 100 {
+            header.field(0, name.clone())
+        } else {
+            cut = 0
+            for i = 1..name.size {
+                if i <= 155 and name.size - i - 1 <= 100 and name.byte(i) == '/' {
+                    cut = i
+                }
+            }
+            if cut == 0 {
+                return Err("tar path too long")
+            }
+            header.field(345, name.part(0, cut - 1).clone())
+            header.field(0, name.part(cut + 1, name.size - 1).clone())
+        }
+        header.octal(100, 7, 420)
+        header.octal(108, 7, 0)
+        header.octal(116, 7, 0)
+        header.octal(124, 11, files[name].count)
+        header.octal(136, 11, 0)
+        header.field(156, "0")
+        header.field(257, "ustar")
+        header.field(263, "00")
+        sum = header.checksum(0)
+        header.octal(148, 6, sum)
+        header.bytes[155] = 32
+        result += header.bytes
+        result += files[name].clone()
+        while result.count % 512 != 0 {
+            result.append(0)
+        }
+    }
+    for i = 0..1024 {
+        result.append(0)
+    }
+    Ok(result)
+}
+
+read_tar(data: [U8]) -> Result<[Text: [U8]]> {
+    block = TarBlock { bytes: data }
+    files: [Text: [U8]] = [:]
+    at = 0
+    total = 0
+    while at + 512 <= block.bytes.count {
+        if block.bytes[at] == 0 {
+            if at + 1024 > block.bytes.count {
+                return Err("missing tar end marker")
+            }
+            for i = at..block.bytes.count {
+                if block.bytes[i] != 0 {
+                    return Err("invalid tar end marker")
+                }
+            }
+            return Ok(files)
+        }
+        if block.number(at + 148, 8)? != block.checksum(at) {
+            return Err("invalid tar checksum")
+        }
+        name = block.name_at(at, 100)?
+        if block.name_at(at + 257, 6)? == "ustar" {
+            prefix = block.name_at(at + 345, 155)?
+            if not prefix.is_empty {
+                name = prefix + "/" + name
+            }
+        }
+        safe_path(name.clone())?
+        size = block.number(at + 124, 12)?
+        kind = block.bytes[at + 156]
+        at += 512
+        total += size
+        if size > block.bytes.count - at or total > 67108864 {
+            return Err("truncated or oversized tar entry")
+        }
+        if kind == '5' and size == 0 {
+            continue
+        }
+        if kind != 0 and kind != '0' or name.ends_with("/") or files.contains(name) {
+            return Err("duplicate or unsupported tar entry")
+        }
+        entry: [U8] = []
+        if size != 0 {
+            entry = block.bytes.slice(at, at + size - 1).clone()
+        }
+        files[name] = entry
+        at += (size + 511) / 512 * 512
+    }
+    Err("truncated tar archive")
+}

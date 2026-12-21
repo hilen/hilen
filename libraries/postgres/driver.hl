@@ -1,18 +1,13 @@
-import C "hilen_postgres" <hilen_db.h> {
-    hl_postgres_driver -> Bool
+import C <hilen_db.h> {
+    hl_postgres_pool(url: Text, limit: I64, timeout: I64) -> db.PoolHandle?
 }
-import C "pq" <hilen_db.h> {}
 
 open_database(url: Text) -> Result<db.Database> {
-    if not hl_postgres_driver {
-        return Err("cannot load postgres")
-    }
-    db.connect(url)
+    single = open_pool(url, 1, 0)?
+    single.acquire
 }
 
-open_pool(url: Text, limit: I64, timeout_ms: I64) -> Result<db.Pool> {
-    if not hl_postgres_driver {
-        return Err("cannot load postgres")
-    }
-    db.pool(url, limit, timeout_ms)
+open_pool(url: Text, limit: I64, timeout_ms: I64) -> Result<db.Pool> = hl_postgres_pool(url, limit, timeout_ms) {
+    Some(handle) Ok(db.Pool { handle: handle })
+    None Err("invalid database pool settings or allocation failure")
 }

@@ -31,7 +31,7 @@ exercise_models(driver: Driver) -> Result {
     if read_file(driver.path("models_generated.hl"))? != original {
         return Err("unstable output")
     }
-    source = model_ok(driver, ["run" "-I{repo}/libraries/db/native" "-L{repo}/target/native" "-I{repo}/target/pg/include" "-L{repo}/target/pg/lib" "."])?
+    source = model_ok(driver, ["run" "-I{repo}/libraries/db/native" "-I{repo}/libraries/postgres/native" "-I{repo}/libraries/tls/native" "."])?
     if source != "models passed\n" {
         return Err(source)
     }
@@ -83,7 +83,7 @@ model_cluster(driver: Driver) -> Result {
 }
 
 test postgres_model_generation {
-    if file_exists("target/pg/bin/initdb") and file_exists("target/native/libhilen_postgres.a") {
+    if file_exists("target/pg/bin/initdb") {
         driver_case([
                 "migrations/001_schema.sql": `CREATE TABLE teams(id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, title text NOT NULL);
                 CREATE TABLE members(team_id int REFERENCES teams(id) NOT NULL, user_id bigint NOT NULL, nickname text, tags text[] NOT NULL, PRIMARY KEY(team_id,user_id));`

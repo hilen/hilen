@@ -1,22 +1,137 @@
-import std.json
+import std.file
 
-Packing { kind: Text output: Text files: [Text: [U8]] }
-Reading { kind: Text source: Text }
-Pair { source: Text output: Text }
+import C <hilen_archive.h> {
+    BufferHandle = ArchiveHandle
+    hl_archive_new -> BufferHandle?
+    hl_archive_free BufferHandle
+    hl_zip_start BufferHandle -> Bool
+    hl_zip_add(handle: BufferHandle, name: Text, data: [U8]) -> Bool
+    hl_zip_finish BufferHandle -> Bool
+    hl_zip_open(handle: BufferHandle, data: [U8]) -> I64
+    hl_zip_entry(handle: BufferHandle, index: I64) -> I64
+    hl_archive_copy(handle: BufferHandle, name: Bool, mut data: [U8]) -> Bool
+    hl_archive_size BufferHandle -> I64
+    hl_gzip(handle: BufferHandle, data: [U8], decompress: Bool) -> Bool
+}
+
+Buffer { handle: BufferHandle }
+
+new_buffer -> Result<Buffer> = hl_archive_new {
+    Some(handle) Ok(Buffer { handle: handle })
+    None Err("cannot allocate archive")
+}
+
+Buffer {
+    drop { hl_archive_free(handle) }
+
+    copy(length: I64, name: Bool) -> Result<[U8]> {
+        data: [U8] = []
+        data.reserve(length)
+        for i = 0..length {
+            data.append(0)
+        }
+        if not hl_archive_copy(handle, name, data) {
+            return Err("invalid archive buffer")
+        }
+        Ok(data)
+    }
+
+    bytes -> Result<[U8]> = copy(hl_archive_size(handle), false)
+}
+
+safe_path(name: Text) -> Result {
+    if name.is_empty or name.starts_with("/") or name.contains("\\") or name.contains(letter(0)) or name.contains(":") or name == "__proto__" {
+        return Err("unsafe archive entry")
+    }
+    for part in name.split("/") {
+        if part == ".." {
+            return Err("unsafe archive entry")
+        }
+    }
+    Ok
+}
+
+transform(data: [U8], decompress: Bool) -> Result<[U8]> {
+    buffer = new_buffer?
+    if not hl_gzip(buffer.handle, data, decompress) {
+        return Err("invalid or oversized gzip stream")
+    }
+    buffer.bytes
+}
 
 pack(kind: Text, output: Text, files: [Text: [U8]]) -> Result {
-    formats.perform("pack", json(Packing { kind: kind output: output files: files }))
+    total = 0
+    for name in files.keys {
+        safe_path(name.clone())?
+        total += files[name].count
+        if name.ends_with("/") or total > 67108864 {
+            return Err("expected regular files up to 64 MiB")
+        }
+    }
+    if kind == "zip" {
+        buffer = new_buffer?
+        if not hl_zip_start(buffer.handle) {
+            return Err("cannot start zip archive")
+        }
+        for name in files.keys.sorted {
+            if not hl_zip_add(buffer.handle, name, files[name]) {
+                return Err("cannot add zip entry")
+            }
+        }
+        if not hl_zip_finish(buffer.handle) {
+            return Err("cannot finish zip archive")
+        }
+        return write_bytes(output, buffer.bytes?)
+    }
+    if kind != "tar" and kind != "tar.gz" {
+        return Err("unknown archive format")
+    }
+    bytes = make_tar(files)?
+    if kind == "tar.gz" {
+        return write_bytes(output, transform(bytes, false)?)
+    }
+    write_bytes(output, bytes)
 }
 
 unpack(kind: Text, source: Text) -> Result<[Text: [U8]]> {
-    result = formats.invoke("unpack", json(Reading { kind: kind source: source }))?
-    from_json<[Text: [U8]]>(result)
+    bytes = read_bytes(source)?
+    if kind == "tar" {
+        return read_tar(bytes)
+    }
+    if kind == "tar.gz" {
+        return read_tar(transform(bytes, true)?)
+    }
+    if kind != "zip" {
+        return Err("unknown archive format")
+    }
+    buffer = new_buffer?
+    count = hl_zip_open(buffer.handle, bytes)
+    if count < 0 {
+        return Err("invalid zip archive")
+    }
+    files: [Text: [U8]] = [:]
+    for i = 0..count {
+        length = hl_zip_entry(buffer.handle, i)
+        if length < 1 {
+            return Err("corrupt or oversized zip entry")
+        }
+        name = Text.from_bytes(buffer.copy(length, true)?)?
+        safe_path(name.clone())?
+        if name.ends_with("/") {
+            continue
+        }
+        if files.contains(name) {
+            return Err("duplicate archive entry")
+        }
+        files[name] = buffer.bytes?
+    }
+    Ok(files)
 }
 
 gzip(source: Text, output: Text) -> Result {
-    formats.perform("gzip", json(Pair { source: source output: output }))
+    write_bytes(output, transform(read_bytes(source)?, false)?)
 }
 
 gunzip(source: Text, output: Text) -> Result {
-    formats.perform("gunzip", json(Pair { source: source output: output }))
+    write_bytes(output, transform(read_bytes(source)?, true)?)
 }

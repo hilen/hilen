@@ -36,3 +36,8 @@ int32_t hl_child_signal(HilenChild *child, int32_t force) { return -1; }
 int32_t hl_child_send(HilenChild *child, int32_t number) { return -1; }
 int32_t hl_group_send(HilenChild *child, int32_t number) { return -1; }
 int32_t hl_child_poll(HilenChild *child) { return -1; }
+
+HILEN_CALL char *hl_filter(const char *program, const char *operation, const uint8_t *input, size_t count) {
+    return NULL;
+}
+HILEN_CALL void hl_filter_free(char *value) {}

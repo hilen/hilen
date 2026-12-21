@@ -10,8 +10,15 @@ The [verified workload](portable-libraries.md#evidence-and-limits) covers
 Windows x86-64, the iOS simulator and the Android emulator. See the
 [remaining platform checks](portable-libraries.md#platform-checks) for
 Windows ARM64, physical devices, release signing and clean installs.
-Track [window and graphics services](portable-libraries.md#graphics)
-separately from packaging the console app.
+Use the [graphics checklist](graphics.md#desktop-and-device-work-still-open)
+to verify each native window, renderer and input path separately.
+
+## Desktop graphics
+
+The [Linux installation tests](../../tests/install/graphics.mk) separate the
+machine building an app from the machine running it. The build needs a
+C toolchain. The runtime has Cairo, display libraries and a Vulkan driver.
+See the [desktop results](graphics.md#what-runs) for the limits of each run.
 
 ## Threads
 
@@ -51,12 +58,11 @@ A task waits for socket readiness through kqueue on macOS and epoll on
 Linux. A blocking call outside the task pool uses poll. The
 [Windows runtime](../../std/windows/readiness.c) uses Winsock polling.
 
-Build the native TLS library from the repository root with
-`make tls`. Run the [HTTPS example](../../examples/network/https/main.hl)
-with `hl run examples/network/https/main.hl` from the same folder.
-For a release build, add `--release` after `hl run`. The example uses
-OpenSSL to make a temporary localhost certificate in memory. It also
-accepts a certificate file and a key file after `--`.
+Build the portable TLS source with `make tls`. Run the
+[HTTPS example](../../examples/network/https/main.hl) with
+`hl run examples/network/https/main.hl` from the repository root.
+For a release build, add `--release` after `hl run`. The example accepts
+a certificate file and a key file after `--`.
 
 The example sends three requests over one connection and exits.
 The client shares up to 16 idle connections across the process. A request

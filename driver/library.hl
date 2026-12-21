@@ -183,6 +183,18 @@ LibraryView {
         Err("missing checked function {name}")
     }
 
+    foreign_entry(file: I64, node: compiler.SyntaxNode, entry: compiler.SyntaxNode) {
+        tree = program.files[file].tree
+        source = sources[program.files[file].path]
+        opening = node.token
+        while opening < entry.token and tree.tokens[opening].kind != compiler.LexKind.LeftBrace {
+            opening++
+        }
+        head = source.part(tree.tokens[node.token].start.offset, tree.tokens[opening].end - 1)
+        code = source.part(tree.tokens[entry.token].start.offset, tree.tokens[entry.end - 1].end - 1)
+        "{head}\n    {code}\n}"
+    }
+
     pieces(name: Text) -> Result<[Text]> {
         declarations: [Text] = []
         methods: [Text] = []
@@ -201,12 +213,7 @@ LibraryView {
                         if tree.tokens[entry.token].value != name {
                             continue
                         }
-                        source = sources[program.files[file].path]
-                        opening = node.token
-                        while opening < entry.token and tree.tokens[opening].kind != compiler.LexKind.LeftBrace { opening++ }
-                        head = source.part(tree.tokens[node.token].start.offset, tree.tokens[opening].end - 1)
-                        code = source.part(tree.tokens[entry.token].start.offset, tree.tokens[entry.end - 1].end - 1)
-                        declarations.append("{head}\n    {code}\n}")
+                        declarations.append(foreign_entry(file, node, entry))
                     }
                     continue
                 }
@@ -241,7 +248,33 @@ LibraryView {
         Ok(declarations)
     }
 
+    complete_signatures(parts: [Text], layouts: [Text: Text]) -> Result<Text> {
+        pending = parts.join("\n\n")
+        added = Set<Text>()
+        while not pending.is_empty {
+            tree = compiler.parse_source(pending)?
+            more: [Text] = []
+            for node in tree.nodes {
+                if node.kind == compiler.SyntaxKind.TypeName {
+                    if node.parts[0] >= 0 {
+                        continue
+                    }
+                } else if node.kind != compiler.SyntaxKind.Variable and node.kind != compiler.SyntaxKind.Call {
+                    continue
+                }
+                name = tree.tokens[node.token].value
+                if layouts.contains(name) and added.insert(name.clone()) {
+                    more.append(layouts[name].clone())
+                }
+            }
+            pending = more.join("\n\n")
+            parts += more
+        }
+        Ok(parts.join("\n\n"))
+    }
+
     public_text -> Result<Text> {
+        layouts: [Text: Text] = [:]
         for file = 0..program.files.count {
             if program.files[file].package != package {
                 continue
@@ -254,6 +287,23 @@ LibraryView {
                 if not exports.contains(name) {
                     private.insert(name.clone());
                 }
+                if not signatures {
+                    continue
+                }
+                tree = program.files[file].tree
+                node = tree.nodes[index]
+                if node.kind == compiler.SyntaxKind.ImportBlock {
+                    for i = 1..node.parts.count {
+                        entry = tree.nodes[node.parts[i]]
+                        key = tree.tokens[entry.token].value
+                        if not exports.contains(key) {
+                            layouts[key.clone()] = foreign_entry(file, node, entry)
+                        }
+                    }
+                } else if not exports.contains(name) and (node.kind == compiler.SyntaxKind.Structure or node.kind == compiler.SyntaxKind.Enumeration) {
+                    source = sources[program.files[file].path]
+                    layouts[name.clone()] = source.part(tree.tokens[token].start.offset, tree.tokens[node.end - 1].end - 1).clone()
+                }
             }
         }
         parts: [Text] = []
@@ -263,6 +313,9 @@ LibraryView {
             }
             group = pieces(name.clone())?
             for piece in group { parts.append(piece.clone()) }
+        }
+        if not layouts.keys.is_empty {
+            return complete_signatures(parts, layouts)
         }
         Ok(parts.join("\n\n"))
     }

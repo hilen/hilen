@@ -1,23 +1,28 @@
-import std.file
 import std.system
-import std.json
+
+import C <hilen_process.h> {
+    hl_filter_free frees Text
+    hl_filter(program: Text, operation: Text, input: [U8]) -> Text?
+}
 
 invoke(operation: Text, input: Text) -> Result<Text> {
-    path = temp_path(false)?
-    write_file(path.clone(), input) {
-        Err(reason) {
-            remove_file(path)?
-            return Err(reason)
+    program = env("HILEN_FORMATS").value_or("hilen-formats")
+    if program.is_empty or program.contains(letter(0)) or operation.contains(letter(0)) {
+        return Err("invalid format service or operation")
+    }
+    hl_filter(program, operation, input.bytes) {
+        None Err("format service unavailable")
+        Some(reply) {
+            if reply.size < 2 {
+                return Err("empty format service response")
+            }
+            value = reply.part(1, reply.size - 1).clone()
+            if reply.byte(0) == '-' {
+                return Err(value.trim.clone())
+            }
+            Ok(value)
         }
-        Ok {}
     }
-    call = capture(env("HILEN_FORMATS").value_or("hilen-formats"), [operation path.clone()])
-    remove_file(path)?
-    reply = call?
-    if reply.code != 0 {
-        return Err(reply.errors)
-    }
-    Ok(reply.output)
 }
 
 perform(operation: Text, input: Text) -> Result {

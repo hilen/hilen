@@ -1,0 +1,78 @@
+graphics_library(name: Text) {
+    name == "hilen_ui" or name == "hilen_gpu" or name == "hilen_window"
+}
+
+library_folders(flags: [Text]) -> [Text] {
+    folders: [Text] = []
+    for i = 0..flags.count {
+        flag = flags[i]
+        if flag == "-L" and i + 1 < flags.count {
+            folders.append(flags[i + 1].clone())
+        } else if flag.starts_with("-L") and flag.size > 2 {
+            folders.append(flag.part(2, flag.size - 1).clone())
+        }
+    }
+    folders
+}
+
+runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> {
+    links: [Text] = []
+    native = target == "linux" or target == "macos"
+    required = false
+    for lib in libraries {
+        if native and graphics_library(lib) {
+            required = true
+        } else {
+            links.append("-l{lib}")
+        }
+    }
+    if not required {
+        return Ok(links)
+    }
+    root = env("HILEN_GRAPHICS_RUNTIME").value_or("")
+    folders = library_folders(flags)
+    if not root.is_empty {
+        folders.append(root.clone())
+    }
+    for lib in ["hilen_ui" "hilen_gpu" "hilen_window"] {
+        if not libraries.contains(lib) {
+            continue
+        }
+        found = false
+        for folder in folders {
+            path = join_path(folder, "lib{lib}.a")
+            if file_exists(path) {
+                links.append(resolve_path(path)?)
+                found = true
+                break
+            }
+        }
+        if not found {
+            if root.is_empty {
+                links.append("-l{lib}")
+            } else {
+                return Err("missing {target} graphics runtime: {root}/lib{lib}.a")
+            }
+        }
+    }
+    if target == "linux" {
+        paths = join_path(root, "loader-paths")
+        if not root.is_empty and file_exists(paths) {
+            for folder in read_file(paths)?.lines {
+                if folder.starts_with("/nix/store/") and not folder.contains(",") and folder_exists(folder) {
+                    links.append("-Wl,-rpath,{folder}")
+                }
+            }
+        }
+        if libraries.contains("hilen_ui") {
+            if not root.is_empty and file_exists(join_path(root, "libcairo.so.2")) {
+                cairo = resolve_path(join_path(root, "libcairo.so.2"))?
+                links.append("-L{parent_folder(cairo)}")
+                links.append("-Wl,-rpath,{parent_folder(cairo)}")
+            }
+            links.append("-l:libcairo.so.2")
+        }
+        links.append("-ldl")
+    }
+    Ok(links)
+}

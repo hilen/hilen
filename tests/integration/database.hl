@@ -31,7 +31,8 @@ test database_rejects_unsafe_queries {
     }
     database_rejection(`conn.table(Fruit).where(Fruit.missing == 1).all()?`, false, "unknown database field")!
     database_rejection(`conn.table(Fruit).where(Fruit.id == input).all()?`, false, "I64")!
-    database_rejection(`conn.run("SELECT 1", [])?`, true, "select one database backend")!
+    database_rejection(`db.connect(":memory:")?`, true, "choose sqlite or postgres")!
+    database_rejection(`db.pool(":memory:", 1, 0)?`, true, "choose sqlite or postgres")!
 }
 
 test database_sqlite {

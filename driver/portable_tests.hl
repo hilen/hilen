@@ -13,6 +13,61 @@ test portable_rejects_truncated_objects {
     }
 }
 
+test portable_database_header {
+    check_database_header()!
+}
+
+check_database_header -> Result {
+    root = join_path(current_folder?, "target/portable-header")
+    folder = join_path(root, "db")
+    make_folder(join_path(folder, "native"))?
+    write_file(join_path(root, "stdint.h"), "#error host stdint.h reached a portable object\n")?
+    for name in source_paths("libraries/db", true)? {
+        write_file(join_path(folder, file_name(name)), read_file(name)?)?
+    }
+    write_file(join_path(folder, "hilen.toml"), read_file("libraries/db/hilen.toml")?)?
+    header = read_file("libraries/db/native/hilen_db.h")?
+    write_file(join_path(folder, "native/hilen_db.h"), header)?
+    write_file(join_path(folder, "native/database.c"), read_file("libraries/db/native/database.c")?)?
+    write_file(join_path(folder, "native/private.h"), "#error private header\n")?
+    if compile(["-O2" "-I{root}" folder.clone()])? != 0 {
+        return Err("cannot build database library")
+    }
+    path = join_path(folder, "db.hllib")
+    file = LibraryFile { data: read_bytes(path)? at: 0 }
+    archive = file.native?
+    expect(archive.headers.keys.count == 1 and archive.headers["hilen_db.h"] == header)
+    expect(archive.objects.keys.count == 3)
+    for target in ["arm64" "x86_64"] {
+        elf = ElfObject { data: archive.objects[target].clone() }
+        elf.parse(target.clone(), false)?
+        found = Set<Text>()
+        for section in elf.sections {
+            if section.size > 0 {
+                found.insert(section.name.clone());
+            }
+        }
+        for symbol in ["hl_db_new" "hl_acquire" "hl_query" "hl_bind" "hl_execute" "hl_release"] {
+            expect(found.contains(".text.{symbol}"))
+        }
+    }
+    archive.select_object("hl-1-arm64-apple-darwin")?
+    archive.select_object("hl-1-x86_64-w64-mingw32")?
+    archive.headers["../invalid.h"] = header
+    invalid = LibraryFile { data: archive.encoded at: 0 }
+    invalid.native {
+        Ok(_) expect(false)
+        Err(why) expect(why.contains("invalid or duplicate library header"))
+    }
+    project = Project { folder: root name: "app" files: [] identity: "hl-1-x86_64-linux-gnu" }
+    project.bundled_headers["hilen_db.h"] = "different"
+    project.add_archive(path, "db", []) {
+        Ok expect(false)
+        Err(why) expect(why.contains("conflicting library header"))
+    }
+    Ok
+}
+
 test portable_libraries_link_on_the_host {
     if platform == "linux" or platform == "macos" {
         check_portable_log()!

@@ -1,4 +1,4 @@
-import C "hilen_crypto" <hilen_crypto.h> {
+import C <hilen_crypto.h> {
     HashHandle = HashState
     hl_legacy_des(key: [U8], iv: [U8], data: [U8], encrypt: Bool, mut out: [U8]) -> Bool
     hl_digest(bits: I32, keyed: Bool, key: [U8], data: [U8], mut out: [U8]) -> Bool

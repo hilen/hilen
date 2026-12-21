@@ -1,0 +1,136 @@
+import std.net
+import std.file
+import std.thread
+
+Attempt {
+    port: I64
+    name: Text
+    trust: Text
+    expected: Text
+}
+
+reject(attempt: Attempt) -> Result {
+    socket = tcp_connect("127.0.0.1", attempt.port)?
+    stream = tls.connect(socket, attempt.name, attempt.trust)?
+    stream.handshake(5.0) {
+        Ok Err("accepted invalid certificate")
+        Err(reason) {
+            if not reason.contains(attempt.expected) {
+                return Err("expected {attempt.expected}, got {reason}")
+            }
+            Ok
+        }
+    }
+}
+
+check_rejection(chain: Text, host: Text, root: Text, reason: Text) -> Result {
+    config = tls.load_certificate(chain, "key.pem")?
+    listener = tcp_listen("127.0.0.1", 0)?
+    task = Thread.spawn(Attempt { port: listener.port? name: host trust: read_file(root)? expected: reason }, reject)
+    stream = config.accept(listener.accept_for(5.0).join?)?
+    stream.handshake(5.0) {
+        Ok { return Err("server accepted failed handshake") }
+        Err(_) {}
+    }
+    task.join
+}
+
+async visit(port: I64) -> Result {
+    client = web.HttpsClient { host: "127.0.0.1" port: port trust: read_file("cert.pem")? }
+    response = client.get_follow("/start", 1).await?
+    if response.status != 200 or response.body != "done" {
+        return Err("wrong redirect response")
+    }
+    client.close_idle()
+    data: [U8] = []
+    for i = 0..65537 {
+        data.append(U8(i % 256))
+    }
+    echo = client.send_bytes("POST", "/upload", data.clone()).await?
+    if echo.data.count != data.count {
+        return Err("short download")
+    }
+    for i = 0..data.count {
+        if data[i] != echo.data[i] {
+            return Err("download changed")
+        }
+    }
+    Ok
+}
+
+visitor(port: I64) -> Result = visit(port).join
+
+round_trip -> Result {
+    config = tls.load_certificate("cert.pem", "key.pem")?
+    listener = tcp_listen("127.0.0.1", 0)?
+    job = Thread.spawn(listener.port?, visitor)
+    peer = config.accept(listener.accept_for(5.0).join?)?
+    stream = web.secure_stream(peer, web.HttpLimits {})
+    if stream.read_head?.target != "/start" {
+        return Err("wrong initial request")
+    }
+    stream.write_body(web.HttpHead { status: 302 headers: ["Location": "/next" "Connection": "keep-alive"] }, [])?
+    if stream.read_head?.target != "/next" {
+        return Err("redirect did not reuse the connection")
+    }
+    stream.write_body(web.HttpHead { status: 200 }, "done".bytes)?
+    other = config.accept(listener.accept_for(5.0).join?)?
+    upload = web.secure_stream(other, web.HttpLimits {})
+    if upload.read_head?.target != "/upload" {
+        return Err("wrong upload path")
+    }
+    body = upload.read_body?
+    upload.write_body(web.HttpHead { status: 200 }, body)?
+    job.join
+}
+
+async cancel_pending -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = web.HttpsClient { host: "127.0.0.1" port: listener.port? trust: read_file("cert.pem")? }
+    waiting = spawn client.get("/")
+    peer = listener.accept_for(5.0).await?
+    bytes: [U8] = [0]
+    if peer.read_for(bytes, 5.0)? != 1 or bytes[0] != 22 or waiting.finished {
+        return Err("missing client handshake")
+    }
+    waiting.cancel()
+    while peer.read_for(bytes, 5.0)? > 0 {}
+    Ok
+}
+
+check_connections -> Result {
+    check_rejection("cert.pem", "bad.example", "cert.pem", "not valid for name")?
+    check_rejection("cert.pem", "localhost", "other.pem", "UnknownIssuer")?
+    check_rejection("expired.pem", "localhost", "expired.pem", "expired")?
+    round_trip?
+    cancel_pending.join?
+    listener = tcp_listen("127.0.0.1", 0)?
+    socket = tcp_connect("127.0.0.1", listener.port?)?
+    peer = listener.accept_for(5.0).join?
+    stream = tls.connect(socket, "localhost", read_file("cert.pem")?)?
+    stream.handshake(0.05) {
+        Ok { exit(1) }
+        Err(reason) {
+            if not reason.contains("timed out") {
+                print(reason)
+                exit(2)
+            }
+        }
+    }
+    Ok
+}
+
+import C <sockets.h> {
+    open_sockets -> I32
+}
+
+main {
+    before = open_sockets
+    check_connections?
+    after = open_sockets
+    if before < 0 or after != before {
+        print("socket count changed from {before} to {after}")
+        exit(3)
+    }
+    print("secure web passed")
+}

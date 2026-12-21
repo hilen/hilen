@@ -1,0 +1,17 @@
+cycle -> Result {
+    screen = window.open("Window test", 320, 240, false)?
+    if screen.width != 320 or screen.height != 240 or screen.pixel_width <= 0 or screen.pixel_height <= 0 {
+        exit(1)
+    }
+    screen.resize(480, 360)?
+    if screen.poll != window.Event.Resized or screen.width != 480 or screen.height != 360 {
+        exit(2)
+    }
+    Ok
+}
+
+main {
+    cycle?
+    cycle?
+    print("reopened")
+}

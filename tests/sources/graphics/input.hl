@@ -1,0 +1,31 @@
+import std.system
+import std.time
+
+main {
+    screen = window.open("Hilen input check", 320, 240, true)?
+    injected = capture("xdotool", ["search" "--onlyvisible" "--name" "^Hilen input check$" "windowfocus" "%1"
+            "mousemove" "--window" "%1" "41" "53" "mousedown" "1" "mouseup" "1" "keydown" "a" "keyup" "a"])?
+    if injected.code != 0 {
+        eprint(injected.errors)
+        exit(1)
+    }
+    start = now
+    tapped = false
+    pressed = false
+    released = false
+    while not tapped or not released {
+        event = screen.poll
+        if event == window.Event.Tap {
+            tapped = screen.tap_x == 41 and screen.tap_y == 53
+        } else if event == window.Event.KeyDown {
+            pressed = screen.key == "A"
+        } else if event == window.Event.KeyUp {
+            released = pressed and screen.key == "A"
+        }
+        if event == window.Event.Close or now - start > 10 {
+            eprint("tap {tapped}, key down {pressed}, key up {released}")
+            exit(2)
+        }
+    }
+    print("pointer and keyboard")
+}

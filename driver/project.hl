@@ -17,10 +17,12 @@ source_paths(directory: Text, root: Bool) -> Result<[Text]> {
 }
 
 Project {
+    portable_c: [Text: Text] = [:]
     build_version: Text = ""
     identity: Text = ""
     buffers: [Text: Text] = [:]
     interfaces: [Text: Text] = [:]
+    bundled_headers: [Text: Text] = [:]
     requirements: [Requirement] = []
     links: [Text] = []
     objects: [Text: [U8]] = [:]
@@ -160,6 +162,9 @@ library_names(unit: compiler.SourceUnit, declared: Set<Text>) {
 
 Project {
     dependencies(directory: Text, data: Manifest, first: I64) -> Result {
+        if not data.portable_c.is_empty {
+            portable_c[data.name.clone()] = data.portable_c.clone()
+        }
         if identity.is_empty {
             identity = data.identity.clone()
         }
@@ -322,6 +327,10 @@ project_files(input: Text, buffers: [Text: Text]) -> Result<Project> {
 }
 
 project_for_target(input: Text, buffers: [Text: Text], identity: Text) -> Result<Project> {
+    project_with_sources(input, buffers, identity, "")
+}
+
+project_with_sources(input: Text, buffers: [Text: Text], identity: Text, sources: Text) -> Result<Project> {
     directory = folder_exists(input)
     if not directory and not buffers.contains(input) and not file_exists(input) {
         return Err("{input}: file not found")
@@ -358,7 +367,11 @@ project_for_target(input: Text, buffers: [Text: Text], identity: Text) -> Result
         project.profiles = manifest.profiles.clone()
         project.name = manifest.name.clone()
         project.sources[manifest_path] = manifest.source.clone()
-        project.add_sources(folder, "")?
+        project.add_sources(if sources.is_empty {
+                folder
+            } else {
+                sources
+            }, "")?
         if script {
             project.add_file(input.clone(), code.clone())?
         }

@@ -10,6 +10,7 @@ typedef struct Time {
 } Time;
 
 HILEN_CALL double hilen_clock();
+HILEN_CALL int32_t hl_utc_parts(int64_t seconds, int32_t *parts);
 HILEN_CALL void hilen_sleep(double seconds);
 // The offset of local time in seconds at a time in milliseconds.
 HILEN_CALL int64_t hilen_zone(int64_t stamp);

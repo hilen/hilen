@@ -1,3 +1,5 @@
+import std.thread
+
 Flags { enabled: Bool }
 
 Fruit {
@@ -18,7 +20,11 @@ check_pool(pool: db.Pool) -> Result {
     connection = pool.acquire?
     pool.acquire {
         Ok(_) { return Err("pool exceeded its limit") }
-        Err(_) {}
+        Err(reason) {
+            if reason != "database pool timeout" {
+                return Err(reason)
+            }
+        }
     }
     db.migrate(connection, 1, schema)?
     db.migrate(connection, 1, schema)?
@@ -31,11 +37,23 @@ check_pool(pool: db.Pool) -> Result {
     connection.rollback
 }
 
+async check_query(conn: db.Database, id: I64) -> Result {
+    rows = conn.query_async("SELECT $1 AS id", [db.bind(id)]).await?
+    if rows.count != 1 or rows[0].get("id")?.encoded != "{id}" {
+        return Err("concurrent query returned the wrong row")
+    }
+    Ok
+}
+
 async verify -> Result {
     pool = test_pool?
     check_pool(pool)?
     release_failed(pool)?
     conn = pool.acquire?
+    first = spawn check_query(conn, 11)
+    second = spawn check_query(conn, 22)
+    first.await?
+    second.await?
     name = "pear'); DROP TABLE fruit; --"
     conn.run_async("INSERT INTO \"Fruit\" VALUES ($2, $1)", [db.bind(name.clone()) db.bind(1)]).await?
     data = conn.query_async("SELECT id, name FROM \"Fruit\" WHERE $1 = $1", [db.bind(1)]).await?

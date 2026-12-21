@@ -1,0 +1,64 @@
+main {
+    parser = xml.reader?
+    events = parser.feed("<p:item xmlns:p='urn:test' value='&amp;'>ab".bytes, false)?
+    for item in parser.feed("c</p:item>".bytes, true)? { events.append(item.clone()) }
+    if events[1].namespace != "urn:test" or events[1].attributes["value"] != "&" {
+        exit(1)
+    }
+    if xml.serialize(events)? != `<p:item xmlns:p="urn:test" value="&amp;">abc</p:item>` {
+        exit(1)
+    }
+    xml.parse("<bad>") { Ok(_) exit(1) Err(_) {} }
+    xml.parse("<!DOCTYPE x><x/>") { Ok(_) exit(1) Err(_) {} }
+    pattern = regex.compile("([A-Z]+)-([0-9]+)")?
+    hits = pattern.find_all("a ABC-123 and TT-9")?
+    if hits.count != 2 or hits[0].groups[2].value_or("") != "123" {
+        exit(1)
+    }
+    if pattern.replace("ABC-1 TT-2", "#")? != "# #" or not pattern.matches("AA-1")? {
+        exit(1)
+    }
+    if regex.compile("a*")?.find_all("b")?.count != 2 {
+        exit(1)
+    }
+    regex.compile("(") { Ok(_) exit(1) Err(_) {} }
+    input = "<root>ž&amp;&lt;🦊</root>"
+    parsed = xml.parse(input)?
+    if xml.serialize(parsed)? != input {
+        exit(2)
+    }
+    reader = xml.reader?
+    gathered: [xml.Event] = []
+    for i = 0..input.size {
+        for item in reader.feed([input.byte(i)], i + 1 == input.size)? {
+            gathered.append(item.clone())
+        }
+    }
+    if xml.serialize(gathered)? != input {
+        exit(3)
+    }
+    xml.parse("<a>\n</b>") {
+        Ok(_) exit(4)
+        Err(reason) {
+            if not reason.contains("line 2, column 2") {
+                print(reason)
+                exit(5)
+            }
+        }
+    }
+    words = regex.compile("([[:alpha:]]+)([0-9]+)?")?.find_all("🦊Žemė 123 abc42")?
+    if words.count != 2 or words[0].start != 4 or words[0].end != 10 or words[0].groups[2] != None or words[1].groups[2].value_or("") != "42" {
+        exit(6)
+    }
+    if regex.compile("a|aa")?.find_all("aa")?[0].end != 2 or regex.compile(".")?.find_all("ž🦊")?.count != 2 {
+        exit(7)
+    }
+    if regex.compile("a*")?.find_all("ž🦊")?.count != 3 {
+        exit(8)
+    }
+    regex.compile(".")?.search("ž", 1) {
+        Ok(_) exit(9)
+        Err(_) {}
+    }
+    print("parsers passed")
+}

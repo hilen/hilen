@@ -1,4 +1,4 @@
-{ lib, stdenv, makeWrapper, icu, coreutils, binutils, llvmPackages }:
+{ lib, stdenv, makeWrapper, coreutils, binutils, llvmPackages }:
 
 stdenv.mkDerivation {
   pname = "hilen";
@@ -19,8 +19,7 @@ stdenv.mkDerivation {
     install -Dm755 target/program "$out/bin/hl"
     wrapProgram "$out/bin/hl" \
       --prefix PATH : ${lib.makeBinPath [ stdenv.cc binutils coreutils ]} \
-      --set-default HILEN_CLANG ${llvmPackages.clang-unwrapped}/bin/clang \
-      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ icu ]}
+      --set-default HILEN_CLANG ${llvmPackages.clang-unwrapped}/bin/clang
   '';
   meta.platforms = lib.platforms.linux;
 }
