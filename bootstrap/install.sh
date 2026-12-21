@@ -40,13 +40,21 @@ has_icu() {
     /sbin/ldconfig -p 2>/dev/null | grep -q 'libicuuc\.so\.[0-9]'
 }
 
+# Every program hl starts inherits the PATH of install_hl, so a Rust build there links C++ with this compiler.
+links_cxx() {
+    case "$("$1" -print-file-name=libstdc++.so)" in
+    /*) return 0 ;;
+    *) return 1 ;;
+    esac
+}
+
 install_apt() {
     as_root apt-get update
     packages="gcc clang binutils libc6-dev libicu-dev tar gzip diffutils"
     # The plain gcc of Ubuntu 24.04 is GCC 13, which does not know -std=c23.
     for name in gcc-16 gcc-15 gcc-14; do
         if apt-cache show "$name" >/dev/null 2>&1; then
-            packages="$packages $name"
+            packages="$packages $name libstdc++-${name#gcc-}-dev"
             break
         fi
     done
@@ -59,11 +67,11 @@ install_packages() {
     elif command -v apt-get >/dev/null 2>&1; then
         install_apt
     elif command -v dnf >/dev/null 2>&1; then
-        as_root dnf install -y gcc clang binutils glibc-devel libatomic libicu tar gzip diffutils
+        as_root dnf install -y gcc clang binutils glibc-devel libstdc++-devel libatomic libicu tar gzip diffutils
     elif command -v pacman >/dev/null 2>&1; then
         as_root pacman -S --needed --noconfirm gcc clang binutils icu tar gzip diffutils
     else
-        fail "install GCC 14 or newer, binutils, diffutils, the C library headers and ICU, then run make install again"
+        fail "install GCC 14 or newer with its C++ library, binutils, diffutils, the C library headers and ICU, then run make install again"
     fi
 }
 
@@ -74,7 +82,7 @@ tools() {
     printf 'int main(void) { return 0; }\n' > "$probe/main.c"
     if [ "$(uname -s)" = Linux ]; then
         libraries=-latomic
-        if ! find_compiler >/dev/null || ! command -v "${HILEN_CLANG:-clang}" >/dev/null || [ ! -x /usr/bin/ar ] || ! has_icu || ! command -v cmp >/dev/null; then
+        if ! find_compiler >/dev/null || ! links_cxx "$(find_compiler)" || ! command -v "${HILEN_CLANG:-clang}" >/dev/null || [ ! -x /usr/bin/ar ] || ! has_icu || ! command -v cmp >/dev/null; then
             install_packages
         fi
         [ -x /usr/bin/ar ] || fail "hilen needs /usr/bin/ar"

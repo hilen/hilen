@@ -18,6 +18,9 @@ check() {
         cd /work
         make install
         /root/.local/bin/hl run tests/install/hello.hl | grep -qx 'hello world'
+        # Every program hl starts finds this cc first, and a Rust build links C++ with it.
+        printf 'int main(void) { return 0; }\n' > /tmp/main.c
+        PATH=/root/.local/lib/hilen/bin:\$PATH cc /tmp/main.c -lstdc++ -o /tmp/main
     " > "$logs/$name" 2>&1; then
         echo "ok $name"
     else

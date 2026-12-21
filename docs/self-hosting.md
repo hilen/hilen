@@ -12,8 +12,8 @@ Run `make install` from the repository root on macOS or Linux. It installs
 
 First [install.sh](../bootstrap/install.sh) looks for a C compiler that
 knows `-std=c23`. On Linux it installs what is missing with apt, dnf or
-pacman, through sudo: GCC 14 or newer, binutils, diffutils, the C library
-headers and ICU. On macOS the compiler comes with the Xcode command line
+pacman, through sudo: GCC 14 or newer with its C++ library, binutils,
+diffutils, the C library headers and ICU. On macOS the compiler comes with the Xcode command line
 tools. The script links the compiler, `as`, `ld` and `cat` into
 `target/tools`.
 
@@ -35,7 +35,9 @@ The verified executable is `target/self-host/hl`.
 `make install` then installs the verified compiler and prepares the static
 runtime with `hl prepare-std`. When the system `cc` is older than the
 compiler the script found, `hl` is a small script that puts that compiler
-first on the search path as `cc`. The first build in an empty cache also
+first on the search path as `cc`. Every program `hl` starts gets that search
+path too, so a Rust build there links C++ with that compiler, and the script
+installs the C++ library of that compiler when it lacks one. The first build in an empty cache also
 prepares the runtime with `/usr/bin/ar`, or with the `ar` on the search path
 where `/usr/bin/ar` is missing, like on NixOS. The linker takes the object files
 it needs from `libhilen.a`. See [packages](packages.md) for registry builds
@@ -43,7 +45,8 @@ and imports.
 
 `make test-install` runs `make install` in fresh containers of Ubuntu 24.04,
 Debian 13, Fedora and Arch Linux, then builds and runs a program with the
-installed `hl`.
+installed `hl`. It also links a program with `-lstdc++` through the `cc`
+that `hl` puts first on the search path.
 
 ## Linux compiler image
 
