@@ -76,6 +76,8 @@ taps and offscreen rendering. The first build downloads the pinned releases.
 Use the local packages under `libraries/` as path dependencies.
 `web.Session` keeps cookies by origin and path. Its GET redirect handler
 starts with fresh headers on another origin and refuses a downgrade to HTTP.
+An HTTPS response lists every `Set-Cookie` line in `cookies`, and `headers`
+keeps the first one.
 Set `certificate_name` when connecting to an address by IP with a certificate
 for a DNS name. Certificate and hostname checks stay enabled.
 

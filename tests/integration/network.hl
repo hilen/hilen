@@ -338,6 +338,38 @@ test chunked_tls_round_trip {
     result!
 }
 
+test https_client_reads_a_reply_with_2_cookies {
+    root = temporary_folder!
+    result = binary_session(root.clone(), compiler_path!, `fetch(port: I64) -> Result {
+        client = web.https("localhost")
+        client.port = port
+        client.trust = read_file("cert.pem")?
+        response = client.get("/").join?
+        print(response.status)
+        print(response.body)
+        print(response.headers["set-cookie"])
+        for cookie in response.cookies { print(cookie) }
+        Ok
+    }
+    main {
+        config = tls.load_certificate("cert.pem", "key.pem")?
+        listener = tcp_listen("127.0.0.1", 0)?
+        job = Thread.spawn(listener.port?, fetch)
+        peer = config.accept(listener.accept?)?
+        end = letter(13) + "\n"
+        seen: [U8] = []
+        byte: [U8] = [0]
+        while not Text.from_bytes(seen.clone())?.ends_with(end + end) {
+            if peer.read_into(byte)? != 1 { print("short request") }
+            seen.append(byte[0])
+        }
+        peer.write_bytes("HTTP/1.1 200 OK{end}Set-Cookie: a=1; Path=/{end}Content-Length: 2{end}Set-Cookie: b=2{end}{end}ok".bytes)?
+        job.join?
+    }`, "200\nok\na=1; Path=/\na=1; Path=/\nb=2\n")
+    discard_folder(root)!
+    result!
+}
+
 test stream_rejects_bad_headers_limits_and_timeouts {
     root = temporary_folder!
     result = binary_session(root.clone(), compiler_path!, `check(raw: Text) -> Result {

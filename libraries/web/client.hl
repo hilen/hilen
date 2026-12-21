@@ -238,6 +238,7 @@ HttpsClient {
             }
         }
         fields: [Text: Text] = [:]
+        cookies: [Text] = []
         end = clock + limits.timeout
         data = ""
         start = 0
@@ -274,6 +275,7 @@ HttpsClient {
                             return Err("response too large")
                         }
                         fields = parsed.headers
+                        cookies = parsed.cookies
                         status = parsed.status
                         length = parsed.length
                         keep = parsed.keep
@@ -296,7 +298,7 @@ HttpsClient {
                     if keep and length >= 0 {
                         stream.recycle()
                     }
-                    return Ok(Response { status: status body: bytes headers: fields })
+                    return Ok(Response { status: status body: bytes headers: fields cookies: cookies })
                 }
                 if length == -2 {
                     chunks(data, start)? {
@@ -304,7 +306,7 @@ HttpsClient {
                             if keep {
                                 stream.recycle()
                             }
-                            return Ok(Response { status: status body: bytes headers: fields })
+                            return Ok(Response { status: status body: bytes headers: fields cookies: cookies })
                         }
                         None {}
                     }
@@ -327,6 +329,7 @@ Response {
 
 ResponseHead {
     headers: [Text: Text]
+    cookies: [Text] = []
     status: I64
     length: I64
     keep: Bool
@@ -375,6 +378,8 @@ response_head(text: Text) -> Result<ResponseHead> {
     }
     length = -1
     keep = true
+    cookies: [Text] = []
+    fields_input = [lines[0].clone()]
     for i = 1..lines.count {
         line = lines[i].clone()
         colon = 0
@@ -383,6 +388,16 @@ response_head(text: Text) -> Result<ResponseHead> {
             return Err("invalid response header")
         }
         name = lower_ascii(line.part(0, colon - 1))
+        if name == "set-cookie" {
+            value = line.part(colon + 1, line.size - 1).trim.clone()
+            if not valid_header("set-cookie", value) {
+                return Err("invalid cookie")
+            }
+            cookies.append(value)
+            if cookies.count > 1 {
+                continue
+            }
+        }
         if name == "connection" {
             for token in line.part(colon + 1, line.size - 1).split(",") {
                 if lower_ascii(token.trim) == "close" {
@@ -404,11 +419,12 @@ response_head(text: Text) -> Result<ResponseHead> {
                 length = -2
             }
         }
+        fields_input.append(line)
     }
     if status == 204 or status == 304 {
         length = 0
     }
-    Ok(ResponseHead { headers: header_fields(lines, 1)? status: status length: length keep: keep })
+    Ok(ResponseHead { headers: header_fields(fields_input, 1)? cookies: cookies status: status length: length keep: keep })
 }
 
 chunks(data: Text, start: I64) -> Result<Text?> {
