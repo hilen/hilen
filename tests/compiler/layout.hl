@@ -80,11 +80,11 @@ test the_live_mark_stands_behind_the_fields {
     expect(layout.fields == 3)
 }
 
-test the_cases_of_an_enum_stand_behind_the_tag {
+test enum_cases_share_storage_after_the_tag {
     shape = shape_layout
-    layout_is(shape, 4, -1)
+    layout_is(shape, 3, -1)
     case_is(shape, 0, 1, 2)
-    case_is(shape, 1, 2, 4)
+    case_is(shape, 1, 1, 3)
 }
 
 test an_optional_text_is_the_text_alone {
@@ -105,7 +105,7 @@ test a_number_with_no_spare_value_gets_a_tag {
 }
 
 test an_optional_enum_uses_a_tag_no_case_has {
-    layout_is(optional_layout(shape_layout), 4, 2)
+    layout_is(optional_layout(shape_layout), 3, 2)
 }
 
 test an_option_of_an_optional_text_gets_a_tag {
@@ -143,15 +143,7 @@ test tag_width_and_last_spare_value {
                 0
             }
             case_is(item, 0, start, layout.parts)
-            case_is(item, 1, if start == 0 {
-                    0
-                } else {
-                    layout.parts
-                }, if start == 0 {
-                    0
-                } else {
-                    layout.parts
-            })
+            case_is(item, 1, start, start)
         }
     }
 }
@@ -201,7 +193,7 @@ test only_the_standard_option_with_one_payload_can_omit_its_tag {
         }
         both = structure(2, optional, false)
         for variant in [0 1] { member(both, variant, [node(compiler.LayoutKind.TextValue, 0)]) }
-        layout_is(both, 7, -1)
+        layout_is(both, 4, -1)
     }
 }
 
@@ -238,16 +230,16 @@ check_nested(kind: compiler.LayoutKind, bits: I64, parts: I64, spare: I64) {
     member(event, 1, field)
     member(event, 1, item.clone())
     member(event, 3, second)
-    middle = 7 + 2 * parts
-    total = middle + width + if second_tag < 0 {
+    total = 7 + 2 * parts
+    last = 1 + width + if second_tag < 0 {
         1
     } else {
         0
     }
     case_is(event, 0, 1, 1)
-    case_is(event, 1, 1, middle)
-    case_is(event, 2, middle, middle)
-    case_is(event, 3, middle, total)
+    case_is(event, 1, 1, total)
+    case_is(event, 2, 1, 1)
+    case_is(event, 3, 1, last)
     layout_is(event, total, -1)
     option = optional_layout(event)
     layout_is(option, total, 4)

@@ -20,7 +20,7 @@ and permission prompts separate from automated browser tests.
 - [Browser builds](webassembly.md) Extend supported imports, the web client and storage.
 - [Rendering design](gpu.md) Keep the native and browser implementations on the same interface.
 - [Windows, iOS and Android](platforms.md) Verify physical devices, signing and platform services.
-- [`import C`](import-c.md) Support structs, callbacks and raw pointers.
+- [`import C`](import-c.md) Verify callback lifetimes, Wayland server bindings and Linux desktop libraries.
 - [Performance](performance.md) Profile the benchmark where Hilen trails most.
 - [Array safety](array-safety.md) Prove memory safety for every valid sequence of calls.
 - [macOS linking](../../compiler/macho.hl) Use the generated symbol list in the standalone linker. Fall back to the system list if an object cannot be read.

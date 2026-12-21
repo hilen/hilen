@@ -82,9 +82,6 @@ Resolver {
     written_function(index: I64) -> Result<I64> {
         types = node_at(index)
         count = types.parts.count - 1
-        if count == 0 {
-            return Err(error_at(index, "a function value takes a value, like `F64 -> F64`"))
-        }
         inputs: [I64] = []
         for i = 0..count {
             ty = type_at_node(types.parts[i])?
@@ -116,9 +113,6 @@ Resolver {
         inputs: [I64] = []
         output = REAL_TYPE
         if target >= 0 {
-            if program.functions[target].params.is_empty {
-                return Ok(NO_INDEX)
-            }
             for param in program.functions[target].params {
                 if program.locals[param].c_out {
                     return Err(error_at(index, "C gives a value back through a parameter of `{name}`, so it is no function value"))

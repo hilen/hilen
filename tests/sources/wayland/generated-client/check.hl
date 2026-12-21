@@ -1,0 +1,27 @@
+test native_generated_protocol {
+    expect(WlPointerButtonState.Pressed != WlPointerButtonState.Released)
+}
+
+global_added(registry: WlRegistry, name: U32, interface: Text, version: U32) {
+    if interface == "wl_compositor" {
+        wl_registry_bind(registry, name, wl_compositor_interface, 1) {
+            Some(bound) print("bound {bound}")
+            None exit(1)
+        }
+    }
+}
+
+global_removed(registry: WlRegistry, name: U32) {
+    print(name)
+}
+
+test native_generated_protocol_registry {
+    name = env("WAYLAND_DISPLAY")
+    if name != None {
+        display = wl_display_connect(name)?
+        registry = wl_display_get_registry(display)?
+        listener = WlRegistryListener { global: global_added global_remove: global_removed }
+        expect(wl_registry_add_listener(registry, listener) == 0)
+        expect(wl_display_roundtrip(display) > 0)
+    }
+}

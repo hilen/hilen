@@ -26,7 +26,7 @@ ExplicitWriter {
                 if destructible.contains(i) {
                     continue
                 }
-                found = program.types[i].destructor >= 0
+                found = program.types[i].destructor >= 0 or program.types[i].c_options.contains("drop")
                 for field in program.types[i].fields {
                     if destructible.contains(program.locals[field].ty) {
                         found = true

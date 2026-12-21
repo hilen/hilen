@@ -1,0 +1,5 @@
+[package]
+name = "protocol_client"
+
+[native]
+wayland-client = "*"

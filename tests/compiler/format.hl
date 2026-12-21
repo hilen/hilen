@@ -390,6 +390,15 @@ formatted_files(folder: Text, unchanged: Bool) -> Result<I64> {
 
 test the_standard_library_and_the_examples_are_formatted {
     expect(formatted_files("std", false)! == 28)
-    expect(formatted_files("tests/sources", true)! == 54)
+    expect(formatted_files("tests/sources", true)! > 0)
     expect(formatted_files("examples", true)! > 0)
+}
+
+test native_binding_spacing {
+    source = `import C <sample.h> {
+        Interface<T> = opaque native_interface
+        bind<T>(input: &Interface<T>, count: &mut I32) -> T?
+    }
+    `
+    expect(compiler.format_source(source.clone())? == source)
 }

@@ -1,3 +1,9 @@
+NATIVE_FIELD = -105
+CANCEL_SUBSCRIPTION = -103
+NATIVE_ALIVE = -104
+FLAGS_TEST = -101
+UNION_READ = -102
+
 Resolver {
     default_field(field: I64) -> Result<I64> {
         site = program.locals[field].site
@@ -70,6 +76,19 @@ Resolver {
 
     raw_value(index: I64, expected: I64) -> Result<I64> {
         node = node_at(index)
+        if node.kind == SyntaxKind.Binary {
+            context = expected
+            if expected > UNIT_TYPE and program.types[expected].family == "Option" {
+                context = program.locals[program.types[expected].fields[0]].ty
+            }
+            left = expected_value(node.parts[0], context)?
+            return binary_value(index, left, program.token(site_at(index)).kind)
+        }
+        non_binary_value(index, expected)
+    }
+
+    non_binary_value(index: I64, expected: I64) -> Result<I64> {
+        node = node_at(index)
         site = site_at(index)
         token = program.token(site)
         name = token.value.clone()
@@ -126,6 +145,15 @@ Resolver {
             built = sql_builder(index)?
             if built >= 0 {
                 return Ok(built)
+            }
+        }
+        if node.kind == SyntaxKind.MethodCall and program.files[file].bindings.count > 0 and node_at(node.parts[0]).kind == SyntaxKind.Variable and lookup(name_at(node.parts[0]), active) < 0 {
+            namespace = name_at(node.parts[0])
+            native = names.find(1, scoped("{namespace}.{name}"))
+            if native >= 0 and program.functions[native].foreign and program.files[file].bindings.contains(program.functions[native].site.node) {
+                target = native
+                node.kind = SyntaxKind.Call
+                node.parts.remove(0)
             }
         }
         if node.kind == SyntaxKind.MethodCall or node.kind == SyntaxKind.Member {
@@ -585,13 +613,37 @@ Resolver {
                             continue
                         }
                     }
-                    arg = expected_value(part, want)?
+                    reference = target >= 0 and program.functions[target].foreign and program.locals[program.functions[target].params[args.count]].c_ref
+                    arg = if reference and program.types[want].family == "Option" {
+                        raw_value(part, want)?
+                    } else {
+                        expected_value(part, want)?
+                    }
                     actual = program.expressions[arg].ty
+                    if target >= 0 and program.functions[target].foreign and program.types[actual].family == "Function" and program.functions[target].c_options.get("thread").value_or("current") == "any" {
+                        if program.expressions[arg].kind != SyntaxKind.Lambda {
+                            return Err(error_at(part, "a callback from another thread needs known captures"))
+                        }
+                        for capture in program.expressions[arg].fields {
+                            captured = program.locals[capture].ty
+                            if not thread_safe(captured) or program.types[captured].family == "Function" or not program.types[captured].c_type.is_empty {
+                                return Err(error_at(part, "this callback capture cannot cross threads"))
+                            }
+                        }
+                    }
                     if actual == UNIT_TYPE {
                         return Err(error_at(part, "this call gives no value, but a value is needed here"))
                     }
-                    if want >= 0 {
-                        require_type(part, want, actual)?
+                    if want >= 0 and program.types[want].family == "NativeInterface" {
+                        if program.types[actual].interface_of != want {
+                            return Err(error_at(part, "wrong native interface type"))
+                        }
+                        ty = wrapped(index, "Option", program.types[actual].arguments[0], UNIT_TYPE)
+                    } else if want >= 0 {
+                        optional_ref = reference and program.types[want].family == "Option" and program.locals[program.types[want].payloads[0][0]].ty == actual
+                        if not optional_ref {
+                            require_type(part, want, actual)?
+                        }
                     }
                     args.append(arg)
                 }
@@ -663,14 +715,6 @@ Resolver {
                 } else if token.kind != LexKind.Not and (token.kind != LexKind.Minus or not operand(ty).numeric) {
                     return Err(error_at(index, "unsupported unary operator"))
                 }
-            }
-            Binary {
-                context = expected
-                if expected > UNIT_TYPE and program.types[expected].family == "Option" {
-                    context = program.locals[program.types[expected].fields[0]].ty
-                }
-                left = expected_value(node.parts[0], context)?
-                return binary_value(index, left, token.kind)
             }
             Comparison {
                 left = value(node.parts[0])?
@@ -792,6 +836,12 @@ Resolver {
                 element = NO_INDEX
                 if expected >= 0 {
                     element = program.types[expected].element
+                    if program.types[expected].fixed > 0 {
+                        element = program.types[expected].fixed_element
+                        if node.parts.count != program.types[expected].fixed {
+                            return Err(error_at(index, "expected {program.types[expected].fixed} elements in the fixed array"))
+                        }
+                    }
                 }
                 for part in node.parts {
                     item = expected_value(part, element)?
@@ -824,7 +874,11 @@ Resolver {
                 if element < 0 {
                     return Err(error_at(index, "an empty array needs its type written, like `xs: [F64] = []`"))
                 }
-                ty = array_type(element)
+                ty = if expected >= 0 and program.types[expected].fixed > 0 {
+                    expected
+                } else {
+                    array_type(element)
+                }
             }
             DictionaryValue {
                 key = NO_INDEX
@@ -873,6 +927,9 @@ Resolver {
                     return invoke_operator(index, method, [base item])
                 }
                 ty = program.types[owner].element
+                if program.types[owner].fixed > 0 {
+                    ty = program.types[owner].fixed_element
+                }
                 key = INT_TYPE
                 if program.types[owner].key >= 0 {
                     if program.types[owner].family == "Set" {
@@ -902,7 +959,37 @@ Resolver {
                 owner = program.expressions[base].ty
                 element = program.types[owner].element
                 inputs = node_at(node.parts[2])
-                if name == "value_or" and program.types[owner].family == "Option" {
+                if program.types[owner].family == "Subscription" and name == "cancel" and inputs.parts.is_empty {
+                    target = CANCEL_SUBSCRIPTION
+                    args.append(base)
+                    ty = UNIT_TYPE
+                } else if program.types[owner].family == "Flags" and (name == "insert" or name == "remove" or name == "contains") {
+                    if inputs.parts.count != 1 {
+                        return Err(error_at(index, "expected one flag value"))
+                    }
+                    flag = expected_value(inputs.parts[0], owner)?
+                    require_type(index, owner, program.expressions[flag].ty)?
+                    args = [base flag]
+                    if name == "contains" {
+                        target = FLAGS_TEST
+                        ty = BOOL_TYPE
+                    } else {
+                        target = ARRAY_CHANGE
+                        ty = UNIT_TYPE
+                    }
+                } else if name == "reinterpret" and program.types[owner].family == "Union" {
+                    if inputs.parts.count != 1 or node_at(inputs.parts[0]).kind != SyntaxKind.Variable {
+                        return Err(error_at(index, "expected one union field name"))
+                    }
+                    member = lookup(name_at(inputs.parts[0]), program.types[owner].fields)
+                    if member < 0 {
+                        return Err(error_at(index, "unknown union field"))
+                    }
+                    members.append(member)
+                    args.append(base)
+                    target = UNION_READ
+                    ty = program.locals[member].ty
+                } else if name == "value_or" and program.types[owner].family == "Option" {
                     if inputs.parts.count != 1 {
                         return Err(error_at(index, "expected one default value"))
                     }
@@ -1002,6 +1089,23 @@ Resolver {
             Member {
                 base = base_id
                 owner = program.expressions[base].ty
+                if not program.types[owner].native_fields.is_empty {
+                    native = lookup(name.clone(), program.types[owner].native_fields)
+                    if native >= 0 {
+                        program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: program.locals[native].ty target: NATIVE_FIELD args: [base] fields: [native] })
+                        return Ok(program.expressions.count - 1)
+                    }
+                }
+                if program.types[owner].c_options.contains("destroyed") and name == "alive" {
+                    program.expressions.append(ProgramExpr { kind: Member site: site ty: BOOL_TYPE target: NATIVE_ALIVE args: [base] fields: [] })
+                    return Ok(program.expressions.count - 1)
+                }
+                if program.types[owner].family == "Union" {
+                    return Err(error_at(index, "read a union with reinterpret({name})"))
+                }
+                if program.types[owner].fixed > 0 and name == "count" {
+                    return Ok(constant_expr(index, fold_integer(I128(program.types[owner].fixed))))
+                }
                 if program.types[owner].family == "Function" {
                     return Err(error_at(index, "a function has no fields"))
                 }
@@ -1086,6 +1190,12 @@ Resolver {
                 if ty <= LAST_BUILTIN {
                     return Err(error_at(index, "unknown struct `{name}`"))
                 }
+                if not program.types[ty].c_type.is_empty and program.types[ty].family != "NativeRecord" {
+                    return Err(error_at(index, "a native handle cannot be constructed"))
+                }
+                if program.types[ty].family == "Union" and node.parts.count != 3 {
+                    return Err(error_at(index, "a union needs exactly one field"))
+                }
                 fields = program.types[ty].fields.clone()
                 keys: [Text] = []
                 defaults: [I64] = []
@@ -1093,7 +1203,11 @@ Resolver {
                 for field in fields {
                     keys.append(program.locals[field].name.clone())
                     field_site = program.locals[field].site
-                    defaults.append(program.files[field_site.file].tree.nodes[field_site.node].parts[1])
+                    if program.types[ty].family == "NativeRecord" {
+                        defaults.append(NO_INDEX)
+                    } else {
+                        defaults.append(program.files[field_site.file].tree.nodes[field_site.node].parts[1])
+                    }
                 }
                 for i = 2..node.parts.count { supplied.append(name_at(node.parts[i])) }
                 plan = literal_plan(keys, defaults, supplied, false)
@@ -1129,7 +1243,7 @@ Resolver {
                     require_type(node.parts[i], program.locals[field].ty, program.expressions[arg].ty)?
                     args.append(arg)
                 }
-                if plan.missing >= 0 {
+                if plan.missing >= 0 and program.types[ty].family != "Union" {
                     return Err(error_at(index, "missing field `{keys[plan.missing]}` of `{name}`"))
                 }
                 for position in plan.defaults {
@@ -1166,6 +1280,11 @@ Resolver {
         args.append(right)
         ty = program.expressions[left].ty
         actual = program.expressions[right].ty
+        if program.types[ty].family == "Flags" and (kind == LexKind.Or or kind == LexKind.And or kind == LexKind.Xor) {
+            require_type(index, ty, actual)?
+            program.expressions.append(ProgramExpr { kind: Binary site: site ty: ty target: NO_INDEX args: args fields: [] })
+            return Ok(program.expressions.count - 1)
+        }
         if program.types[ty].family == "Complex" or operand(ty).numeric and program.types[actual].family == "Complex" {
             return complex_value(index, args)
         }

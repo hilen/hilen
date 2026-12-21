@@ -153,6 +153,11 @@ CEmitter {
             base = place(owner)?
             value(index)?
             container = program.expressions[owner].ty
+            if program.types[container].fixed > 0 {
+                size = program.types[container].fixed
+                source += "{line}    if (t{index} < 0 || t{index} >= {size}) h_bad_index(t{index}, {size});\n"
+                return Ok("({base}).data[t{index}]")
+            }
             if program.types[container].key >= 0 {
                 hold(index, false)
                 source += "{line}    HPair{container} *pair{id} = h_find{container}({base}, t{index});\n"
@@ -308,6 +313,60 @@ CEmitter {
         }
         if expr.kind == SyntaxKind.Lambda {
             return make_function(id, expr, line)
+        }
+        if expr.target == NATIVE_FIELD {
+            arg = expr.args[0]
+            value(arg)?
+            hold(arg, false)
+            source += "{line}    {type_name(expr.ty)} t{id} = \{0};\n"
+            pointer_output(expr.ty, "t{arg}.{token.value}", "t{id}", token.value.clone(), "")
+            return Ok
+        }
+        if expr.target == CANCEL_SUBSCRIPTION or expr.target == NATIVE_ALIVE {
+            arg = expr.args[0]
+            value(arg)?
+            hold(arg, false)
+            if expr.target == CANCEL_SUBSCRIPTION {
+                source += "{line}    h_subscription_cancel(t{arg}.raw);\n"
+            } else {
+                source += "{line}    bool t{id} = t{arg}.owner->alive;\n"
+            }
+            return Ok
+        }
+        if expr.target == UNION_READ {
+            arg = expr.args[0]
+            value(arg)?
+            source += "{line}    {type_name(expr.ty)} t{id} = \{0};\n    __builtin_memcpy(&t{id}, &t{arg}, sizeof t{id});\n"
+            return Ok
+        }
+        if expr.kind == SyntaxKind.Literal and program.types[expr.ty].family == "Union" {
+            arg = expr.args[0]
+            value(arg)?
+            source += "{line}    {type_name(expr.ty)} t{id} = \{0};\n    __builtin_memset(&t{id}, 0, sizeof t{id});\n    __builtin_memcpy(&t{id}, &t{arg}, sizeof t{arg});\n"
+            return Ok
+        }
+        if expr.kind == SyntaxKind.MethodCall and (expr.target == FLAGS_TEST or expr.target == ARRAY_CHANGE) and program.types[program.expressions[expr.args[0]].ty].family == "Flags" {
+            base = place(expr.args[0])?
+            mask = expr.args[1]
+            value(mask)?
+            if expr.target == FLAGS_TEST {
+                source += "{line}    bool t{id} = ({base} & t{mask}) == t{mask};\n"
+            } else if token.value == "insert" {
+                source += "{line}    {base} |= t{mask};\n"
+            } else {
+                source += "{line}    {base} &= ~t{mask};\n"
+            }
+            return Ok
+        }
+        if expr.kind == SyntaxKind.ArrayValue and program.types[expr.ty].fixed > 0 {
+            values: [Text] = []
+            for arg in expr.args {
+                value(arg)?
+                values.append("t{arg}")
+            }
+            list = values.join(", ")
+            source += "{line}    {type_name(expr.ty)} t{id} = \{.data = \{{list}}};\n"
+            return Ok
         }
         if expr.target == PLACE_READ {
             source += "{line}    {type_name(expr.ty)} t{id} = {places[id]};\n"
@@ -598,6 +657,16 @@ CEmitter {
                 second = expr.args[1]
                 value(first)?
                 hold(first, false)
+                if program.types[expr.ty].family == "Flags" {
+                    value(second)?
+                    op = token.kind {
+                        Or "|"
+                        And "&"
+                        _ "^"
+                    }
+                    source += "{line}    {ty} t{id} = t{first} {op} t{second};\n"
+                    return Ok
+                }
                 if integer_type(expr.ty) and (token.kind == LexKind.And or token.kind == LexKind.Or or token.kind == LexKind.Xor or token.kind == LexKind.Shl or token.kind == LexKind.Shr) {
                     value(second)?
                     bit_operation(id, expr, token.kind, line)

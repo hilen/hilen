@@ -225,7 +225,9 @@ Project {
 
     add_file(path: Text, code: Text) -> Result {
         sources[path.clone()] = code.clone()
-        files.append(source_unit(path, code)?)
+        unit = source_unit(path, code)?
+        unit.bindings = read_native_headers(unit.tree, profiles.debug.flags)?
+        files.append(unit)
         Ok
     }
 
@@ -247,6 +249,7 @@ Project {
             }
             sources[path.clone()] = code.clone()
             unit = source_unit(path, code)?
+            unit.bindings = read_native_headers(unit.tree, profiles.debug.flags)?
             unit.package = package.clone()
             library_names(unit, declared)
             files.append(unit)

@@ -49,6 +49,15 @@ LifetimePlan {
             root = NO_INDEX
             if expr.kind == SyntaxKind.Variable {
                 root = views[expr.target]
+            } else if expr.kind == SyntaxKind.Call and expr.target >= 0 and p.functions[expr.target].foreign and p.functions[expr.target].c_options.contains("borrow_index") {
+                for i = 0..expr.args.count {
+                    if p.functions[expr.target].c_options["borrow_index"] == "{i}" {
+                        root = expr.args[i]
+                        if places[root].local < 0 {
+                            root = TEMPORARY_VIEW
+                        }
+                    }
+                }
             } else if slice_call(p, expr) {
                 base = expr.args[0]
                 root = origins[base]
@@ -133,10 +142,13 @@ LifetimeCheck {
             }
             item = p.types[index]
             if expr.target == EXPLICIT_DROP {
-                if item.destructor >= 0 or item.heap >= 0 or item.shared >= 0 {
+                if item.c_options.contains("drop") or item.destructor >= 0 or item.heap >= 0 or item.shared >= 0 {
                     return Ok
                 }
             } else {
+                if item.c_options.contains("ownership") and not item.c_options.contains("retain") {
+                    return Err(p.problem(expr.site, "only shared native handles can be cloned"))
+                }
                 if item.family == "Heap" {
                     return Err(p.problem(expr.site, "{what} cannot be cloned, a heap has 1 owner and is never copied"))
                 }

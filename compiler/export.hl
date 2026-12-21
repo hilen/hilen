@@ -105,6 +105,7 @@ OperatorTree
 operator_tree
 ComparisonRule
 comparison_rule
+NativeDeclaration
 SourceUnit
 SourceSite
 ProgramType

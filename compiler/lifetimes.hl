@@ -76,7 +76,7 @@ LifetimePlan {
         plan = LifetimePlan { owning: [] roles: [] modes: [] changed_locals: Set<I64>() uses: [] places: [] forwards: [] elements: [] live: [] }
         for ty = 0..p.types.count {
             item = p.types[ty]
-            plan.owning.append(ty == TEXT_TYPE or item.element >= 0 or item.mapped >= 0 or item.shared >= 0 or item.heap >= 0 or item.destructor >= 0 or item.family == "Function")
+            plan.owning.append(item.c_options.contains("ownership") or ty == TEXT_TYPE or item.element >= 0 or item.mapped >= 0 or item.shared >= 0 or item.heap >= 0 or item.destructor >= 0 or item.family == "Function")
         }
         changed = true
         while changed {
@@ -115,7 +115,9 @@ LifetimePlan {
                 }
                 if f.foreign {
                     plan.roles[param] = Parameter
-                    if p.locals[param].c_out or p.locals[param].c_write {
+                    if p.locals[param].c_take {
+                        plan.modes[param] = Take
+                    } else if p.locals[param].c_out or p.locals[param].c_write {
                         plan.modes[param] = Change
                     }
                     continue
@@ -657,6 +659,9 @@ LifetimeCheck {
     expression(p: TypedProgram, id: I64) -> Result {
         task_use(p, id)?
         special_use(p, id)?
+        if p.types[p.expressions[id].ty].c_options.contains("ownership") and p.types[p.expressions[id].ty].c_options["ownership"] == "borrowed" and (plan.uses[id] != AccessMode.Read or plan.origins[id] == TEMPORARY_VIEW) {
+            return Err(p.problem(p.expressions[id].site, "a borrowed native handle cannot escape its owner"))
+        }
         if plan.origins[id] != NO_INDEX and plan.uses[id] != AccessMode.Read {
             return Err(p.problem(p.expressions[id].site, SLICE_ERROR))
         }

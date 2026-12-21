@@ -1,4 +1,5 @@
 Manifest {
+    native: [Text] = []
     portable_c: Text = ""
     identity: Text = ""
     indirect: Set<Text> = Set<Text>()
@@ -89,7 +90,7 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
     reader.document?
     entries = reader.nodes[0].children
     for key in entries.keys.sorted {
-        if key != "package" and key != "dependencies" and key != "profile" {
+        if key != "package" and key != "dependencies" and key != "profile" and key != "native" {
             start = manifest_key(reader, entries[key])
             return Err(reader.problem(start, "unsupported project key {key}"))
         }
@@ -110,6 +111,40 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
         profiles.configure(reader, entries["profile"])?
     }
     manifest = Manifest { name: package.scalar.clone() paths: [:] profiles: profiles source: reader.text.clone() }
+    if entries.contains("native") {
+        table = reader.nodes[entries["native"]]
+        if table.kind != "table" and table.kind != "inline" {
+            return Err(reader.problem(table.start, "expected a native dependency table"))
+        }
+        for key in table.children.keys.sorted {
+            value = reader.nodes[table.children[key]]
+            if value.kind != "text" or key.is_empty or key.starts_with("-") {
+                return Err(reader.problem(value.start, "expected a native library name and version"))
+            }
+            for byte in key.bytes {
+                if not toml_bare(byte) and byte != '.' and byte != '+' {
+                    return Err(reader.problem(value.start, "invalid native library name"))
+                }
+            }
+            version = value.scalar.trim
+            if version == "*" or version.is_empty {
+                manifest.native.append(key.clone())
+            } else {
+                operator = "="
+                for prefix in [">=" "<=" ">" "<" "="] {
+                    if version.starts_with(prefix.clone()) {
+                        operator = prefix.clone()
+                        version = version.part(prefix.size, version.size - 1).trim.clone()
+                        break
+                    }
+                }
+                if version.is_empty or version.words.count != 1 {
+                    return Err(reader.problem(value.start, "expected one native library version"))
+                }
+                manifest.native.append("{key} {operator} {version}")
+            }
+        }
+    }
     fields = reader.nodes[entries["package"]].children
     if fields.contains("portable-c") {
         file = reader.nodes[fields["portable-c"]]
@@ -197,4 +232,37 @@ valid_version(version: Text) -> Bool {
         }
     }
     true
+}
+
+native_words(text: Text) -> Result<[Text]> {
+    flags: [Text] = []
+    word: [U8] = []
+    quote: U8 = 0
+    escaped = false
+    for byte in text.bytes {
+        if escaped {
+            word.append(byte)
+            escaped = false
+        } else if byte == 92 and quote != 39 {
+            escaped = true
+        } else if byte == quote and quote != 0 {
+            quote = 0
+        } else if quote == 0 and (byte == 39 or byte == 34) {
+            quote = byte
+        } else if quote == 0 and byte <= 32 {
+            if not word.is_empty {
+                flags.append(Text.from_bytes(word)?)
+                word = []
+            }
+        } else {
+            word.append(byte)
+        }
+    }
+    if quote != 0 or escaped {
+        return Err("invalid quoting in pkg-config output")
+    }
+    if not word.is_empty {
+        flags.append(Text.from_bytes(word)?)
+    }
+    Ok(flags)
 }

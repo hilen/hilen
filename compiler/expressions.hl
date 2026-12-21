@@ -282,7 +282,9 @@ SyntaxParser {
             return Ok(node(TypeOf, id + 2, [id empty_args]))
         }
         if capital(id) and not newline and peek == LexKind.LeftParen {
-            return variant(-1, id)
+            if not native_calls.contains(tokens[id].value) {
+                return variant(-1, id)
+            }
         }
         after = if tight(at) {
             kind(after_angles(at))

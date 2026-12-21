@@ -19,6 +19,7 @@ stdenv.mkDerivation {
     install -Dm755 target/program "$out/bin/hl"
     wrapProgram "$out/bin/hl" \
       --prefix PATH : ${lib.makeBinPath [ stdenv.cc binutils coreutils ]} \
+      --set-default HILEN_NATIVE_CLANG ${llvmPackages.clang}/bin/clang \
       --set-default HILEN_CLANG ${llvmPackages.clang-unwrapped}/bin/clang
   '';
   meta.platforms = lib.platforms.linux;

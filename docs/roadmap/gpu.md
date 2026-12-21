@@ -130,9 +130,9 @@ keeps backend types out of the Hilen interface.
 - The structs mix field sizes, have padding, nest and hold arrays. 118
   `nextInChain` fields chain them.
 
-An `import C` function takes only numbers, `Bool`, texts and handles, see
-[the C import plan](import-c.md). And in
-the browser a direct binding means Emdawnwebgpu, the port of Dawn for
+[C imports](import-c.md) support plain records and callbacks. Nested
+descriptors, pointer chains and callback structs passed by value still
+need verification against `webgpu.h`. In the browser a direct binding means Emdawnwebgpu, the port of Dawn for
 Emscripten. It is 2,218 lines of C++ and 2,813 lines of JavaScript that only
 Emscripten builds, and its waits with a timeout need Asyncify. Hilen's
 WebAssembly would have to link with Emscripten output.

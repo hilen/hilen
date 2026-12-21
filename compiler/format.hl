@@ -96,6 +96,9 @@ FormatNotes {
     gap(i: I64) -> Bool {
         a = tree.tokens[i - 1].kind
         b = tree.tokens[i].kind
+        if a == LexKind.Ampersand and i >= 2 and tree.tokens[i - 2].kind == LexKind.Colon {
+            return false
+        }
         if power(i - 1) or power(i) or negatives.contains(i - 1) or tight.contains(i) {
             return false
         }

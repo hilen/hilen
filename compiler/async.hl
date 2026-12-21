@@ -14,7 +14,7 @@ Resolver {
                 continue
             }
             item = program.types[id]
-            if item.family == "Weak" or item.family == "Heap" or item.family == "MutexGuard" {
+            if item.c_options.contains("ownership") or item.family == "Weak" or item.family == "Heap" or item.family == "MutexGuard" {
                 return false
             }
             if item.element >= 0 {

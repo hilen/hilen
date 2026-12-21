@@ -86,9 +86,12 @@ CEmitter {
         for field in item.fields {
             inner = program.locals[field].ty
             standard_type(inner)?
-            decl += "    {standard_name(inner)} f{field};\n"
-            drops += standard_drop(inner, "self->f{field}")
+            release = standard_drop(inner, "self->f{field}")
+            if not release.is_empty {
+                drops += payload_guard(ty, field, "self->tag") + release
+            }
         }
+        decl += payload_layout(ty, true)
         native_code.output += "{decl}} {name};\n\n"
         if not drops.is_empty {
             native_code.resources.insert(ty)

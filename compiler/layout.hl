@@ -66,6 +66,8 @@ LayoutCache {
         }
         if kind == LayoutKind.Structure {
             child = at + 1
+            variant = NO_INDEX
+            width = 0
             while child < node.end {
                 member = nodes[child]
                 inner = if member.shared >= 0 and member.shared != child {
@@ -78,6 +80,7 @@ LayoutCache {
                 }
                 if node.cases == 0 {
                     layout.fields += inner.parts
+                    layout.parts += inner.parts
                 } else {
                     // Only Some with a single value and an empty None can share the value's storage.
                     if node.optional and node.cases == 2 and child == at + 1 and member.variant == 0 and member.end == node.end and inner.remaining > 0 {
@@ -90,14 +93,18 @@ LayoutCache {
                         }
                         return layout
                     }
-                    if member.variant < selected {
-                        layout.first += inner.parts
+                    if variant != member.variant {
+                        variant = member.variant
+                        width = 0
                     }
-                    if member.variant <= selected {
-                        layout.end += inner.parts
+                    width += inner.parts
+                    if width > layout.parts {
+                        layout.parts = width
+                    }
+                    if variant == selected {
+                        layout.end = width
                     }
                 }
-                layout.parts += inner.parts
                 child = member.end
             }
             if node.cases == 0 {

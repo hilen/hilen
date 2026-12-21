@@ -7,6 +7,13 @@ interface headers. An `import C` with a library name also requests a
 link dependency. The [graphics runtime](../../driver/graphics.hl) resolves
 the installed window, GPU and view libraries for native apps.
 
+## Native dependency table
+
+In `hilen.toml`, the `[native]` table maps package names to version
+constraints. The driver runs `pkg-config` for compiler and linker flags.
+The [Wayland client](../../tests/sources/wayland/hilen.toml) sets a minimum
+version. Use `"*"` to accept any installed version.
+
 ## Remaining work
 
 - [ ] Define how a project declares multiple C files, include directories

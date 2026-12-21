@@ -385,6 +385,9 @@ Lexer {
         if first == '?' {
             return Question
         }
+        if first == '|' {
+            return Or
+        }
         if first == '&' {
             return Ampersand
         }

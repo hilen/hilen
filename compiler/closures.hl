@@ -67,6 +67,9 @@ Resolver {
                 continue
             }
             item = program.types[current]
+            if item.c_options.get("ownership").value_or("") == "borrowed" {
+                return Err(error_at(index, "a closure cannot keep a borrowed native handle"))
+            }
             if item.family == "Heap" {
                 name = program.locals[local_id].name
                 return Err(error_at(index, "a function written in place cannot keep `{name}`, which holds a heap"))

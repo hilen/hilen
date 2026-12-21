@@ -295,10 +295,12 @@ also passed on Windows and in the mobile debug files.
 ## Stable ABI
 
 The application binary interface, or ABI, defines how separately compiled
-code calls functions and shares values. The reader accepts `hilen-abi-1`
-and `hilen-abi-1+indirect`. The second form passes affected wide and small
-arguments indirectly. Dependencies compare compiler signatures. These
-checks do not establish compatibility between released compiler versions.
+code calls functions and shares values. The universal archive reader accepts
+`hilen-abi-2` and `hilen-abi-2+indirect`. Rebuild older archives from
+source because enum cases now share payload storage. The second form
+passes affected wide and small arguments indirectly. Dependencies compare
+compiler signatures. These checks do not establish compatibility between
+released compiler versions.
 
 - [ ] Define the supported compiler versions and compatibility period.
   Separate a change to the archive format from a change to calling rules,

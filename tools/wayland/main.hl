@@ -1,0 +1,191 @@
+identifier(name: Text) -> Result<Text> {
+    if name.is_empty {
+        return Err("missing protocol name")
+    }
+    for byte in name.bytes {
+        if byte != '_' and not (byte >= 'a' and byte <= 'z') and not (byte >= '0' and byte <= '9') {
+            return Err("invalid protocol name {name}")
+        }
+    }
+    Ok(name)
+}
+
+type_name(name: Text) -> Text {
+    label = ""
+    for word in name.split("_") {
+        if word.is_empty {
+            continue
+        }
+        label += word.part(0, 0).uppercase
+        if word.size > 1 {
+            label += word.part(1, word.size - 1)
+        }
+    }
+    label
+}
+
+generate(text: Text, side: Text, header: Text) -> Result<Text> {
+    if side != "client" and side != "server" {
+        return Err("expected client or server")
+    }
+    for byte in header.bytes {
+        if byte != '-' and byte != '.' and byte != '_' and not (byte >= 'a' and byte <= 'z') and not (byte >= '0' and byte <= '9') {
+            return Err("invalid header name")
+        }
+    }
+    server = side == "server"
+    code = "import C \"wayland-{side}\" <{header}> \{\n"
+    if server {
+        code += "    Resource = struct wl_resource *\n"
+    } else {
+        code += "    Interface<T> = opaque wl_interface\n"
+    }
+    code += "    NativeObject = void *\n    NativeArray = struct wl_array *\n"
+    current = ""
+    method = ""
+    listener = ""
+    incoming = false
+    parameters: [Text] = []
+    output = ""
+    for event in xml.parse(text)? {
+        if event.kind == "end" {
+            if not method.is_empty and (event.name == "request" or event.name == "event") {
+                joined = parameters.join(", ")
+                if incoming {
+                    listener += "        {method}: ({joined}) -> Void\n"
+                } else {
+                    code += "    {method}({joined}){output}\n"
+                }
+                method = ""
+            }
+            if event.name == "interface" and not listener.is_empty {
+                ty = type_name(current.clone())
+                code += "    {ty}Listener = struct {current}_listener \{\n{listener}    }\n"
+                code += "    {current}_add_listener(object: {ty}, listener: &{ty}Listener) -> I32 \{\n        lifetime: object\n        context: data\n    }\n"
+                listener = ""
+            }
+            continue
+        }
+        if event.kind != "start" {
+            continue
+        }
+        name = event.attributes.get("name").value_or("")
+        if event.name == "interface" {
+            current = identifier(name.clone())?
+            if not server {
+                ty = type_name(current.clone())
+                drop = if current == "wl_display" {
+                    "wl_display_disconnect"
+                } else {
+                    "{current}_destroy"
+                }
+                code += "    {ty} \{\n        type: struct {current}\n        ownership: owned\n        drop: {drop}\n    }\n"
+                code += "    {ty}Ref \{\n        type: struct {current}\n        ownership: borrowed\n        lifetime: callback\n    }\n"
+                code += "    {current}_interface: Interface<{ty}>\n"
+                if current == "wl_display" {
+                    code += "    wl_display_connect(name: Text?) -> WlDisplay?\n    wl_display_roundtrip(display: WlDisplay) -> I32\n"
+                }
+            }
+        } else if event.name == "enum" {
+            key = "{current}_{identifier(name.clone())?}"
+            kind = if event.attributes.get("bitfield").value_or("") == "true" {
+                "flags"
+            } else {
+                "enum"
+            }
+            code += "    {type_name(key.clone())} = {kind} {key}\n"
+        } else if event.name == "event" or event.name == "request" {
+            if server and (event.name != "event" or current == "wl_display") {
+                continue
+            }
+            operation = identifier(name.clone())?
+            incoming = event.name == "event" and not server
+            output = ""
+            if server {
+                method = "{current}_send_{operation}"
+                parameters = ["resource: Resource"]
+            } else if incoming {
+                method = operation
+                parameters = [type_name(current.clone())]
+            } else {
+                if event.attributes.get("type").value_or("") == "destructor" {
+                    continue
+                }
+                method = "{current}_{operation}"
+                parameters = ["object: {type_name(current.clone())}"]
+            }
+        } else if event.name == "arg" and not method.is_empty {
+            kind = event.attributes.get("type").value_or("")
+            interface = event.attributes.get("interface").value_or("")
+            if not interface.is_empty {
+                identifier(interface.clone())?
+            }
+            if kind == "new_id" and not server and not incoming {
+                if interface.is_empty {
+                    method += "<T>"
+                    parameters.append("interface: &Interface<T>")
+                    parameters.append("version: U32")
+                    output = " -> T?"
+                } else {
+                    output = " -> {type_name(interface.clone())}?"
+                }
+                output += " \{\n        lifetime: object\n    }"
+                continue
+            }
+            ty = if kind == "int" or kind == "fixed" or kind == "fd" {
+                "I32"
+            } else if kind == "uint" {
+                "U32"
+            } else if kind == "string" {
+                "Text"
+            } else if kind == "array" {
+                "NativeArray"
+            } else if kind == "object" or kind == "new_id" {
+                if server {
+                    "Resource"
+                } else if interface.is_empty {
+                    "NativeObject"
+                } else if incoming {
+                    "{type_name(interface.clone())}Ref"
+                } else {
+                    type_name(interface.clone())
+                }
+            } else {
+                return Err("unsupported protocol type {kind}")
+            }
+            if event.attributes.get("allow-null").value_or("") == "true" {
+                ty += "?"
+            }
+            if incoming {
+                parameters.append(ty)
+            } else {
+                parameters.append("arg_{identifier(name.clone())?}: {ty}")
+            }
+        }
+    }
+    if current.is_empty {
+        return Err("no protocol interfaces")
+    }
+    Ok(code + "}\n")
+}
+
+main {
+    if args.count != 4 {
+        eprint("expected protocol file, client or server, header and output file")
+        exit(1)
+    }
+    text = read_file(args[0])?
+    code = generate(text, args[1].clone(), args[2].clone())?
+    write_file(args[3], code)?
+}
+
+test protocol_requests_and_events {
+    protocol = `<protocol name="example"><interface name="wl_demo" version="1">
+        <request name="set"><arg name="count" type="uint"/></request>
+        <event name="ready"><arg name="value" type="int"/></event>
+    </interface></protocol>`
+    client = generate(protocol.clone(), "client", "demo.h")?
+    server = generate(protocol, "server", "demo.h")?
+    expect(client.contains("wl_demo_set(object: WlDemo, arg_count: U32)"))
+    expect(server.contains("wl_demo_send_ready(resource: Resource, arg_value: I32)"))
+}

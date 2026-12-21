@@ -69,6 +69,26 @@ Resolver {
         variants = case_names(index)?
         id = program.types.count
         add_type(name)
+        if node.parts[1] >= 0 {
+            if variants.count > 64 {
+                return Err(error_at(index, "a flag set has at most 64 bits"))
+            }
+            masks: [U64] = []
+            for i = 0..variants.count {
+                variant = node_at(node.parts[i + 2])
+                mask = U64(1) shl i
+                if variant.end > variant.token + 1 {
+                    raw = program.files[file].tree.tokens[variant.token + 2].whole
+                    if raw >= (U128(1) shl 64) {
+                        return Err(error_at(node.parts[i + 2], "flag value exceeds 64 bits"))
+                    }
+                    mask = U64(raw)
+                }
+                masks.append(mask)
+            }
+            program.types[id].family = "Flags"
+            program.types[id].masks = masks
+        }
         program.types[id].variants = variants
         Ok
     }

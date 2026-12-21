@@ -46,6 +46,8 @@ CEmitter {
     pending: [CTemporary]
     heap_loops: [I64: I64] = [:]
     heap_writes: Set<I64> = Set<I64>()
+    native_subscriptions: Set<I64> = Set<I64>()
+    native_callbacks: Set<I64> = Set<I64>()
     native: Set<I64> = Set<I64>()
     compact: Set<I64> = Set<I64>()
     native_code: StandardCode = StandardCode {}
@@ -152,6 +154,12 @@ CEmitter {
     }
 
     case_name(ty: I64, index: I64) -> Text {
+        if not program.types[ty].native_cases.is_empty {
+            return program.types[ty].native_cases[index].clone()
+        }
+        if program.types[ty].family == "Flags" {
+            return "UINT64_C({program.types[ty].masks[index]})"
+        }
         name = program.types[ty].variants[index]
         family = program.types[ty].family
         if family == "Result" or family == "Option" {
@@ -216,6 +224,56 @@ CEmitter {
         true
     }
 
+    payload_layout(ty: I64, native: Bool) -> Text {
+        cases = program.types[ty].payloads.clone()
+        count = 0
+        for fields in cases {
+            if not fields.is_empty {
+                count += 1
+            }
+        }
+        layout = ""
+        indent = "    "
+        if count > 1 {
+            layout += "    union \{\n"
+            indent = "        "
+        }
+        for fields in cases {
+            grouped = count > 1 and fields.count > 1
+            if grouped {
+                layout += "{indent}struct \{\n"
+            }
+            for field in fields {
+                inner = program.locals[field].ty
+                label = if native {
+                    standard_name(inner)
+                } else {
+                    type_name(inner)
+                }
+                if grouped {
+                    layout += "    "
+                }
+                layout += "{indent}{label} f{field};\n"
+            }
+            if grouped {
+                layout += "{indent}};\n"
+            }
+        }
+        if count > 1 {
+            layout += "    };\n"
+        }
+        layout
+    }
+
+    payload_guard(ty: I64, field: I64, selector: Text) -> Text {
+        for tag = 0..program.types[ty].payloads.count {
+            if program.types[ty].payloads[tag].contains(field) {
+                return "    if ({selector} == {case_name(ty, tag)})\n    "
+            }
+        }
+        ""
+    }
+
     define(ty: I64) {
         if program.types[ty].family == "Function" {
             return
@@ -236,13 +294,40 @@ CEmitter {
             define(inner)
         }
         name = type_name(ty)
+        if program.types[ty].fixed > 0 {
+            element = program.types[ty].fixed_element
+            define(element)
+            header += "typedef struct {name} \{\n    {type_name(element)} data[{program.types[ty].fixed}];\n} {name};\n\n"
+            return
+        }
+        if program.types[ty].family == "NativeRecord" {
+            for field in fields {
+                member_names[field] = program.locals[field].name.clone()
+            }
+        }
+        if program.types[ty].family == "Flags" and program.types[ty].c_type.is_empty {
+            header += "typedef uint64_t {name};\n\n"
+            return
+        }
+        if program.types[ty].family == "Union" {
+            header += "typedef union {name} \{\n"
+            for field in fields {
+                header += "    {type_name(program.locals[field].ty)} {member_name(field)};\n"
+            }
+            header += "} {name};\n\n"
+            return
+        }
         if compact_option(ty) {
             compact.insert(ty)
             header += "typedef uint8_t {name};\n"
             return
         }
         if not program.types[ty].c_type.is_empty {
-            header += "typedef {program.types[ty].c_type} {name};\n\n"
+            if program.types[ty].c_options.contains("drop") {
+                header += "typedef struct {name} \{\n    {program.types[ty].c_type} raw;\n    HNativeOwner *owner;\n} {name};\n\n"
+            } else {
+                header += "typedef {program.types[ty].c_type} {name};\n\n"
+            }
             return
         }
         declaration_start = header.size
@@ -289,6 +374,8 @@ CEmitter {
                 name.clone()
             }
             header += "    {label}_Case tag;\n"
+            header += payload_layout(ty, false)
+            fields = []
         } else if fields.is_empty {
             header += "    char empty;\n"
         }
@@ -492,6 +579,13 @@ CEmitter {
             header += "#ifndef HILEN_IMPORTED_HEADERS\n#define HILEN_IMPORTED_HEADERS\n"
             header += c_imports()
             header += "#endif\n"
+        }
+        for item in program.types {
+            if item.c_options.contains("drop") {
+                header += NATIVE_OWNER
+                source += NATIVE_HELPERS
+                break
+            }
         }
         concurrent = false
         for item in program.types {

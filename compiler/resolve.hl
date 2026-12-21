@@ -133,9 +133,44 @@ Resolver {
             if binding >= 0 {
                 return Ok(binding)
             }
+            if not node_at(node.parts[2]).parts.is_empty {
+                base = names.find(0, scoped(family.clone()))
+                if base >= 0 and program.types[base].family == "NativeInterface" {
+                    args = node_at(node.parts[2])
+                    if args.parts.count != 1 {
+                        return Err(error_at(index, "expected one native handle type"))
+                    }
+                    actual = type_at_node(args.parts[0])?
+                    if program.types[actual].c_type.is_empty or not program.types[actual].family.is_empty {
+                        return Err(error_at(index, "an interface describes a native handle"))
+                    }
+                    for i = 0..program.types.count {
+                        if program.types[i].interface_of == base and program.types[i].arguments[0] == actual {
+                            return Ok(i)
+                        }
+                    }
+                    label = "{family}<{program.types[actual].name}>"
+                    native = program.types[base].c_type.clone()
+                    program.types.append(ProgramType { name: label fields: [] family: "Opaque" interface_of: base arguments: [actual] c_type: native })
+                    return Ok(program.types.count - 1)
+                }
+            }
             record = imported(index, -2, NO_INDEX)?
             if record >= 0 {
                 return written_record(index, record, node.parts[2])
+            }
+            if family == "SystemError" and names.find(0, "SystemError") < 0 {
+                for id = 0..program.types.count {
+                    if program.types[id].family == family {
+                        return Ok(id)
+                    }
+                }
+                site = site_at(index)
+                first = program.locals.count
+                program.locals.append(ProgramLocal { name: "code" ty: I32_TYPE site: site })
+                program.locals.append(ProgramLocal { name: "message" ty: TEXT_TYPE site: site })
+                program.types.append(ProgramType { name: family.clone() family: "SystemError" fields: [first first + 1] })
+                return Ok(program.types.count - 1)
             }
             if family == "Captured" and names.find(0, "Captured") < 0 {
                 return Ok(captured_type(index))
@@ -197,6 +232,23 @@ Resolver {
             element = type_at_node(node.parts[0])?
             if element == UNIT_TYPE {
                 return Err(error_at(index, "invalid array element"))
+            }
+            if node.parts.count == 2 {
+                length = program.files[file].tree.tokens[node.parts[1]].whole
+                if length == 0 or length > 2147483647 {
+                    return Err(error_at(index, "invalid fixed array length"))
+                }
+                if not c_scalar(element) and program.types[element].fixed == 0 {
+                    return Err(error_at(index, "a fixed array needs plain elements"))
+                }
+                for id = 0..program.types.count {
+                    if program.types[id].fixed == I64(length) and program.types[id].fixed_element == element {
+                        return Ok(id)
+                    }
+                }
+                label = "[{program.types[element].name}; {length}]"
+                program.types.append(ProgramType { name: label fields: [] family: "StaticArray" fixed: I64(length) fixed_element: element })
+                return Ok(program.types.count - 1)
             }
             return Ok(array_type(element))
         }
@@ -468,7 +520,9 @@ Resolver {
                                 continue
                             }
                             id = names.find(0, symbol)
-                            if node.parts[1] >= 0 {
+                            if node.parts[1] >= 0 and name_at(node.parts[1]) == "Union" {
+                                program.types[id].family = "Union"
+                            } else if node.parts[1] >= 0 {
                                 parent = parent_type(node.parts[1], name.clone())?
                                 program.types[id].parent = parent
                                 location = site_at(index)
@@ -490,6 +544,15 @@ Resolver {
                                 ty = type_at_node(part.parts[0])?
                                 if ty == UNIT_TYPE {
                                     return Err(error_at(part.parts[0], "expected a value type"))
+                                }
+                                if program.types[id].family == "Union" {
+                                    inner = ty
+                                    while program.types[inner].fixed > 0 {
+                                        inner = program.types[inner].fixed_element
+                                    }
+                                    if not integer_type(inner) and not real_type(inner) or part.parts[1] >= 0 {
+                                        return Err(error_at(field, "a union requires plain numbers or numeric fixed arrays without defaults"))
+                                    }
                                 }
                                 slot = local(field, ty)
                                 fields.append(program.locals.count)

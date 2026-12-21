@@ -1,0 +1,5 @@
+[package]
+name = "protocol_server"
+
+[native]
+wayland-server = "*"

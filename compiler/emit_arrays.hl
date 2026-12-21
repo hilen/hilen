@@ -5,7 +5,7 @@ CEmitter {
             lifetime(TEXT_TYPE, true)
         }
         for ty = LAST_BUILTIN + 1..program.types.count {
-            if program.types[ty].family == "Function" or program.types[ty].shared >= 0 or program.types[ty].heap >= 0 or program.types[ty].destructor >= 0 or program.types[ty].element >= 0 or program.types[ty].key >= 0 {
+            if program.types[ty].c_options.contains("drop") or program.types[ty].family == "Function" or program.types[ty].shared >= 0 or program.types[ty].heap >= 0 or program.types[ty].destructor >= 0 or program.types[ty].element >= 0 or program.types[ty].key >= 0 {
                 owning.insert(ty);
             }
         }
@@ -61,7 +61,21 @@ CEmitter {
         } else {
             source += "{head} \{\n"
         }
-        if program.types[ty].family == "Function" {
+        if program.types[ty].c_options.contains("drop") {
+            options = program.types[ty].c_options.clone()
+            if drop {
+                destroy = options["drop"]
+                header += "static void h_release_native{ty}(void *value);\n"
+                remaining += "static void h_release_native{ty}(void *value) \{\n    h_drop{ty}(*({type_name(ty)} *)value);\n}\n\n"
+                if options.get("ownership").value_or("") == "external" {
+                    source += "    if (self->owner && !--self->owner->refs) h_native_free(self->owner);\n"
+                } else {
+                    source += "    if (self->owner && !--self->owner->refs) \{\n        {destroy}(self->raw);\n        h_native_free(self->owner);\n    }\n"
+                }
+            } else {
+                source += "    if (value.owner) value.owner->refs++;\n"
+            }
+        } else if program.types[ty].family == "Function" {
             if drop {
                 source += "    if (value.state && !--value.state->refs) value.state->drop(value.state);\n"
             } else {
@@ -123,13 +137,10 @@ CEmitter {
                 }
                 member = member_name(field)
                 if drop {
-                    for tag = 0..program.types[ty].payloads.count {
-                        if program.types[ty].payloads[tag].contains(field) {
-                            source += "    if (self->tag == {case_name(ty, tag)}) "
-                        }
-                    }
+                    source += payload_guard(ty, field, "self->tag")
                     source += "    h_drop{inner}(self->{member});\n"
                 } else {
+                    source += payload_guard(ty, field, "value.tag")
                     source += "    h_retain{inner}(value.{member});\n"
                 }
             }
@@ -141,7 +152,7 @@ CEmitter {
     }
 
     printer(ty: I64) {
-        family = program.types[ty].family
+        family = program.types[ty].family.clone()
         short = family == "Weak" or family == "Function" or not program.types[ty].c_type.is_empty
         storage = if short {
             "static inline"
@@ -156,7 +167,13 @@ CEmitter {
             inner = program.locals[program.types[ty].fields[0]].ty
             count = program.types[inner].variants.count
             source += "    if (value == {count}) h_string(\"None\", stream);\n    else \{\n        h_string(\"Some(\", stream);\n        h_print{inner}(stream, value);\n        h_char(')', stream);\n    }\n"
-        } else if not program.types[ty].c_type.is_empty {
+        } else if family == "Flags" {
+            source += "    h_whole(stream, value, false);\n"
+        } else if program.types[ty].fixed > 0 {
+            source += "    h_char('[', stream);\n    for (size_t i = 0; i < {program.types[ty].fixed}; i++) \{\n        if (i) h_char(' ', stream);\n"
+            print_value(program.types[ty].fixed_element, "value.data[i]", true, "stream")
+            source += "    }\n    h_char(']', stream);\n"
+        } else if family == "Union" or not program.types[ty].c_type.is_empty {
             source += "    h_string(\"{program.types[ty].name}\", stream);\n"
         } else if program.types[ty].heap >= 0 {
             heap_print(ty)

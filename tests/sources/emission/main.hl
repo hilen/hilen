@@ -1,9 +1,14 @@
 compile_sample(source: Text) -> Result<Captured> {
+    compile_with_assertions(source, "")
+}
+
+compile_with_assertions(source: Text, assertions: Text) -> Result<Captured> {
     tree = compiler.parse_source(source)?
     unit = compiler.SourceUnit { path: "sample.hl" tree: tree }
     program = compiler.check_program([unit])?
     first = program.functions[0].site.pos.line
     code = compiler.generate_c(program)?
+    code.source += assertions
     if not code.source.contains("#line {first} \"sample.hl\"") {
         return Err("missing source location")
     }
@@ -40,7 +45,7 @@ run_sample(path: Text, code: compiler.GeneratedC) -> Result<Captured> {
         root = resolve_path("../../..")?
     }
     headers = join_path(root, "tests/sources/emission/target/.c/emission-tests")
-    flags = ["-std=c11" "-iquote" headers.clone() "program.c" "{root}/std/core.c"]
+    flags = ["-std=c23" "-iquote" headers.clone() "program.c" "{root}/std/core.c"]
     if code.needs_runtime {
         strip = if platform == "macos" {
             "-Wl,-dead_strip"
@@ -227,6 +232,45 @@ test bounds {
             expect(false)
         }
     }
+}
+
+test enum_payload_storage {
+    result = compile_with_assertions(`Event { Single(I64) Pair(I64 I64) Empty }
+    main {
+        print(Event.Single(7))
+        print(Event.Pair(3 5))
+        print(Event.Empty)
+    }`, `
+    typedef struct ExpectedEvent {
+        Event_Case tag;
+        int64_t first;
+        int64_t second;
+    } ExpectedEvent;
+    _Static_assert(sizeof(Event) == sizeof(ExpectedEvent), "enum payloads must overlap");
+    `)?
+    expect(result.code == 0)
+    expect(result.output == "Single(7)\nPair(3 5)\nEmpty\n")
+}
+
+test enum_payload_clone {
+    check_output(`Event { Number(I64) Row([I64] Text) Empty }
+    main {
+        events = [Event.Number(42) Event.Row([3 5] "row") Event.Empty]
+        copy = events.clone()
+        for event in copy {
+            print(event)
+        }
+    }`, "Number(42)\nRow([3 5] \"row\")\nEmpty\n")
+}
+
+test enum_payload_native_drop {
+    check_output(`Event { Number(I64) Name(Text) }
+    main {
+        value = Event.Number(42)
+        name = Event.Name("test")
+        print(value)
+        print(name)
+    }`, "Number(42)\nName(\"test\")\n")
 }
 
 test payloads {

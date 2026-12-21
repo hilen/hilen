@@ -1,0 +1,8 @@
+[package]
+name = "wayland_bindings"
+
+[dependencies]
+xml = { path = "../../libraries/xml" }
+
+[profile.debug]
+flags = ["-Ilibraries/xml/native", "-Ltarget", "-lwayland_xml"]

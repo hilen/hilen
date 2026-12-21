@@ -7,6 +7,7 @@
 /libraries/crypto/native/engine.c
 /libraries/tls/native/engine.c
 /tests/sources/**/target
+/tools/wayland/target
 /examples/libraries/geo/geo.hllib
 /benchmarks/**/target
 /benchmarks/.venv

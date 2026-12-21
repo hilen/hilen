@@ -1,4 +1,13 @@
+NativeDeclaration {
+    kind: Text
+    spelling: Text
+    symbol: Text = ""
+    names: [Text] = []
+    types: [Text] = []
+}
+
 SourceUnit {
+    bindings: [I64: NativeDeclaration] = [:]
     explicit_std: Bool = false
     modules: [Text] = []
     prebuilt: Bool = false
@@ -25,6 +34,13 @@ ProgramType {
     builder_case: I64 = -1
     record: I64 = -1
     arguments: [I64] = []
+    fixed: I64 = 0
+    fixed_element: I64 = -1
+    masks: [U64] = []
+    interface_of: I64 = -1
+    native_fields: [I64] = []
+    native_cases: [Text] = []
+    c_options: [Text: Text] = [:]
     c_type: Text = ""
     heap: I64 = -1
     clone_method: I64 = -1
@@ -41,6 +57,8 @@ ProgramType {
 }
 
 ProgramLocal {
+    c_ref: Bool = false
+    c_take: Bool = false
     c_write: Bool = false
     captured: Bool = false
     c_out: Bool = false
@@ -60,6 +78,7 @@ ProgramFunction {
     template: I64 = -1
     arguments: [I64] = []
     foreign: Bool = false
+    c_options: [Text: Text] = [:]
     c_constant: Bool = false
     c_release: Text = ""
     asynchronous: Bool = false

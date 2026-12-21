@@ -1,4 +1,4 @@
-show(numbers: & [I64]) {
+show(numbers: &[I64]) {
     print(numbers)
 }
 

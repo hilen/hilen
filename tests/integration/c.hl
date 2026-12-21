@@ -146,14 +146,9 @@ test a_call_that_gets_a_value_back_needs_a_name_there {
 
 test a_head_with_a_type_c_has_no_value_for_is_refused {
     reject(`import C <math.h> {
-        sum [F64] -> F64
-    }
-    `, #`main.hl:2:9: C has no [F64], a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types. It also accepts `[U8]` inputs
-    `#)
-    reject(`import C <math.h> {
         wide U128 -> F64
     }
-    `, #`main.hl:2:10: C has no U128, a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types. It also accepts `[U8]` inputs
+    `, #`main.hl:2:10: C has no U128, a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types. It also accepts numeric buffers
     `#)
     reject(`import C <stdio.h> {
         puts CText -> I32
@@ -442,4 +437,453 @@ test a_program_takes_the_standard_library_from_its_headers {
     expect(not c.contains("C hilen_op_C_add_C(C, C);"))
     expect(not c.contains("Text Text_add(TextView, TextView);"))
     expect(not c.contains(`typedef struct C {`))
+}
+
+test native_bindings_references_and_symbols {
+    freed(`import C <math.h> <sys/wait.h> {
+        split(value: F64, exponent: &mut I32) -> F64 {
+            symbol: frexp
+        }
+        WIFEXITED(status: I32) -> Bool
+    }
+    main {
+        n: I32 = 0
+        print(split(8, n))
+        print(n)
+        print(WIFEXITED(0))
+    }`, "0.5\n4\ntrue\n")
+}
+
+test native_bindings_owned_and_borrowed_text {
+    freed(`import C <stdio.h> <stdlib.h> <string.h> {
+        File {
+            type: FILE
+            ownership: owned
+            drop: fclose
+        }
+        tmpfile -> File?
+        fputs(text: Text, file: File) -> I32
+        getenv Text -> Text? {
+            ownership: borrowed
+        }
+        strdup Text -> Text {
+            ownership: owned
+            drop: free
+        }
+    }
+    main {
+        tmpfile {
+            Some(file) print(fputs("data", file) >= 0)
+            None print(false)
+        }
+        print(getenv("HILEN_LISTS"))
+        print(strdup("text"))
+    }`, "true\nSome(\"1\")\ntext\n")
+}
+
+test native_bindings_output_and_failure {
+    freed(`import C <unistd.h> <time.h> {
+        invalid(fd: I32) -> Result {
+            symbol: close
+            failure: negative
+            error: errno
+        }
+        clock_value(value: &mut I64) -> Result<I64> {
+            symbol: time
+            output: value
+            failure: negative
+            error: errno
+        }
+    }
+    main {
+        invalid(-1) {
+            Ok print(false)
+            Err(reason) print(not reason.is_empty)
+        }
+        print(clock_value()? > 0)
+    }`, "true\ntrue\n")
+}
+
+test native_bindings_value_types {
+    prints(`Permissions: Flags {
+        Read = 1
+        Write = 2
+        Execute = 4
+        All = 7
+    }
+    Data: Union {
+        integer: I64
+        decimal: F64
+        bytes: [U8; 8]
+    }
+    main {
+        flags = Permissions.Read | Permissions.Write
+        print(flags.contains(Permissions.Read))
+        flags.insert(Permissions.Execute)
+        print(flags.contains(Permissions.All))
+        flags.remove(Permissions.Read)
+        print(flags.contains(Permissions.Read))
+        bytes: StaticArray<U8, 8> = [0 0 0 0 0 0 0 0]
+        bytes[3] = 4
+        value = Data { bytes: bytes }
+        print(value.reinterpret(bytes))
+        bits = Data { decimal: 1.0 }
+        print(bits.reinterpret(integer))
+    }`, "true\ntrue\nfalse\n[0 0 0 4 0 0 0 0]\n4607182418800017408\n")
+}
+
+test native_bindings_refuse_invalid_layouts {
+    rejects_with("Data: Union \{\n    name: Text\n}\nmain \{\n}\n", "a union requires plain numbers")
+    rejects_with("main \{\n    x: [U8; 2] = [1]\n}\n", "expected 2 elements")
+}
+
+test native_bindings_callbacks_and_buffers {
+    runs = project_runs([
+            "app/hilen.toml": `[package]
+            name = "app"
+            [profile.debug]
+            flags = ["-Iapp"]
+            `
+            "app/events.h": `#include <stdint.h>
+            #include <stdlib.h>
+            typedef struct Device {
+                int32_t (*callback)(int32_t, void *);
+                void *context;
+                const double *samples;
+            } Device;
+            static inline Device *new_device(void) { return calloc(1, sizeof(Device)); }
+            static inline void listen_to(Device *d, int32_t (*callback)(int32_t, void *), void *context) {
+                d->callback = callback;
+                d->context = context;
+            }
+            static inline int32_t fire(Device *d) { return d->callback((int32_t)d->samples[0], d->context); }
+            static inline void set_samples(Device *d, const double *samples, size_t count) {
+                if (count) d->samples = samples;
+            }
+            static inline void stop(Device *d, void *ctx) {
+                if (ctx != d->context) abort();
+                d->callback = NULL;
+                d->context = NULL;
+            }
+            static inline bool active(Device *d) { return d->callback != NULL; }
+            typedef struct Monitor {
+                void (*destroyed)(void *);
+                void *observer;
+            } Monitor;
+            static inline Monitor *monitor(void) { return calloc(1, sizeof(Monitor)); }
+            static inline void observe(Monitor *m, void (*notify)(void *), void *ctx) {
+                m->destroyed = notify;
+                m->observer = ctx;
+            }
+            static inline void disconnect(Monitor *m) {
+                m->destroyed(m->observer);
+                free(m);
+            }
+            static inline int32_t twice(int32_t (*callback)(int32_t)) { return callback(callback(10)); }
+            `
+            "app/main.hl": `import C <events.h> {
+                Device {
+                    type: Device
+                    ownership: owned
+                    drop: free
+                }
+                new_device -> Device
+                listen_to(device: Device, callback: (I32) -> I32) {
+                    lifetime: device
+                    context: user_data
+                }
+                set_samples(device: Device, samples: [F64]) {
+                    lifetime: device
+                }
+                subscribe(device: Device, callback: (I32) -> I32) {
+                    symbol: listen_to
+                    lifetime: device
+                    context: user_data
+                    unregister: stop
+                }
+                Monitor {
+                    type: Monitor
+                    ownership: external
+                    destroyed: observe
+                }
+                monitor -> Monitor
+                disconnect Monitor
+                active Device -> Bool
+                fire Device -> I32
+                twice(callback: (I32) -> I32) -> I32
+            }
+            main {
+                step: I32 = 3
+                device = new_device
+                listen_to(device, a + step)
+                set_samples(device, [5.0])
+                print(fire(device))
+                print(twice(a + step))
+                ticket = subscribe(device, a + step)
+                print(active(device))
+                ticket.cancel()
+                ticket.cancel()
+                print(active(device))
+                screen = monitor
+                print(screen.alive)
+                disconnect(screen)
+                print(screen.alive)
+            }`
+        ], [["run" "app"]])?
+    if runs[0].code != 0 {
+        print(runs[0].errors)
+    }
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "8\n16\ntrue\nfalse\ntrue\nfalse\n")
+}
+
+test native_bindings_header_types {
+    prints(`import C <stdlib.h> <math.h> {
+        Quotient = struct div_t
+        Size = size_t
+        div(left: I32, right: I32) -> Quotient
+        trunc
+    }
+    main {
+        result = div(17, 5)
+        print(result.quot)
+        print(result.rem)
+        amount: Size = 42
+        print(amount)
+        print(trunc(1.75))
+    }`, "3\n2\n42\n1\n")
+}
+
+test native_bindings_namespace {
+    prints(`import C <math.h> as mathematics
+    import C <stdio.h> {
+        EOF
+    }
+    main {
+        print(mathematics.sqrt(25))
+        print(EOF)
+    }`, "5\n-1\n")
+}
+
+test native_bindings_typed_errors {
+    freed(`import C <unistd.h> {
+        close(fd: I32) -> Result<Void, SystemError> {
+            failure: negative
+            error: errno
+        }
+    }
+    main {
+        close(-1) {
+            Ok print(false)
+            Err(reason) {
+                print(reason.code > 0)
+                print(not reason.message.is_empty)
+            }
+        }
+    }`, "true\ntrue\n")
+}
+
+test native_bindings_borrowed_lifetime {
+    rejects_with(`import C <stdio.h> {
+        File {
+            type: FILE
+            ownership: owned
+            drop: fclose
+        }
+        View {
+            type: FILE
+            ownership: borrowed
+        }
+        current(file: File) -> View {
+            lifetime: file
+        }
+    }
+    escape(file: File) -> View {
+        current(file)
+    }
+    main {}`, "a borrowed native handle cannot escape its owner")
+}
+
+test native_bindings_transfer_and_shared_handles {
+    runs = project_runs([
+            "app/hilen.toml": `[package]
+            name = "app"
+            [profile.debug]
+            flags = ["-Iapp"]
+            `
+            "app/handles.h": `#include <stdint.h>
+            #include <stdlib.h>
+            typedef struct Object { int refs; } Object;
+            static int32_t count = 0;
+            static inline Object *acquire(void) {
+                Object *obj = malloc(sizeof *obj);
+                obj->refs = 1;
+                count++;
+                return obj;
+            }
+            static inline void retain_obj(Object *obj) { obj->refs++; }
+            static inline void release_obj(Object *obj) {
+                if (--obj->refs == 0) {
+                    count--;
+                    free(obj);
+                }
+            }
+            static inline int32_t consume(Object *obj, bool accept) {
+                if (!accept) return -1;
+                release_obj(obj);
+                return 0;
+            }
+            static inline int32_t live(void) { return count; }
+            static inline int32_t *numbers(size_t *size) {
+                *size = 2;
+                int32_t *out = malloc(sizeof(*out) * 2);
+                out[0] = 3;
+                out[1] = 7;
+                return out;
+            }
+            `
+            "app/main.hl": `import C <handles.h> {
+                Object {
+                    type: Object
+                    ownership: shared
+                    retain: retain_obj
+                    drop: release_obj
+                }
+                acquire -> Object
+                consume(take obj: Object, accept: Bool) -> Result {
+                    failure: negative
+                    transfer: success
+                }
+                live -> I32
+                numbers -> [I32] {
+                    length: size
+                    ownership: owned
+                    drop: free
+                }
+            }
+            main {
+                original = acquire
+                copy = original.clone()
+                consume(copy, true)?
+                print(live)
+                consume(original, false) {
+                    Ok print("unexpected")
+                    Err(_) print(live)
+                }
+                print(numbers)
+            }`
+        ], [["run" "app"]])?
+    if runs[0].code != 0 {
+        print(runs[0].errors)
+    }
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "1\n0\n[3 7]\n")
+}
+
+test native_bindings_scalar_handles_and_nullable_refs {
+    runs = project_runs([
+            "app/hilen.toml": `[package]
+            name = "app"
+            [profile.debug]
+            flags = ["-Iapp"]
+            `
+            "app/values.h": `#include <stdint.h>
+            static int released = 0;
+            static inline int token(bool valid) { return valid ? 0 : -1; }
+            static inline void release(int value) { released += value + 1; }
+            static inline int releases(void) { return released; }
+            static inline int32_t read_value(const int32_t *p) { return p ? *p : -1; }
+            static inline void reset(int32_t *p) { if (p) *p = 7; }
+            `
+            "app/main.hl": `import C <values.h> {
+                Token {
+                    type: int
+                    ownership: owned
+                    drop: release
+                    invalid: -1
+                }
+                token Bool -> Token?
+                releases -> I32
+                read_value(value: &I32?) -> I32
+                reset(value: &mut I32?)
+            }
+            check {
+                token(false) {
+                    Some(_) print("invalid")
+                    None print("absent")
+                }
+                valid = token(true)!
+                print(valid)
+            }
+            main {
+                check()
+                print(releases)
+                print(read_value(None))
+                value: I32 = 3
+                reset(value)
+                print(read_value(value))
+            }`
+        ], [["run" "app"]])?
+    if runs[0].code != 0 {
+        print(runs[0].errors)
+    }
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "absent\nToken\n1\n-1\n7\n")
+}
+
+test native_bindings_cannot_keep_a_callback_argument {
+    rejects_with(`import C <stdio.h> {
+        Event {
+            type: FILE
+            ownership: borrowed
+            lifetime: callback
+        }
+    }
+    keep(event: Event) -> Event = event
+    main {}`, "a borrowed native handle cannot escape its owner")
+}
+
+test native_bindings_threaded_callback {
+    runs = project_runs([
+            "app/hilen.toml": `[package]
+            name = "app"
+            [profile.debug]
+            flags = ["-Iapp"]
+            `
+            "app/threaded.h": `#include <stdint.h>
+            #include <pthread.h>
+            typedef struct Work {
+                int32_t (*compute)(int32_t, void *);
+                void *context;
+                int32_t result;
+            } Work;
+            static inline void *run_work(void *data) {
+                Work *work = data;
+                work->result = work->compute(5, work->context);
+                return NULL;
+            }
+            static inline int32_t on_thread(int32_t (*compute)(int32_t, void *), void *context) {
+                Work work = {compute, context, 0};
+                pthread_t thread;
+                if (pthread_create(&thread, NULL, run_work, &work)) return -1;
+                pthread_join(thread, NULL);
+                return work.result;
+            }
+            `
+            "app/main.hl": `import C <threaded.h> {
+                on_thread(callback: (I32) -> I32) -> I32 {
+                    context: user_data
+                    thread: any
+                }
+            }
+            main {
+                step: I32 = 12
+                print(on_thread(a + step))
+            }`
+        ], [["run" "app"]])?
+    if runs[0].code != 0 {
+        print(runs[0].errors)
+    }
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "17\n")
 }

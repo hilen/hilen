@@ -60,6 +60,9 @@ CEmitter {
             return None
         }
         for item in program.types {
+            if item.fixed > 0 or item.family == "Flags" or item.family == "Union" {
+                return None
+            }
             if item.destructor >= 0 or item.clone_method >= 0 or item.shared >= 0 {
                 return None
             }

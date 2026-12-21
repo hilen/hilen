@@ -1,0 +1,5 @@
+[package]
+name = "wayland"
+
+[native]
+wayland-client = ">=1.20"

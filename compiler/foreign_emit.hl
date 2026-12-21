@@ -9,12 +9,20 @@ CEmitter {
 
     pointer_output(ty: I64, raw: Text, slot: Text, name: Text, release_name: Text) {
         optional = program.types[ty].family == "Option"
+        options = program.types[c_inner(ty)].c_options.clone()
+        valid = raw.clone()
+        if options.contains("invalid") {
+            invalid = options["invalid"]
+            valid = "{raw} != ({invalid})"
+        }
         field = slot.clone()
         if optional {
             some = case_name(ty, 0)
             none = case_name(ty, 1)
             field = "{slot}.f{program.types[ty].payloads[0][0]}"
-            source += "    {slot}.tag = {raw} ? {some} : {none};\n    if ({raw}) \{\n"
+            source += "    {slot}.tag = {valid} ? {some} : {none};\n    if ({valid}) \{\n"
+        } else if options.contains("invalid") {
+            source += "    if (!({valid})) h_fail(__builtin_FILE(), __builtin_LINE(), \"invalid native handle\");\n"
         } else {
             source += "    hilen_refuse_null({raw}, \"{name}\");\n"
         }
@@ -22,6 +30,12 @@ CEmitter {
             source += "    h_extend(&{field}, {raw}, __builtin_strlen({raw}));\n"
             if not release_name.is_empty {
                 source += "    {release_name}((void *){raw});\n"
+            }
+        } else if options.contains("drop") {
+            source += "    {field}.raw = {raw};\n    {field}.owner = h_native_owner();\n"
+            if options.contains("destroyed") {
+                registrar = options["destroyed"]
+                source += "    {field}.owner->refs++;\n    {registrar}({raw}, h_native_destroyed, {field}.owner);\n"
             }
         } else {
             source += "    {field} = {raw};\n"
@@ -31,15 +45,154 @@ CEmitter {
         }
     }
 
+    native_result(id: I64, ty: I64, func: ProgramFunction, call: Text) {
+        options = func.c_options.clone()
+        error = program.types[ty].payloads[1][0]
+        ok = case_name(ty, 0)
+        err = case_name(ty, 1)
+        failed = "raw{id} < 0"
+        if options["failure"] == "null" or options["failure"] == "zero" {
+            failed = "!raw{id}"
+        } else if options["failure"] == "nonzero" {
+            failed = "raw{id} != 0"
+        }
+        source += "    __auto_type raw{id} = {call};\n    {type_name(ty)} t{id} = \{.tag = {ok}};\n    if ({failed}) \{\n"
+        message = c_quoted("{func.name} failed")
+        if options.contains("error") {
+            name = options["error"]
+            message = if name == "errno" {
+                "strerror(errno)"
+            } else {
+                "{name}()"
+            }
+        }
+        failure = program.locals[error].ty
+        dest = "t{id}.f{error}"
+        source += "        t{id}.tag = {err};\n"
+        if program.types[failure].family == "SystemError" {
+            code = program.types[failure].fields[0]
+            text = program.types[failure].fields[1]
+            source += "        {dest}.f{code} = errno;\n"
+            dest += ".f{text}"
+        }
+        source += "        const char *why{id} = {message};\n        if (why{id}) h_extend(&{dest}, why{id}, __builtin_strlen(why{id}));\n"
+        fields = program.types[ty].payloads[0].clone()
+        if not fields.is_empty {
+            field = fields[0]
+            inner = program.locals[field].ty
+            slot = "t{id}.f{field}"
+            source += "    } else \{\n"
+            if options.contains("output") {
+                source += "        {slot} = output{id};\n"
+            } else if inner == TEXT_TYPE or not program.types[inner].c_type.is_empty and program.types[inner].family.is_empty {
+                pointer_output(inner, "raw{id}", slot, func.name.clone(), func.c_release.clone())
+            } else {
+                source += "        {slot} = raw{id};\n"
+            }
+        }
+        source += "    }\n"
+    }
+
     foreign_call(id: I64, expr: ProgramExpr, line: Text) -> Result {
         func = program.functions[expr.target].clone()
         params: [Text] = []
         outputs: [I64] = []
         texts: [I64] = []
+        taken: [I64] = []
+        restore = ""
+        context = ""
+        owner = ""
+        owner_arg = NO_INDEX
+        for i = 0..func.params.count {
+            if program.locals[func.params[i]].name == func.c_options.get("lifetime").value_or("") and func.c_options.contains("lifetime") {
+                owner_arg = expr.args[i]
+                owner = "t{owner_arg}.owner"
+            }
+        }
+        options = func.c_options.clone()
+        if options.contains("output") {
+            field = program.types[expr.ty].payloads[0][0]
+            source += "    {type_name(program.locals[field].ty)} output{id} = \{0};\n"
+        }
         for i = 0..expr.args.count {
             arg = expr.args[i]
             ty = program.expressions[arg].ty
-            if program.locals[func.params[i]].c_out {
+            if options.contains("position") and options["position"] == "{i}" {
+                params.append("&output{id}")
+            }
+            param = program.locals[func.params[i]].clone()
+            if program.types[ty].family == "Function" {
+                value(arg)?
+                hold(arg, false)
+                with_context = options.contains("context")
+                callback = native_callback(func.params[i], ty, with_context, NO_INDEX)
+                params.append(callback.clone())
+                if with_context {
+                    context = "&t{arg}"
+                    if options.contains("unregister") {
+                        context = "&ticket{id}->base.callback"
+                    } else if not owner.is_empty {
+                        context = "h_native_callback({owner}, t{arg})"
+                    }
+                } else {
+                    source += "    HFunction saved{arg} = {callback}_current;\n    {callback}_current = t{arg};\n"
+                    restore += "    {callback}_current = saved{arg};\n"
+                }
+                continue
+            }
+            if program.types[ty].family == "NativeListener" {
+                value(arg)?
+                hold(arg, false)
+                fields = program.types[ty].fields.clone()
+                native_name = program.types[ty].c_options["listener"].clone()
+                source += "    HNativeListener *listener{arg} = hl_alloc(sizeof(HNativeListener) + sizeof(HFunction *) * {fields.count});\n"
+                source += "    if (!listener{arg}) h_fail(__builtin_FILE(), __builtin_LINE(), \"out of memory\");\n    h_native_link({owner})->buffer = listener{arg};\n    listener{arg}->owner = {owner};\n"
+                table: [Text] = []
+                for j = 0..fields.count {
+                    field = fields[j]
+                    signature = program.locals[field].ty
+                    wrapper = native_callback(field, signature, true, j)
+                    table.append(".{program.locals[field].name} = {wrapper}")
+                    source += "    listener{arg}->callbacks[{j}] = h_native_callback({owner}, t{arg}.{member_name(field)});\n"
+                }
+                entries = table.join(", ")
+                source += "    static const {native_name} table{arg} = \{{entries}};\n"
+                params.append("&table{arg}")
+                context = "listener{arg}"
+                continue
+            }
+            if param.c_ref {
+                input = program.expressions[arg]
+                if input.kind == SyntaxKind.Call and input.target >= 0 and program.functions[input.target].c_constant {
+                    if param.c_write {
+                        return Err(program.problem(expr.site, "a native constant cannot be written"))
+                    }
+                    params.append("&{program.functions[input.target].name}")
+                    continue
+                }
+                if program.types[ty].interface_of >= 0 {
+                    value(arg)?
+                    params.append("t{arg}")
+                    continue
+                }
+                target = ""
+                if param.c_write {
+                    heap_writes.insert(heap_base(arg))
+                    target = place(arg)?
+                } else {
+                    value(arg)?
+                    hold(arg, false)
+                    target = "t{arg}"
+                }
+                if program.types[ty].family == "Option" {
+                    field = program.types[ty].payloads[0][0]
+                    params.append("({target}.tag == {case_name(ty, 0)} ? &{target}.f{field} : NULL)")
+                } else {
+                    params.append("&{target}")
+                }
+                continue
+            }
+            if param.c_out {
                 inner = c_inner(ty)
                 pointer = if inner == TEXT_TYPE {
                     "char *"
@@ -51,7 +204,7 @@ CEmitter {
                 outputs.append(i)
                 continue
             }
-            if program.types[ty].element == BYTE_TYPE {
+            if program.types[ty].element >= 0 {
                 if program.locals[func.params[i]].c_write {
                     heap_writes.insert(heap_base(arg))
                 }
@@ -62,7 +215,12 @@ CEmitter {
                 } else {
                     "const "
                 }
-                params.append("({qualifier}uint8_t *)t{arg}->data")
+                element = type_name(program.types[ty].element)
+                if owner.is_empty {
+                    params.append("({qualifier}{element} *)t{arg}->data")
+                } else {
+                    params.append("h_native_copy({owner}, t{arg}->data, t{arg}->count * sizeof({element}))")
+                }
                 params.append("(size_t)t{arg}->count")
                 continue
             }
@@ -72,16 +230,28 @@ CEmitter {
                 continue
             }
             value(arg)?
-            hold(arg, false)
+            hold(arg, param.c_take)
             text = "t{arg}"
-            if ty == TEXT_TYPE {
+            if program.types[ty].c_options.contains("drop") {
+                text += ".raw"
+                if program.types[ty].c_options.contains("destroyed") {
+                    source += "    if (!t{arg}.owner->alive) h_fail(__builtin_FILE(), __builtin_LINE(), \"native object was destroyed\");\n"
+                }
+                if param.c_take {
+                    taken.append(arg)
+                    source += "    if (t{arg}.owner->refs != 1 || t{arg}.owner->links) h_fail(__builtin_FILE(), __builtin_LINE(), \"native handle still borrowed\");\n"
+                }
+            } else if ty == TEXT_TYPE {
                 source += "    Text held{arg} = \{0};\n"
                 texts.append(arg)
                 text = "hilen_terminated(h_view(t{arg}), &held{arg})"
             } else if program.types[ty].family == "Option" {
                 field = program.types[ty].payloads[0][0]
                 text = "t{arg}.f{field}"
-                if program.locals[field].ty == TEXT_TYPE {
+                if program.types[program.locals[field].ty].c_options.contains("drop") {
+                    absent = program.types[program.locals[field].ty].c_options.get("invalid").value_or("NULL")
+                    text = "(t{arg}.tag == {case_name(ty, 0)} ? {text}.raw : {absent})"
+                } else if program.locals[field].ty == TEXT_TYPE {
                     some = case_name(ty, 0)
                     source += "    Text held{arg} = \{0};\n"
                     texts.append(arg)
@@ -90,20 +260,58 @@ CEmitter {
             }
             params.append(text)
         }
+        if options.contains("position") and options["position"] == "{expr.args.count}" {
+            params.append("&output{id}")
+        }
+        if not context.is_empty {
+            params.append(context)
+        }
+        if options.contains("length") {
+            source += "    size_t length{id} = 0;\n"
+            params.append("&length{id}")
+        }
+        symbol = options.get("symbol").value_or(func.name.clone())
         list = params.join(", ")
-        call = if func.c_constant {
+        call = if func.c_constant and program.types[expr.ty].interface_of >= 0 {
+            "&{func.name}"
+        } else if func.c_constant {
             "({func.name})"
         } else {
-            "{func.name}({list})"
+            "{symbol}({list})"
         }
         source += line
         ty = type_name(expr.ty)
         inner = c_inner(expr.ty)
-        if expr.ty == UNIT_TYPE {
+        if options.contains("unregister") {
+            parent = expr.args[0]
+            callback = expr.args[1]
+            parent_ty = program.expressions[parent].ty
+            ticket = "HTicket{expr.target}"
+            remove = options["unregister"]
+            if native_subscriptions.insert(expr.target) {
+                header += "typedef struct {ticket} \{\n    HNativeSubscription base;\n    {type_name(parent_ty)} owner;\n} {ticket};\n"
+                header += "static void cancel{expr.target}(HNativeSubscription *base);\n"
+                remaining += "static void cancel{expr.target}(HNativeSubscription *base) \{\n    {ticket} *ticket = ({ticket} *)base;\n    {remove}(ticket->owner.raw, &base->callback);\n    h_drop{parent_ty}(ticket->owner);\n}\n\n"
+            }
+            source += "    {ticket} *ticket{id} = hl_alloc(sizeof *ticket{id});\n    if (!ticket{id}) h_fail(__builtin_FILE(), __builtin_LINE(), \"out of memory\");\n"
+            source += "    ticket{id}->base = (HNativeSubscription)\{t{callback}, cancel{expr.target}};\n    ticket{id}->owner = t{parent};\n    h_retain{parent_ty}(t{parent});\n    h_retain{program.expressions[callback].ty}(t{callback});\n"
+            source += "    {call};\n    {ty} t{id} = \{.raw = &ticket{id}->base, .owner = h_native_owner()};\n"
+        } else if options.contains("failure") {
+            native_result(id, expr.ty, func.clone(), call)
+        } else if options.contains("length") {
+            element = type_name(program.types[expr.ty].element)
+            source += "    const {element} *raw{id} = {call};\n    if (length{id} && !raw{id}) h_fail(__builtin_FILE(), __builtin_LINE(), \"null native buffer\");\n"
+            source += "    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n    h_reserve(t{id}, length{id}, sizeof *raw{id});\n    if (length{id}) __builtin_memcpy(t{id}->data, raw{id}, length{id} * sizeof *raw{id});\n    t{id}->count = length{id};\n"
+            if not func.c_release.is_empty {
+                source += "    {func.c_release}((void *)raw{id});\n"
+            }
+        } else if expr.ty == UNIT_TYPE {
             source += "    {call};\n"
-        } else if inner == TEXT_TYPE or not program.types[inner].c_type.is_empty {
+        } else if inner == TEXT_TYPE or not program.types[inner].c_type.is_empty and program.types[inner].family.is_empty {
             raw_type = if inner == TEXT_TYPE {
                 "const char *"
+            } else if program.types[inner].c_options.contains("drop") {
+                program.types[inner].c_type.clone()
             } else {
                 type_name(inner)
             }
@@ -111,6 +319,25 @@ CEmitter {
             pointer_output(expr.ty, "raw{id}", "t{id}", func.name.clone(), func.c_release.clone())
         } else {
             source += "    {ty} t{id} = {call};\n"
+        }
+        if owner_arg >= 0 and program.types[inner].c_options.contains("drop") and not options.contains("unregister") {
+            child = "t{id}"
+            if expr.ty != inner {
+                child += ".f{program.types[expr.ty].payloads[0][0]}"
+                source += "    if (t{id}.tag == {case_name(expr.ty, 0)}) \{\n"
+            }
+            parent = program.expressions[owner_arg].ty
+            source += "    h_retain{parent}(t{owner_arg});\n    h_native_copy({child}.owner, &t{owner_arg}, sizeof t{owner_arg});\n    {child}.owner->links->release = h_release_native{parent};\n"
+            if expr.ty != inner {
+                source += "    }\n"
+            }
+        }
+        source += restore
+        for arg in taken {
+            if options.contains("transfer") and options["transfer"] == "success" {
+                source += "    if (t{id}.tag == RESULT_ERR) h_drop{program.expressions[arg].ty}(t{arg});\n    else "
+            }
+            source += "    \{ h_native_free(t{arg}.owner); }\n"
         }
         for i in outputs {
             arg = expr.args[i]

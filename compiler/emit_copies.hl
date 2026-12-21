@@ -33,6 +33,12 @@ CEmitter {
                 }
                 source += "        h_append(out, &next, sizeof next, __builtin_FILE(), __builtin_LINE());\n    }\n    return out;\n"
             } else {
+                if program.types[ty].c_options.contains("retain") {
+                    retain = program.types[ty].c_options["retain"].clone()
+                    source += "    if (self->owner) \{\n        {retain}(self->raw);\n        self->owner = h_native_owner();\n    }\n"
+                } else if program.types[ty].c_options.contains("drop") {
+                    source += "    h_retain{ty}(*self);\n"
+                }
                 if program.types[ty].destructor >= 0 {
                     source += "    if (!self->drop_refs) return;\n"
                 }
@@ -59,7 +65,10 @@ CEmitter {
                         continue
                     }
                     member = program.locals[field].ty
-                    copy_member(member, "self->{member_name(field)}")
+                    if owning.contains(member) {
+                        source += payload_guard(ty, field, "self->tag")
+                        copy_member(member, "self->{member_name(field)}")
+                    }
                 }
             }
             source += "}\n\n"

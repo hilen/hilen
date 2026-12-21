@@ -1,0 +1,3 @@
+test native_generated_protocol {
+    expect(WlPointerButtonState.Pressed != WlPointerButtonState.Released)
+}

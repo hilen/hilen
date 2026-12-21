@@ -54,6 +54,10 @@ SyntaxParser {
             parent = read_type(false)?
         }
         need(LeftBrace)?
+        flags = parent >= 0 and word(nodes[parent].token, "Flags")
+        if flags {
+            cases = true
+        }
         parts: [I64] = [types_index parent]
         while not take(RightBrace) {
             if cases {
@@ -65,7 +69,11 @@ SyntaxParser {
                 }
                 key = name?
                 items: [I64] = []
-                if not newline and take(LeftParen) {
+                if flags and take(Equals) {
+                    need(Whole)?
+                } else if flags and peek == LexKind.LeftParen {
+                    return Err("a flag cannot hold a value")
+                } else if not newline and take(LeftParen) {
                     while not take(RightParen) {
                         if peek == LexKind.Comma {
                             return Err("the types of a case have no `,` between them")
@@ -289,12 +297,45 @@ SyntaxParser {
         Ok(node(Methods, id, parts))
     }
 
+    native_options -> Result<[I64]> {
+        options: [I64] = []
+        need(LeftBrace)?
+        while not take(RightBrace) {
+            key = name?
+            need(Colon)?
+            start = at
+            if word(key, "type") and take(Struct) {
+                need(Ident)?
+            } else if take(Minus) {
+                need(Whole)?
+            } else if not take(Whole) {
+                need(Ident)?
+            }
+            options.append(node(Field, key, [start]))
+            if not take(Comma) and not ended {
+                return Err("expected end of binding property")
+            }
+        }
+        Ok(options)
+    }
+
     foreign -> Result<I64> {
         start = at
         if peek == LexKind.Fn {
             at++
         }
         id = name?
+        if capital(id) {
+            native_calls.insert(tokens[id].value.clone());
+        }
+        if peek == LexKind.Less {
+            bracket()
+            if not word(at, "T") {
+                return Err("a native function takes one type parameter T")
+            }
+            at++
+            close_type(false)?
+        }
         params = -1
         if take(LeftParen) {
             params = parameters(false, true)?
@@ -310,10 +351,13 @@ SyntaxParser {
         if take(Arrow) {
             result = read_type(false)?
         }
-        if peek == LexKind.LeftBrace or peek == LexKind.Equals {
+        parts = [start params result]
+        if peek == LexKind.LeftBrace {
+            parts += native_options?
+        } else if peek == LexKind.Equals {
             return Err("`{tokens[id].value}` is a C function, so it has no body")
         }
-        Ok(node(Foreign, id, [start params result]))
+        Ok(node(Foreign, id, parts))
     }
 
     imports -> Result<I64> {
@@ -348,6 +392,22 @@ SyntaxParser {
         if parts.count == 1 {
             return Err("an `import C` block names the C headers of what it holds in `< >`, like `import C <string.h> \{` or `import C \"sqlite3\" <sqlite3.h> \{`")
         }
+        if word(at, "as") {
+            at++
+            alias = name?
+            seen = Set<Text>()
+            for i = 0..tokens.count - 3 {
+                if word(i, tokens[alias].value.clone()) and kind(i + 1) == LexKind.Dot and kind(i + 2) == LexKind.Ident and kind(i + 3) == LexKind.LeftParen {
+                    if seen.insert(tokens[i + 2].value.clone()) {
+                        args = group([])
+                        entry = node(Foreign, i + 2, [alias args NO_INDEX])
+                        nodes[entry].end = i + 3
+                        parts.append(entry)
+                    }
+                }
+            }
+            return Ok(node(ImportBlock, start, parts))
+        }
         need(LeftBrace)?
         frees = false
         while not take(RightBrace) {
@@ -356,7 +416,45 @@ SyntaxParser {
                 at += 2
                 ty = read_type(false)?
                 parts.append(node(ForeignConstant, id, [ty]))
-            } else if capital(at) {
+            } else if capital(at) and kind(at + 1) == LexKind.Equals and kind(at + 2) == LexKind.Struct and kind(at + 4) == LexKind.LeftBrace {
+                id = at
+                at += 3
+                need(Ident)?
+                need(LeftBrace)?
+                fields: [I64] = []
+                while not take(RightBrace) {
+                    key = name?
+                    need(Colon)?
+                    ty = read_type(true)?
+                    fields.append(node(Field, key, [ty NO_INDEX NO_INDEX]))
+                }
+                parts.append(node(Handle, id, fields))
+            } else if capital(at) and kind(at + 1) == LexKind.Less {
+                id = at
+                at++
+                bracket()
+                if not word(at, "T") {
+                    return Err("expected T as the native interface type")
+                }
+                at++
+                close_type(false)?
+                need(Equals)?
+                if not word(at, "opaque") {
+                    return Err("a native interface must be opaque")
+                }
+                at++
+                need(Ident)?
+                parts.append(leaf(Handle, id))
+            } else if capital(at) and kind(at + 1) == LexKind.LeftBrace {
+                id = at
+                at++
+                options = native_options?
+                parts.append(node(Handle, id, options))
+            } else if capital(at) and (kind(at + 1) == LexKind.RightBrace or tokens[at].last_line != tokens[at + 1].start.line) {
+                id = at
+                at++
+                parts.append(leaf(ForeignConstant, id))
+            } else if capital(at) and kind(at + 1) != LexKind.LeftParen {
                 id = at
                 at++
                 if ended or not take(Equals) {

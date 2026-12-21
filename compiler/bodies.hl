@@ -29,6 +29,45 @@ void_exit(tree: SyntaxTree, index: I64) {
 Resolver {
     statement_at(index: I64, tail: Bool) -> Result<I64> {
         node = node_at(index)
+        if node.kind != SyntaxKind.Evaluate and node.kind != SyntaxKind.Tail and node.kind != SyntaxKind.Discard {
+            return ordinary_statement(index, tail)
+        }
+        inner = node_at(node.parts[0])
+        if inner.kind != SyntaxKind.Branch {
+            return ordinary_statement(index, tail)
+        }
+        site = site_at(node.parts[0])
+        returns = tail and node.kind == SyntaxKind.Tail and result != UNIT_TYPE
+        args: [I64] = []
+        blocks: [I64] = []
+        test_id = value(inner.parts[0])?
+        require_type(inner.parts[0], BOOL_TYPE, program.expressions[test_id].ty)?
+        args.append(test_id)
+        if returns and result > UNIT_TYPE and inner.parts[2] < 0 {
+            block = node_at(inner.parts[1])
+            if not block.parts.is_empty {
+                last = node_at(block.parts[block.parts.count - 1])
+                if last.kind == SyntaxKind.Tail and node_at(last.parts[0]).kind != SyntaxKind.Call {
+                    return Err(error_at(last.parts[0], "an `if` with no `else` gives no value, end this line with `;` or add an `else`"))
+                }
+            }
+            return Err(error_at(node.parts[0], "`{program.functions[function_id].name}` must give a `{program.types[result].name}`, but this `if` gives no value"))
+        }
+        blocks.append(body(inner.parts[1], returns)?)
+        if inner.parts[2] >= 0 {
+            else_depth++
+            blocks.append(body(inner.parts[2], returns)?)
+            else_depth = else_depth - 1
+        } else if returns and result > UNIT_TYPE {
+            return Err(error_at(index, "missing else"))
+        }
+        id = program.statements.count
+        program.statements.append(ProgramStmt { kind: Branch site: site local: NO_INDEX inclusive: false args: args blocks: blocks })
+        Ok(id)
+    }
+
+    ordinary_statement(index: I64, tail: Bool) -> Result<I64> {
+        node = node_at(index)
         site = site_at(index)
         kind = node.kind
         args: [I64] = []
@@ -320,30 +359,6 @@ Resolver {
                         bindings.append(bind_pattern(arm.parts[0], owner, tags[i - 2], patterns[i - 2])?)
                         blocks.append(body(arm.parts[1], returns)?)
                         active = outer
-                    }
-                } else if inner.kind == SyntaxKind.Branch {
-                    kind = SyntaxKind.Branch
-                    site = site_at(node.parts[0])
-                    test_id = value(inner.parts[0])?
-                    require_type(inner.parts[0], BOOL_TYPE, program.expressions[test_id].ty)?
-                    args.append(test_id)
-                    if returns and result > UNIT_TYPE and inner.parts[2] < 0 {
-                        block = node_at(inner.parts[1])
-                        if not block.parts.is_empty {
-                            last = node_at(block.parts[block.parts.count - 1])
-                            if last.kind == SyntaxKind.Tail and node_at(last.parts[0]).kind != SyntaxKind.Call {
-                                return Err(error_at(last.parts[0], "an `if` with no `else` gives no value, end this line with `;` or add an `else`"))
-                            }
-                        }
-                        return Err(error_at(node.parts[0], "`{program.functions[function_id].name}` must give a `{program.types[result].name}`, but this `if` gives no value"))
-                    }
-                    blocks.append(body(inner.parts[1], returns)?)
-                    if inner.parts[2] >= 0 {
-                        else_depth++
-                        blocks.append(body(inner.parts[2], returns)?)
-                        else_depth = else_depth - 1
-                    } else if returns and result > UNIT_TYPE {
-                        return Err(error_at(index, "missing else"))
                     }
                 } else {
                     want = if returns {

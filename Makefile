@@ -272,6 +272,24 @@ view-tests:
 .PHONY: regex xml
 include libraries/xml/native/inputs.mk libraries/regex/native/inputs.mk
 
+WAYLAND_XML ?= $(shell pkg-config --variable=pkgdatadir wayland-scanner)/wayland.xml
+
+.PHONY: wayland-bindings test-wayland
+wayland-bindings: xml
+	$(CC) -std=c23 -Istd -include libraries/xml/native/hilen_xml.h -c libraries/xml/native/engine.c -o target/wayland_xml.o
+	$(AR) rcs target/libwayland_xml.a target/wayland_xml.o
+	hl tools/wayland
+
+test-wayland: wayland-bindings
+	hl test tools/wayland
+	hl test tests/sources/wayland
+	@set -eu; for side in client server; do \
+		out="target/protocol-$$side"; mkdir -p "$$out"; \
+		cp tests/sources/wayland/generated-$$side/* "$$out"; \
+		tools/wayland/target/wayland_bindings "$(WAYLAND_XML)" "$$side" "wayland-$$side.h" "$$out/protocol.hl"; \
+		hl test "$$out"; \
+	done
+
 .PHONY: package-scripts test-scripts
 package-scripts: regex xml
 

@@ -1,8 +1,8 @@
 OBJECT_MAGIC = "HILENST2"
 UNIVERSAL_MAGIC = "HILENST3"
 HEADER_MAGIC = "HILENST4"
-LIBRARY_ABI = "hilen-abi-1"
-INDIRECT_ABI = "hilen-abi-1+indirect"
+LIBRARY_ABI = "hilen-abi-2"
+INDIRECT_ABI = "hilen-abi-2+indirect"
 UNIVERSAL_FILE = "universal.hllib"
 
 library_targets -> [Text] = ["arm64" "x86_64" "wasm32"]

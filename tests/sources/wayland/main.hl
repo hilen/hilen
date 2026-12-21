@@ -1,0 +1,76 @@
+import C <wayland-client.h> {
+    ButtonState = enum wl_pointer_button_state
+    Descriptor = struct wl_interface {
+        name: Text
+    }
+    wl_display_interface: Descriptor
+    Interface<T> = opaque wl_interface
+    Registry {
+        type: wl_registry
+        ownership: owned
+        drop: wl_registry_destroy
+    }
+    Compositor {
+        type: wl_compositor
+        ownership: owned
+        drop: wl_compositor_destroy
+    }
+    wl_compositor_interface: Interface<Compositor>
+    wl_registry_bind<T>(registry: Registry, name: U32, interface: &Interface<T>, version: U32) -> T?
+    RegistryListener = struct wl_registry_listener {
+        global: (Registry, U32, Text, U32) -> Void
+        global_remove: (Registry, U32) -> Void
+    }
+    wl_registry_add_listener(registry: Registry, listener: &RegistryListener) -> I32 {
+        lifetime: registry
+        context: data
+    }
+    wl_display_connect(name: Text?) -> Display?
+    wl_display_get_registry(display: Display) -> Registry? {
+        lifetime: display
+    }
+    wl_display_roundtrip(display: Display) -> I32
+    Display {
+        type: wl_display
+        ownership: owned
+        drop: wl_display_disconnect
+    }
+}
+
+compositor(registry: Registry, name: U32) -> Compositor? {
+    wl_registry_bind(registry, name, wl_compositor_interface, 1)
+}
+
+added(registry: Registry, name: U32, interface: Text, version: U32) {
+    if interface == "wl_compositor" {
+        compositor(registry, name) {
+            Some(bound) print("bound {bound}")
+            None eprint("bind failed")
+        }
+    }
+}
+
+removed(registry: Registry, name: U32) {
+    print(name)
+}
+
+listen(registry: Registry) -> I32 {
+    listener = RegistryListener { global: added global_remove: removed }
+    wl_registry_add_listener(registry, listener)
+}
+
+test native_interface {
+    expect(wl_display_interface.name == "wl_display")
+    expect(wl_display_interface.version >= 1)
+    expect(ButtonState.Pressed != ButtonState.Released)
+}
+
+test native_registry_roundtrip {
+    name = env("WAYLAND_DISPLAY")
+    if name != None {
+        display = wl_display_connect(name)?
+        registry = wl_display_get_registry(display)?
+        expect(listen(registry) == 0)
+        expect(wl_display_roundtrip(display) > 0)
+    }
+}

@@ -1,0 +1,221 @@
+native_header_compiler -> Text {
+    env("HILEN_NATIVE_CLANG").value_or(env("HILEN_CLANG").value_or("clang"))
+}
+
+native_scalar(label: Text) -> Result<Text> {
+    types = [
+        "void": "Void" "bool": "Bool" "_Bool": "Bool"
+        "unsigned char": "U8" "signed char": "I8"
+        "short": "I16" "unsigned short": "U16"
+        "int": "I32" "unsigned int": "U32"
+        "long": "I64" "long long": "I64"
+        "unsigned long": "U64" "unsigned long long": "U64"
+        "float": "F32" "double": "F64"
+    ]
+    if types.contains(label) {
+        return Ok(types[label].clone())
+    }
+    Err("native type {label} needs an explicit binding")
+}
+
+native_spelling(fields: [Text: Text]) -> Result<Text> {
+    info = rpc_object(rpc_field(fields, "type"))?
+    key = if info.contains("desugaredQualType") {
+        "desugaredQualType"
+    } else {
+        "qualType"
+    }
+    rpc_text(info, key)
+}
+
+native_upper(name: Text) -> Text {
+    out = ""
+    for byte in name.bytes {
+        if byte >= 'a' and byte <= 'z' {
+            out += letter(I64(byte) - 32)
+        } else {
+            out += letter(I64(byte))
+        }
+    }
+    out
+}
+
+native_case(name: Text, prefix: Text) -> Text {
+    label = if name.starts_with(prefix) {
+        name.part(prefix.size, name.size - 1).clone()
+    } else {
+        name.clone()
+    }
+    result = ""
+    for word in label.split("_") {
+        if word.is_empty {
+            continue
+        }
+        result += native_upper(word.part(0, 0))
+        for i = 1..word.size {
+            byte = word.byte(i)
+            if byte >= 'A' and byte <= 'Z' {
+                result += letter(I64(byte) + 32)
+            } else {
+                result += letter(I64(byte))
+            }
+        }
+    }
+    result
+}
+
+native_declaration(headers: [Text], flags: [Text], kind: Text, symbol: Text) -> Result<compiler.NativeDeclaration> {
+    args = native_header_args(headers, flags, symbol.clone())
+    args.append("/dev/null")
+    command = native_header_compiler
+    result = capture(command, args)?
+    if result.code != 0 {
+        return Err("cannot read {symbol} from the native headers: {result.errors}")
+    }
+    reader = JsonReader { text: result.output.clone() at: 0 }
+    reader.space()
+    found: [Text: Text] = [:]
+    alias = false
+    while reader.at < reader.text.size {
+        start = reader.at
+        reader.skip?
+        entry = rpc_object(result.output.part(start, reader.at - 1))?
+        reader.space()
+        key = rpc_text(entry, "name")?
+        tag = rpc_text(entry, "kind")?
+        if key == symbol and tag == "TypedefDecl" {
+            alias = true
+            if kind == "alias" {
+                return Ok(compiler.NativeDeclaration { kind: kind spelling: native_scalar(native_spelling(entry)?)? })
+            }
+        }
+        if not key.is_empty and key != symbol {
+            continue
+        }
+        if kind == "function" and tag == "FunctionDecl" and key == symbol {
+            found = entry
+        } else if (kind == "enum" or kind == "flags") and tag == "EnumDecl" and entry.contains("inner") {
+            found = entry
+        } else if kind == "struct" and tag == "RecordDecl" and entry.contains("completeDefinition") and rpc_text(entry, "tagUsed")? == "struct" {
+            found = entry
+        }
+    }
+    if found.is_empty {
+        return Err("missing native {kind} {symbol}")
+    }
+    spelling = symbol.clone()
+    if kind == "function" {
+        if found.contains("variadic") {
+            return Err("{symbol} takes a variable number of arguments")
+        }
+        signature = native_spelling(found)?
+        spelling = native_scalar(signature.split("(")[0].trim)?
+    } else if not alias {
+        prefix = if kind == "flags" {
+            "enum"
+        } else {
+            kind.clone()
+        }
+        spelling = "{prefix} {symbol}"
+    }
+    decl = compiler.NativeDeclaration { kind: kind.clone() spelling: spelling symbol: symbol.clone() }
+    items = rpc_parts(rpc_field(found, "inner"), false)?
+    for i = 0..items.count {
+        field = rpc_object(items["{i}"])?
+        tag = rpc_text(field, "kind")?
+        key = rpc_text(field, "name")?
+        if tag == "EnumConstantDecl" {
+            decl.names.append(native_case(key.clone(), "{native_upper(symbol.clone())}_"))
+            decl.types.append(key)
+        } else if tag == "FieldDecl" or tag == "ParmVarDecl" {
+            label = native_spelling(field)?
+            if tag == "FieldDecl" and (key.is_empty or label.contains("*") or field.contains("isBitfield")) {
+                continue
+            }
+            decl.names.append(key)
+            decl.types.append(native_scalar(label)?)
+        }
+    }
+    Ok(decl)
+}
+
+read_native_headers(tree: compiler.SyntaxTree, flags: [Text]) -> Result<[I64: compiler.NativeDeclaration]> {
+    bindings: [I64: compiler.NativeDeclaration] = [:]
+    for id in tree.nodes[tree.nodes.count - 1].parts {
+        node = tree.nodes[id]
+        if node.kind != compiler.SyntaxKind.ImportBlock {
+            continue
+        }
+        headers: [Text] = []
+        for i = 1..node.parts.count {
+            part = node.parts[i]
+            item = tree.nodes[part]
+            start = item.token
+            if item.kind == compiler.SyntaxKind.Header {
+                headers.append(tree.source.part(tree.tokens[start].end, tree.tokens[item.end - 1].start.offset - 1).clone())
+            } else if item.kind == compiler.SyntaxKind.ForeignConstant and item.parts.is_empty {
+                bindings[part] = native_constant(headers, flags, tree.tokens[start].value.clone())?
+            } else if item.kind == compiler.SyntaxKind.Foreign and item.end == start + 1 {
+                symbol = tree.tokens[start].value.clone()
+                bindings[part] = native_declaration(headers, flags, "function", symbol)?
+            } else if item.kind == compiler.SyntaxKind.Handle and tree.tokens[start + 1].kind == compiler.LexKind.Equals {
+                if item.end == start + 4 or not item.parts.is_empty {
+                    kind = tree.tokens[start + 2].value.clone()
+                    symbol = tree.tokens[start + 3].value.clone()
+                    if kind == "struct" or kind == "enum" or kind == "flags" {
+                        bindings[part] = native_declaration(headers, flags, kind, symbol)?
+                    } else if kind == "opaque" {
+                        bindings[part] = compiler.NativeDeclaration { kind: "opaque" spelling: "struct {symbol}" }
+                    }
+                } else if item.end == start + 3 and tree.tokens[start + 2].value.ends_with("_t") {
+                    bindings[part] = native_declaration(headers, flags, "alias", tree.tokens[start + 2].value.clone())?
+                }
+            }
+        }
+    }
+    Ok(bindings)
+}
+
+native_header_args(headers: [Text], flags: [Text], symbol: Text) -> [Text] {
+    args = ["-x" "c" "-std=c23" "-fsyntax-only" "-Xclang" "-ast-dump=json" "-Xclang" "-ast-dump-filter={symbol}"]
+    separate = false
+    for flag in flags {
+        if separate or flag.starts_with("-I") or flag.starts_with("-D") or flag.starts_with("-isystem") {
+            args.append(flag.clone())
+        }
+        separate = flag == "-I" or flag == "-D" or flag == "-isystem"
+    }
+    for path in headers {
+        args.append("-include")
+        args.append(path.clone())
+    }
+    args
+}
+
+native_constant(headers: [Text], flags: [Text], symbol: Text) -> Result<compiler.NativeDeclaration> {
+    args = native_header_args(headers, flags, "hilen_native_value")
+    created = capture("mktemp", [])?
+    if created.code != 0 {
+        return Err(created.errors)
+    }
+    path = created.output.trim
+    args.append(path.clone())
+    probe = inspect_constant(path.clone(), args, symbol)
+    remove_file(path)?
+    probe
+}
+
+inspect_constant(path: Text, args: [Text], symbol: Text) -> Result<compiler.NativeDeclaration> {
+    write_file(path, "__auto_type hilen_native_value = ({symbol});\n")?
+    result = capture(native_header_compiler, args)?
+    if result.code != 0 {
+        return Err("cannot infer {symbol}: {result.errors}")
+    }
+    label = native_spelling(rpc_object(result.output)?)?
+    ty = if label == "char *" or label == "const char *" {
+        "Text"
+    } else {
+        native_scalar(label)?
+    }
+    Ok(compiler.NativeDeclaration { kind: "constant" spelling: ty symbol: symbol })
+}

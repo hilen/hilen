@@ -1,5 +1,6 @@
 c_spelling(token: Lexeme) -> Text = token.kind {
     Ident token.value
+    Struct "struct"
     Whole "{token.whole}"
     Slash "/"
     Dot "."
@@ -79,7 +80,7 @@ Resolver {
         for i = begin..end {
             token = program.files[file].tree.tokens[i]
             name = c_spelling(token.clone())
-            if name.is_empty or handle and token.kind != LexKind.Ident and token.kind != LexKind.Star or not handle and token.kind == LexKind.Star {
+            if name.is_empty or handle and token.kind != LexKind.Ident and token.kind != LexKind.Struct and token.kind != LexKind.Star or not handle and token.kind == LexKind.Star {
                 return Err(error_at(index, "invalid C name"))
             }
             words.append(name)
@@ -93,6 +94,28 @@ Resolver {
             ""
         }
         Ok(words.join(separator))
+    }
+
+    binding_options(index: I64, start: I64, allowed: [Text]) -> Result<[Text: Text]> {
+        options: [Text: Text] = [:]
+        node = node_at(index)
+        for i = start..node.parts.count {
+            part = node.parts[i]
+            key = name_at(part)
+            if not allowed.contains(key) or options.contains(key) {
+                return Err(error_at(part, "unknown or repeated binding property {key}"))
+            }
+            token = node_at(part).parts[0]
+            value = program.files[file].tree.tokens[token]
+            if value.kind == LexKind.Struct {
+                options[key] = "struct {program.files[file].tree.tokens[token + 1].value}"
+            } else if value.kind == LexKind.Minus {
+                options[key] = "-{program.files[file].tree.tokens[token + 1].whole}"
+            } else {
+                options[key] = c_spelling(value.clone())
+            }
+        }
+        Ok(options)
     }
 
     c_import(index: I64, pass: I64) -> Result {
@@ -130,15 +153,72 @@ Resolver {
                         return Err(error_at(part, "type `{name}` is defined twice"))
                     }
                 }
-                if names.find(0, key) >= 0 {
+                if names.find(0, key.clone()) >= 0 {
                     return Err(error_at(part, "type `{name}` is defined twice"))
                 }
-                spelling = c_name(part, true)?
-                add_type(name)
-                program.types[program.types.count - 1].c_type = spelling
+                if tree.tokens[node_at(part).token + 1].kind == LexKind.Less {
+                    native = tree.tokens[node_at(part).end - 1].value.clone()
+                    add_type(name)
+                    program.types[program.types.count - 1].family = "NativeInterface"
+                    program.types[program.types.count - 1].c_type = "const struct {native} *"
+                    continue
+                }
+                if program.files[file].bindings.contains(part) {
+                    native_type(part, name.clone(), key.clone())?
+                    continue
+                }
+                options = binding_options(part, 0, ["type" "ownership" "drop" "retain" "invalid" "lifetime" "destroyed"])?
+                if options.is_empty {
+                    spelling = c_name(part, true)?
+                    add_type(name)
+                    program.types[program.types.count - 1].c_type = spelling
+                } else {
+                    if not options.contains("type") or not options.contains("ownership") {
+                        return Err(error_at(part, "a native handle needs type and ownership"))
+                    }
+                    mode = options["ownership"].clone()
+                    if options.contains("lifetime") and (options["lifetime"] != "callback" or mode != "borrowed") {
+                        return Err(error_at(part, "callback lifetime needs a borrowed handle"))
+                    }
+                    if options.contains("destroyed") and mode != "external" {
+                        return Err(error_at(part, "a destruction notification needs an external handle"))
+                    }
+                    if mode == "external" {
+                        if not options.contains("destroyed") or options.contains("drop") {
+                            return Err(error_at(part, "external handles need a destruction notification and cannot own the native object"))
+                        }
+                        options["drop"] = "external"
+                    }
+                    if mode == "borrowed" and options.contains("drop") or mode != "shared" and options.contains("retain") {
+                        return Err(error_at(part, "only an owned or shared handle may manage native references"))
+                    }
+                    if mode != "owned" and mode != "shared" and mode != "borrowed" and mode != "external" {
+                        return Err(error_at(part, "unsupported handle ownership {mode}"))
+                    }
+                    if mode != "borrowed" and not options.contains("drop") or mode == "shared" and not options.contains("retain") {
+                        return Err(error_at(part, "owned handles need drop and shared handles also need retain"))
+                    }
+                    spelling = options["type"].clone()
+                    if not options.contains("invalid") {
+                        if spelling.starts_with("wl_") {
+                            spelling = "struct {spelling}"
+                        }
+                        spelling += " *"
+                    }
+                    add_type(name)
+                    program.types[program.types.count - 1].c_type = spelling
+                    program.types[program.types.count - 1].c_options = options
+                }
             }
         }
         if pass == 1 {
+            for i = 1..node.parts.count {
+                part = node.parts[i]
+                kind = node_at(part).kind
+                if kind == SyntaxKind.Handle and program.files[file].bindings.contains(part) and not node_at(part).parts.is_empty {
+                    native_members(part)?
+                }
+            }
             for i = 1..node.parts.count {
                 part = node.parts[i]
                 kind = node_at(part).kind
@@ -169,13 +249,25 @@ Resolver {
             return Ok(TEXT_TYPE)
         }
         ty = type_at_node(index)?
-        if input and part.kind == SyntaxKind.ArrayType and program.types[ty].element == BYTE_TYPE {
+        if input and part.kind == SyntaxKind.FunctionType {
+            signature = program.types[ty]
+            for value in signature.inputs {
+                if not c_scalar(value) and value != TEXT_TYPE and (program.types[value].c_type.is_empty or program.types[value].c_options.contains("drop")) {
+                    return Err(error_at(index, "a native callback takes plain values, text or borrowed handles"))
+                }
+            }
+            if signature.output != UNIT_TYPE and not c_scalar(signature.output) {
+                return Err(error_at(index, "a native callback must return a plain value or Void"))
+            }
+            return Ok(ty)
+        }
+        if part.kind == SyntaxKind.ArrayType and c_scalar(program.types[ty].element) {
             return Ok(ty)
         }
         if not program.types[ty].c_type.is_empty or ty <= LAST_BUILTIN and ty != WIDE_TYPE and ty != WIDE_UNSIGNED_TYPE and (ty != UNIT_TYPE or not input) {
             return Ok(ty)
         }
-        Err(error_at(index, "C has no {program.types[ty].name}, a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types. It also accepts `[U8]` inputs"))
+        Err(error_at(index, "C has no {program.types[ty].name}, a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types. It also accepts numeric buffers"))
     }
 
     c_signature(index: I64, release: Text) -> Result {
@@ -185,19 +277,64 @@ Resolver {
             return Err(error_at(index, "`{name}` belongs to the standard library, a program cannot define it"))
         }
         symbol = scoped(name.clone())
+        if node.kind == SyntaxKind.Foreign and node.parts[0] != node.token and program.files[file].tree.tokens[node.parts[0]].kind == LexKind.Ident {
+            namespace = program.files[file].tree.tokens[node.parts[0]].value
+            symbol = scoped("{namespace}.{name}")
+        }
         if names.find(1, symbol.clone()) >= 0 {
             return Err(error_at(index, "duplicate function {name}"))
         }
         params: [I64] = []
+        if program.files[file].bindings.contains(index) {
+            decl = program.files[file].bindings[index].clone()
+            for item in decl.types {
+                ty = names.find(0, item.clone())
+                if not c_scalar(ty) {
+                    return Err(error_at(index, "unsupported native parameter {item}"))
+                }
+                slot = ProgramLocal { name: "arg{params.count}" ty: ty site: site_at(index) }
+                params.append(program.locals.count)
+                program.locals.append(slot)
+            }
+            output = names.find(0, decl.spelling.clone())
+            if not c_scalar(output) and output != UNIT_TYPE and not (decl.kind == "constant" and output == TEXT_TYPE) {
+                return Err(error_at(index, "unsupported native return type {decl.spelling}"))
+            }
+            names.define(1, symbol, program.functions.count)
+            site = site_at(index)
+            body = program.blocks.count
+            program.blocks.append(ProgramBlock { statements: [] })
+            program.functions.append(ProgramFunction { foreign: true c_constant: decl.kind == "constant" c_options: ["symbol": decl.symbol.clone()] name: name params: params result: output body: body site: site })
+            return Ok
+        }
         constant = node.kind == SyntaxKind.ForeignConstant
+        if constant and node.parts.is_empty {
+            return Err(error_at(index, "constant needs native header information"))
+        }
+        options: [Text: Text] = [:]
         result_index = node.parts[0]
+        generic = not constant and program.files[file].tree.tokens[node.token + 1].kind == LexKind.Less
         if not constant {
+            options = binding_options(index, 3, ["symbol" "ownership" "drop" "failure" "error" "output" "transfer" "length" "lifetime" "context" "thread" "unregister"])?
             result_index = node.parts[2]
             inputs = node_at(node.parts[1])
             for arg in inputs.parts {
                 param = node_at(arg)
                 out = param.kind != SyntaxKind.Anonymous and program.files[file].tree.tokens[param.token + 1].kind == LexKind.Arrow
-                ty = c_value(param.parts[0], not out, name.clone())?
+                ref = param.kind == SyntaxKind.Parameter and not out and program.files[file].tree.tokens[param.token + 2].kind == LexKind.Ampersand
+                written = node_at(param.parts[0])
+                ty = if generic and ref and written.kind == SyntaxKind.TypeName and node_at(written.parts[2]).parts.count == 1 and name_at(node_at(written.parts[2]).parts[0]) == "T" {
+                    owner = imported(param.parts[0], 0, written.parts[0])?
+                    if owner < 0 or program.types[owner].family != "NativeInterface" or options.contains("infer") {
+                        return Err(error_at(arg, "expected one opaque interface parameter"))
+                    }
+                    options["infer"] = "{params.count}"
+                    owner
+                } else if ref {
+                    type_at_node(param.parts[0])?
+                } else {
+                    c_value(param.parts[0], not out, name.clone())?
+                }
                 if out {
                     if ty != TEXT_TYPE and program.types[ty].c_type.is_empty and program.types[ty].family != "Option" {
                         return Err(error_at(arg, "C gives only a text or a handle back through a parameter, and `{name}` gives a `{program.types[ty].name}` back here"))
@@ -207,11 +344,30 @@ Resolver {
                 if param.kind == SyntaxKind.Anonymous {
                     slot.name = "a"
                 }
-                if param.kind == SyntaxKind.Parameter and program.files[file].tree.tokens[param.parts[1]].kind == LexKind.Mut {
-                    if out or node_at(param.parts[0]).kind != SyntaxKind.ArrayType or program.types[ty].element != BYTE_TYPE {
-                        return Err(error_at(arg, "a mutable C buffer needs type `[U8]`"))
+                if param.kind == SyntaxKind.Parameter {
+                    first = program.files[file].tree.tokens[param.parts[1]]
+                    slot.c_take = first.value == "take" and param.parts[1] < param.token
+                    if slot.c_take and (not program.types[ty].c_options.contains("drop") or program.types[ty].c_options.contains("destroyed") or ref or out) {
+                        return Err(error_at(arg, "take needs an owned native handle"))
                     }
-                    slot.c_write = true
+                    slot.c_write = first.kind == LexKind.Mut or ref and program.files[file].tree.tokens[param.token + 3].kind == LexKind.Mut
+                    slot.c_ref = ref and program.types[ty].element < 0
+                    if slot.c_write and not ref and program.types[ty].element < 0 {
+                        return Err(error_at(arg, "a mutable C buffer needs an array"))
+                    }
+                    if ref {
+                        base = ty
+                        if program.types[ty].family == "Option" {
+                            base = program.locals[program.types[ty].payloads[0][0]].ty
+                        }
+                        if program.types[base].family == "NativeListener" {
+                            if slot.c_write or not options.contains("lifetime") or not options.contains("context") {
+                                return Err(error_at(arg, "a native listener needs a read-only reference, lifetime and context"))
+                            }
+                        } else if not c_scalar(base) and not c_scalar(program.types[base].element) and program.types[base].family != "NativeRecord" and program.types[base].family != "NativeInterface" and program.types[base].family != "Opaque" and program.types[base].family != "NativeEnum" and program.types[base].family != "Flags" {
+                            return Err(error_at(arg, "a native reference requires a compatible value"))
+                        }
+                    }
                 }
                 slot.c_out = out
                 if out and name_at(param.parts[0]) != "CText" {
@@ -221,15 +377,242 @@ Resolver {
                 program.locals.append(slot)
             }
         }
-        output = c_value(result_index, false, name.clone())?
+        output = if generic {
+            if not options.contains("infer") or result_index < 0 or node_at(result_index).kind != SyntaxKind.OptionalType or name_at(node_at(result_index).parts[0]) != "T" {
+                return Err(error_at(index, "a native generic needs an interface argument and returns T?"))
+            }
+            UNIT_TYPE
+        } else if options.contains("failure") {
+            if result_index < 0 {
+                return Err(error_at(index, "failure needs a Result return type"))
+            }
+            result = type_at_node(result_index)?
+            if program.types[result].family != "Result" or program.types[result].payloads[1].is_empty {
+                return Err(error_at(index, "failure needs a Result"))
+            }
+            error = program.locals[program.types[result].payloads[1][0]].ty
+            if error != TEXT_TYPE and (program.types[error].family != "SystemError" or options.get("error").value_or("") != "errno") {
+                return Err(error_at(index, "failure needs a text error or SystemError with errno"))
+            }
+            if not ["negative" "null" "nonzero" "zero"].contains(options["failure"]) {
+                return Err(error_at(index, "unknown failure condition"))
+            }
+            result
+        } else {
+            c_value(result_index, false, name.clone())?
+        }
+        if options.contains("output") {
+            found = false
+            for i = 0..params.count {
+                slot = program.locals[params[i]]
+                if slot.name == options["output"] {
+                    if not slot.c_ref or not slot.c_write or program.types[output].family != "Result" or program.types[output].payloads[0].is_empty or program.locals[program.types[output].payloads[0][0]].ty != slot.ty {
+                        return Err(error_at(index, "output needs a writable reference matching the Result value"))
+                    }
+                    options["position"] = "{i}"
+                    params.remove(i)
+                    found = true
+                    break
+                }
+            }
+            if not found {
+                return Err(error_at(index, "unknown output parameter"))
+            }
+        }
+        if options.contains("length") and (program.types[output].element < 0 or not options.contains("ownership")) {
+            return Err(error_at(index, "a native buffer return needs an array type and ownership"))
+        }
+        if options.contains("failure") and not program.types[output].payloads[0].is_empty {
+            stored = program.locals[program.types[output].payloads[0][0]].ty
+            if not c_scalar(stored) and stored != TEXT_TYPE and program.types[stored].c_type.is_empty {
+                return Err(error_at(index, "unsupported native result type"))
+            }
+        }
+        if options.contains("ownership") {
+            if options["ownership"] == "borrowed" {
+                release = ""
+            } else if options["ownership"] == "owned" and options.contains("drop") {
+                release = options["drop"].clone()
+            } else {
+                return Err(error_at(index, "owned output needs a release function"))
+            }
+        }
         if result_index >= 0 and name_at(result_index) == "CText" or constant {
             release = ""
+        }
+        callbacks = 0
+        for param in params {
+            ty = program.locals[param].ty
+            if program.types[ty].family == "Function" or program.types[ty].family == "NativeListener" {
+                callbacks++
+            }
+        }
+        if options.contains("context") and callbacks != 1 {
+            return Err(error_at(index, "context needs exactly one callback or listener"))
+        }
+        if options.contains("thread") and options["thread"] != "current" and options["thread"] != "any" {
+            return Err(error_at(index, "thread must be current or any"))
+        }
+        if options.contains("thread") and options["thread"] == "any" and not options.contains("context") {
+            return Err(error_at(index, "a callback from another thread needs context"))
+        }
+        if options.contains("transfer") and (options["transfer"] != "always" and options["transfer"] != "success" or options["transfer"] == "success" and not options.contains("failure")) {
+            return Err(error_at(index, "conditional transfer needs a failure rule"))
+        }
+        borrowed = program.types[output].c_options.get("ownership").value_or("") == "borrowed"
+        if borrowed and not options.contains("lifetime") {
+            return Err(error_at(index, "a borrowed return needs a lifetime"))
+        }
+        if options.contains("lifetime") {
+            owner = lookup(options["lifetime"].clone(), params)
+            if owner < 0 or not program.types[program.locals[owner].ty].c_options.contains("drop") {
+                return Err(error_at(index, "lifetime must name a managed native handle parameter"))
+            }
+            for i = 0..params.count {
+                param = params[i]
+                if program.locals[param].c_take {
+                    return Err(error_at(index, "a transferred handle cannot hold a native lifetime"))
+                }
+                if owner == param and borrowed {
+                    options["borrow_index"] = "{i}"
+                }
+                ty = program.locals[param].ty
+                if program.types[ty].family == "NativeListener" {
+                    for field in program.types[ty].fields {
+                        callback = program.locals[field].ty
+                        for input in program.types[callback].inputs {
+                            if program.types[input].c_options.contains("drop") and input != program.locals[owner].ty {
+                                return Err(error_at(index, "only the listener owner may be a managed callback argument"))
+                            }
+                        }
+                    }
+                }
+                if program.types[ty].family == "Function" and not options.contains("context") {
+                    return Err(error_at(index, "a retained callback needs context"))
+                }
+                if program.locals[param].c_write {
+                    return Err(error_at(index, "a retained buffer must be read only"))
+                }
+            }
+        }
+        if options.contains("unregister") {
+            if not options.contains("lifetime") or not options.contains("context") or output != UNIT_TYPE or params.count != 2 or program.types[program.locals[params[1]].ty].family != "Function" or program.locals[params[0]].name != options["lifetime"] {
+                return Err(error_at(index, "a subscription needs an owner and one callback with context"))
+            }
+            output = program.types.count
+            program.types.append(ProgramType { name: "Subscription" family: "Subscription" fields: [] c_type: "HNativeSubscription *" c_options: ["drop": "h_subscription_drop" "ownership": "owned"] })
+        }
+        if options.contains("error") and options["error"] == "errno" {
+            for path in ["errno.h" "string.h"] {
+                if not program.headers.contains(path) {
+                    program.headers.append(path.clone())
+                }
+            }
+        }
+        if program.types[output].element >= 0 and not options.contains("length") {
+            return Err(error_at(index, "a returned native buffer needs a length"))
         }
         names.define(1, symbol, program.functions.count)
         site = site_at(index)
         body = program.blocks.count
         program.blocks.append(ProgramBlock { statements: [] })
-        program.functions.append(ProgramFunction { foreign: true c_constant: constant c_release: release name: name params: params result: output body: body site: site })
+        program.functions.append(ProgramFunction { foreign: true c_options: options c_constant: constant c_release: release name: name params: params result: output body: body site: site })
+        Ok
+    }
+}
+
+c_scalar(ty: I64) -> Bool {
+    ty > UNIT_TYPE and ty <= LAST_BUILTIN and ty != TEXT_TYPE and ty != WIDE_TYPE and ty != WIDE_UNSIGNED_TYPE
+}
+
+Resolver {
+    native_type(index: I64, name: Text, key: Text) -> Result {
+        decl = program.files[file].bindings[index].clone()
+        if decl.kind == "alias" {
+            ty = names.find(0, decl.spelling.clone())
+            if not c_scalar(ty) {
+                return Err(error_at(index, "unsupported native alias {decl.spelling}"))
+            }
+            names.define(0, key, ty)
+            return Ok
+        }
+        item = ProgramType { name: name.clone() fields: [] c_type: decl.spelling.clone() family: "NativeRecord" }
+        if decl.kind == "enum" or decl.kind == "flags" {
+            item.family = if decl.kind == "flags" {
+                "Flags"
+            } else {
+                "NativeEnum"
+            }
+            item.variants = decl.names.clone()
+            item.native_cases = decl.types.clone()
+        } else if decl.kind == "opaque" {
+            item.family = "Opaque"
+        } else {
+            for i = 0..decl.names.count {
+                ty = names.find(0, decl.types[i].clone())
+                if not c_scalar(ty) {
+                    return Err(error_at(index, "unsupported native field {decl.names[i]}"))
+                }
+                item.fields.append(program.locals.count)
+                program.locals.append(ProgramLocal { name: decl.names[i].clone() ty: ty site: site_at(index) })
+            }
+        }
+        names.define(0, key, program.types.count)
+        program.types.append(item)
+        Ok
+    }
+}
+
+Resolver {
+    native_members(index: I64) -> Result {
+        owner = names.find(0, scoped(name_at(index)))
+        fields = node_at(index).parts
+        listener = node_at(node_at(fields[0]).parts[0]).kind == SyntaxKind.FunctionType
+        if listener {
+            native = program.types[owner].c_type.clone()
+            program.types[owner].c_options["listener"] = native
+            program.types[owner].c_type = ""
+            program.types[owner].family = "NativeListener"
+        }
+        for field in fields {
+            ty = type_at_node(node_at(field).parts[0])?
+            key = name_at(field)
+            if lookup(key.clone(), program.types[owner].fields) >= 0 or lookup(key.clone(), program.types[owner].native_fields) >= 0 {
+                return Err(error_at(field, "duplicate native field {key}"))
+            }
+            if listener {
+                if program.types[ty].family != "Function" {
+                    return Err(error_at(field, "all listener fields must be callbacks"))
+                }
+                for input in program.types[ty].inputs {
+                    optional = program.types[input].family == "Option"
+                    base = if optional {
+                        program.locals[program.types[input].payloads[0][0]].ty
+                    } else {
+                        input
+                    }
+                    if base != TEXT_TYPE and (program.types[base].c_type.is_empty and (optional or not c_scalar(base)) or optional and program.types[base].c_options.contains("drop")) {
+                        return Err(error_at(field, "invalid native listener parameter"))
+                    }
+                }
+                if program.types[ty].output != UNIT_TYPE and not c_scalar(program.types[ty].output) {
+                    return Err(error_at(field, "a native listener must return a plain value or Void"))
+                }
+                program.types[owner].fields.append(program.locals.count)
+            } else {
+                base = if program.types[ty].family == "Option" {
+                    program.locals[program.types[ty].payloads[0][0]].ty
+                } else {
+                    ty
+                }
+                if base != TEXT_TYPE and program.types[base].c_options.get("ownership").value_or("") != "borrowed" {
+                    return Err(error_at(field, "a native pointer field needs Text or a borrowed handle"))
+                }
+                program.types[owner].native_fields.append(program.locals.count)
+            }
+            slot = local(field, ty)
+            program.locals.append(slot)
+        }
         Ok
     }
 }

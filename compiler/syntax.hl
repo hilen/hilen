@@ -93,6 +93,7 @@ ParseMode {
 }
 
 SyntaxParser {
+    native_calls: Set<Text> = Set<Text>()
     empty_matches: Bool = false
     tokens: [Lexeme]
     nodes: [SyntaxNode]
@@ -232,9 +233,23 @@ SyntaxParser {
             return Ok(node(FunctionType, start, items))
         }
         index = -1
-        if take(LeftBracket) {
+        if word(at, "StaticArray") and kind(at + 1) == LexKind.Less {
+            at++
+            bracket()
             first = read_type(true)?
-            if take(Colon) {
+            need(Comma)?
+            size = at
+            need(Whole)?
+            close_type(true)?
+            index = node(ArrayType, start, [first size])
+        } else if take(LeftBracket) {
+            first = read_type(true)?
+            if take(Semicolon) {
+                size = at
+                need(Whole)?
+                need(RightBracket)?
+                index = node(ArrayType, start, [first size])
+            } else if take(Colon) {
                 second = read_type(true)?
                 need(RightBracket)?
                 index = node(DictionaryType, start, [first second])
@@ -362,7 +377,9 @@ SyntaxParser {
         items: [I64] = []
         while peek != LexKind.RightParen {
             start = at
-            if take(Mut) {}
+            if foreign and word(at, "take") and kind(at + 1) == LexKind.Ident {
+                at++
+            } else if take(Mut) {}
             id = at
             receiver = method and items.is_empty and take(SelfValue)
             if not receiver {
@@ -372,9 +389,11 @@ SyntaxParser {
             if not out {
                 need(Colon)?
             }
-            if not foreign and take(Ampersand) {}
+            if not out and take(Ampersand) {
+                if foreign and take(Mut) {}
+            }
             type_start = at
-            ty = read_type(not foreign)?
+            ty = read_type(true)?
             tag: SyntaxKind = if receiver {
                 Receiver
             } else {
