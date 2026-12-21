@@ -221,13 +221,27 @@ LibraryView {
                     if method_owner(tree, node) != name {
                         continue
                     }
+                    specialized = not tree.nodes[node.parts[1]].parts.is_empty
+                    block: [Text] = []
                     for i = 2..node.parts.count {
                         method = node.parts[i]
                         key = compiler.method_spelling(tree, tree.nodes[method].token)
                         if limited and not exports.contains("{name}.{key}") {
                             continue
                         }
-                        methods.append(function(file, method, "    ", generic)?)
+                        code = function(file, method, "    ", generic or specialized)?
+                        if specialized {
+                            block.append(code)
+                        } else {
+                            methods.append(code)
+                        }
+                    }
+                    if not block.is_empty {
+                        source = sources[program.files[file].path]
+                        args = tree.nodes[node.parts[1]]
+                        suffix = source.part(tree.tokens[node.token].end, tree.tokens[args.end - 1].end - 1)
+                        inside = block.join("\n\n")
+                        declarations.append("{name}{suffix} \{\n{inside}\n}")
                     }
                 } else if tree.tokens[node.token].value != name {
                     continue

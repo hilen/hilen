@@ -11,7 +11,7 @@ Resolver {
         if owner <= LAST_BUILTIN or has_template_operator(owner, op) {
             return Ok(NO_INDEX)
         }
-        method = method_id(owner, "operator_{op}", false)
+        method = method_id(index, owner, "operator_{op}", false)?
         if method < 0 {
             return Ok(NO_INDEX)
         }
@@ -115,7 +115,7 @@ Resolver {
         if ty <= LAST_BUILTIN {
             return Ok(NO_INDEX)
         }
-        method = method_id(ty, name, false)
+        method = method_id(index, ty, name, false)?
         if method < 0 {
             return Ok(NO_INDEX)
         }

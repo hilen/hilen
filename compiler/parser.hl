@@ -189,9 +189,6 @@ SyntaxParser {
             } else {
                 at++
             }
-            if peek == LexKind.Less and tight(at) {
-                return Err("generic operator")
-            }
         } else {
             if capital(at) {
                 return Err("expected function name")
@@ -200,7 +197,7 @@ SyntaxParser {
         }
         after_name = at
         generics = if tight(at) {
-            declared(false)?
+            declared(true)?
         } else {
             group([])
         }
@@ -221,6 +218,9 @@ SyntaxParser {
         }
         head = at
         if peek != LexKind.Equals and peek != LexKind.LeftBrace {
+            if method and ended and at > after_name {
+                return Ok(node(Function, id, [asynchronous generics params result head -1 after_name]))
+            }
             if ended and not method and at > after_name and nodes[params].parts.count == 1 and nodes[nodes[params].parts[0]].kind == SyntaxKind.Anonymous {
                 label = tokens[id].value.clone()
                 input = tokens[after_name].value.clone()
@@ -269,12 +269,7 @@ SyntaxParser {
             at += 2
         }
         id = name?
-        args = -1
-        if library < 0 and (word(id, "Array") or word(id, "Dictionary")) {
-            args = types(false, true)?
-        } else {
-            args = declared(false)?
-        }
+        args = method_patterns?
         parts: [I64] = [library args]
         need(LeftBrace)?
         while not take(RightBrace) {
@@ -293,6 +288,17 @@ SyntaxParser {
                 at++
             }
             parts.append(function(not is_static, is_static)?)
+        }
+        if parts.count > 2 {
+            requirement = nodes[parts[2]].parts[5] < 0
+            for i = 3..parts.count {
+                if (nodes[parts[i]].parts[5] < 0) != requirement {
+                    return Err("a constraint contains only method signatures")
+                }
+            }
+            if requirement {
+                return Ok(node(Requirement, id, parts))
+            }
         }
         Ok(node(Methods, id, parts))
     }
@@ -528,6 +534,13 @@ SyntaxParser {
             if kind(next) == LexKind.Colon and kind(after_type(next + 1)) == LexKind.LeftBrace {
                 return structure(false)
             }
+            if kind(next) == LexKind.Equals and type_at(next + 1) and tokens[at].value != case_spelling(tokens[at].value, true) {
+                id = name?
+                params = declared(true)?
+                need(Equals)?
+                target = constraint?
+                return Ok(node(Alias, id, [params target]))
+            }
             if kind(at + 1) == LexKind.Equals or kind(at + 1) == LexKind.Colon {
                 return constant
             }
@@ -545,7 +558,7 @@ SyntaxParser {
             }
             return structure(false)
         }
-        if qualified(at) and kind(at + 3) == LexKind.LeftBrace and method_at(at + 4) {
+        if qualified(at) and kind(after_angles(at + 3)) == LexKind.LeftBrace and method_at(after_angles(at + 3) + 1) {
             return methods
         }
         if peek != LexKind.Fn and peek != LexKind.Ident {

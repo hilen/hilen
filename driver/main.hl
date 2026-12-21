@@ -104,10 +104,13 @@ compile(words: [Text]) -> Result<U8> {
     if not words.is_empty and words[0] == "publish" {
         official = false
         binary_only = false
+        source_only = false
         first = 1
         while first < words.count and words[first].starts_with("--") {
             if words[first] == "--official" and not official {
                 official = true
+            } else if words[first] == "--source-only" and not source_only {
+                source_only = true
             } else if words[first] == "--binary-only" and not binary_only {
                 binary_only = true
             } else {
@@ -116,7 +119,7 @@ compile(words: [Text]) -> Result<U8> {
             first++
         }
         if words.count > first + 2 {
-            return Err("usage: hl publish [--official] [--binary-only] [folder] [native folder]")
+            return Err("usage: hl publish [--official] [--binary-only | --source-only] [folder] [native folder]")
         }
         folder = if words.count > first {
             words[first].clone()
@@ -128,7 +131,7 @@ compile(words: [Text]) -> Result<U8> {
         } else {
             ""
         }
-        return publish_package(folder, native, official, binary_only)
+        return publish_package(folder, native, official, binary_only, source_only)
     }
     if not words.is_empty and (words[0] == "add" or words[0] == "update" or words[0] == "remove") {
         return edit_dependency(words)

@@ -13,7 +13,13 @@ a compiled enum and copying of cases with arrays and text. Rebuild compiled
 libraries for [the current binary interface](portable-libraries.md#stable-abi).
 
 The [Wayland generator](../../tools/wayland/main.hl) reads protocol XML.
-It emits client requests, listeners and server event senders. Both the
+It emits client requests, listeners and server event senders.
+The `requests` mode takes a comma-separated list such as
+`wl_compositor:7,wl_surface:7,wl_region:7`. Each number caps the request
+version. Without a number the generator uses version 1. The generated
+tables use the server callback signatures from the protocol headers.
+The [Wayland library](https://github.com/hilen/wayland) keeps the native
+bindings private. Its tests use private sockets and separate applications. Both the
 [handwritten client](../../tests/sources/wayland/main.hl) and the
 [generated client](../../tests/sources/wayland/generated-client/check.hl)
 can receive registry events and bind the compositor.
@@ -27,7 +33,7 @@ checks a generated enum.
 
 ## Remaining work
 
-- [ ] Run a Wayland server on a private socket. Generate request handlers,
+- [x] Run a Wayland server on a private socket. Generate request handlers,
   connect a client, exchange requests and events, then disconnect each
   side first in separate tests. Check object and file descriptor cleanup.
 - [ ] Exercise nullable event arguments, protocol versions and extension

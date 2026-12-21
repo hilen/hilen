@@ -3,4 +3,4 @@ name = "relay"
 version = "1.0.0"
 
 [dependencies]
-gm = "0.1.0"
+gm = "0.2.0"

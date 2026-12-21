@@ -211,7 +211,7 @@ Resolver {
                         }
                         return command_field(index, owner, field)
                     }
-                    target = method_id(owner, name.clone(), true)
+                    target = method_id(index, owner, name.clone(), true)?
                     if target < 0 {
                         label = program.types[owner].name.clone()
                         if qualifier >= 0 {
@@ -264,7 +264,7 @@ Resolver {
                     if owner == TEXT_TYPE and (name == "hash" or name == "bytes" or name == "utf16_length" or name == "lowercase" or name == "uppercase" or name == "replace" or name == "is_letter" or name == "is_digit" or name == "is_alphanumeric" or name == "is_whitespace" or name == "characters" or name == "words" or name == "lines" or name == "trim" or name == "number" or name == "split") {
                         return text_builtin(index, base_id, name)
                     }
-                    target = method_id(owner, name.clone(), false)
+                    target = method_id(index, owner, name.clone(), false)?
                     if node.kind == SyntaxKind.Member and target >= 0 and program.functions[target].params.count > 1 and lookup(name.clone(), program.types[owner].fields) >= 0 {
                         target = NO_INDEX
                     }
@@ -295,7 +295,7 @@ Resolver {
         if node.kind == SyntaxKind.Variable and lookup(name.clone(), active) < 0 and implicit_field(name.clone()) < 0 {
             if receiver >= 0 {
                 owner = program.locals[receiver].ty
-                target = method_id(owner, name.clone(), false)
+                target = method_id(index, owner, name.clone(), false)?
                 if target >= 0 {
                     args.append(self_value(site))
                 }
@@ -419,6 +419,9 @@ Resolver {
                 }
                 if node.parts[0] < 0 and node.parts[1] >= 0 {
                     number = names.find(0, name.clone())
+                    if alias_id(index)? >= 0 {
+                        number = alias_type(index)?
+                    }
                     binding = bound_type(name)
                     if binding >= 0 {
                         number = binding
@@ -545,7 +548,7 @@ Resolver {
                 if target >= 0 or name != "print" or owner_token >= 0 {
                     if target < 0 and receiver >= 0 and owner_token < 0 {
                         owner = program.locals[receiver].ty
-                        target = method_id(owner, name.clone(), false)
+                        target = method_id(index, owner, name.clone(), false)?
                         if target >= 0 and program.functions[target].params.count != inputs.count + 1 {
                             free = imported(index, 1, NO_INDEX)?
                             if free >= 0 and program.functions[free].params.count == inputs.count {
@@ -698,7 +701,7 @@ Resolver {
                     if program.types[ty].family == "Complex" {
                         return complex_value(index, [arg])
                     }
-                    method = method_id(ty, "negate_Minus", false)
+                    method = method_id(index, ty, "negate_Minus", false)?
                     if method < 0 {
                         return Err(error_at(index, "`-` is not defined for a `{program.types[ty].name}`"))
                     }
@@ -720,7 +723,7 @@ Resolver {
                 left = value(node.parts[0])?
                 left_ty = program.expressions[left].ty
                 if left_ty > LAST_BUILTIN and node.parts.count == 3 {
-                    method = method_id(left_ty, "operator_{token.kind}", false)
+                    method = method_id(index, left_ty, "operator_{token.kind}", false)?
                     if method >= 0 {
                         right = expected_value(node.parts[2], left_ty)?
                         return invoke_operator(index, method, [left right])
@@ -916,7 +919,7 @@ Resolver {
             Index {
                 base = value(node.parts[0])?
                 owner = program.expressions[base].ty
-                method = method_id(owner, "operator_LeftBracket", false)
+                method = method_id(index, owner, "operator_LeftBracket", false)?
                 if method >= 0 {
                     params = program.functions[method].params.clone()
                     if params.count != 2 {
@@ -1168,7 +1171,10 @@ Resolver {
                 }
                 record = imported(index, -2, node.parts[0])?
                 inferred: [I64: I64] = [:]
-                if record >= 0 {
+                if alias_id(index)? >= 0 {
+                    ty = alias_type(index)?
+                    record = program.types[ty].record
+                } else if record >= 0 {
                     if not node_at(node.parts[1]).parts.is_empty {
                         ty = written_record(index, record, node.parts[1])?
                     } else if expected >= 0 and program.types[expected].record == record {
@@ -1249,7 +1255,12 @@ Resolver {
                 for position in plan.defaults {
                     field = fields[position]
                     members.append(field)
+                    previous_record = current_record
+                    if record >= 0 {
+                        current_record = ty
+                    }
                     args.append(default_field(field)?)
+                    current_record = previous_record
                 }
             }
             _ { return Err(error_at(index, "unsupported expression {node.kind}")) }

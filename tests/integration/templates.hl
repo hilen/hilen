@@ -326,12 +326,16 @@ test a_wrong_type_in_angle_brackets_is_refused {
     f Pair<F64 = 1
     `, #`main.hl:2:12: expected `>`, found `=`
     `#)
-    reject(`Pair { first: T second: T }
+    prints(`Pair { first: T second: T }
     Pair<F64> {
         sum = first + second
     }
-    `, #`main.hl:2:6: a block of methods writes the type names of `Pair` as `Pair` defines them, `<T>`
-    `#)
+    main {
+        p = Pair<F64> { first: 1 second: 2 }
+        print(p.sum)
+    }
+    `, `3
+    `)
     reject(`Pair { first: T second: T }
     main {
         p = Pair<F64> { first: true second: 2 }
@@ -467,14 +471,17 @@ test a_template_defined_twice_is_refused {
     }
     `, #`main.hl:4:5: `+` is defined twice for these types
     `#)
-    reject(`f T = a
-    f F64 = a
-    `, #`main.hl:2:1: function `f` is defined twice
-    `#)
-    reject(`f F64 = a
-    f T = a
-    `, #`main.hl:2:1: function `f` is defined twice
-    `#)
+    prints(`f T = "any"
+    f F64 = "real"
+    g F64 = "real"
+    g T = "any"
+    main {
+        print(f(1.5))
+        print(g(1))
+    }
+    `, `real
+    any
+    `)
 }
 
 test a_mistake_in_a_copy_of_a_copy_is_told_at_the_first_use {
@@ -644,18 +651,18 @@ test template_operators_share_the_receiver_type {
     `)
 }
 
-test ambiguous_operator_points_at_the_call {
-    reject(`Boxed { x: I64 }
+test template_operator_prefers_an_array_pattern {
+    prints(`Boxed { x: I64 }
     Boxed {
         + T = x
-        + [T] = x
+        + [T] = x + a.count
     }
     main {
         v = Boxed { x: 1 }
         print(v + [1])
     }
-    `, #`main.hl:8:13: `+` is defined twice for a `Boxed` and a `[I64]`
-    `#)
+    `, `2
+    `)
 }
 
 test a_template_struct_cannot_hold_itself {

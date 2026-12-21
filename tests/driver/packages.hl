@@ -321,3 +321,26 @@ test an_edit_only_compiles_the_app {
             "app/main.hl": "main \{ print(calc.same(calc.seven())) }\n"
         ], trace_case)!
 }
+
+source_package_case(driver: Driver) -> Result {
+    package_success(driver, ["publish" "--source-only" "widget"])?
+    index = read_file(driver.path("registry/widget/1.0.0/index"))?
+    expect(index.contains("widget.h\n"))
+    expect(not index.contains(".hllib"))
+    expect(package_success(driver, ["run" "app"])? == "7\n")
+    rename(driver.path("registry"), driver.path("offline"))?
+    driver.write("app/main.hl", "main \{ print(widget.answer + 1) }\n")?
+    expect(package_success(driver, ["run" "app"])? == "8\n")
+    Ok
+}
+
+test native_source_packages_compile_from_verified_inputs {
+    driver_case([
+            "widget/hilen.toml": "[package]\nname='widget'\nversion='1.0.0'\n[native]\nopenssl='*'\n"
+            "widget/native/widget.h": "static inline int widget_value(void) \{ return 7; }\n"
+            "widget/export.hl": "answer\n"
+            "widget/src/widget.hl": "import C <widget.h> \{\n    widget_value\n}\nanswer = widget_value\n"
+            "app/hilen.toml": "[package]\nname='app'\n[dependencies]\nwidget='1.0.0'\n"
+            "app/main.hl": "main \{ print(widget.answer) }\n"
+        ], source_package_case)!
+}

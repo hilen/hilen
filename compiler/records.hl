@@ -14,12 +14,8 @@ Resolver {
         group = node_at(index)
         head = records[record]
         declared = node_at(group.parts[1])
-        for i = 0..declared.parts.count {
-            if i < head.parameters.count and name_at(declared.parts[i]) == head.parameters[i] {
-                continue
-            }
-            names_written = head.parameters.join(", ")
-            return Err(error_at(declared.parts[i], "a block of methods writes the type names of `{head.name}` as `{head.name}` defines them, `<{names_written}>`"))
+        if not declared.parts.is_empty and declared.parts.count != head.parameters.count {
+            return Err(error_at(index, type_count_error(head.name, head.parameters, declared.parts.count, false)))
         }
         methods = Set<Text>()
         for i = 2..group.parts.count {
@@ -170,6 +166,10 @@ Resolver {
         file = head.site.file
         specialization_depth++
         node = node_at(head.site.node)
+        for i = 0..node_at(node.parts[0]).parts.count {
+            param = node_at(node.parts[0]).parts[i]
+            check_limit(node_at(param).parts[1], program.types[id].arguments[i])?
+        }
         if node.kind == SyntaxKind.Enumeration {
             tags = case_names(head.site.node)?
             program.types[id].variants = tags
@@ -189,9 +189,7 @@ Resolver {
             program.types[id].fields = fields
         }
         for group in head.methods {
-            file = group.file
-            methods = node_at(group.node)
-            for i = 2..methods.parts.count { signature(methods.parts[i], id)? }
+            record_methods(group, id)?
         }
         specialization_depth = specialization_depth - 1
         specializing = prior_template
@@ -269,6 +267,10 @@ Resolver {
         node = node_at(index)
         declaration = program.files[head.site.file].tree.nodes[head.site.node].clone()
         chosen = empty_types(head.parameters.count)
+        if head.defaults[0] >= 0 {
+            record_defaults(record, chosen)?
+            return record_type(index, record, chosen)
+        }
         for i = 2..node.parts.count {
             key = name_at(node.parts[i])
             if not head.fields.contains(key.clone()) {
@@ -318,7 +320,7 @@ Resolver {
                 if node_at(index).kind != SyntaxKind.Methods {
                     continue
                 }
-                record = imported(index, -2, NO_INDEX)?
+                record = imported(index, -2, node_at(index).parts[0])?
                 if record < 0 {
                     continue
                 }

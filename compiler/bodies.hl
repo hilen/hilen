@@ -140,7 +140,7 @@ Resolver {
                 if lookup(key.clone(), active) >= 0 {
                     return Err(error_at(index, "`{key}` is already defined in this function"))
                 }
-                want = type_at_node(node.parts[0])?
+                want = annotation(node.parts[0])?
                 check_implicit(index, key)?
                 if want >= 0 and program.types[want].family == "Function" and node_at(node.parts[1]).kind == SyntaxKind.Atom {
                     literal = value(node.parts[1])?
@@ -152,6 +152,9 @@ Resolver {
                 ty = program.expressions[rhs].ty
                 if ty == UNIT_TYPE {
                     return Err(error_at(node.parts[1], "this call gives no value, but a value is needed here"))
+                }
+                if node.parts[0] >= 0 and want < 0 {
+                    check_limit(node.parts[0], ty)?
                 }
                 if node.parts[0] >= 0 and want >= 0 {
                     if want != ty and (operand(want).numeric and operand(ty).numeric or want > LAST_BUILTIN and program.types[want].family.is_empty and program.types[want].element < 0 and program.types[want].key < 0) {
@@ -510,6 +513,8 @@ Resolver {
         meta_loop = 0
         meta_exit = 0
         known = []
+        prior_pattern = method_pattern.clone()
+        method_pattern = method_patterns.get(id).value_or(Candidate {})
         prior_specialization = specializing
         prior_concrete = concrete.clone()
         specializing = program.functions[id].template
@@ -548,11 +553,15 @@ Resolver {
         } else {
             result
         }
+        if node.kind != SyntaxKind.Test and node.kind != SyntaxKind.Constant and constrained(node.parts[3])? {
+            check_limit(node.parts[3], program.functions[id].result)?
+        }
         file = previous_file
         current_record = prior_record
         known = previous_known
         meta_loop = previous_meta_loop
         meta_exit = previous_meta_exit
+        method_pattern = prior_pattern
         specializing = prior_specialization
         concrete = prior_concrete
         receiver = previous_receiver

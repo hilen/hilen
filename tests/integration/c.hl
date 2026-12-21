@@ -887,3 +887,37 @@ test native_bindings_threaded_callback {
     expect(runs[0].code == 0)
     expect(runs[0].output == "17\n")
 }
+
+test native_bindings_read_a_source_dependency_header {
+    runs = project_runs([
+            "widget/hilen.toml": `[package]
+            name = "widget"
+            `
+            "widget/native/widget.h": `static inline int widget_count(void) { return 7; }`
+            "widget/export.hl": "count"
+            "widget/widget.hl": `import C <widget.h> {
+                widget_count
+            }
+            count = widget_count
+            `
+            "app/hilen.toml": `[package]
+            name = "app"
+            [dependencies]
+            widget = { path = "../widget" }
+            `
+            "app/main.hl": `main {
+                print(widget.count)
+            }
+            test widget_value {
+                expect(widget.count == 7)
+            }
+            `
+        ], [["run" "app"] ["test" "app" "--build-only" "--test-name" "widget_value"]])?
+    if runs[0].code != 0 {
+        eprint(runs[0].errors)
+    }
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "7\n")
+    expect(runs[1].code == 0)
+    expect(runs[1].output.contains("app-tests"))
+}

@@ -231,6 +231,37 @@ Project {
         Ok
     }
 
+    package_bindings(directory: Text, tree: compiler.SyntaxTree) -> Result<[I64: compiler.NativeDeclaration]> {
+        native = join_path(directory, "native")
+        flags = profiles.debug.flags.clone()
+        if folder_exists(native) {
+            for item in tree.nodes {
+                if item.kind != compiler.SyntaxKind.Header {
+                    continue
+                }
+                header = tree.source.part(tree.tokens[item.token].end, tree.tokens[item.end - 1].start.offset - 1).clone()
+                if not interface_header(header) {
+                    continue
+                }
+                path = join_path(native, header.clone())
+                if not file_exists(path) {
+                    continue
+                }
+                if is_symlink(path) or is_symlink(native) {
+                    return Err("{path}: library headers cannot be symlinks")
+                }
+                code = read_file(path)?
+                if bundled_headers.contains(header) and bundled_headers[header] != code {
+                    return Err("{path}: conflicting library header {header}")
+                }
+                bundled_headers[header.clone()] = code.clone()
+                sources[path] = code
+            }
+            flags.insert(0, "-I{resolve_path(native)?}")
+        }
+        read_native_headers(tree, flags)
+    }
+
     add_sources(directory: Text, package: Text) -> Result {
         first = files.count
         declared = Set<Text>()
@@ -249,7 +280,7 @@ Project {
             }
             sources[path.clone()] = code.clone()
             unit = source_unit(path, code)?
-            unit.bindings = read_native_headers(unit.tree, profiles.debug.flags)?
+            unit.bindings = package_bindings(directory, unit.tree)?
             unit.package = package.clone()
             library_names(unit, declared)
             files.append(unit)

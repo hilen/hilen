@@ -23,6 +23,10 @@ Anyone with a GitHub account can publish under their username, for example
 `anna/geo`. Short names such as `geo` are reserved for official Hilen
 libraries. A published version cannot be overwritten.
 
+A native source release uses `hl publish --source-only` and has no binary.
+Its signed index covers the native headers and the Hilen sources.
+The application build resolves its system dependencies through `pkg-config`.
+
 ## Installing
 
 Browsing and downloading require no account. The package manager is part

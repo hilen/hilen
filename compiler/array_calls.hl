@@ -16,7 +16,7 @@ Resolver {
             params.append(INT_TYPE)
         } else if name == "sorted" {
             if element != TEXT_TYPE and not operand(element).numeric {
-                compare = method_id(element, "operator_Less", false)
+                compare = method_id(index, element, "operator_Less", false)?
                 if compare >= 0 {
                     resolve_use(index, compare)?
                     func = program.functions[compare].clone()

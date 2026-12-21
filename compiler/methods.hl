@@ -67,28 +67,62 @@ Resolver {
         id
     }
 
-    method_id(owner: I64, name: Text, is_static: Bool) -> I64 {
+    method_id(index: I64, owner: I64, name: Text, is_static: Bool) -> Result<I64> {
+        bind_collection(owner)?
         family = 3 + owner * 2
         if is_static {
             family++
         }
         id = names.find(family, name.clone())
         if id < 0 and not is_static and inherited(name) and program.types[owner].parent >= 0 {
-            return method_id(program.types[owner].parent, name, false)
+            return method_id(index, program.types[owner].parent, name, false)
         }
         if id < 0 {
-            return id
+            return Ok(id)
         }
+        if alternatives.contains(id) {
+            matches: [Candidate] = []
+            for other in alternatives[id] {
+                if visible_method(owner, other) {
+                    candidate = method_patterns.get(other).value_or(Candidate {})
+                    candidate.id = other
+                    matches.append(candidate)
+                }
+            }
+            return best(index, matches)
+        }
+        if visible_method(owner, id) {
+            return Ok(id)
+        }
+        Ok(NO_INDEX)
+    }
+
+    extension_package -> Text {
+        if extension_scope >= 0 {
+            return program.files[extension_scope].package.clone()
+        }
+        program.files[file].package.clone()
+    }
+
+    visible_method(owner: I64, id: I64) -> Bool {
         unit = program.functions[id].site.file
-        if program.files[unit].package == program.files[file].package {
-            return id
-        }
         extended = program.functions[id].extension_owner
+        viewer = if extension_scope >= 0 and not extended.is_empty {
+            extension_scope
+        } else {
+            file
+        }
+        if program.files[unit].package == program.files[viewer].package {
+            return true
+        }
         exports = program.files[unit].exports
         prefix = "{program.types[owner].name}."
+        if program.types[owner].record >= 0 {
+            prefix = "{records[program.types[owner].record].name}."
+        }
         if not extended.is_empty {
-            if not program.files[file].imports.contains(program.files[unit].package) or not exports.contains(extended) {
-                return NO_INDEX
+            if not program.files[viewer].imports.contains(program.files[unit].package) or not exports.contains(extended) {
+                return false
             }
             prefix = "{extended}."
         }
@@ -96,10 +130,10 @@ Resolver {
             tree = program.files[unit].tree
             token = tree.nodes[program.functions[id].site.node].token
             if not exports.contains(prefix + method_spelling(tree, token)) {
-                return NO_INDEX
+                return false
             }
         }
-        id
+        true
     }
 
     destination_at(index: I64) -> Result<I64> {

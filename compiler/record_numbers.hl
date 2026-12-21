@@ -156,7 +156,7 @@ Resolver {
                         continue
                     }
                     name = name_at(i)
-                    target = method_id(owner, name, false)
+                    target = method_id(i, owner, name, false)?
                     position++
                 } else {
                     target = imported(i, 1, NO_INDEX)?

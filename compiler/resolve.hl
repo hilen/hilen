@@ -13,6 +13,17 @@ Resolver {
     known_functions: [SourceSite] = []
     meta_loop: I64 = 0
     meta_exit: I64 = 0
+    template_choices: [I64: [I64]] = [:]
+    generic_names: Set<Text> = Set<Text>()
+    collection_methods: [SourceSite] = []
+    collections_bound: Set<I64> = Set<I64>()
+    extension_scope: I64 = -1
+    specialization_scopes: [I64: Text] = [:]
+    method_pattern: Candidate = Candidate {}
+    method_patterns: [I64: Candidate] = [:]
+    alternatives: [I64: [I64]] = [:]
+    aliases: [SourceSite] = []
+    expanding: [I64] = []
     templates: [TemplateHead] = []
     overloads: Set<Text> = Set<Text>()
     records: [RecordTemplate] = []
@@ -117,11 +128,27 @@ Resolver {
             return Ok(UNIT_TYPE)
         }
         node = node_at(index)
+        if specializing >= 0 and node.kind == SyntaxKind.TypeName {
+            template = templates[specializing]
+            slot = template.open.index_of(index).value_or(NO_INDEX)
+            if slot >= 0 and file == template.site.file and constrained(index)? {
+                return Ok(concrete[template.parameters.count + slot])
+            }
+        }
+        if alias_id(index)? >= 0 {
+            return alias_type(index)
+        }
         if node.kind == SyntaxKind.FunctionType {
             return written_function(index)
         }
         if node.kind == SyntaxKind.OptionalType {
             return wrapped_type(index)
+        }
+        if node.kind == SyntaxKind.TypeName and node.parts[0] >= 0 {
+            record = imported(index, -2, node.parts[0])?
+            if record >= 0 {
+                return written_record(index, record, node.parts[2])
+            }
         }
         if node.kind == SyntaxKind.TypeName and node.parts[0] < 0 {
             family = name_at(index)
@@ -332,16 +359,18 @@ Resolver {
         if owner < 0 and specializing < 0 and register_known(index, symbol.clone()) {
             return Ok
         }
-        if specializing < 0 and (current_record < 0 or not node_at(node.parts[1]).parts.is_empty) and register_template(index, owner, symbol.clone(), family)? {
+        if specializing < 0 and (current_record < 0 and not collections_bound.contains(owner) or not node_at(node.parts[1]).parts.is_empty) and register_template(index, owner, symbol.clone(), family)? {
             return Ok
         }
         if specializing >= 0 {
-            symbol = "{symbol}<{specializing}:{concrete}>"
+            symbol = "{symbol}<{specializing}:{concrete}:{extension_package}>"
         }
-        if specializing < 0 and binary_template(name) and names.find(family, symbol.clone()) >= 0 {
+        previous = names.find(family, symbol.clone())
+        multiple = previous >= 0 and owner >= 0 and specializing < 0 and (current_record >= 0 or program.files[program.functions[previous].site.file].package != program.files[file].package)
+        if specializing < 0 and binary_template(name) and previous >= 0 {
             overloads.insert("{owner}.{name}");
         }
-        if not binary_template(name) and (names.find(family, symbol.clone()) >= 0 or specializing < 0 and names.find(-family - 3, symbol.clone()) >= 0) {
+        if not multiple and not binary_template(name) and (previous >= 0 or specializing < 0 and names.find(-family - 3, symbol.clone()) >= 0) {
             if owner >= 0 {
                 what = if node.kind == SyntaxKind.StaticMethod {
                     "`static` function"
@@ -399,7 +428,7 @@ Resolver {
             params.append(program.locals.count)
             program.locals.append(slot)
         }
-        output = type_at_node(node.parts[3])?
+        output = annotation(node.parts[3])?
         if name == "operator_SetIndex" {
             if output == UNIT_TYPE {
                 return Err(error_at(index, "an index setter needs its value type"))
@@ -453,14 +482,21 @@ Resolver {
         } else if node.parts[3] < 0 {
             output = NO_INDEX
         }
-        names.define(family, symbol, id)
+        if multiple {
+            if not alternatives.contains(previous) {
+                alternatives[previous] = [previous]
+            }
+            alternatives[previous].append(id)
+        } else {
+            names.define(family, symbol, id)
+        }
         item = ProgramFunction { asynchronous: node.parts[0] >= 0 receiver: self_id name: name.clone() params: params result: output body: -1 site: site_at(index) }
         if node.kind == SyntaxKind.StaticMethod {
             item.static_owner = owner
         }
-        item.inferred = node.parts[3] < 0
+        item.inferred = output < 0
         item.template = specializing
-        item.deferred = current_record >= 0 and specializing < 0 and self_id >= 0 and name != "text" and name != "drop" and name != "clone"
+        item.deferred = (current_record >= 0 or collections_bound.contains(owner)) and specializing < 0 and self_id >= 0 and name != "text" and name != "drop" and name != "clone"
         item.arguments = concrete.clone()
         program.functions.append(item)
         Ok
@@ -472,6 +508,7 @@ Resolver {
 
     collect -> Result {
         declarations()
+        collect_aliases?
         for pass = 0..2 {
             if pass == 1 {
                 register_record_methods?
@@ -486,6 +523,16 @@ Resolver {
                         if program.files[file].package.is_empty and (node.kind == SyntaxKind.Constant and name_at(index) == "PI" or node.kind == SyntaxKind.Structure and name_at(index) == "C") {
                             return Err(error_at(index, "`{name_at(index)}` belongs to the standard library, a program cannot define it"))
                         }
+                    }
+                    if pass == 0 and node.kind == SyntaxKind.Function and not aliases.is_empty {
+                        for param in node_at(node.parts[2]).parts {
+                            if constrained(node_at(param).parts[0])? {
+                                generic_names.insert(scoped(name_at(index)));
+                            }
+                        }
+                    }
+                    if node.kind == SyntaxKind.Alias or node.kind == SyntaxKind.Requirement {
+                        continue
                     }
                     if node.kind == SyntaxKind.Test {
                         continue
@@ -587,8 +634,13 @@ Resolver {
                             program.constants.append(unfolded)
                         }
                     } else if node.kind == SyntaxKind.Methods {
-                        if pass == 1 and imported(index, -2, NO_INDEX)? < 0 {
-                            method_group(index)?
+                        if pass == 1 and imported(index, -2, node.parts[0])? < 0 {
+                            if name_at(index) == "Array" or name_at(index) == "Dictionary" {
+                                site = site_at(index)
+                                collection_methods.append(site)
+                            } else {
+                                method_group(index)?
+                            }
                         }
                     } else if pass == 1 {
                         if node.kind != SyntaxKind.Function {

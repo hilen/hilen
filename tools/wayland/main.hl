@@ -25,6 +25,9 @@ type_name(name: Text) -> Text {
 }
 
 generate(text: Text, side: Text, header: Text) -> Result<Text> {
+    if side == "requests" {
+        return request_tables(text, header.split(","))
+    }
     if side != "client" and side != "server" {
         return Err("expected client or server")
     }

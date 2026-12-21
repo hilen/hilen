@@ -30,29 +30,39 @@ Resolver {
         actual = program.expressions[right].ty
         literal = program.token(program.expressions[right].site).kind == LexKind.Whole
         direct = operator_candidates(owner, op, actual, literal)
-        selected = NO_INDEX
-        arguments: [I64] = []
-        count = direct.count
+        matches: [Candidate] = []
+        for id in direct {
+            if visible_method(owner, id) {
+                candidate = method_patterns.get(id).value_or(Candidate {})
+                candidate.id = id + templates.count
+                candidate.limits["0"] = exact_limit(program.locals[program.functions[id].params[1]].ty)
+                matches.append(candidate)
+            }
+        }
         for id = 0..templates.count {
             head = templates[id].clone()
             if head.owner != owner or program.token(head.site).kind != op {
                 continue
             }
+            candidate = function_candidate(id, [actual])?
+            if candidate.viable {
+                matches.append(candidate)
+            }
+        }
+        if matches.count == 2 and matches[0].implies(matches[1]) and matches[1].implies(matches[0]) {
+            left_name = program.types[owner].name
+            right_name = program.types[actual].name
+            return Err(error_at(index, "`{c_operator(op)}` is defined twice for {type_article(left_name)} `{left_name}` and {type_article(right_name)} `{right_name}`"))
+        }
+        selected = best(index, matches)?
+        if selected < 0 {
+            return Ok(NO_INDEX)
+        }
+        if selected < templates.count {
+            head = templates[selected].clone()
             tree = program.files[head.site.file].tree
             params = tree.nodes[tree.nodes[head.site.node].parts[2]].parts
-            if params.count != 1 {
-                continue
-            }
             pattern = tree.nodes[params[0]].parts[0]
-            formal = tree.nodes[pattern]
-            if formal.kind == SyntaxKind.TypeName {
-                key = tree.tokens[formal.token].value
-                if not head.parameters.contains(key) {
-                    if program.types[actual].record < 0 or records[program.types[actual].record].name != key {
-                        continue
-                    }
-                }
-            }
             chosen = empty_types(head.parameters.count + head.open.count)
             if head.open.is_empty {
                 infer_pattern(head.site.file, pattern, actual, head.parameters, chosen)
@@ -60,24 +70,11 @@ Resolver {
                 chosen[head.parameters.count] = actual
             }
             if chosen.contains(NO_INDEX) {
-                continue
+                return Err(error_at(index, "cannot infer operator type arguments"))
             }
-            count++
-            selected = id
-            arguments = chosen
+            return specialize(index, selected, chosen)
         }
-        if count > 1 {
-            left_name = program.types[owner].name
-            right_name = program.types[actual].name
-            return Err(error_at(index, "`{c_operator(op)}` is defined twice for {type_article(left_name)} `{left_name}` and {type_article(right_name)} `{right_name}`"))
-        }
-        if selected >= 0 {
-            return specialize(index, selected, arguments)
-        }
-        if direct.is_empty {
-            return Ok(NO_INDEX)
-        }
-        target = direct[0]
+        target = selected - templates.count
         want = program.locals[program.functions[target].params[1]].ty
         if actual != want {
             program.expressions[right].ty = want

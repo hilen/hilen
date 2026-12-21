@@ -11,6 +11,9 @@ registry uses the built-in public key.
 Search with `hl search geo` and list versions with `hl info anna/geo`.
 Use `hl add anna/geo` to install the latest available version.
 
+See [templates and constraints](templates.md) for aliases, type groups and
+specialized method blocks in a package interface.
+
 ## Use a package
 
 Hilen reads source files beside `hilen.toml` and in subfolders under `src`.
@@ -141,6 +144,16 @@ for dependencies. Run `hl publish geo` from the parent of the library folder.
 The release includes the manifest, `universal.hllib`, the sources and a
 signed index of SHA-256 checksums. The registry stores all sources in one
 folder. Give each source file a unique name.
+
+Use `hl publish --source-only folder` for a library that needs system
+headers and libraries on the target machine. It needs a nonempty `[native]`
+table and exact dependency versions. Put the required headers directly
+in `native/`. Each header must be a regular file. The release includes the
+Hilen files, headers and manifest. The registry signs their checksums.
+The compiler verifies the package and builds its sources with the application.
+The consumer needs the development packages named in the manifest and
+`pkg-config`. This mode cannot be combined with a second native folder,
+`portable-c` or `--binary-only`.
 
 Use `hl publish --binary-only geo` to omit separate Hilen source files.
 Public generic definitions can still contain source code. Inspect the

@@ -28,7 +28,7 @@ build-geometry:
 	for app in geometry roundtrip; do \
 		dir="$$work/$$app"; mkdir "$$dir"; \
 		cp "$(GRAPHICS_TEST)/$$app.hl" "$$dir/main.hl"; \
-		printf '%s\n' '[package]' "name = \"$$app\"" '[dependencies]' 'gm = "0.1.0"' > "$$dir/hilen.toml"; \
+		printf '%s\n' '[package]' "name = \"$$app\"" '[dependencies]' 'gm = "0.2.0"' > "$$dir/hilen.toml"; \
 		if test "$$app" = roundtrip; then echo 'relay = "1.0.0"' >> "$$dir/hilen.toml"; fi; \
 		"$(GRAPHICS_COMPILER)" "$$dir"; \
 	done; \

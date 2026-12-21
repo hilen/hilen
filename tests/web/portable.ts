@@ -57,7 +57,7 @@ function graphics(mode: "window" | "gpu" | "views" | "media") {
   const env = { ...process.env, HILEN_REGISTRY: registry, XDG_CACHE_HOME: resolve(root, "cache") };
   const compile = (...args: string[]) => execFileSync(hl, args, { env, stdio: "inherit", timeout: 180000 });
   const packages: Record<string, string> = { window: "0.3.0" };
-  if (!render) packages.gm = "0.1.0";
+  if (!render) packages.gm = "0.2.0";
   if (render || views) packages.gpu = "0.3.0";
   if (views) packages.ui = "0.2.0";
   const objects = new Map<string, Buffer>();

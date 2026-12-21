@@ -70,11 +70,15 @@ Resolver {
         open: [I64] = []
         for id in params.parts {
             pattern = node_at(id).parts[0]
+            if constrained(pattern)? {
+                open.append(pattern)
+                continue
+            }
             record = bare_record(pattern)?
             if record >= 0 {
                 if records[record].implicit {
                     implicit = true
-                } else {
+                } else if records[record].defaults[0] < 0 {
                     open.append(pattern)
                 }
             }
@@ -88,13 +92,14 @@ Resolver {
         if parameters.is_empty and implicit {
             parameters.append("T")
         }
-        if parameters.is_empty and open.is_empty {
+        if parameters.is_empty and open.is_empty and (owner >= 0 or not generic_names.contains(symbol.clone())) {
             return Ok(false)
         }
         if owner < 0 and symbol == "main" {
             return Err(error_at(index, "`main` takes no parameters"))
         }
-        if not binary_template(symbol) and (names.find(-family - 3, symbol.clone()) >= 0 or names.find(family, symbol.clone()) >= 0) {
+        previous = names.find(-family - 3, symbol.clone())
+        if not binary_template(symbol) and names.find(family, symbol.clone()) >= 0 {
             return Err(error_at(index, "function `{symbol}` is defined twice"))
         }
         slots: [[I64]] = []
@@ -113,7 +118,14 @@ Resolver {
             }
             slots.append(selected)
         }
-        names.define(-family - 3, symbol, templates.count)
+        if previous >= 0 and not binary_template(symbol) {
+            if not template_choices.contains(previous) {
+                template_choices[previous] = [previous]
+            }
+            template_choices[previous].append(templates.count)
+        } else {
+            names.define(-family - 3, symbol, templates.count)
+        }
         site = site_at(index)
         templates.append(TemplateHead { site: site owner: owner parameters: parameters open: open slots: slots })
         Ok(true)
@@ -123,7 +135,7 @@ Resolver {
         head = templates[template].clone()
         for id = 0..program.functions.count {
             item = program.functions[id]
-            if item.template == template and same_types(item.arguments, arguments) {
+            if item.template == template and same_types(item.arguments, arguments) and specialization_scopes[id] == extension_package {
                 if item.result < 0 {
                     resolve_function(id)?
                 }
@@ -142,11 +154,27 @@ Resolver {
         } else {
             NO_INDEX
         }
+        prior_scope = extension_scope
+        if extension_scope < 0 {
+            extension_scope = file
+        }
         file = head.site.file
         specializing = template
         concrete = arguments
+        declaration = node_at(head.site.node)
+        declared = node_at(declaration.parts[1])
+        for i = 0..declared.parts.count {
+            check_limit(node_at(declared.parts[i]).parts[1], concrete[i])?
+        }
+        for i = 0..head.open.count {
+            if constrained(head.open[i])? {
+                check_limit(head.open[i], concrete[head.parameters.count + i])?
+            }
+        }
         signature(head.site.node, head.owner)?
         id = program.functions.count - 1
+        scope = extension_package
+        specialization_scopes[id] = scope
         specializing = prior_template
         concrete = prior_type
         current_record = prior_record
@@ -155,6 +183,7 @@ Resolver {
         caller = site_at(index)
         uses.append(caller)
         resolve_function(id)?
+        extension_scope = prior_scope
         uses.pop!
         specialization_depth = specialization_depth - 1
         Ok(id)
@@ -186,7 +215,9 @@ Resolver {
         closure_body(inputs, NO_INDEX, input)
     }
 
-    template_call(index: I64, template: I64, expected: I64, base: I64, written: [I64], inputs: [I64]) -> Result<I64> {
+    template_call(index: I64, initial: I64, expected: I64, base: I64, written: [I64], inputs: [I64]) -> Result<I64> {
+        saved = empty_types(inputs.count)
+        template = select_template(index, initial, inputs, written, saved)?
         head = templates[template].clone()
         site = site_at(index)
         node = program.files[head.site.file].tree.nodes[head.site.node].clone()
@@ -203,9 +234,6 @@ Resolver {
             if written[i] >= 0 {
                 chosen[i] = type_at_node(written[i])?
             }
-        }
-        if head.parameters.count == 1 and chosen[0] < 0 {
-            chosen[0] = named_argument_type(head, params, inputs)?
         }
         if expected > UNIT_TYPE {
             infer_pattern(head.site.file, node.parts[3], expected, head.parameters, chosen)
@@ -224,7 +252,19 @@ Resolver {
                 }
             }
         }
-        saved = empty_types(inputs.count)
+        prior = file
+        file = head.site.file
+        declared = node_at(node.parts[1])
+        for i = 0..declared.parts.count {
+            fallback = node_at(declared.parts[i]).parts[0]
+            if chosen[i] < 0 and fallback >= 0 {
+                chosen[i] = type_at_node(fallback)?
+            }
+        }
+        file = prior
+        if head.parameters.count == 1 and chosen[0] < 0 {
+            chosen[0] = named_argument_type(head, params, inputs)?
+        }
         for pass = 0..2 {
             for i = 0..inputs.count {
                 unresolved = false
@@ -241,7 +281,9 @@ Resolver {
                 if callback != (pass == 1) {
                     continue
                 }
-                arg = if callback {
+                arg = if saved[i] >= 0 {
+                    saved[i]
+                } else if callback {
                     inferred_callback(template, pattern, chosen, inputs[i])?
                 } else {
                     value(inputs[i])?

@@ -65,6 +65,9 @@ Resolver {
                 return concrete[slot]
             }
         }
+        if method_pattern.bindings.contains(name.clone()) {
+            return method_pattern.bindings[name]
+        }
         if current_record >= 0 {
             item = program.types[current_record]
             slot = records[item.record].parameters.index_of(name).value_or(NO_INDEX)

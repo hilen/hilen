@@ -1,0 +1,234 @@
+Candidate {
+    id: I64 = -1
+    viable: Bool = true
+    limits: [Text: TypeLimit] = [:]
+    bindings: [Text: I64] = [:]
+}
+
+Candidate {
+    implies(other: Candidate) -> Bool {
+        for key in other.limits.keys {
+            if not limits.contains(key) or not limits[key].implies(other.limits[key]) {
+                return false
+            }
+        }
+        true
+    }
+}
+
+Resolver {
+    best(index: I64, matches: [Candidate]) -> Result<I64> {
+        selected = NO_INDEX
+        for i = 0..matches.count {
+            dominated = false
+            for j = 0..matches.count {
+                if i != j and matches[j].implies(matches[i]) and not matches[i].implies(matches[j]) {
+                    dominated = true
+                    break
+                }
+            }
+            if not dominated {
+                if selected >= 0 {
+                    name = name_at(index)
+                    if name.is_empty {
+                        name = c_operator(program.token(site_at(index)).kind)
+                    }
+                    return Err(error_at(index, "ambiguous call to `{name}`"))
+                }
+                selected = matches[i].id
+            }
+        }
+        Ok(selected)
+    }
+
+    match_type(pattern: I64, actual: I64, path: Text, parameters: [Text], candidate: Candidate) -> Result {
+        node = node_at(pattern)
+        item = program.types[actual].clone()
+        if node.kind == SyntaxKind.ArrayType and node.parts.count == 1 {
+            if item.element < 0 {
+                candidate.viable = false
+                return Ok
+            }
+            candidate.limits[path.clone()] = exact_limit(-2)
+            return match_type(node.parts[0], item.element, "{path}.0", parameters, candidate)
+        }
+        if node.kind == SyntaxKind.TypeName {
+            key = name_at(pattern)
+            args = node_at(node.parts[2])
+            if not args.parts.is_empty and imported(pattern, -2, node.parts[0])? >= 0 {
+                record = imported(pattern, -2, node.parts[0])?
+                if item.record != record or args.parts.count != item.arguments.count {
+                    candidate.viable = false
+                    return Ok
+                }
+                candidate.limits[path.clone()] = exact_limit(-3 - record)
+                for i = 0..args.parts.count {
+                    match_type(args.parts[i], item.arguments[i], "{path}.{i}", parameters, candidate)?
+                }
+                return Ok
+            }
+            if parameters.contains(key.clone()) or key == "T" {
+                if candidate.bindings.contains(key.clone()) and candidate.bindings[key] != actual {
+                    candidate.viable = false
+                }
+                candidate.bindings[key] = actual
+                return Ok
+            }
+        }
+        limit = type_limit(pattern, actual)?
+        if not accepts(limit, actual)? {
+            candidate.viable = false
+        }
+        candidate.limits[path] = limit
+        Ok
+    }
+
+    bind_collection(owner: I64) -> Result {
+        if collection_methods.is_empty or collections_bound.contains(owner) {
+            return Ok
+        }
+        if program.types[owner].element < 0 and program.types[owner].mapped < 0 {
+            return Ok
+        }
+        collections_bound.insert(owner)
+        prior_file = file
+        prior_template = specializing
+        prior_record = current_record
+        specializing = NO_INDEX
+        current_record = NO_INDEX
+        groups = collection_methods.clone()
+        for group in groups {
+            file = group.file
+            if (name_at(group.node) == "Array") == (program.types[owner].element >= 0) {
+                record_methods(group, owner)?
+            }
+        }
+        file = prior_file
+        specializing = prior_template
+        current_record = prior_record
+        Ok
+    }
+
+    record_methods(group: SourceSite, id: I64) -> Result {
+        file = group.file
+        methods = node_at(group.node)
+        patterns = node_at(methods.parts[1])
+        owner = program.types[id].clone()
+        parameters: [Text] = []
+        if owner.record >= 0 {
+            parameters = records[owner.record].parameters.clone()
+        } else if owner.element >= 0 {
+            parameters = ["T" "Element"]
+            owner.arguments = [owner.element]
+        } else {
+            parameters = ["K" "V" "Key" "Value"]
+            owner.arguments = [owner.key owner.mapped]
+        }
+        if not patterns.parts.is_empty and patterns.parts.count != owner.arguments.count {
+            return Err(error_at(group.node, "wrong number of collection type arguments"))
+        }
+        candidate = Candidate {}
+        for i = 0..patterns.parts.count {
+            param = node_at(patterns.parts[i])
+            actual = owner.arguments[i]
+            match_type(param.parts[2], actual, "self.{i}", parameters, candidate)?
+            if not candidate.viable {
+                return Ok
+            }
+            if param.parts[1] >= 0 {
+                limit = type_limit(param.parts[1], actual)?
+                if not accepts(limit, actual)? {
+                    return Ok
+                }
+                candidate.limits["self.{i}"] = limit
+            }
+        }
+        prior = method_pattern.clone()
+        method_pattern = candidate
+        for i = 2..methods.parts.count {
+            first = program.functions.count
+            signature(methods.parts[i], id)?
+            if program.functions.count > first {
+                if methods.parts[0] >= 0 {
+                    program.functions[first].extension_owner = "{program.files[file].tree.tokens[methods.parts[0]].value}.{name_at(group.node)}"
+                }
+                if not patterns.parts.is_empty {
+                    method_patterns[first] = method_pattern.clone()
+                }
+            }
+        }
+        method_pattern = prior
+        Ok
+    }
+}
+
+Resolver {
+    function_candidate(id: I64, actual: [I64]) -> Result<Candidate> {
+        head = templates[id].clone()
+        prior = file
+        prior_scope = extension_scope
+        if extension_scope < 0 {
+            extension_scope = file
+        }
+        file = head.site.file
+        node = node_at(head.site.node)
+        params = node_at(node.parts[2])
+        candidate = Candidate { id: id viable: params.parts.count == actual.count }
+        declared = node_at(node.parts[1])
+        for i = 0..params.parts.count {
+            if not candidate.viable {
+                break
+            }
+            pattern = node_at(params.parts[i]).parts[0]
+            key = "{i}"
+            record = bare_record(pattern)?
+            if record >= 0 {
+                candidate.viable = program.types[actual[i]].record == record
+                candidate.limits[key.clone()] = exact_limit(-3 - record)
+                continue
+            }
+            match_type(pattern, actual[i], key.clone(), head.parameters, candidate)?
+            for j = 0..declared.parts.count {
+                param = node_at(declared.parts[j])
+                if param.parts[1] < 0 or name_at(pattern) != head.parameters[j] {
+                    continue
+                }
+                limit = type_limit(param.parts[1], actual[i])?
+                candidate.limits[key.clone()] = limit.clone()
+                if not accepts(limit, actual[i])? {
+                    candidate.viable = false
+                }
+            }
+        }
+        file = prior
+        extension_scope = prior_scope
+        Ok(candidate)
+    }
+
+    select_template(index: I64, initial: I64, inputs: [I64], written: [I64], saved: [I64]) -> Result<I64> {
+        if not template_choices.contains(initial) {
+            return Ok(initial)
+        }
+        actual: [I64] = []
+        for i = 0..inputs.count {
+            arg = value(inputs[i])?
+            saved[i] = arg
+            actual.append(program.expressions[arg].ty)
+        }
+        matches: [Candidate] = []
+        ids = template_choices[initial].clone()
+        for id in ids {
+            if not written.is_empty and written.count != templates[id].parameters.count {
+                continue
+            }
+            candidate = function_candidate(id, actual)?
+            if candidate.viable {
+                matches.append(candidate)
+            }
+        }
+        if matches.is_empty {
+            return Err(error_at(index, "no matching specialization of `{name_at(index)}`"))
+        }
+        best(index, matches)
+    }
+}

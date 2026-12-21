@@ -207,7 +207,7 @@ Resolver {
         if background {
             action += "_async"
         }
-        target = method_id(database, action, false)
+        target = method_id(index, database, action, false)?
         if operation == "insert" or columns.is_empty and operation == "all" {
             method = if operation == "insert" {
                 "inserted"

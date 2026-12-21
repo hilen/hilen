@@ -77,6 +77,10 @@ SyntaxKind {
     HeaderToken
     Negation
     SplitEquals
+    Alias
+    Requirement
+    Intersection
+    UnionGroup
 }
 
 SyntaxNode {
@@ -283,6 +287,49 @@ SyntaxParser {
         Ok(index)
     }
 
+    constraint_term -> Result<I64> {
+        left = read_type(false)?
+        while peek == LexKind.And {
+            op = at
+            at++
+            right = read_type(false)?
+            left = node(Intersection, op, [left right])
+        }
+        Ok(left)
+    }
+
+    constraint -> Result<I64> {
+        left = constraint_term?
+        while peek == LexKind.Or {
+            op = at
+            at++
+            right = constraint_term?
+            left = node(UnionGroup, op, [left right])
+        }
+        Ok(left)
+    }
+
+    method_patterns -> Result<I64> {
+        items: [I64] = []
+        if peek == LexKind.Less {
+            bracket()
+            while true {
+                pattern = read_type(false)?
+                limit = if take(Colon) {
+                    constraint?
+                } else {
+                    -1
+                }
+                items.append(node(TypeParameter, nodes[pattern].token, [-1 limit pattern]))
+                if not take(Comma) {
+                    break
+                }
+            }
+            close_type(false)?
+        }
+        Ok(group(items))
+    }
+
     declared(defaults: Bool) -> Result<I64> {
         items: [I64] = []
         if peek == LexKind.Less {
@@ -293,6 +340,11 @@ SyntaxParser {
             optional = false
             while true {
                 id = name?
+                limit = if take(Colon) {
+                    constraint?
+                } else {
+                    -1
+                }
                 fallback = -1
                 if defaults and take(Equals) {
                     optional = true
@@ -300,7 +352,7 @@ SyntaxParser {
                 } else if optional {
                     return Err("required type after a default")
                 }
-                items.append(node(TypeParameter, id, [fallback]))
+                items.append(node(TypeParameter, id, [fallback limit]))
                 if not take(Comma) {
                     break
                 }
@@ -336,6 +388,8 @@ SyntaxParser {
                 Dot {}
                 Arrow {}
                 Equals {}
+                And {}
+                Or {}
                 _ { return start }
             }
             index++

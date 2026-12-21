@@ -12,7 +12,7 @@ and `universal.hllib` files. The archive hashes match on macOS arm64 and
 Linux x86-64. The native implementations belong to the
 [toolchain](../../bootstrap/graphics.mk). They differ by platform.
 
-- [x] `gm` 0.1.0. [Geometry](../../tests/sources/graphics/geometry.hl)
+- [x] `gm` 0.2.0. [Geometry](../../tests/sources/graphics/geometry.hl)
   checks nested fields, edge inclusion, positioning and color conversion.
   [Round trips](../../tests/sources/graphics/roundtrip.hl) pass rectangles,
   colors and three-byte values through a second compiled library.
@@ -46,7 +46,7 @@ Linux x86-64. The native implementations belong to the
 ## Repeat the desktop checks
 
 The source revisions for the desktop checks are
-[gm](https://github.com/hilen/gm/tree/6e0fa49e302820b6d1966e3ff4c1ed9326f9b2dd) under `../libs/gm`,
+[gm](https://github.com/hilen/gm/tree/a3830986177375634d3e3c2e5b4281e4ae74a018) under `../libs/gm`,
 [window](https://github.com/hilen/window/tree/5b8eee1c5b77ee092c3bb26d3d49f9d00a5ab2d9) under `../window`,
 [gpu](https://github.com/hilen/gpu/tree/470158bda7ebb0fcdb2c24f959a6e1e4916cb0e1) under `../gpu` and
 [ui](https://github.com/hilen/ui/tree/8e29e44f512c29aea166c5bee2dad1da92a41f0b) under `../ui`.

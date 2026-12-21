@@ -1,0 +1,312 @@
+ALIAS_FAMILY = -1
+
+MethodNeed {
+    name: Text
+    inputs: [I64]
+    output: I64
+}
+
+TypeClause {
+    exact: I64 = -1
+    needs: [MethodNeed] = []
+}
+
+TypeLimit {
+    choices: [TypeClause] = []
+}
+
+TypeClause {
+    implies(other: TypeClause) -> Bool {
+        if other.exact != NO_INDEX and exact != other.exact {
+            return false
+        }
+        for need in other.needs {
+            found = false
+            for have in needs {
+                if have.name == need.name and have.output == need.output and same_types(have.inputs, need.inputs) {
+                    found = true
+                    break
+                }
+            }
+            if not found {
+                return false
+            }
+        }
+        true
+    }
+}
+
+TypeLimit {
+    implies(other: TypeLimit) -> Bool {
+        for clause in choices {
+            found = false
+            for target in other.choices {
+                if clause.implies(target) {
+                    found = true
+                    break
+                }
+            }
+            if not found {
+                return false
+            }
+        }
+        true
+    }
+
+    intersection(other: TypeLimit) -> TypeLimit {
+        merged = TypeLimit {}
+        for left in choices {
+            for right in other.choices {
+                if left.exact >= 0 and right.exact >= 0 and left.exact != right.exact {
+                    continue
+                }
+                clause = left.clone()
+                if right.exact >= 0 {
+                    clause.exact = right.exact
+                }
+                for need in right.needs {
+                    clause.needs.append(need.clone())
+                }
+                merged.choices.append(clause)
+            }
+        }
+        merged
+    }
+}
+
+exact_limit(ty: I64) = TypeLimit { choices: [TypeClause { exact: ty }] }
+
+Resolver {
+    collect_aliases -> Result {
+        for unit = 0..program.files.count {
+            file = unit
+            root = node_at(program.files[file].tree.nodes.count - 1)
+            for index in root.parts {
+                node = node_at(index)
+                if node.kind == SyntaxKind.Function {
+                    if not node_at(node.parts[1]).parts.is_empty {
+                        generic_names.insert(scoped(name_at(index)));
+                    }
+                    for param in node_at(node.parts[2]).parts {
+                        pattern = node_at(param).parts[0]
+                        if template_slot(pattern, "T") or numeric_group(name_at(pattern)) {
+                            generic_names.insert(scoped(name_at(index)));
+                        }
+                    }
+                }
+                if node.kind != SyntaxKind.Alias and node.kind != SyntaxKind.Requirement {
+                    continue
+                }
+                key = scoped(name_at(index))
+                if names.find(ALIAS_FAMILY, key.clone()) >= 0 or names.find(0, name_at(index)) >= 0 {
+                    return Err(error_at(index, "type `{name_at(index)}` is defined twice"))
+                }
+                names.define(ALIAS_FAMILY, key, aliases.count)
+                site = site_at(index)
+                aliases.append(site)
+            }
+        }
+        Ok
+    }
+
+    alias_id(index: I64) -> Result<I64> {
+        if index < 0 or aliases.is_empty {
+            return Ok(NO_INDEX)
+        }
+        node = node_at(index)
+        if node.kind != SyntaxKind.TypeName and node.kind != SyntaxKind.Literal and node.kind != SyntaxKind.CaseValue {
+            return Ok(NO_INDEX)
+        }
+        imported(index, ALIAS_FAMILY, node.parts[0])
+    }
+
+    alias_type(index: I64) -> Result<I64> {
+        limit = type_limit(index, NO_INDEX)?
+        if limit.choices.count != 1 or limit.choices[0].exact < 0 or not limit.choices[0].needs.is_empty {
+            return Err(error_at(index, "a constraint needs a concrete type here"))
+        }
+        Ok(limit.choices[0].exact)
+    }
+
+    requirement_type(index: I64, actual: I64) -> Result<I64> {
+        if index >= 0 and name_at(index) == "Self" {
+            return Ok(actual)
+        }
+        type_at_node(index)
+    }
+
+    type_limit(index: I64, actual: I64) -> Result<TypeLimit> {
+        if index < 0 {
+            return Ok(TypeLimit { choices: [TypeClause {}] })
+        }
+        node = node_at(index)
+        if node.kind == SyntaxKind.Intersection or node.kind == SyntaxKind.UnionGroup {
+            left = type_limit(node.parts[0], actual)?
+            right = type_limit(node.parts[1], actual)?
+            if node.kind == SyntaxKind.Intersection {
+                return Ok(left.intersection(right))
+            }
+            for choice in right.choices {
+                left.choices.append(choice.clone())
+            }
+            return Ok(left)
+        }
+        alias = alias_id(index)?
+        if alias < 0 and node.kind == SyntaxKind.TypeName and numeric_group(name_at(index)) and imported(index, 0, NO_INDEX)? < 0 {
+            key = name_at(index)
+            numbers = TypeLimit {}
+            for ty = 1..LAST_BUILTIN + 1 {
+                if real_type(ty) and (key == "Float" or key == "Number") or integer_type(ty) and (key == "Number" or key == "Integer" or key == "Signed" and integer_spec(ty).signed or key == "Unsigned" and not integer_spec(ty).signed) {
+                    numbers.choices.append(TypeClause { exact: ty })
+                }
+            }
+            return Ok(numbers)
+        }
+        if alias < 0 {
+            ty = type_at_node(index)?
+            return Ok(exact_limit(ty))
+        }
+        if expanding.contains(alias) {
+            return Err(error_at(index, "recursive type alias `{name_at(index)}`"))
+        }
+        site = aliases[alias].clone()
+        args: [I64] = []
+        if node.kind != SyntaxKind.CaseValue {
+            arguments = if node.kind == SyntaxKind.Literal {
+                node.parts[1]
+            } else {
+                node.parts[2]
+            }
+            for arg in node_at(arguments).parts {
+                ty = type_at_node(arg)?
+                args.append(ty)
+            }
+        }
+        expanding.append(alias)
+        previous = file
+        prior_names = default_names.clone()
+        prior_types = default_types.clone()
+        file = site.file
+        head = node_at(site.node)
+        requirement = head.kind == SyntaxKind.Requirement
+        params = node_at(if requirement {
+                head.parts[1]
+            } else {
+                head.parts[0]
+        })
+        if args.count != params.parts.count {
+            return Err(error_at(site.node, "`{name_at(site.node)}` needs {params.parts.count} type arguments"))
+        }
+        default_names = []
+        default_types = args
+        for param in params.parts {
+            key = name_at(param)
+            default_names.append(key)
+        }
+        limit = TypeLimit {}
+        if requirement {
+            clause = TypeClause {}
+            for i = 2..head.parts.count {
+                method = node_at(head.parts[i])
+                key = name_at(head.parts[i])
+                if key.is_empty {
+                    key = "operator_{program.token(site_at(head.parts[i])).kind}"
+                }
+                inputs: [I64] = []
+                for param in node_at(method.parts[2]).parts {
+                    ty = requirement_type(node_at(param).parts[0], actual)?
+                    inputs.append(ty)
+                }
+                output = requirement_type(method.parts[3], actual)?
+                clause.needs.append(MethodNeed { name: key inputs: inputs output: output })
+            }
+            limit.choices.append(clause)
+        } else {
+            limit = type_limit(head.parts[1], actual)?
+        }
+        file = previous
+        default_names = prior_names
+        default_types = prior_types
+        expanding.pop!
+        Ok(limit)
+    }
+
+    accepts(limit: TypeLimit, actual: I64) -> Result<Bool> {
+        for clause in limit.choices {
+            if clause.exact >= 0 and clause.exact != actual {
+                continue
+            }
+            matches = true
+            for need in clause.needs {
+                if operand(actual).numeric and need.inputs.count == 1 and need.inputs[0] == actual {
+                    if binary_template(need.name) and need.output == actual or (need.name == "operator_Less" or need.name == "operator_EqualEqual") and need.output == BOOL_TYPE {
+                        continue
+                    }
+                }
+                id = method_id(program.files[file].tree.nodes.count - 1, actual, need.name.clone(), false)?
+                if id < 0 or program.functions[id].params.count != need.inputs.count + 1 {
+                    matches = false
+                    break
+                }
+                for i = 0..need.inputs.count {
+                    if program.locals[program.functions[id].params[i + 1]].ty != need.inputs[i] {
+                        matches = false
+                    }
+                }
+                if matches and program.functions[id].result < 0 {
+                    resolve_function(id)?
+                }
+                if not matches or program.functions[id].result != need.output {
+                    matches = false
+                    break
+                }
+            }
+            if matches {
+                return Ok(true)
+            }
+        }
+        Ok(false)
+    }
+
+    check_limit(index: I64, actual: I64) -> Result {
+        if index < 0 {
+            return Ok
+        }
+        limit = type_limit(index, actual)?
+        if not accepts(limit, actual)? {
+            return Err(error_at(index, "`{program.types[actual].name}` does not satisfy `{name_at(index)}`"))
+        }
+        Ok
+    }
+}
+
+numeric_group(key: Text) -> Bool {
+    key == "Signed" or key == "Unsigned" or key == "Integer" or key == "Float" or key == "Number"
+}
+
+Resolver {
+    constrained(index: I64) -> Result<Bool> {
+        if index < 0 or node_at(index).kind != SyntaxKind.TypeName {
+            return Ok(false)
+        }
+        id = alias_id(index)?
+        if id < 0 {
+            return Ok(numeric_group(name_at(index)) and imported(index, 0, NO_INDEX)? < 0)
+        }
+        site = aliases[id]
+        tree = program.files[site.file].tree
+        head = tree.nodes[site.node]
+        if head.kind == SyntaxKind.Requirement {
+            return Ok(true)
+        }
+        target = tree.nodes[head.parts[1]]
+        Ok(target.kind == SyntaxKind.UnionGroup or target.kind == SyntaxKind.Intersection)
+    }
+
+    annotation(index: I64) -> Result<I64> {
+        if constrained(index)? {
+            return Ok(NO_INDEX)
+        }
+        type_at_node(index)
+    }
+}

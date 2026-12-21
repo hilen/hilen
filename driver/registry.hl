@@ -144,7 +144,7 @@ check_sources(first: [Text: Text], second: [Text: Text]) -> Result {
     Ok
 }
 
-publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool) -> Result<U8> {
+publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool, source_only: Bool) -> Result<U8> {
     data = read_manifest(folder, "")?
     if data.version.is_empty {
         return Err("publish needs a package version")
@@ -156,6 +156,9 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool) -
     remote = registry.starts_with("https://")
     if remote and not file_exists(registry_user?) {
         return Err("sign in with hl login before publishing")
+    }
+    if source_only and (binary_only or not native.is_empty or data.native.is_empty or not data.portable_c.is_empty) {
+        return Err("--source-only needs a native dependency table and no binary options")
     }
     if binary_only and not native.is_empty {
         return Err("binary-only publishing needs a universal library")
@@ -180,7 +183,7 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool) -
     if folder_exists(destination) {
         main_index = join_path(destination, "index")
         original = release_index(main_index)?
-        if remote or target == "universal" or original.contains(UNIVERSAL_FILE) or original.contains("{target}.hllib") {
+        if remote or target == "universal" or source_release(original) or original.contains(UNIVERSAL_FILE) or original.contains("{target}.hllib") {
             return Err("{destination}: already published")
         }
         destination = join_path(destination, target.clone())
@@ -207,6 +210,26 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool) -
         }
         copy_file(source.clone(), path.clone())?
         index += "{digest_file(path)?} {name}\n"
+    }
+    if source_only {
+        directory = join_path(folder, "native")
+        if folder_exists(directory) {
+            if is_symlink(directory) {
+                return Err("native headers cannot be symlinks")
+            }
+            for item in read_folder(directory)?.sorted {
+                if not item.ends_with(".h") {
+                    continue
+                }
+                original = join_path(directory, item.clone())
+                if not interface_header(item) or is_symlink(original) or not file_exists(original) {
+                    return Err("invalid native header {item}")
+                }
+                path = join_path(work, item.clone())
+                copy_file(original, path.clone())?
+                index += "{digest_file(path)?} {item}\n"
+            }
+        }
     }
     if not native.is_empty {
         for item in read_folder(native)?.sorted {
@@ -237,7 +260,7 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool) -
             index += "{digest_file(path)?} {name}\n"
         }
     }
-    project = if binary_only {
+    project = if binary_only or source_only {
         project_with_sources(work, [:], "", folder)?
     } else {
         load_project(work)?
@@ -246,7 +269,10 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool) -
         return Err("publish needs a library with exports")
     }
     project.add_readers?
-    if not target.is_empty {
+    if source_only {
+        program = compiler.check_entry(project.files.clone(), "")?
+        project.prepare_links(program)?
+    } else {
         status = build_library(project, ["-O2" "-I{resolve_path(work)?}"], join_path(folder, "native"))?
         if status != 0 {
             return Ok(status)
@@ -295,7 +321,12 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool) -
     Ok(0)
 }
 
+source_release(entries: [Text: Text]) -> Bool {
+    not entries.contains(UNIVERSAL_FILE) and not entries.contains("linux-x64.hllib") and not entries.contains("macos-arm64.hllib")
+}
+
 Resolution {
+    source_packages: Set<Text> = Set<Text>()
     identity: Text
     versions: [Text: Text] = [:]
     origins: [Text: Text] = [:]
@@ -361,6 +392,25 @@ Resolution {
             return Err("{key}: invalid release manifest")
         }
         for child in data.versions.keys.sorted { resolve_package(child.clone(), data.versions[child].clone())? }
+        if source_release(entries) and not data.native.is_empty {
+            directory = join_path(folder, "source")
+            headers = join_path(directory, "native")
+            make_folder(headers)?
+            for item in entries.keys.sorted {
+                if not item.ends_with(".hl") and not interface_header(item) and item != "hilen.toml" and item != "LICENSE.txt" {
+                    return Err("{key}: unexpected source file {item}")
+                }
+                location = if interface_header(item) {
+                    headers.clone()
+                } else {
+                    directory.clone()
+                }
+                fetch_release(root, location, item.clone(), entries[item].clone())?
+            }
+            source_packages.insert(name.clone())
+            paths[name.clone()] = directory
+            return Ok
+        }
         target = binary_target(identity)
         binary = if entries.contains(UNIVERSAL_FILE) {
             UNIVERSAL_FILE
@@ -493,7 +543,9 @@ resolve_versions(folder: Text, data: Manifest) -> Result {
             data.indirect.insert(key.clone());
         }
         data.paths[key.clone()] = graph.paths[key].clone()
-        data.binaries.insert(key.clone());
+        if not graph.source_packages.contains(key.clone()) {
+            data.binaries.insert(key.clone());
+        }
     }
     if not file_exists(lock) or read_file(lock)? != text {
         temporary = "{lock}-{now.stamp}-{I64(random * 1000000000)}"

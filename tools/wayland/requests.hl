@@ -1,0 +1,98 @@
+request_type(kind: Text) -> Result<Text> {
+    if kind == "object" {
+        return Ok("struct wl_resource *")
+    }
+    if kind == "uint" or kind == "new_id" {
+        return Ok("uint32_t")
+    }
+    if kind == "int" {
+        return Ok("int32_t")
+    }
+    if kind == "fixed" {
+        return Ok("wl_fixed_t")
+    }
+    if kind == "fd" {
+        return Ok("int32_t")
+    }
+    if kind == "array" {
+        return Ok("struct wl_array *")
+    }
+    if kind == "string" {
+        return Ok("const char *")
+    }
+    Err("unsupported request argument {kind}")
+}
+
+request_tables(text: Text, interfaces: [Text]) -> Result<Text> {
+    code = ""
+    versions: [Text: F64] = [:]
+    for spec in interfaces {
+        parts = spec.split(":")
+        version = 1.0
+        if parts.count == 2 {
+            version = parts[1].number.value_or(0)
+        }
+        if parts.count > 2 or version < 1 or version > 65535 or version != floor(version) {
+            return Err("invalid request version {spec}")
+        }
+        versions[identifier(parts[0].clone())?] = version
+    }
+    current = ""
+    operation = ""
+    members: [Text] = []
+    params: [Text] = []
+    args: [Text] = []
+    found: [Text] = []
+    for event in xml.parse(text)? {
+        if event.kind == "start" {
+            name = event.attributes.get("name").value_or("")
+            if event.name == "interface" and versions.contains(name.clone()) {
+                current = identifier(name)?
+                if versions[current] > event.attributes.get("version").value_or("1").number.value_or(0) {
+                    return Err("unsupported request version for {current}")
+                }
+                found.append(current.clone())
+                members = []
+            } else if not current.is_empty and event.name == "request" and event.attributes.get("since").value_or("1").number.value_or(0) <= versions[current] {
+                operation = identifier(name)?
+                params = ["struct wl_client *client" "struct wl_resource *resource"]
+                args = ["client" "resource"]
+            } else if not operation.is_empty and event.name == "arg" {
+                ty = request_type(event.attributes.get("type").value_or(""))?
+                key = "arg_{identifier(name)?}"
+                args.append(key.clone())
+                params.append("{ty} {key}")
+            }
+        } else if event.kind == "end" {
+            if event.name == "request" and not operation.is_empty {
+                handler = "hw_{current}_{operation}"
+                code += "static void {handler}({params.join(", ")}) \{\n    {handler}_impl({args.join(", ")});\n}\n\n"
+                members.append("    .{operation} = {handler},")
+                operation = ""
+            } else if event.name == "interface" and not current.is_empty {
+                code += "static const struct {current}_interface hw_{current}_requests = \{\n{members.join("\n")}\n};\n\n"
+                current = ""
+            }
+        }
+    }
+    for interface in versions.keys {
+        if not found.contains(interface.clone()) {
+            return Err("missing interface {interface}")
+        }
+    }
+    Ok(code)
+}
+
+test server_request_signatures {
+    source = `<protocol name="p"><interface name="wl_demo" version="2">
+        <request name="create"><arg name="id" type="new_id" interface="wl_demo"/></request>
+        <request name="destroy" type="destructor"/>
+        <request name="later" since="2"/>
+    </interface></protocol>`
+    code = request_tables(source.clone(), ["wl_demo"])?
+    expect(code.contains("struct wl_client *client, struct wl_resource *resource, uint32_t arg_id"))
+    expect(code.contains(".destroy = hw_wl_demo_destroy"))
+    expect(not code.contains("later"))
+    newer = request_tables(source, ["wl_demo:2"])?
+    expect(newer.contains(".later = hw_wl_demo_later"))
+}
