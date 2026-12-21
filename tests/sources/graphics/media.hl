@@ -1,0 +1,182 @@
+import std.time
+import std.thread
+
+Player: ui.View {
+    movie: ui.VideoView
+    preview: ui.CameraView
+}
+
+Player {
+    setup {
+        movie.place.frame(0, 0, 128, 128)
+        preview.place.frame(128, 0, 128, 128)
+    }
+}
+
+wait_tap(screen: window.Window) -> Result {
+    start = now
+    while screen.poll != window.Event.Tap {
+        if now - start > 20 {
+            return Err("tap timeout")
+        }
+    }
+    Ok
+}
+
+verify_frame(clip: ui.VideoClip, index: I64, color: gm.Rgb) -> Result {
+    picture = clip.frame(index, 64, 64)?
+    if picture.width != 64 or picture.height != 64 {
+        return Err("wrong frame size")
+    }
+    canvas = ui.new_canvas(64, 64, 64, 64)?
+    ui.draw_image(canvas, picture, 64, 64, ui.ImageMode.Fill, false, false)
+    actual = ui.hl_canvas_rgb(canvas.handle, 32, 32)
+    if ui.hl_color_difference(actual, color.packed) > 15 {
+        return Err("wrong frame {index}: {actual}")
+    }
+    Ok
+}
+
+playback(path: Text, screen: window.Window) -> Result {
+    scene = ui.new_test<Player>("movie", 256, 128, 1)?
+    scene.root.movie.set_source(path)?
+    clip = scene.root.movie.pieces[0].clip.clone()
+    if clip.width != 128 or clip.height != 128 or clip.count != 4 or clip.duration != 4 or clip.frame_rate != 1 {
+        return Err("wrong video metadata")
+    }
+    if clip.audio_frames < 192000 or scene.root.movie.tracks.audio.count != 1 {
+        return Err("missing sound")
+    }
+    verify_frame(clip, 3, gm.rgb(241, 196, 15))?
+    verify_frame(clip, 0, gm.rgb(232, 76, 60))?
+    verify_frame(clip, 2, gm.rgb(51, 152, 217))?
+    verify_frame(clip, 1, gm.rgb(46, 204, 113))?
+    clip.frame(4, 0, 0) {
+        Ok(_) { return Err("invalid frame accepted") }
+        Err(_) {}
+    }
+    scene.root.movie.seek_to(2)
+    scene.root.movie.display_frame?
+    scene.check_color(64, 64, gm.rgb(51, 152, 217), 15)?
+    scene.root.movie.seek_to(0)
+    scene.root.movie.set_pieces([ui.VideoPiece { clip: clip.clone() start: 0.1 end: 0.3 }
+            ui.VideoPiece { clip: clip.clone() start: 1.5 end: 1.7 }])?
+    scene.root.movie.sound_enabled = true
+    scene.root.movie.volume = 0.25
+    scene.root.movie.play()
+    if not scene.root.movie.error.is_empty {
+        return Err(scene.root.movie.error.clone())
+    }
+    print("playing")
+    wait_tap(screen)?
+    scene.root.movie.update()
+    if scene.root.movie.state != ui.VideoState.Finished {
+        return Err("sound did not finish")
+    }
+    print("played")
+    Ok
+}
+
+controls(screen: window.Window) -> Result {
+    session = ui.MediaSession {}
+    queue: Channel<ui.MediaCommand> = Channel.new
+    sender = queue.clone()
+    session.on_command.append(sender.send(a))
+    session.set_now_playing(Some(ui.NowPlaying { title: "Colors" artist: "Hilen" album: "" duration: 4 }))
+    session.set_playback(true, 1)
+    if not ui.hl_media_matches("Colors", 4, 1, true) {
+        return Err("wrong media state")
+    }
+    print("controls")
+    wait_tap(screen)?
+    session.poll()
+    command = queue.try_receive.value_or(ui.MediaCommand.Stop)
+    command {
+        SeekTo(position) {
+            if position != 2 {
+                return Err("wrong media position")
+            }
+        }
+        _ { return Err("missing seek command") }
+    }
+    session.set_now_playing(None)
+    if not ui.hl_media_empty {
+        return Err("media session still active")
+    }
+    Ok
+}
+
+camera(screen: window.Window) -> Result {
+    stream = ui.open_camera?
+    scene = ui.new_test<Player>("camera", 256, 128, 1)?
+    scene.root.preview.set_camera(Some(stream.camera))
+    stream.next_frame?
+    scene.root.preview.update()
+    stream.next_frame?
+    if not scene.root.preview.wants_frames {
+        return Err("camera did not advance")
+    }
+    scene.root.preview.update()
+    photo = stream.camera.take_photo(ui.PhotoFormat.Jpeg)?
+    if photo.bytes.count < 2 or photo.bytes[0] != 255 or photo.bytes[1] != 216 {
+        return Err("invalid camera jpeg")
+    }
+    decoded = ui.image(photo.bytes)?
+    if photo.width <= 0 or photo.height <= 0 or decoded.width != photo.width or decoded.height != photo.height {
+        return Err("camera photo dimensions differ")
+    }
+    print("captured")
+    wait_tap(screen)?
+    stream.next_frame {
+        Ok { return Err("revoked camera returned a frame") }
+        Err(reason) {
+            if reason != "camera disconnected" {
+                return Err(reason)
+            }
+        }
+    }
+    Ok
+}
+
+reopen -> Result {
+    stream = ui.open_camera?
+    stream.next_frame?
+    Ok
+}
+
+main {
+    screen = window.open("Media", 320, 160, true)?
+    events = ui.watch_input(screen)?
+    ui.open_video("movie.mp4") {
+        Ok(_) { exit(4) }
+        Err(_) {}
+    }
+    print("invalid")
+    wait_tap(screen)?
+    bad = events.choose_file?
+    ui.open_video(bad) {
+        Ok(_) { exit(5) }
+        Err(_) {}
+    }
+    print("choose")
+    wait_tap(screen)?
+    path = events.choose_file?
+    playback(path, screen)?
+    controls(screen)?
+    ui.open_camera {
+        Ok(_) { exit(2) }
+        Err(reason) {
+            if reason != "camera permission denied" {
+                eprint(reason)
+                exit(3)
+            }
+        }
+    }
+    print("denied")
+    wait_tap(screen)?
+    camera(screen)?
+    print("reopen")
+    wait_tap(screen)?
+    reopen?
+    print("media")
+}

@@ -1,0 +1,106 @@
+import std.time
+
+Typing: ui.View {
+    field: ui.TextField
+}
+
+Typing {
+    setup {
+        field.place.frame(8, 8, 480, 48)
+    }
+}
+
+sample(style: ui.Typography, value: Text) -> Result<ui.Canvas> {
+    canvas = ui.new_canvas(480, 64, 480, 64)?
+    canvas.fill(480, 64, gm.color(1, 1, 1))
+    style.draw(canvas, value, 480, 64, 32, false)
+    Ok(canvas)
+}
+
+fonts -> Result {
+    ui.reset_fallbacks?
+    ui.system_fallback(false)
+    ui.emoji_fallback(false)?
+    invalid: [U8] = [1 2 3]
+    ui.register_fallback(invalid) {
+        Ok { return Err("invalid fallback accepted") }
+        Err(_) {}
+    }
+    style = ui.Typography { font: embed_bytes("Roboto.ttf") }
+    value = "Ž กข"
+    if not style.base_has(value, 0) or style.base_has(value, 3) or style.base_has(value, 1) {
+        return Err("wrong base coverage")
+    }
+    before = sample(style, value)?
+    ui.register_fallback(embed_bytes("NotoSansThai.ttf"))?
+    if not style.fallback_has(value, 3) or not style.fallback_family(value, 3).contains("Thai") {
+        return Err("missing Thai fallback")
+    }
+    after = sample(style, value)?
+    if after.matches_within(before, 0) {
+        return Err("fallback did not change pixels")
+    }
+    ui.reset_fallbacks?
+    reset = sample(style, value)?
+    if not reset.matches_within(before, 0) or style.fallback_has(value, 3) {
+        return Err("fallback survived reset")
+    }
+    mixed = "Ž iiiiiii"
+    normal = style.measure(mixed, 480, 32)
+    style.fonts = [ui.FontRun { start: 3 end: mixed.size font: embed_bytes("DroidSansMono.ttf") }]
+    if style.measure(mixed, 480, 32).width <= normal.width + 10 {
+        return Err("wrong font run width")
+    }
+    run = sample(style, mixed)?
+    style.fonts = []
+    unavailable = sample(style, "שלום")?
+    ui.system_fallback(true)
+    if not style.fallback_has("ש", 0) or not style.fallback_name("ש", 0).starts_with("system ") {
+        return Err("missing system fallback")
+    }
+    available = sample(style, "שלום")?
+    if available.matches_within(unavailable, 0) {
+        return Err("system fallback did not change pixels")
+    }
+    ui.system_fallback(false)
+    if style.fallback_has("ש", 0) {
+        return Err("system fallback still active")
+    }
+    ui.system_fallback(true)
+    plain = ui.Typography {}
+    accents = sample(plain, "Ážuolas")?
+    rtl = sample(plain, "שלום עולם")?
+    if plain.metric("שלום", 480, 32, 13, 0) <= plain.metric("שלום", 480, 32, 13, 8) {
+        return Err("wrong Hebrew caret direction")
+    }
+    plain.multiline = true
+    plain.break_words = true
+    if plain.metric("éé", 1, 32, 2, 0) != 2 or plain.metric("éé", 1, 32, 7, 1) != 3 {
+        return Err("combining mark wrapped separately")
+    }
+    print("fonts")
+    Ok
+}
+
+main {
+    fonts?
+    screen = window.open("Typing", 512, 96, true)?
+    events = ui.watch_input(screen)?
+    scene = ui.new_test<Typing>("typing", 512, 96, 1)?
+    ui.select_view(scene.root, "field")
+    print("ready")
+    start = now
+    previous = ""
+    while now - start < 20 {
+        changed = events.pump(scene.root, scene.pointer, 512, 96)?
+        if changed and scene.root.field.text != previous {
+            previous = scene.root.field.text.clone()
+            print("text {previous}")
+            if previous == "AŽé日本語שלום!" {
+                print("typing")
+                return
+            }
+        }
+    }
+    exit(1)
+}

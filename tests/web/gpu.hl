@@ -1,0 +1,126 @@
+import std.time
+
+shader = embed_text("triangle.wgsl")
+
+upload(surface: gpu.Surface, width: I32, height: I32) -> Result {
+    pixels: [U8] = []
+    for i = 0..I64(width) * I64(height) {
+        pixels.append(U8(i % 251))
+        pixels.append(U8((i / 17) % 256))
+        pixels.append(U8((i * 43) % 256))
+        pixels.append(U8(255 - i % 127))
+    }
+    if not surface.present_bgra(pixels, width, height)? {
+        return Err("upload skipped")
+    }
+    Ok
+}
+
+exercise(device: gpu.Device) -> Result {
+    if not device.ready? {
+        return Err("device pending")
+    }
+    device.pipeline("invalid shader") {
+        Ok(_) { return Err("accepted invalid shader") }
+        Err(reason) {
+            if reason.is_empty {
+                return Err("empty shader error")
+            }
+        }
+    }
+    pipeline = device.pipeline(shader)?
+    surface = device.offscreen(256, 256)?
+    if not surface.draw(pipeline, 3)? {
+        return Err("draw skipped")
+    }
+    short: [U8] = [1 2 3]
+    surface.present_bgra(short, 256, 256) {
+        Ok(_) { return Err("accepted short upload") }
+        Err(reason) {
+            if reason != "expected four bytes per pixel" {
+                return Err(reason)
+            }
+        }
+    }
+    upload(surface, 256, 256)?
+    odd = device.offscreen(67, 19)?
+    upload(odd, 67, 19)?
+    other = gpu.request_device?
+    foreign = other.pipeline(shader)?
+    surface.draw(foreign, 3) {
+        Ok(_) { return Err("accepted foreign pipeline") }
+        Err(reason) {
+            if reason != "pipeline belongs to another device" {
+                return Err(reason)
+            }
+        }
+    }
+    screen = window.open("Triangle", 320, 240, true)?
+    visible = device.surface(screen)?
+    if not visible.draw(pipeline, 3)? {
+        return Err("presentation skipped")
+    }
+    print("presented")
+    start = now
+    while screen.poll != window.Event.Resized {
+        if now - start > 10 {
+            return Err("resize timeout")
+        }
+    }
+    if screen.pixel_width != 333 or screen.pixel_height != 211 or not visible.draw(pipeline, 3)? {
+        return Err("resize failed")
+    }
+    print("resized")
+    while screen.poll != window.Event.Resized {
+        if now - start > 15 {
+            return Err("hide timeout")
+        }
+    }
+    if screen.pixel_width != 0 or visible.draw(pipeline, 3)? {
+        return Err("hidden frame submitted")
+    }
+    print("hidden")
+    while screen.poll != window.Event.Resized {
+        if now - start > 15 {
+            return Err("restore timeout")
+        }
+    }
+    if not visible.draw(pipeline, 3)? {
+        return Err("restored frame skipped")
+    }
+    print("restored")
+    while screen.poll != window.Event.Tap {
+        if now - start > 15 {
+            return Err("device loss timeout")
+        }
+    }
+    device.ready {
+        Ok(_) { return Err("lost device still ready") }
+        Err(reason) {
+            if not reason.contains("device lost") {
+                return Err(reason)
+            }
+        }
+    }
+    Ok
+}
+
+main {
+    gpu.request_device {
+        Err(reason) { print(reason) }
+        Ok(device) {
+            exercise(device) {
+                Err(reason) { print(reason) }
+                Ok {
+                    recovered = gpu.request_device?
+                    surface = recovered.offscreen(256, 256)?
+                    pipeline = recovered.pipeline(shader)?
+                    if not surface.draw(pipeline, 3)? {
+                        exit(1)
+                    }
+                    print("recovered")
+                }
+            }
+        }
+    }
+}

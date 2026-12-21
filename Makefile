@@ -218,7 +218,8 @@ WEB_REPLACED = $(addprefix std/,file.c host.c machine.c net.c process.c readines
 WEB_FILES = $(filter-out $(WEB_REPLACED),$(wildcard std/*.c)) $(wildcard std/web/*.c)
 
 WEB_STRIP = import { stripTypeScriptTypes } from "node:module"; import { readFileSync, writeFileSync } from "node:fs"; \
-	writeFileSync(process.argv[2], stripTypeScriptTypes(readFileSync(process.argv[1], "utf8")).replace(/[ \t]+$$/gm, "").replace(/\n{3,}/g, "\n\n"));
+	const source = readFileSync(process.argv[1], "utf8").replace(/^import .* from "\.\/(ui|access|media)\.ts";$$/gm, (_, name) => readFileSync("std/web/" + name + ".ts", "utf8")); \
+	writeFileSync(process.argv[2], stripTypeScriptTypes(source).replace(/[ \t]+$$/gm, "").replace(/\n{3,}/g, "\n\n"));
 
 WEB_PAGE = node --no-warnings --input-type=module -e '$(WEB_STRIP)' std/web/page.ts
 
@@ -243,6 +244,20 @@ WEB_PROGRAMS = tests/web/page $(wildcard tests/web/programs/*.hl examples/memory
 	$(shell find examples/basics -name '*.hl' | sort) examples/projects/import_c.hl examples/projects/multiple_files \
 	examples/system/arguments.hl examples/system/input.hl examples/system/time.hl \
 	"examples/system/cli.hl -- demo -r src" "examples/system/subcommands.hl -- flash disk2"
+
+.PHONY: test-browser-graphics
+ifeq ($(GRAPHICS_TARGET),macos-arm64)
+test-browser-graphics: graphics-runtime
+endif
+test-browser-graphics:
+	node tests/web/portable.ts "$(WEB_HL)" $(WEB_BROWSER) --graphics
+	node tests/web/portable.ts "$(WEB_HL)" $(WEB_BROWSER) --gpu
+	node tests/web/portable.ts "$(WEB_HL)" $(WEB_BROWSER) --views
+
+.PHONY: test-browser-media
+test-browser-media:
+	node libraries/formats/node_modules/playwright-core/cli.js install chromium --no-shell
+	node tests/web/portable.ts "$(WEB_HL)" chromium --media
 
 .PHONY: test-browser
 test-browser:

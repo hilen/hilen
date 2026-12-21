@@ -20,6 +20,12 @@ runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> 
     native = target == "linux" or target == "macos"
     required = false
     for lib in libraries {
+        if target == "web" {
+            if not graphics_library(lib) {
+                return Err("unsupported browser library: {lib}")
+            }
+            continue
+        }
         if native and graphics_library(lib) {
             required = true
         } else {

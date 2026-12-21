@@ -105,6 +105,10 @@ WEB_MACHINE_C = embed_text("../std/web/machine.c")
 WEB_NET_C = embed_text("../std/web/net.c")
 WEB_PROCESS_C = embed_text("../std/web/process.c")
 WEB_STACK_C = embed_text("../std/web/stack.c")
+WEB_WINDOW_C = embed_text("../std/web/window.c")
+WEB_GPU_C = embed_text("../std/web/gpu.c")
+WEB_GPU_H = embed_text("../std/web/gpu.h")
+WEB_UI_C = embed_text("../std/web/ui.c")
 
 RuntimeFile {
     name: Text
@@ -182,7 +186,13 @@ web_files -> [RuntimeFile] {
         "process.c": WEB_PROCESS_C
         "stack.c": WEB_STACK_C
     ]
-    files = [RuntimeFile { name: "atomic.c" code: WEB_ATOMIC_C }]
+    files = [
+        RuntimeFile { name: "atomic.c" code: WEB_ATOMIC_C }
+        RuntimeFile { name: "window.c" code: WEB_WINDOW_C }
+        RuntimeFile { name: "gpu.c" code: WEB_GPU_C }
+        RuntimeFile { name: "gpu.h" code: WEB_GPU_H }
+        RuntimeFile { name: "ui.c" code: WEB_UI_C }
+    ]
     for file in runtime_files {
         if file.name == "readiness.c" {
             continue

@@ -37,6 +37,7 @@ web_tools -> Result<Toolchain> {
             flags: ["--target=wasm32-wasip1-threads" "-pthread" "-D_WASI_EMULATED_GETPID" "-Wno-atomic-alignment"]
             links: [
                 "-lwasi-emulated-getpid"
+                "-Wl,--fatal-warnings"
                 "-Wl,--import-memory,--export-memory,--shared-memory"
                 "-Wl,--initial-memory=33554432,--max-memory=1073741824"
                 "-Wl,--stack-first,-z,stack-size=8388608"

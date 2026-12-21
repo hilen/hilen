@@ -1,0 +1,129 @@
+WasmCursor {
+    import_name(data: [U8], end: I64) -> Result<Text> {
+        size = wasm_number(data, end)
+        if size <= 0 or size > end - at {
+            return Err("invalid browser import name")
+        }
+        start = at
+        at += size
+        Text.from_bytes(data.slice(start, at - 1))
+    }
+
+    graphics_imports(data: [U8], package: Text) -> Result {
+        at = 8
+        types: [[U8]] = []
+        while at < data.count {
+            section = data[at]
+            at++
+            size = wasm_number(data, data.count)
+            if size < 0 or size > data.count - at {
+                return Err("{package}: invalid browser section")
+            }
+            end = at + size
+            if section == 1 {
+                count = wasm_number(data, end)
+                for i = 0..count {
+                    if at >= end or data[at] != 96 {
+                        return Err("{package}: expected function type")
+                    }
+                    at++
+                    start = at
+                    for part = 0..2 {
+                        length = wasm_number(data, end)
+                        if length < 0 or length > end - at {
+                            return Err("{package}: invalid function type")
+                        }
+                        at += length
+                    }
+                    types.append(data.slice(start, at - 1).clone())
+                }
+            } else if section == 2 {
+                return check_graphics_imports(data, end, package, types)
+            }
+            at = end
+        }
+        Ok
+    }
+
+    check_graphics_imports(data: [U8], end: I64, package: Text, types: [[U8]]) -> Result {
+        // Parameter count and types, then result count and types.
+        int = U8(127)
+        double = U8(124)
+        signatures: [Text: [U8]] = [
+            "hl_gpu_request": [0 1 int]
+            "hl_gpu_error": [0 1 int]
+            "hl_gpu_ready": [1 int 1 int]
+            "hl_gpu_drop": [1 int 0]
+            "hl_gpu_surface": [2 int int 1 int]
+            "hl_gpu_offscreen": [3 int int int 1 int]
+            "hl_gpu_surface_drop": [1 int 0]
+            "hl_gpu_pipeline": [2 int int 1 int]
+            "hl_gpu_pipeline_drop": [1 int 0]
+            "hl_gpu_draw": [3 int int int 1 int]
+            "hl_gpu_present_bgra": [5 int int int int int 1 int]
+            "hl_window_open": [4 int int int int 1 int]
+            "hl_window_error": [0 1 int]
+            "hl_window_drop": [1 int 0]
+            "hl_window_retain": [1 int 0]
+            "hl_window_poll": [1 int 1 int]
+            "hl_window_control_released": [1 int 1 int]
+            "hl_window_key": [1 int 1 int]
+            "hl_window_pointer": [2 int int 1 double]
+            "hl_window_dimension": [2 int int 1 int]
+            "hl_window_resize": [3 int int int 1 int]
+        ]
+        count = wasm_number(data, end)
+        if count < 0 {
+            return Err("{package}: invalid browser imports")
+        }
+        for i = 0..count {
+            module = import_name(data, end)?
+            name = import_name(data, end)?
+            if at >= end or module != "env" {
+                return Err("{package}: unsupported browser import {module}.{name}")
+            }
+            kind = data[at]
+            at++
+            if kind == 0 {
+                index = wasm_number(data, end)
+                if index < 0 or index >= types.count {
+                    return Err("{package}: invalid type for {name}")
+                }
+                if name.starts_with("hl_window_") or name.starts_with("hl_gpu_") {
+                    if not signatures.contains(name) {
+                        return Err("{package}: unsupported browser operation {name}")
+                    }
+                    expected = signatures[name]
+                    actual = types[index]
+                    if actual.count != expected.count {
+                        return Err("{package}: incompatible browser operation {name}")
+                    }
+                    for j = 0..expected.count {
+                        if actual[j] != expected[j] {
+                            return Err("{package}: incompatible browser operation {name}")
+                        }
+                    }
+                }
+            } else if kind == 3 {
+                at += 2
+            } else if kind == 1 or kind == 2 {
+                if kind == 1 {
+                    at++
+                }
+                flags = wasm_number(data, end)
+                if flags < 0 or flags > 3 or wasm_number(data, end) < 0 {
+                    return Err("{package}: invalid limits for {name}")
+                }
+                if (flags and 1) != 0 and wasm_number(data, end) < 0 {
+                    return Err("{package}: invalid maximum for {name}")
+                }
+            } else {
+                return Err("{package}: unsupported browser import {name}")
+            }
+        }
+        if at != end {
+            return Err("{package}: invalid browser import size")
+        }
+        Ok
+    }
+}

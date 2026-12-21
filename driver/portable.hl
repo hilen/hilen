@@ -47,6 +47,7 @@ ElfSection {
 
 ElfObject {
     data: [U8]
+    apple_canvas: Bool = false
     sections: [ElfSection] = []
     symbols: I64 = 0
     count: I64 = 0
@@ -195,12 +196,21 @@ ElfObject {
                     return Err("invalid ELF symbol name")
                 }
                 names.bytes.append('_')
+                begin = start
                 while start < end and data[start] != 0 {
-                    names.bytes.append(data[start])
                     start++
                 }
                 if start == end {
                     return Err("unterminated ELF symbol name")
+                }
+                if apple_canvas and index == 0 {
+                    symbol = Text.from_bytes(data.slice(begin, start - 1))?
+                    if symbol == "hl_canvas_shape" or symbol == "hl_canvas_shadow" or symbol == "hl_canvas_gradient" {
+                        names.bytes += "hilen_portable_".bytes
+                    }
+                }
+                for j = begin..start {
+                    names.bytes.append(data[j])
                 }
             }
             names.bytes.append(0)

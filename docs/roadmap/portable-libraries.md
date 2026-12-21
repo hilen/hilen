@@ -2,7 +2,7 @@
 
 Portable libraries are the [highest priority on the roadmap](index.md#highest-priority).
 
-The next task is to [link the browser window service](graphics.md#1-link-one-browser-app).
+The next graphics checks cover [hardware and Safari](graphics.md#5-verify-browser-support).
 Keep the same archives across systems. Verify the platform services,
 installer and app separately. A packaged native library can still require
 a platform implementation on the target.
@@ -26,7 +26,8 @@ exports, dependency requirements, native link names, three objects and
 a checksum. The [object selector](../../driver/universal.hl) checks the
 architecture, native section and symbol tables, and WebAssembly linking
 metadata. A native link name can still require a separately installed
-library. The browser selector rejects such a dependency.
+library. The browser accepts the window, rendering and view services.
+It rejects other native link dependencies.
 
 - Linux and Android use the selected ELF object directly.
 - [Apple conversion](../../driver/portable.hl) writes Mach-O for macOS,
@@ -233,9 +234,10 @@ The application still needs system services on its target.
   and view packages after offline edits.
 - [x] Run the [clean Debian test](../../tests/install/graphics.mk).
   Separate the C toolchain needed to build from the runtime dependencies.
-- [ ] Implement [browser imports and event delivery](graphics.md#1-link-one-browser-app),
-  then [WebGPU rendering](graphics.md#3-render-and-recover) and
-  [view services](graphics.md#4-run-views-with-the-same-packages).
+- [x] Link [compiled graphics packages](graphics.md#1-link-one-browser-app)
+  and deliver browser input. Run the panel on three engines and
+  [WebGPU rendering](graphics.md#3-render-and-recover) on SwiftShader.
+- [ ] Complete the [view and device checks](graphics.md#4-run-views-with-the-same-packages).
 - [ ] Complete the [desktop and device checks](graphics.md#desktop-and-device-work-still-open).
   Record each native backend separately from the browser engines.
 
@@ -245,7 +247,7 @@ The application still needs system services on its target.
   thread and browser imports. Provide a fetch-based web client and define
   storage, persistence and quota errors. Test reload, cancellation and
   denied access. Give clear errors for native server sockets and child
-  processes. Test package installation and execution in more than Chromium.
+  processes. Repeat the local registry checks with signed public releases.
 - [ ] **Windows**. Repeat the isolated toolchain test on a fresh machine
   with no MSYS2 installation. The tested host had MSYS2 installed but
   excluded it from the search path. Confirm creation and reading of file

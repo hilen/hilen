@@ -64,13 +64,16 @@ async function otherServer() {
   const built = spawnSync(hl, ["--target", "web", "tests/web/page"], { stdio: "inherit" });
   assert.equal(built.status, 0);
   const kinds: Record<string, string> = { html: "text/html", js: "text/javascript", wasm: "application/wasm" };
-  for (const isolated of [true, false]) {
+  for (const missing of ["neither", "opener", "embedder", "both"]) {
+    const isolated = missing === "neither";
     const server = createServer((call, reply) => {
       const file = call.url === "/" ? "index.html" : call.url!.slice(1);
-      const headers = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
+      const headers: Record<string, string> = {};
+      if (missing !== "opener" && missing !== "both") headers["Cross-Origin-Opener-Policy"] = "same-origin";
+      if (missing !== "embedder" && missing !== "both") headers["Cross-Origin-Embedder-Policy"] = "require-corp";
       try {
         const content = readFileSync(`tests/web/page/target/web/${file}`);
-        reply.writeHead(200, { "Content-Type": kinds[file.split(".").at(-1)!], ...(isolated ? headers : {}) }).end(content);
+        reply.writeHead(200, { "Content-Type": kinds[file.split(".").at(-1)!], ...headers }).end(content);
       } catch {
         reply.writeHead(404).end();
       }
@@ -79,11 +82,14 @@ async function otherServer() {
     const page = await browser.newPage();
     const told: string[] = [];
     page.on("console", (message: { text(): string }) => told.push(message.text()));
-    await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
     const last = isolated ? "txt" : "require-corp.";
-    for (let i = 0; i < 200 && !told.some((line) => line.endsWith(last)); i++) await page.waitForTimeout(50);
+    await Promise.all([
+      page.waitForEvent("console", (message) => message.text().endsWith(last)),
+      page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`),
+    ]);
     if (isolated) assert.equal(`${told.filter((line) => !line.includes("favicon")).join("\n")}\n`, readFileSync("tests/web/page/expected.txt", "utf8"));
     else assert.match(await page.evaluate(() => document.body.textContent), /^The web server has to send this page over https with the headers/);
+    console.log("ok missing headers", missing);
     await page.close();
     server.close();
   }

@@ -1,0 +1,159 @@
+import std.file
+import std.time
+
+Access: ui.View {
+    field: ui.TextField
+    paths: [Text] = []
+}
+
+Access {
+    setup {
+        field.place.frame(0, 0, 300, 48)
+    }
+
+    file_dropped(path: Text) {
+        paths.append(path.clone())
+    }
+}
+
+wait_tap(screen: window.Window) -> Result {
+    start = now
+    while screen.poll != window.Event.Tap {
+        if now - start > 10 {
+            return Err("tap timeout")
+        }
+    }
+    Ok
+}
+
+check_file(path: Text) -> Result {
+    info = file_info(path)?
+    if not file_exists(path) or not info.is_file or info.size != 5 or file_name(path) != "žodis.bin" {
+        return Err("wrong file metadata")
+    }
+    bytes = read_bytes(path)?
+    if bytes.count != 5 or bytes[0] != 0 or bytes[2] != 255 or bytes[4] != 42 {
+        return Err("wrong file bytes")
+    }
+    file = open_file(path, "r")?
+    data: [U8] = [0 0 0 0]
+    if file.seek(2)? != 2 or file.read_into(data)? != 3 or data[0] != 255 or data[2] != 42 or file.read_into(data)? != 0 {
+        return Err("wrong stream content")
+    }
+    file.close?
+    file.read_into(data) {
+        Ok(_) { return Err("closed stream is readable") }
+        Err(_) {}
+    }
+    write_file(path, "no") {
+        Ok { return Err("selected file is writable") }
+        Err(reason) {
+            if not reason.contains("read-only") {
+                return Err(reason)
+            }
+        }
+    }
+    if file_exists(path + "/../other") or file_exists("žodis.bin") {
+        return Err("file access escaped the selection")
+    }
+    Ok
+}
+
+exercise -> Result<Text> {
+    screen = window.open("Access", 320, 120, true)?
+    events = ui.watch_input(screen)?
+    scene = ui.new_test<Access>("access", 320, 120, 1)?
+    ui.select_view(scene.root, "field")
+    events.choose_file {
+        Ok(_) { return Err("opened without activation") }
+        Err(reason) {
+            if not reason.contains("user action") {
+                return Err(reason)
+            }
+        }
+    }
+    print("ready")
+    step = 0
+    start = now
+    while step < 3 {
+        if now - start > 15 {
+            return Err("clipboard timeout")
+        }
+        events.pump(scene.root, scene.pointer, 320, 120) {
+            Err(reason) {
+                if step != 1 or reason != "clipboard write denied" or scene.root.field.text != "Žalia 日本" {
+                    return Err(reason)
+                }
+                print("cut refused")
+                step++
+            }
+            Ok(_) {}
+        }
+        if step == 0 and scene.root.field.text == "Žalia 日本" {
+            scene.root.field.selection_anchor = 0
+            print("pasted")
+            step++
+        } else if step == 2 and scene.root.field.text.is_empty {
+            if scene.root.clipboard_text != "Žalia 日本" {
+                return Err("wrong copied selection")
+            }
+            step++
+            print("cut")
+        }
+    }
+    while true {
+        if now - start > 20 {
+            return Err("image paste timeout")
+        }
+        events.pump(scene.root, scene.pointer, 320, 120)?
+        scene.host.clipboard.image {
+            Some(picture) {
+                if picture.width != 2 or picture.height != 1 {
+                    return Err("wrong clipboard image")
+                }
+                events.write_clipboard(scene.host.clipboard)?
+                break
+            }
+            None {}
+        }
+    }
+    print("choose")
+    wait_tap(screen)?
+    events.choose_file {
+        Ok(_) { return Err("cancel returned a file") }
+        Err(reason) {
+            if reason != "file selection cancelled" {
+                return Err(reason)
+            }
+        }
+    }
+    print("cancelled")
+    wait_tap(screen)?
+    path = events.choose_file?
+    check_file(path)?
+    print("selected")
+    start = now
+    while scene.root.paths.count < 2 {
+        events.pump(scene.root, scene.pointer, 320, 120)?
+        if now - start > 10 {
+            return Err("drop timeout")
+        }
+    }
+    first = scene.root.paths[0]
+    second = scene.root.paths[1]
+    if first == second or file_name(first) != "same.txt" or file_name(second) != "same.txt" {
+        return Err("dropped names collided")
+    }
+    if read_file(first)? != "Åβ" or not read_bytes(second)?.is_empty {
+        return Err("wrong drop contents")
+    }
+    Ok(path)
+}
+
+main {
+    path = exercise?
+    if file_exists(path) {
+        exit(1)
+    }
+    print("access")
+}

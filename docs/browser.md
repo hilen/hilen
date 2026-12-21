@@ -27,10 +27,12 @@ copy to use that one, like in a build with no network.
 with shared memory, so they use several cores. `main` can wait on a lock, and
 a long calculation does not freeze the page.
 
-A page has no files, sockets or child processes. Functions that need them
-return an `Err`, like `cannot read notes.txt: a browser has no files`.
-Functions with no `Result` give an empty answer, so `file_exists` is `false`
-and `env` is `None`. `read_line` gives `None`. `platform` is `web`.
+A page can read files the user selects or drops. Call `Events.choose_file`
+during a user action or handle `file_dropped` on the root view. Pass the
+returned path to `read_file`, `read_bytes`, `file_info` or `open_file` in
+read mode. The path expires when the window closes. Other local files,
+writes, sockets and child processes are unavailable. `env` and `read_line`
+give `None`. `platform` is `web`.
 
 Local time comes from the browser. The runtime includes the shared
 [Unicode and time zone data](../std/text_tables.c). Browser behavior
@@ -38,8 +40,27 @@ at zone transitions and Unicode boundaries needs target-specific tests.
 
 Scripts that start with `#!` run in a page only with `hl run`. Tests run only
 on this machine. The driver links the WebAssembly object from a
-[portable library](packages.md). A library that needs native link
-dependencies or only supplies a binary for another system stops the build.
+[portable library](packages.md). The web target accepts `hilen_window`,
+`hilen_gpu` and `hilen_ui`. Other native libraries and binaries without
+a compatible WebAssembly object stop the build.
+
+## Graphics and input
+
+One canvas fills the page. The browser controls its size. Use logical
+dimensions for input and pixel dimensions for drawing. The page handles
+input, keeps the window alive while a surface uses it and releases resources
+on exit. The [window test](../tests/web/window.hl) opens the window twice.
+
+The [view tests](../tests/web/views.ts) cover drawing, text, file selection
+and clipboard events. A page can render a panel without WebGPU. A device
+request can fail even when the browser exposes `navigator.gpu`.
+Check the result of `keep_awake` and use `screen_awake` to see whether
+the browser still holds the lock.
+
+The [media example in the tests](../tests/sources/graphics/media.hl)
+opens a selected MP4, plays audio segments and reads camera frames.
+Camera access requires permission. Check each frame request because
+the user can revoke access while the stream is open.
 
 ## The parts
 
@@ -48,8 +69,10 @@ dependencies or only supplies a binary for another system stops the build.
 - [std/web](../std/web) replaces the C files of `std` that need an operating
   system. [stack.c](../std/web/stack.c) switches the stacks of tasks through
   the [JavaScript Promise Integration](https://github.com/WebAssembly/js-promise-integration).
-- [page.ts](../std/web/page.ts) starts the threads and answers the calls of
-  the program. Run `make web-page` after a change to write `page.js`.
+- [page.ts](../std/web/page.ts) starts the threads and owns the window and
+  WebGPU resources. It includes [drawing](../std/web/ui.ts),
+  [file and clipboard access](../std/web/access.ts) and [media](../std/web/media.ts).
+  Run `make web-page` after changing any of these files to write `page.js`.
 - [page.hl](../driver/page.hl) writes the page and serves it.
 
 ## Tests
@@ -64,3 +87,19 @@ runs it and a Hilen program in Node 26.
 compares each one with a native run. Run `make install-formats` first. It
 installs Chromium. Set `WEB_BROWSER` to `firefox` or `webkit` for another
 browser of [Playwright](https://playwright.dev/).
+
+Use the [sibling checkouts](roadmap/graphics.md#repeat-the-desktop-checks)
+and a compiler from `make driver`. Set `WEB_HL` to an absolute path for
+another compiler. Set `WASI_SDK` to the installed SDK to reuse it across
+the isolated package caches.
+
+- `make test-browser-graphics` creates local registries and tests window
+  input, WebGPU, views and wake locks. Install the selected Playwright
+  engine first. Chromium uses SwiftShader for rendering. Set
+  `WEB_CHANNEL=chromium` for the wake lock test with full Chromium installed.
+- `make test-browser-media` installs full Chromium. It needs
+  [FFmpeg](https://ffmpeg.org/) with an Opus encoder. Audio is muted and
+  the camera is simulated.
+
+See the [browser results](roadmap/graphics.md#5-verify-browser-support)
+for tested versions, unavailable adapters and remaining device checks.

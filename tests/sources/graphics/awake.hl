@@ -1,0 +1,53 @@
+import std.time
+
+hold(screen: window.Window) -> Result {
+    first: Heap<ui.DisplayRequest>? = None
+    ui.keep_awake {
+        Ok(request) { first = Some(request) }
+        Err(reason) {
+            if ui.screen_awake or reason != "cannot prevent display sleep" {
+                return Err("wrong wake lock failure")
+            }
+            print("unavailable")
+            return Ok
+        }
+    }
+    if not ui.screen_awake {
+        return Err("missing initial wake lock")
+    }
+    second: Heap<ui.DisplayRequest>? = Some(ui.keep_awake?)
+    first = None
+    if not ui.screen_awake {
+        return Err("second request lost its lock")
+    }
+    ui.hl_screen_active(false)
+    if ui.screen_awake {
+        return Err("inactive window holds a lock")
+    }
+    ui.hl_screen_active(true)
+    if not ui.screen_awake {
+        return Err("active window lost its lock")
+    }
+    print("held")
+    start = now
+    while screen.poll != window.Event.Tap {
+        if now - start > 10 {
+            return Err("no lock acknowledgement")
+        }
+    }
+    if not ui.screen_awake {
+        print("revoked")
+    }
+    second = None
+    if ui.screen_awake {
+        return Err("lock survived last release")
+    }
+    print("released")
+    Ok
+}
+
+main {
+    screen = window.open("Display", 320, 160, true)?
+    hold(screen)?
+    print("awake")
+}

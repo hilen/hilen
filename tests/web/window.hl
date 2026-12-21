@@ -1,0 +1,62 @@
+import std.time
+
+cycle(width: I32, height: I32, pixels: I32) -> Result {
+    original = window.open("Žalias", 320, 240, true)?
+    screen = original.clone()
+    if screen.width != width or screen.height != height or screen.pixel_width != pixels {
+        return Err("wrong canvas size")
+    }
+    window.open("Second", 10, 10, true) {
+        Ok(_) { return Err("second window opened") }
+        Err(reason) {
+            if reason != "cannot open another browser window" {
+                return Err(reason)
+            }
+        }
+    }
+    screen.resize(10, 10) {
+        Ok { return Err("browser allowed resize") }
+        Err(reason) {
+            if reason != "the browser controls the window size" {
+                return Err(reason)
+            }
+        }
+    }
+    print("ready {width}")
+    start = now
+    step = 0
+    while now - start < 10 {
+        event = screen.poll
+        if event == window.Event.Tap {
+            if step != 0 or screen.tap_x != 41 or screen.tap_y != 53 {
+                return Err("unexpected tap")
+            }
+            print("tap")
+            step++
+        } else if event == window.Event.KeyDown {
+            if step != 1 or screen.key != "A" {
+                return Err("unexpected key down")
+            }
+            print("down")
+            step++
+        } else if event == window.Event.KeyUp {
+            if step != 2 or screen.key != "A" or screen.control_released {
+                return Err("unexpected key up")
+            }
+            print("up")
+            step++
+        } else if event == window.Event.Resized {
+            if step != 3 or screen.width != width + 40 or screen.pixel_width != pixels + 60 {
+                return Err("unexpected resize")
+            }
+            return Ok
+        }
+    }
+    Err("input timeout at {step}")
+}
+
+main {
+    cycle(640, 480, 960)?
+    cycle(680, 480, 1020)?
+    print("closed")
+}

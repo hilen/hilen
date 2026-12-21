@@ -167,17 +167,23 @@ ObjectArchive {
             } else {
                 7
             }
-            arm = ElfObject { data: objects["arm64"].clone() }
+            arm = ElfObject { data: objects["arm64"].clone() apple_canvas: links.contains("hilen_ui") }
             return arm.mach(apple, 1048576)
         }
         if host == web_identity {
+            for link in links {
+                if not graphics_library(link) {
+                    return Err("{package} needs native libraries: {link}")
+                }
+            }
             if not links.is_empty {
-                return Err("{package} needs native libraries: {links.join(", ")}")
+                cursor = WasmCursor {}
+                cursor.graphics_imports(objects["wasm32"], package.clone())?
             }
             return Ok(objects["wasm32"].clone())
         }
         if host.starts_with("hl-1-arm64-apple-") {
-            arm = ElfObject { data: objects["arm64"].clone() }
+            arm = ElfObject { data: objects["arm64"].clone() apple_canvas: links.contains("hilen_ui") }
             return arm.mach(1, 720896)
         }
         if host.starts_with("hl-1-x86_64-") and (host.contains("-mingw32") or host.contains("-windows-gnu")) {

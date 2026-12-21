@@ -1,0 +1,133 @@
+capture(name: Text, canvas: ui.Canvas) -> Result {
+    picture = canvas.pack(false)?
+    data = Text.from_bytes(picture.base64)?
+    print("{name} {data}")
+    Ok
+}
+
+paths(canvas: ui.Canvas) {
+    red = gm.color(1, 0, 0)
+    blue = gm.color(0, 0, 1)
+    ring = ui.VectorPath {}
+    ring.circle(32, 32, 26)
+    ring.circle(32, 32, 12)
+    canvas.polygon(ui.Polygon { path: ring points: [] tint: red even_odd: true })
+    curve = ui.VectorPath {}
+    curve.move_to(72, 32)
+    curve.cubic_to(84, 0, 108, 64, 120, 32)
+    canvas.polygon(ui.Polygon { path: curve points: [] tint: blue stroke: ui.StrokeStyle { width: 8 cap: 1 } })
+    canvas.polygon(ui.Polygon { points: [gm.Point { x: 8 y: 120 } gm.Point { x: 32 y: 72 } gm.Point { x: 56 y: 120 }] tint: blue })
+    line = ui.VectorPath {}
+    line.move_to(76, 110)
+    line.line_to(96, 80)
+    line.line_to(116, 110)
+    canvas.polygon(ui.Polygon { path: line points: [] tint: red stroke: ui.StrokeStyle { width: 10 cap: 2 join: 2 } })
+}
+
+gradients(canvas: ui.Canvas) {
+    red = gm.color(1, 0, 0)
+    blue = gm.color(0, 0, 1)
+    green = gm.color(0, 1, 0)
+    fill = ui.StrokeStyle { width: 0 }
+    box = ui.VectorPath {}
+    box.rectangle(0, 0, 64, 64)
+    linear = ui.PathPaint { kind: 0 x: 0 y: 0 u: 64 start: red end: blue stops: [ui.PaintStop { at: 0.5 tint: green }] }
+    linear.draw(canvas, box, fill, false)
+    canvas.translate(64, 0)
+    radial = ui.PathPaint { kind: 1 x: 32 y: 32 u: 32 start: red end: red.with_alpha(0) }
+    radial.draw(canvas, box, fill, false)
+    canvas.restore()
+    canvas.translate(0, 64)
+    conic = ui.PathPaint { kind: 2 x: 32 y: 32 u: 3 start: blue end: green grain: 0.2 }
+    conic.draw(canvas, box, fill, false)
+    canvas.restore()
+    canvas.translate(64, 64)
+    canvas.ramp(64, 32, ui.Gradient { start: red end: blue angle: 90 })
+    canvas.translate(0, 32)
+    canvas.ramp(64, 32, ui.Gradient { start: blue end: gm.Color {} radial: true })
+    canvas.restore()
+    canvas.restore()
+}
+
+layers(canvas: ui.Canvas) {
+    red = gm.color(1, 0, 0)
+    blue = gm.color(0, 0, 1)
+    canvas.translate(8, 8)
+    canvas.shape(112, 52, ui.Corners { tl: 16 tr: 16 bl: 16 br: 16 }, 6, gm.color(0, 1, 0))
+    canvas.ramp(112, 52, ui.Gradient { start: red end: blue angle: 135 })
+    canvas.restore()
+    canvas.clip(8, 72, 48, 48)
+    canvas.fade(0.5, true)
+    canvas.fill(48, 48, red)
+    canvas.translate(16, 0)
+    canvas.fill(48, 48, blue)
+    canvas.restore()
+    canvas.end_group()
+    canvas.restore()
+    canvas.translate(64, 64)
+    loop = ui.VectorPath {}
+    loop.circle(32, 32, 22)
+    paint = ui.PathPaint { kind: 0 x: 0 y: 0 u: 64 start: red end: blue }
+    paint.draw(canvas, loop, ui.StrokeStyle { width: 8 }, false)
+    canvas.restore()
+}
+
+main {
+    white = gm.color(1, 1, 1)
+    black = gm.color(0, 0, 0)
+    canvas = ui.new_canvas(128, 128, 128, 128)?
+    canvas.fill(128, 128, white)
+    paths(canvas)
+    capture("paths", canvas)?
+    canvas.fill(128, 128, white)
+    gradients(canvas)
+    capture("gradients", canvas)?
+    canvas.fill(128, 128, white)
+    layers(canvas)
+    capture("layers", canvas)?
+    canvas.fill(128, 128, white)
+    canvas.translate(24, 24)
+    canvas.shadow(72, 64, 14, ui.Shadow { x: 6 y: 9 radius: 16 tint: black }, 0.8)
+    canvas.restore()
+    capture("shadow", canvas)?
+    canvas.fill(128, 128, white)
+    canvas.translate(32, 32)
+    canvas.fill(64, 64, black)
+    canvas.restore()
+    canvas.blur(8)
+    capture("blur", canvas)?
+    source = ui.new_canvas(96, 64, 96, 64)?
+    source.fill(96, 64, gm.color(0, 0, 1))
+    source.fill(48, 64, gm.color(1, 0, 0))
+    scene = ui.new_test<ui.ImageCropView>("crop", 160, 160, 1)?
+    scene.root.set_photo(source.png?)?
+    scene.next_frame?
+    scene.root.set_zoom(2)
+    scene.root.pan(-30, 0)
+    if scene.root.cut.x != 40 or scene.root.cut.width != 32 {
+        exit(2)
+    }
+    photo = ui.image(scene.root.cut_png(64)?)?
+    if photo.width != 64 or photo.height != 64 {
+        exit(1)
+    }
+    canvas.fill(128, 128, white)
+    ui.draw_image(canvas, photo, 64, 64, ui.ImageMode.Fill, false, false)
+    canvas.translate(64, 0)
+    ui.draw_image(canvas, photo, 64, 64, ui.ImageMode.Fill, true, false)
+    canvas.restore()
+    canvas.translate(0, 64)
+    stripes: [U8] = [255 0 0 255 0 255 0 255 0 0 255 255]
+    strip = ui.raw_image(stripes, 3, 1)?
+    strip.nearest = true
+    ui.draw_cut(canvas, strip, 128, 32, ui.ImageCut { axis: ui.CutAxis.Horizontal start: 1 end: 1 }, false, false)
+    canvas.translate(0, 32)
+    ui.draw_cut(canvas, strip, 128, 32, ui.ImageCut { axis: ui.CutAxis.Horizontal start: 1 end: 1 }, true, false)
+    canvas.restore()
+    canvas.restore()
+    capture("crop", canvas)?
+    canvas.fill(128, 128, black)
+    style = ui.Typography { gradient: Some(ui.Gradient { start: gm.color(1, 0, 0) end: gm.color(0, 0, 1) angle: 90 }) }
+    style.draw(canvas, "Hilen", 128, 128, 40, false)
+    capture("letters", canvas)?
+}

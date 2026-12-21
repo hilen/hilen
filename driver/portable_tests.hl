@@ -273,3 +273,23 @@ check_debug_library -> Result {
     }
     Ok
 }
+
+test browser_graphics_imports {
+    for name in ["hl_window_poll" "hl_window_unknown" "hl_window_pointer" "hl_gpu_invalid" "hl_gpu_draw" "hl_gpu_ready"] {
+        data: [U8] = [1 3 'e' 'n' 'v' U8(name.size)]
+        data += name.bytes
+        data += [U8(0) 0]
+        cursor = WasmCursor {}
+        cursor.check_graphics_imports(data, data.count, "sample", [[U8(1) 127 1 127]]) {
+            Ok { expect(name == "hl_window_poll" or name == "hl_gpu_ready") }
+            Err(reason) {
+                expect(name != "hl_window_poll" and name != "hl_gpu_ready")
+                expect(reason.contains("sample") and reason.contains(name))
+            }
+        }
+    }
+    runtime_links(["unsupported_graphics"], [], "web") {
+        Ok(_) expect(false)
+        Err(reason) expect(reason.contains("unsupported_graphics"))
+    }
+}

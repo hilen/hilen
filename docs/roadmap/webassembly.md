@@ -2,19 +2,18 @@
 
 `hl --target web` builds a program and the standard library for
 [the browser](../browser.md). The [portable browser test](../../tests/web/portable.ts)
-checks that two Chromium apps link the original WebAssembly objects with
-the library source files removed. See the
+checks the selected WebAssembly bytes against the original archives.
+Pinned graphics packages from a local registry run in Chromium, Firefox
+and WebKit. One window app rebuilds after an offline edit. See the
 [remaining browser checks](portable-libraries.md#platform-checks).
 
 ## Remaining work
 
-- Follow the [graphics implementation order](graphics.md#browser-implementation-order).
-  Resolve supported imports, attach a canvas, deliver input, read back a
-  rendered image and run the panel. Keep unsupported native dependencies
-  as explicit build errors.
+- Complete the [graphics checks](graphics.md#browser-implementation-order)
+  for hardware rendering, Safari, physical devices and unsupported view calls.
 - Implement the [web client](../../libraries/web) through `fetch`.
-- Verify that the [registry](registry.md) installs a universal release
+- Verify that the [public registry](registry.md) installs a signed universal release
   into a browser project and reuses the locked object offline.
 - Define storage, reload and quota behavior for browser apps.
-- Record [browser results](graphics.md#5-verify-browser-support) for each engine.
-  Keep a successful WebAssembly link separate from a rendered frame.
+- Repeat the [browser checks](graphics.md#5-verify-browser-support) on
+  new engines and adapters. Record linking, rendering and cleanup separately.

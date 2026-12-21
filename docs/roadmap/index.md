@@ -2,10 +2,10 @@
 
 ## Highest priority
 
-The next [portable library](portable-libraries.md) task is
-[browser graphics](graphics.md). Start by linking a compiled `window`
-package in a browser. Open a canvas, deliver a pointer event to Hilen
-and close it. Then add WebGPU drawing and the view tests.
+The [portable graphics tests](graphics.md#5-verify-browser-support) run
+in Chromium, Firefox and WebKit. Next, verify hardware WebGPU readback
+and presentation, then run Safari on macOS and iOS. Keep physical devices
+and permission prompts separate from automated browser tests.
 
 - [Graphics checks](graphics.md#what-runs) See what ran on macOS and Linux and what remains on each platform.
 - [Native dependencies](portable-libraries.md#native-dependencies) Track each library and its tests.
@@ -17,7 +17,7 @@ and close it. Then add WebGPU drawing and the view tests.
 
 - [Project C files](c-build.md) Compile C sources and search project library folders.
 - [Native graphics](graphics.md#desktop-and-device-work-still-open) Verify physical displays, Wayland and device services.
-- [Browser builds](webassembly.md) Add C imports, the web client and packages to programs in a browser.
+- [Browser builds](webassembly.md) Extend supported imports, the web client and storage.
 - [Rendering design](gpu.md) Keep the native and browser implementations on the same interface.
 - [Windows, iOS and Android](platforms.md) Verify physical devices, signing and platform services.
 - [`import C`](import-c.md) Support structs, callbacks and raw pointers.

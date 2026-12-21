@@ -1,8 +1,8 @@
 # Portable graphics
 
-Start with [browser imports](#1-link-one-browser-app). The first result
-should be a page that opens a canvas, receives a pointer event and exits
-from a compiled `window` package. Add drawing before porting views.
+Compiled window, rendering and view packages run in a browser. See the
+[browser results](#5-verify-browser-support) for the limits of each run.
+Next, verify hardware WebGPU and Safari on macOS and iOS.
 
 ## What runs
 
@@ -81,104 +81,112 @@ Start with an empty local registry. Keep public releases unchanged.
 
 ## Browser implementation order
 
+For the browser tests, use the geometry, window and GPU revisions in
+[the desktop setup](#repeat-the-desktop-checks) with this
+[view checkout](https://github.com/hilen/ui/tree/2fe53df645c4ea6504753897ce854230fc5c3bd0).
+Build local packages from those sources. The public registry is separate.
+
 ### 1. Link one browser app
 
-- [ ] Inventory each symbol used by the selected WebAssembly objects.
-  Start in [object selection](../../driver/universal.hl),
-  [runtime links](../../driver/graphics.hl), [toolchain flags](../../driver/toolchain.hl)
-  and [page startup](../../std/web/page.ts). The selector currently rejects
-  every nonempty native link list for the web target.
-- [ ] Define a list of supported browser services. Map each supported
-  symbol to its WebAssembly import module, name and argument types. Keep
-  rejecting unknown libraries and unsupported symbols. Include the package
-  and missing operation in the error. Never pass a native archive to the
-  WebAssembly linker.
-- [ ] Pass handles as table indexes. Define a null handle, ownership,
-  retain and drop, duplicate drop behavior and how to reject a stale index.
-  Check lengths and offsets before copying text or bytes. Recreate memory
-  views after memory growth. Define who frees each returned string.
-- [ ] Keep page and input operations on the main thread. Run Hilen in the
-  existing worker. Pick the owner of the canvas and GPU resources before
-  transferring it. Route work from other workers to that owner. Resume
-  a waiting worker on success, error or cancellation. Never block the
-  browser main thread waiting for a worker.
-- [ ] Extend the [portable browser test](../../tests/web/portable.ts).
-  Install a pinned release into an empty cache, hide the sources, build two
-  apps, edit one and rebuild offline. Compare each selected object with
-  the original `wasm32` bytes. Check that the generated module imports
-  only the agreed services. A geometry-only app must start without WebGPU.
+- [x] The [selector](../../driver/universal.hl) accepts `hilen_window`,
+  `hilen_gpu` and `hilen_ui`. The [linker](../../driver/graphics.hl)
+  leaves native archives out of the web build. The [import checker](../../driver/web_graphics.hl)
+  rejects unknown window and GPU operations and incompatible signatures.
+- [x] The [package test](../../tests/web/portable.ts) uses a fresh cache
+  and a local binary-only registry. It compares selected WebAssembly objects
+  byte for byte with their archives. Two window apps use the same release.
+  One rebuilds after an edit with the registry offline. Geometry needs no GPU.
+- [x] The [page](../../std/web/page.ts) owns the canvas, handles and device.
+  Hilen runs in workers. The page signals completion through shared memory.
+- [ ] Extend the signature checks to individual view operations. Exercise
+  invalid offsets, memory growth, stale handles and concurrent calls from
+  multiple workers. Check compatibility across compiler versions.
 
 ### 2. Open a window and deliver events
 
-- [ ] Implement the [window interface](https://github.com/hilen/window/blob/main/window.hl)
-  in TypeScript. Attach a canvas to the page. Return layout size in CSS
-  pixels and drawing size in device pixels. Test fractional scale, zoom,
-  changing displays and a zero-sized or hidden page.
-- [ ] Route pointer down, movement, release and cancellation to the correct
-  window. Translate page coordinates into canvas coordinates. Check taps
-  near each boundary, dragging outside the canvas and pointer capture.
-- [ ] Preserve key down and up order, repeats, modifiers, focus loss and
-  text composition. Test a non-English keyboard, a pasted string and an
-  interrupted composition. Clear held keys and pointer capture on blur.
-- [ ] Trigger redraw on exposure and resize on changes to the drawing
-  size. Return an explicit error for app-requested browser window resize.
-  Define the result of opening a second window. Close and reopen without
-  duplicate listeners, pending callbacks or stale handles.
-- [ ] Drive events through the browser. Wait for the app to acknowledge
-  each event and verify its coordinates and order. A timeout bounds a
-  failure. Elapsed time cannot prove the page is ready.
+- [x] The [window test](../../tests/web/window.ts) checks two open and close
+  cycles, a 1.5 device scale, tap coordinates, drag rejection, cancellation,
+  key order, repeats, page resize and listener cleanup. A second window
+  and a resize requested by the app return errors.
+- [x] The [typing test](../../tests/sources/graphics/typing.hl) checks
+  multibyte deletion and entry of Lithuanian, Japanese and Hebrew text.
+  Chromium also exercises composition, cancellation and interruption on blur.
+  Firefox and WebKit insert the committed strings directly.
+- [ ] Test composition on physical keyboards and mobile devices, browser zoom,
+  moving between displays, edge taps and dragging outside the canvas.
 
 ### 3. Render and recover
 
-- [ ] Implement the [device and surface calls](https://github.com/hilen/gpu/blob/main/gpu.hl)
-  over `navigator.gpu`. Connect adapter, device and pipeline promises to
-  the worker. Check unavailable WebGPU, refused adapter, unsupported
-  texture format, invalid shader and a device request cancelled by close.
-- [ ] Bundle the same [triangle shader](https://github.com/hilen/gpu/blob/main/examples/triangle/triangle.wgsl)
-  as a browser resource. The native fixture reads a file. Provide the
-  shader bytes to the browser without assuming local file access.
-- [ ] Draw to a 256 by 256 texture. Wait for command completion and buffer
-  mapping. Remove row padding and check channel order, alpha, center and
-  corner pixels. Upload an asymmetric image and compare every byte. Repeat
-  with an odd width. Reject a short buffer and a pipeline from another device.
-- [ ] Present to the canvas, resize and check the new dimensions and pixels.
-  Skip a zero-sized frame and resume on a size event. Test hiding the tab,
-  restoring it and closing while a frame is in flight.
-- [ ] Lose the device during upload and drawing. Reject pending operations
-  once, discard stale resources and create a fresh device and surface.
-  Repeat creation and disposal and check that resource counts return to
-  baseline. Report validation errors and device loss separately.
+- [x] The [rendering app](../../tests/web/gpu.hl) embeds the same triangle
+  shader as the desktop app. The [pixel test](../../tests/web/gpu.ts)
+  reads a 256 by 256 texture and checks the center and corner. Both the
+  256 by 256 and 67 by 19 uploads match every byte after row padding.
+- [x] Chromium with SwiftShader presents before and after resize, skips
+  a hidden canvas and resumes on restore. Tests cover invalid shaders,
+  short uploads, a foreign pipeline, unavailable and refused devices,
+  a rejected surface format and close during setup or drawing.
+- [x] Destroying the device during drawing or upload reports device loss.
+  A new device draws again. Tracked devices, textures and configured
+  canvases return to zero.
+- [ ] Repeat on hardware. Check real driver loss, tab suspension and
+  recovery. Record the adapter and pixels for each engine.
 
 ### 4. Run views with the same packages
 
-- [ ] Map the [view interface](https://github.com/hilen/ui/blob/main/native/hilen_ui.h)
-  by feature. Start with canvas state, clipping, transforms, fills, text
-  measurement, glyph drawing, images and presentation. Track implemented,
-  unsupported and untested operations individually.
-- [ ] Run the panel and frames workloads. Check bounds, hit testing, typed
-  text, focus, selection, image dimensions and pixel changes after a tap.
-  Test font fallback, combining characters, right-to-left input, large
-  scale and redraw after changing a font or image.
-- [ ] Cover gradients, paths, opacity groups, shadows, blur, image cropping,
-  animation frames, chart surfaces and batches. Compare reference regions
-  with documented tolerances. Keep exact comparisons for transferred bytes.
-- [ ] Check clipboard, file selection, audio, video, camera, media keys
-  and display sleep requests separately. Test permission granted, refused,
-  revoked and unavailable. Release streams, timers, event listeners and
-  object URLs on close. A supplied camera frame does not test camera access.
+- [x] The [panel](../../tests/sources/graphics/panel.hl) checks layout,
+  text, an SVG, touch handling, resize and PNG and QOI round trips.
+  [Frames](../../tests/sources/graphics/frames.hl) checks a supplied image,
+  disconnection, JPEG, GIF, a rectangle batch and WebGPU presentation.
+- [x] The [drawing test](../../tests/sources/graphics/drawing.hl) covers
+  curves, strokes, winding, gradients, borders, opacity groups, shadows,
+  blur and cropping. The [comparison](../../tests/web/views.ts) checks
+  solid pixels and compares six images against macOS arm64. Mean maximum
+  channel error per pixel must stay below 2 out of 255. Gradients and
+  blur allow 10 levels per pixel, crops 1 and nearest-neighbor cuts 0.
+  For paths, layers and shadows, at most 3 percent of pixels may differ
+  by more than 16 levels. Gradient text uses color coverage checks.
+- [x] The [Apple adapter](../../driver/apple/canvas.c) accounts for the
+  different spacing of float arguments on the stack in portable arm64
+  objects and native macOS calls for gradients, borders and shadows.
+- [x] Thai font registration and reset, system fallback, mixed fonts,
+  combining marks and right-to-left text have measurement or pixel checks.
+- [x] The [access test](../../tests/sources/graphics/access.hl) uses a
+  browser file chooser and synthetic drop and clipboard events. It checks
+  cancellation, names, binary reads, seeking, read-only access and expiry.
+  A simulated clipboard verifies text and image writes and refused cuts.
+- [x] The [media test](../../tests/web/media.ts) checks a selected MP4,
+  frame colors after seeking, two muted audio segments, a media seek
+  handler, camera permission denial, capture, revocation and reopening.
+  Chromium uses a simulated camera. The test checks track and audio cleanup.
+- [x] The [wake lock test](../../tests/web/awake.ts) checks shared requests,
+  inactive and hidden pages, restoration, revocation, reload and a late
+  grant after close. Forced permission outcomes use test doubles.
+- [ ] Check physical cameras, audible output, real clipboard permission
+  prompts, media keys and physical display sleep. Test additional codecs,
+  audio track selection, inline text objects, explicit glyphs, animated
+  images and chart surfaces. Track unsupported calls separately.
 
 ### 5. Verify browser support
 
-- [ ] Extend the [browser runner](../../tests/web/browser.ts) to record
-  browser version, adapter, feature availability, console errors, worker
-  errors, test outcome and cleanup. Use the isolation headers in the
-  [browser guide](../browser.md). Check a page missing each header.
-- [ ] Run Chromium, Firefox and WebKit separately. Run Safari itself on
-  macOS and iOS before claiming Safari support. Mark skipped adapters,
-  unsupported features and software rendering explicitly.
-- [ ] Repeat online installation, offline edits, reload and cancellation.
-  Verify that a failed initialization leaves the page usable. Run a second
-  app in the same page and check that the first app receives no events.
+- [x] The [runner](../../tests/web/browser.ts) records browser and adapter
+  details, errors and remaining workers. The [server test](../../tests/web/server.ts)
+  omits each isolation header separately and both together. A second app
+  starts in the same page after a refused wake lock.
+- [x] Chromium 161 and Firefox 162 on macOS and WebKit 27.2 on Linux pass
+  geometry, window input, panel, drawing, typing, file and simulated
+  clipboard checks. The Linux drawing run checks browser samples only.
+- [x] Full Chromium and Firefox acquire and release real browser wake locks.
+  Chromium headless shell and Linux WebKit report permission denial.
+  All three engines pass the simulated lifecycle checks.
+- [x] Chromium uses SwiftShader for pixel and frame tests. Full Chromium
+  reports an Apple Metal adapter in the capability check. Firefox has no
+  adapter in the test environment. Linux WebKit has no WebGPU interface.
+  Both report the expected error and skip GPU rendering.
+- [ ] Run Safari itself on macOS and iOS. Check real hardware rendering,
+  cancellation during navigation, and repeated use under memory pressure.
+  Repeat with signed releases from the public registry.
+
+See [browser test commands](../browser.md#tests) for setup and execution.
 
 ## Desktop and device work still open
 

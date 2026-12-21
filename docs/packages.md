@@ -57,6 +57,8 @@ concurrency can reuse a separate object for package specializations.
 
 The [graphics toolchains](self-hosting.md#graphics-toolchains) supply
 native libraries on Apple silicon and Linux x86-64. The
+[browser runtime](browser.md#graphics-and-input) supplies window,
+rendering and view services for WebAssembly objects. The
 [graphics tests](roadmap/graphics.md#what-runs) use local binary-only
 releases. Check the registry separately for public availability.
 

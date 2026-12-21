@@ -1,7 +1,7 @@
 # Hilen runtime
 
-A program in a browser has no files, sockets or child processes, see
-[programs in a browser](browser.md).
+A [browser program](browser.md) can read selected or dropped files.
+It cannot write local files, open native sockets or start child processes.
 
 ## Text
 

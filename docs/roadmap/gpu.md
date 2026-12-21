@@ -11,7 +11,7 @@ checks shader drawing, image transfer and behavior after device destruction.
 - The API is WebGPU.
 - On macOS, wgpu-native implements it through Metal.
 - Hilen reaches it through a flat C wrapper, the way it reaches SQLite.
-- The browser plan uses TypeScript to provide the same functions over
+- The browser runtime uses TypeScript to provide the same functions over
   `navigator.gpu`.
 - Shaders are written in WGSL.
 
@@ -149,12 +149,11 @@ strings. The wrapper gives `webgpu.h` that same shape.
 
 ### In the browser
 
-- Implement the flat functions in TypeScript over `navigator.gpu` as
-  WebAssembly imports. Follow the [browser tasks](graphics.md#browser-implementation-order).
+- The [browser adapter](../../std/web/gpu.c) calls the [page runtime](../../std/web/page.ts)
+  over WebAssembly imports. The page owns the WebGPU devices and canvases.
 - A handle is the index of a JavaScript object in a table.
-- `main` runs in a Web Worker. A call that gives a promise, like the one for
-  the device, waits through JavaScript Promise Integration, see
-  [programs in a browser](../browser.md).
+- `main` runs in a worker. The page completes each device request and
+  wakes the worker through shared memory. See the [rendering checks](graphics.md#3-render-and-recover).
 - A window fills the page. `resize` returns an `Err`.
 - No Emscripten and no C++ run in the browser.
 - WebKit fails a pipeline when an override constant goes to an entry point that

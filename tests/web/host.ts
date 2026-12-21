@@ -13,6 +13,7 @@ function startProgram(path: string) {
     const worker = new Worker(new URL(import.meta.url), { workerData: start });
     worker.on("message", (message: Message) => {
       if ("thread" in message) startWorker({ ...shared, thread: message.thread });
+      else if ("operation" in message) throw new Error("window operations need a browser");
       else receive(message);
     });
   };
