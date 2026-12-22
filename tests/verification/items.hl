@@ -1,0 +1,39 @@
+Item { name: Text }
+
+Item {
+    drop {
+        print(name.size)
+    }
+}
+
+check_item(size: I64, fail: I64) -> Result {
+    if size == fail {
+        return Err("stop")
+    }
+    Ok
+}
+
+take_item(item: Item) = item
+
+walk_items(items: [Item], skip: I64, stop: I64, leave: I64, fail: I64) -> Result {
+    for item in items {
+        if item.name.size == skip {
+            continue
+        }
+        if item.name.size == stop {
+            break
+        }
+        if item.name.size == leave {
+            return Ok
+        }
+        check_item(item.name.size, fail)?
+        received = take_item(item)
+        print(received.name.size)
+    }
+    Ok
+}
+
+main {
+    items = [Item { name: "one".clone() } Item { name: "two".clone() }]
+    print(walk_items(items, 1, 2, 3, 4))
+}

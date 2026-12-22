@@ -1,0 +1,157 @@
+
+@@declarations
+typedef struct ScanPlace {
+    int64_t local;
+    bool owning;
+    bool heap;
+} ScanPlace;
+
+/*@
+fixpoint int scan_local(int i);
+fixpoint bool scan_heap(int i);
+fixpoint bool scan_owns(int i);
+
+fixpoint int borrowed_count(list<int> es) {
+    switch (es) {
+        case nil: return 0;
+        case cons(x, xs): return (x >= 0 ? 1 : 0) + borrowed_count(xs);
+    }
+}
+
+fixpoint bool element_index(int u, int id) { return id < u; }
+
+lemma void borrow_bound(list<int> es)
+    requires true;
+    ensures 0 <= borrowed_count(es) &*& borrowed_count(es) <= length(es);
+{
+    switch (es) {
+        case nil:
+        case cons(x, xs): borrow_bound(xs);
+    }
+}
+
+lemma void clear_borrow(list<int> es, int i, int u)
+    requires 0 <= i &*& i < length(es) &*& 0 <= nth(i, es) &*& 0 <= u &*& forall(es, (element_index)(u)) == true;
+    ensures borrowed_count(update(i, -1, es)) == borrowed_count(es) - 1 &*&
+        forall(update(i, -1, es), (element_index)(u)) == true;
+{
+    switch (es) {
+        case nil:
+        case cons(x, xs): if (i > 0) { clear_borrow(xs, i - 1, u); }
+    }
+}
+
+lemma void valid_modes(list<int> ms)
+    requires forall(ms, legal_mode) == true;
+    ensures mode_ceiling(ms, ms) == true;
+{
+    switch (ms) {
+        case nil:
+        case cons(x, xs): valid_modes(xs);
+    }
+}
+
+lemma void set_mode(list<int> ms, int i, int x)
+    requires forall(ms, legal_mode) == true &*& 0 <= i &*& i < length(ms) &*& legal_mode(x) == true;
+    ensures forall(update(i, x, ms), legal_mode) == true &*&
+        room(update(i, x, ms)) == room(ms) - (x - nth(i, ms));
+{
+    switch (ms) {
+        case nil:
+        case cons(a, rest): if (i > 0) { set_mode(rest, i - 1, x); }
+    }
+}
+
+fixpoint bool covers_use(list<int> ms, list<int> us, int w) {
+    return w < 0 || scan_local(w) < 0 || scan_heap(w) ||
+        nth(w, us) <= nth(scan_local(w), ms);
+}
+
+fixpoint bool settled_element(list<int> ms, list<int> es, int k) {
+    return k < 0 || nth(k, es) < 0 || nth(k, ms) == AccessMode_value_READ;
+}
+
+fixpoint bool element_step(list<int> ms, list<int> es, list<int> pending, list<int> uses, int k, int end) {
+    return k < 0 || (k >= end || settled_element(ms, es, k) ? nth(k, pending) == nth(k, es) :
+        nth(k, pending) == -1 && nth(nth(k, es), uses) == AccessMode_value_TAKE);
+}
+
+lemma void scan_update(list<int> ms, list<int> next, int i, bool heap, int use, int k)
+    requires forall(ms, legal_mode) == true &*& i < length(ms) &*& legal_mode(use) == true &*&
+        k < length(ms) &*& next == (i < 0 || heap ? ms : update(i, stronger_mode(nth(i, ms), use), ms));
+    ensures forall(next, legal_mode) == true &*& (next == ms || room(next) < room(ms)) &*&
+        (i < 0 || heap || use <= nth(i, next)) &*& (k < 0 || nth(k, ms) <= nth(k, next));
+{
+    if (i >= 0 && !heap) {
+        valid_at(ms, i);
+        int x = stronger_mode(nth(i, ms), use);
+        set_mode(ms, i, x);
+        if (x == nth(i, ms)) { update_nth_equal(ms, i); }
+    }
+}
+
+lemma void preserve_visited(list<int> before, list<int> after, int i, int w)
+    requires 0 <= i &*& i <= w &*& w < length(before) &*& drop(i, after) == drop(i, before) &*& length(after) == length(before);
+    ensures nth(w, after) == nth(w, before);
+{
+    nth_drop(w - i, i, before);
+    nth_drop(w - i, i, after);
+}
+@*/
+
+ScanPlace scan_place(int64_t i, int64_t n);
+    //@ requires 0 <= i &*& 0 <= n;
+    /*@ ensures result.local == scan_local(i) &*& result.local < n &*&
+        result.heap == scan_heap(i) &*& result.owning == scan_owns(i); @*/
+
+@@void repeat_inference(int64_t n, int64_t u, int64_t m, int64_t *elements, unsigned char *modes, unsigned char *uses)
+    /*@ requires integers_(elements, 8, true, n, ?es) &*& (n == 0 || has_type(elements, &typeid(int64_t))) &*&
+        exists<list<int> >(?ss) &*& length(ss) == m &*& checked_rows(false, u, ss) == true &*& exists<list<int> >(?xs) &*& length(xs) == u &*& checked_rows(true, u, xs) == true &*&
+        uchars(modes, n, ?ms) &*& uchars(uses, u, ?us) &*& forall(ms, legal_mode) == true &*& forall(us, legal_mode) == true &*&
+        forall(es, (element_index)(u)) == true &*& exists<int>(?k) &*& k < n &*& exists<int>(?w) &*& w < u; @*/
+    /*@ ensures integers_(elements, 8, true, n, ?final_es) &*& uchars(modes, n, ?final_ms) &*& uchars(uses, u, ?final_us) &*&
+        forall(final_ms, legal_mode) == true &*& settled_element(final_ms, final_es, k) == true &*&
+        covers_use(final_ms, final_us, w) == true &*& (k < 0 || nth(k, ms) <= nth(k, final_ms)); @*/
+before bool changed_2 => open exists(ss);
+before bool changed_2 => open exists(xs);
+before statement_uses => close exists(ss);
+before child_uses => checked_row(true, u, xs, i_2);
+before bool changed_2 => open exists(k);
+before bool changed_2 => open exists(w);
+before bool changed_2 => borrow_bound(es);
+before bool changed_2 => valid_modes(ms);
+before bool changed_2 => mode_room(ms, ms);
+after while (changed_2) => invariant integers_(elements, 8, true, n, ?old_es) &*& uchars(modes, n, ?old_ms) &*& uchars(uses, u, ?old_us) &*&
+after while (changed_2) => forall(old_us, legal_mode) == true &*& forall(old_ms, legal_mode) == true &*& forall(old_es, (element_index)(u)) == true &*&
+after while (changed_2) => (k < 0 || nth(k, ms) <= nth(k, old_ms)) &*& room(old_ms) >= 0 &*& borrowed_count(old_es) >= 0 &*&
+after while (changed_2) => (changed_2 || settled_element(old_ms, old_es, k) && covers_use(old_ms, old_us, w));
+after while (changed_2) => @*/ /*@ decreases changed_2 ? room(old_ms) + borrowed_count(old_es) + 1 : 0;
+after local_2_2++) => invariant integers_(elements, 8, true, n, ?pending) &*& uchars(modes, n, old_ms) &*& uchars(uses, u, ?current) &*&
+after local_2_2++) => forall(pending, (element_index)(u)) == true &*& forall(current, legal_mode) == true &*&
+after local_2_2++) => element_step(old_ms, old_es, pending, current, k, local_2_2) == true &*&
+after local_2_2++) => 0 <= local_2_2 &*& local_2_2 <= n &*& (changed_2 ? borrowed_count(pending) < borrowed_count(old_es) :
+after local_2_2++) => pending == old_es && (local_2_2 <= k || settled_element(old_ms, pending, k)));
+after local_2_2++) => @*/ /*@ decreases n - local_2_2;
+before if (arg_2_4 => mem_nth(local_2_2, pending);
+before if (arg_2_4 => forall_mem(arg_2_4, pending, (element_index)(u));
+before if (arg_2_4 => if (0 <= k) { mem_nth(k, old_es); forall_mem(nth(k, old_es), old_es, (element_index)(u)); }
+before uses[arg_2_4] = => clear_borrow(pending, local_2_2, u);
+before uses[arg_2_4] = => set_mode(current, arg_2_4, AccessMode_value_TAKE);
+before int64_t i_2 = => assert integers_(elements, 8, true, n, ?pending);
+before int64_t i_2 = => borrow_bound(pending);
+after while (i_2 > 0) => invariant uchars(modes, n, ?now) &*& uchars(uses, u, ?input) &*& 0 <= i_2 &*& i_2 <= u &*&
+after while (i_2 > 0) => room(now) >= 0 &*& forall(now, legal_mode) == true &*& forall(input, legal_mode) == true &*&
+after while (i_2 > 0) => (k < 0 || nth(k, old_ms) <= nth(k, now)) &*&
+after while (i_2 > 0) => (changed_2 ? room(now) + borrowed_count(pending) < room(old_ms) + borrowed_count(old_es) :
+after while (i_2 > 0) => now == old_ms && pending == old_es && settled_element(now, pending, k) && (w < i_2 || covers_use(now, input, w)));
+after while (i_2 > 0) => @*/ /*@ decreases i_2;
+before changed_2 = infer_local => valid_at(input, i_2);
+before changed_2 = infer_local => if (0 <= place.local) { valid_at(now, place.local); }
+before child_uses => assert uchars(modes, n, ?next);
+before child_uses => int use = effective_use(nth(i_2, input), place.owning);
+before child_uses => set_mode(input, i_2, use);
+before child_uses => scan_update(now, next, place.local, place.heap, use, k);
+after child_uses(uses, u, i_2, modes, n); => { assert uchars(uses, u, ?output);
+after child_uses(uses, u, i_2, modes, n); => if (w >= i_2) { preserve_visited(update(i_2, use, input), output, i_2, w); }
+after child_uses(uses, u, i_2, modes, n); => valid_modes(next);
+after child_uses(uses, u, i_2, modes, n); => mode_room(next, next); }

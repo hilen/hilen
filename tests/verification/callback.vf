@@ -1,0 +1,68 @@
+
+@@declarations
+#define h_byte(text, index) Text_byte_at((text).view, index, 0, 0)
+#define H_OUT 1
+
+void h_bytes(const char *p, size_t count, int stream);
+    //@ requires stream == H_OUT &*& [?f]chars(p, count, ?xs);
+    //@ ensures [f]chars(p, count, xs);
+
+void h_char(char c, int stream);
+    //@ requires stream == H_OUT;
+    //@ ensures true;
+
+@@static Text Item_text(Item self)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& self.name.view.bytes != 0 &*& self.name.view.length >= 0 &*&
+        [?f]chars(self.name.view.bytes, self.name.view.length, ?xs) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    /*@ ensures [f]chars(self.name.view.bytes, self.name.view.length, xs) &*& owned(result, xs) &*&
+        hilen_live |-> (self.name.view.length == 0 ? k : k + 1) &*& hilen_clones |-> c + 1; @*/
+
+@@static void show_word(Text word)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& word.view.bytes != 0 &*& 0 <= word.view.length &*&
+        [?f]chars(word.view.bytes, word.view.length, ?xs) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 3 <= INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c + 2 <= INT64_MAX; @*/
+    /*@ ensures [f]chars(word.view.bytes, word.view.length, xs) &*&
+        hilen_live |-> k &*& hilen_clones |-> c + 2; @*/
+after Item item = {counter, copy}; => { open owned(item.name, xs); if (item.name.view.length == 0) { close chars((char *)item.name.view.bytes, 0, nil); } }
+before h_bytes => open owned(h_rendered, ?ys);
+before h_bytes => if (h_rendered.view.length == 0) { close chars((char *)h_rendered.view.bytes, 0, nil); }
+before h_bytes => if (h_rendered.view.length != 0) { open block(h_rendered.owner, 1, ?cap); close block(h_rendered.owner, 1, cap); }
+before h_drop_text => if (h_rendered.view.length == 0) { open chars((char *)h_rendered.view.bytes, 0, _); close references(0, 0); } else { retire_text(h_rendered.owner, h_rendered.view.length); open last_owner(h_rendered.owner, _); }
+before drop_Item => if (item.name.view.length == 0) { open chars((char *)item.name.view.bytes, 0, _); } else { retire_text(item.name.owner, item.name.view.length); open references(item.name.owner, 1); }
+before drop_Item => close held(item.drop_refs, item.name.owner, 1);
+before drop_Item => close item_fields(&item, item.drop_refs, item.name.owner);
+after drop_Item(&item); => open item_fields(&item, _, _);
+
+@@static int32_t matches(Text word)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& word.view.bytes != 0 &*& 0 <= word.view.length &*& word.view.length <= INT64_MAX &*&
+        [?f]chars(word.view.bytes, word.view.length, ?xs) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 3 <= INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c + 2 <= INT64_MAX; @*/
+    /*@ ensures [f]chars(word.view.bytes, word.view.length, xs) &*& hilen_live |-> k &*&
+        hilen_clones |-> c + 2 &*& (result == 0 || result == 1); @*/
+
+@@static int32_t has_match(Array *words)
+    /*@ requires words->count |-> ?n &*& words->data |-> ?p &*& readable(p, n, ?values) &*&
+        0 <= n &*& pointer_within_limits(p) == true &*& pointer_within_limits((Text *)p + n) == true &*&
+        sizeof(HStorage) < SIZE_MAX &*& hilen_live |-> ?k &*& 0 <= k &*& k + 3 <= INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c + 2*n <= INT64_MAX; @*/
+    /*@ ensures words->count |-> n &*& words->data |-> p &*& readable(p, n, values) &*&
+        hilen_live |-> k &*& hilen_clones |-> ?end &*& c <= end &*& end <= c + 2*n; @*/
+before for (int64_t => close visited(p, 0, values, values);
+after h_i++) => invariant t27 == false &*& words->count |-> n &*& words->data |-> p &*& 0 <= h_i &*& h_i <= n &*&
+after h_i++) => visited(p, h_i, values, ?rest) &*& readable((Text *)p + h_i, n - h_i, rest) &*&
+after h_i++) => hilen_live |-> k &*& hilen_clones |-> c + 2*h_i;
+before Text *slot => mul_mono_l(0, h_i, sizeof(Text));
+before Text *slot => mul_mono_l(h_i + 1, n, sizeof(Text));
+before Text a = => open readable(slot, n - h_i, rest);
+before Text a = => open text_slot(slot, ?b, ?len, ?owner);
+before Text a = => assert readable(slot + 1, n - h_i - 1, ?tail);
+after Text a = *slot; => close text_slot(slot, b, len, owner);
+before int32_t hit => split_fraction chars(b, len, _) by 1/2;
+after int32_t hit = matches(a); => merge_fractions chars(b, len, _);
+after bool t26 = hit != 0; => close visited(p, h_i + 1, values, tail);
+before break; => reunite(p, n, h_i + 1);
+before return t27; => if (!t27) { reunite(p, n, n); }

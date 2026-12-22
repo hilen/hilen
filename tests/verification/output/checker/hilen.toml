@@ -1,0 +1,6 @@
+[package]
+name = "checker"
+
+[dependencies]
+regex = { path = "../../../../libraries/regex" }
+crypto = { path = "../../../../libraries/crypto" }

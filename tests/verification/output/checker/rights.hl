@@ -1,0 +1,59 @@
+EMPTY = 0
+VIEW = 1
+OWNED = 2
+SPENT = 3
+CLEARED = 4
+
+loop_reads(prior: [U8], current: [U8]) -> Bool {
+    for i = 0..current.count {
+        if i < prior.count {
+            if current[i] != prior[i] {
+                return false
+            }
+        } else if current[i] != 'u' {
+            return false
+        }
+    }
+    prior.count <= current.count
+}
+
+check_rights(events: [U8]) -> Bool {
+    state = EMPTY
+    for op in events {
+        if op == 'o' or op == 'b' {
+            if state != EMPTY {
+                return false
+            }
+            if op == 'o' {
+                state = OWNED
+            } else {
+                state = VIEW
+            }
+        } else if op == 'r' {
+            if state != VIEW {
+                return false
+            }
+            state = OWNED
+        } else if op == 'u' {
+            if state != OWNED and state != VIEW {
+                return false
+            }
+        } else if op == 'z' {
+            if state != SPENT {
+                return false
+            }
+            state = CLEARED
+        } else if op == 'd' or op == 't' {
+            if state == CLEARED and op == 'd' {
+                continue
+            }
+            if state != OWNED {
+                return false
+            }
+            state = SPENT
+        } else {
+            return false
+        }
+    }
+    state != OWNED
+}

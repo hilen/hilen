@@ -1,0 +1,107 @@
+
+LAYOUT
+
+Text h_copy_text(Text value);
+    //@ requires true;
+    //@ ensures name_bytes(result) == name_bytes(value);
+
+#define h_compare(a, b) compare_texts(a, b)
+int compare_texts(Text lhs, Text rhs);
+    //@ requires true;
+    //@ ensures (result == 0) == (name_bytes(lhs) == name_bytes(rhs));
+
+void h_drop_text(Text value);
+    //@ requires true;
+    //@ ensures true;
+
+DECL_HEAD
+    /*@ requires decl_2->@decl.identity@ |-> ?oldId &*& decl_2->@decl.kind@ |-> ?oldKind &*&
+        decl_2->@decl.name@ |-> ?oldName &*& decl_2->@decl.ty@ |-> ?oldType; @*/
+    /*@ ensures decl_2->@decl.identity@ |-> ?identity &*& decl_2->@decl.kind@ |-> ?kind &*&
+        decl_2->@decl.name@ |-> ?name &*& decl_2->@decl.ty@ |-> ?ty &*&
+        name_bytes(identity) == name_bytes(node_2.@node.identity@) &*&
+        name_bytes(kind) == name_bytes(node_2.@node.kind@) &*&
+        name_bytes(name) == name_bytes(node_2.@node.name@) &*&
+        name_bytes(ty) == name_bytes(node_2.@node.ty@); @*/
+{
+DECL_BODY
+}
+
+BIND_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (
+        name_bytes(ref_2.@node.reference_id@) == name_bytes(decl_2.@decl.identity@) &&
+        name_bytes(ref_2.@node.reference_kind@) == name_bytes(decl_2.@decl.kind@) &&
+        name_bytes(ref_2.@node.reference@) == name_bytes(decl_2.@decl.name@) &&
+        name_bytes(ref_2.@node.ty@) == name_bytes(decl_2.@decl.ty@)); @*/
+{
+BIND_BODY
+}
+
+MEMBER_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (
+        name_bytes(field_2.@node.reference_id@) == name_bytes(decl_2.@decl.identity@) &&
+        name_bytes(field_2.@node.name@) == name_bytes(decl_2.@decl.name@) &&
+        name_bytes(field_2.@node.ty@) == name_bytes(decl_2.@decl.ty@) && field_2.@node.arrow@ == arrow_2); @*/
+{
+MEMBER_BODY
+}
+
+/*@
+fixpoint bool same_index(list<char> counter, list<char> guard, list<char> step, list<char> bound,
+                         list<char> base, list<char> offset) {
+    return counter == guard && counter == step && counter == offset && bound == base;
+}
+
+lemma void loop_access(list<char> counter, list<char> guard, list<char> step, list<char> bound,
+                       list<char> base, list<char> offset, fixpoint(list<char>, int) value,
+                       fixpoint(list<char>, int) count)
+    requires same_index(counter, guard, step, bound, base, offset) == true &*&
+        0 <= value(counter) &*& value(guard) < count(bound) &*& count(bound) <= INT64_MAX;
+    ensures 0 <= value(offset) &*& value(offset) < count(base) &*&
+        0 <= value(step) + 1 &*& value(step) + 1 <= count(bound) &*& value(step) + 1 <= INT64_MAX;
+{
+}
+@*/
+
+INDEX_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == same_index(name_bytes(counter_2.@node.identity@), name_bytes(guard_2.@node.reference_id@),
+        name_bytes(step_2.@node.reference_id@), name_bytes(bound_2.@node.reference_id@), name_bytes(base_2.@node.reference_id@),
+        name_bytes(offset_2.@node.reference_id@)); @*/
+{
+INDEX_BODY
+}
+#undef h_compare
+
+/*@
+fixpoint int guard_effect(list<char> stmt, list<char> test, list<char> op, list<char> ltype, list<char> rtype,
+    list<char> lhs, list<char> field, list<char> rhs, list<char> decl, list<char> value, bool taken) {
+    return test != "BinaryOperator" ? 0 :
+        ltype == "int64_t" && rtype == "int64_t" ?
+            (stmt == "IfStmt" && op == "==" || stmt == "ForStmt" && op == "<" ? 'u' : 0) :
+        stmt == "IfStmt" && op == "==" && ltype == "Result_Case" && lhs == "MemberExpr" && field == "tag" &&
+            rhs == "DeclRefExpr" && decl == "EnumConstantDecl" && value == "RESULT_ERR" ? (taken ? 'u' : 't') : 0;
+}
+@*/
+
+GUARD_HEAD
+    //@ requires true;
+    /*@ ensures result == guard_effect(name_bytes(statement_2.@node.kind@), name_bytes(test_2.@node.kind@),
+        name_bytes(test_2.@node.operator@), name_bytes(left_2.@node.ty@), name_bytes(right_2.@node.ty@),
+        name_bytes(left_2.@node.kind@), name_bytes(left_2.@node.name@), name_bytes(right_2.@node.kind@),
+        name_bytes(right_2.@node.reference_kind@), name_bytes(right_2.@node.reference@), taken_2); @*/
+{
+GUARD_BODY
+}
+
+INITIAL_HEAD
+    //@ requires true;
+    /*@ ensures result == (name_bytes(node_2.@node.kind@) == "ParmVarDecl" ?
+        (borrow_2 || name_bytes(node_2.@node.ty@) == "int64_t" ? 'b' : 'o') :
+        name_bytes(node_2.@node.kind@) == "VarDecl" ?
+        (index_2 || name_bytes(callee_2) == "h_slot" || name_bytes(output_2) == "option" ? 'b' : 'o') : 0); @*/
+{
+INITIAL_BODY
+}

@@ -1,0 +1,139 @@
+
+@@declarations
+/*@
+predicate row_data(Array *a, int price) =
+    header(a, 0, ?cap, ?p, ?n) &*& 0 <= n &*& n <= cap &*& cap * sizeof(Text) <= SIZE_MAX &*&
+    texts(p, n, 0, ?cost) &*& cost >= 0 &*& price == cost + (cap == 0 ? 1 : 2) &*&
+    pointer_within_limits(p) == true &*& pointer_within_limits(p + cap * sizeof(Text)) == true &*&
+    (cap == 0 ? p == 0 : malloc_block(p, cap * sizeof(Text)) &*&
+        chars_((char *)p + n * sizeof(Text), (cap - n) * sizeof(Text), _));
+
+predicate row_list(list<void *> ps, int total) =
+    switch (ps) {
+        case nil: return total == 0;
+        case cons(a, tail): return a != 0 &*& ((Array *)a)->refs |-> 1 &*&
+            row_data(a, ?price) &*& price > 0 &*& row_list(tail, ?rest) &*& rest >= 0 &*& total == price + rest;
+    };
+
+predicate row_gap(list<void *> ps, int i, int total, int price) =
+    switch (ps) {
+        case nil: return false;
+        case cons(a, tail): return i == 0 ?
+            a != 0 &*& row_list(tail, ?rest) &*& rest >= 0 &*& total == price + rest :
+            a != 0 &*& ((Array *)a)->refs |-> 1 &*& row_data(a, ?first) &*& first > 0 &*&
+            row_gap(tail, i - 1, ?rest, price) &*& rest >= 0 &*& total == first + rest;
+    };
+
+lemma void select_row(list<void *> ps, int i)
+    requires row_list(ps, ?total) &*& 0 <= i &*& i < length(ps);
+    ensures row_gap(ps, i, total, ?price) &*& price > 0 &*& nth(i, ps) != 0 &*&
+        ((Array *)nth(i, ps))->refs |-> 1 &*& row_data(nth(i, ps), price);
+{
+    open row_list(ps, total);
+    switch (ps) {
+        case nil:
+        case cons(a, tail):
+            if (i > 0) {
+                select_row(tail, i - 1);
+            }
+            assert row_data(nth(i, ps), ?price);
+            close row_gap(ps, i, total, price);
+    }
+}
+
+lemma void restore_row(list<void *> ps, int i, int total, int price)
+    requires row_gap(ps, i, total, price) &*& price > 0 &*& 0 <= i &*& i < length(ps) &*&
+        ((Array *)nth(i, ps))->refs |-> 1 &*& row_data(nth(i, ps), price);
+    ensures row_list(ps, total);
+{
+    open row_gap(ps, i, total, price);
+    switch (ps) {
+        case nil:
+        case cons(a, tail):
+            if (i > 0) {
+                assert row_gap(tail, i - 1, ?rest, price);
+                restore_row(tail, i - 1, rest, price);
+            }
+            close row_list(ps, total);
+    }
+}
+
+predicate matrix(Array *a, int live, int left, Array *survivor, int count) =
+    0 <= left &*& left <= live &*& live <= INT64_MAX - 1 &*&
+    (a == 0 ? live == left &*& survivor == 0 :
+        a->refs |-> ?r &*& r > 0 &*&
+        (r > 1 ? survivor == a &*& count == r - 1 &*& live == left :
+            malloc_block_Array(a) &*& a->owner |-> ?parent &*& a->data |-> ?p &*&
+            a->count |-> ?n &*& a->capacity |-> ?cap &*&
+            (parent != 0 ? matrix(parent, live - 1, left, survivor, count) :
+                survivor == 0 &*& 0 <= n &*& n <= cap &*& cap * sizeof(void *) <= SIZE_MAX &*&
+                pointers(p, n, ?ps) &*& row_list(ps, ?cost) &*& cost >= 0 &*&
+                live == left + cost + (cap == 0 ? 1 : 2) &*&
+                (cap == 0 ? p == 0 :
+                    p != 0 &*& malloc_block(p, cap * sizeof(void *)) &*&
+                    pointer_within_limits(p + cap * sizeof(void *)) == true &*&
+                    chars_((char *)p + n * sizeof(void *), (cap - n) * sizeof(void *), _)))));
+@*/
+
+@@static inline void h_retain_list(Array *list)
+    //@ requires list == 0 ? true : list->refs |-> 1;
+    //@ ensures list == 0 ? true : list->refs |-> 2;
+
+@@static inline void h_drop_Text_list_list(Array * value)
+    //@ requires matrix(value, ?live, ?left, ?survivor, ?count) &*& hilen_live |-> live;
+    //@ ensures hilen_live |-> left &*& (survivor == 0 ? true : survivor->refs |-> count);
+before if (!value) => open matrix(value, live, left, survivor, count);
+before for (int64_t => assert value->count |-> ?n &*& value->capacity |-> ?cap &*& value->data |-> ?p;
+before for (int64_t => assert pointers(p, n, ?ps);
+after i++) => invariant value->data |-> p &*& value->count |-> n &*& 0 <= i &*& i <= n &*&
+after i++) => pointers(p, n, ps) &*& row_list(drop(i, ps), ?cost) &*& cost >= 0 &*&
+after i++) => hilen_live |-> left + cost + (cap == 0 ? 0 : 1) &*& left + cost + (cap == 0 ? 0 : 1) < live;
+before h_drop_texts(row); => drop_n_plus_one(i, ps);
+before h_drop_texts(row); => open row_list(drop(i, ps), cost);
+before h_drop_texts(row); => assert row_list(drop(i + 1, ps), ?rest);
+before h_drop_texts(row); => open row_data(row, ?price);
+before h_drop_texts(row); => assert texts(?data, ?len, 0, ?used);
+before h_drop_texts(row); => close releasing(data, len, 0, used);
+before h_drop_texts(row); => close pending(row, row, 1, left + rest + (cap == 0 ? 0 : 1));
+before Array_free_storage => open row_list(nil, _);
+before Array_free_storage => if (cap == 0) { open pointers(p, 0, _); } else { pointers_to_chars(p); chars_to_chars_(p); chars__join(p); }
+
+@@declarations
+/*@
+predicate outer_frame(Array *a, int m, void *base, list<void *> ps, int total, int live, int left) =
+    a != 0 &*& a->refs |-> 1 &*& malloc_block_Array(a) &*& a->owner |-> 0 &*& a->capacity |-> ?limit &*&
+    0 <= m &*& m <= limit &*& limit * sizeof(void *) <= SIZE_MAX &*& pointers(base, m, ps) &*&
+    total >= 0 &*& 0 <= left &*& live == left + total + (limit == 0 ? 1 : 2) &*& live < INT64_MAX &*&
+    (limit == 0 ? base == 0 :
+        base != 0 &*& malloc_block(base, limit * sizeof(void *)) &*&
+        pointer_within_limits(base + limit * sizeof(void *)) == true &*&
+        chars_((char *)base + m * sizeof(void *), (limit - m) * sizeof(void *), _));
+@*/
+
+@@static Result_2 walk_rows(Array *rows, int64_t skip, int64_t stop, int64_t leave, int64_t fail)
+    /*@ requires rows->count |-> ?m &*& rows->data |-> ?base &*& outer_frame(rows, m, base, ?ps, ?total, ?live, ?left) &*&
+        row_list(ps, total) &*& hilen_live |-> live; @*/
+    //@ ensures hilen_live |-> left &*& result.f2.owner == 0;
+before for (int64_t i => open outer_frame(v24, m, base, ps, total, live, left);
+before for (int64_t i => close outer_frame(v24, m, base, ps, total, live, left);
+after i++) => invariant 0 <= i &*& i <= m &*& v24->count |-> m &*& v24->data |-> base &*&
+after i++) => outer_frame(v24, m, base, ps, total, live, left) &*& row_list(ps, total) &*& hilen_live |-> live;
+before Array *words = => open outer_frame(v24, m, base, ps, total, live, left);
+before h_retain_list => select_row(ps, i);
+before h_retain_list => close outer_frame(v24, m, base, ps, total, live, left);
+before h_retain_list => open row_data(words, ?price);
+before h_retain_list => open header(words, 0, ?cap, ?p, ?n);
+before h_retain_list => assert texts(p, n, 0, ?cost);
+after j++) => invariant 0 <= j &*& j <= n &*& v26->count |-> n &*& v26->data |-> p &*&
+after j++) => v26->refs |-> 2 &*& malloc_block_Array(v26) &*& v26->owner |-> 0 &*& v26->capacity |-> cap &*&
+after j++) => (cap == 0 ? p == 0 : malloc_block(p, cap * sizeof(Text)) &*&
+after j++) => chars_((char *)p + n * sizeof(Text), (cap - n) * sizeof(Text), _)) &*&
+after j++) => texts(p, n, 0, cost) &*& hilen_live |-> live &*& row_gap(ps, i, total, price) &*&
+after j++) => v24->count |-> m &*& v24->data |-> base &*& outer_frame(v24, m, base, ps, total, live, left);
+before Text *slot => mul_mono_l(0, j, sizeof(Text));
+before Text *slot => mul_mono_l(j + 1, cap, sizeof(Text));
+before Text *slot => select_slot(p, n, j);
+before Text word = => open text_slot(slot, ?data, ?len, ?owner);
+before h_retain_text => close text_slot(slot, data, len, owner);
+after h_drop_text(received); => restore_slot(p, n, j, cost);
+before h_drop_Text_list_list(rows); => close matrix(0, left, left, 0, 0);

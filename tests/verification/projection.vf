@@ -1,0 +1,310 @@
+
+@@declarations
+typedef struct ForwardInfo {
+    int64_t params;
+    bool owning;
+    int64_t statements;
+    int kind;
+    int64_t args;
+    int64_t root;
+    int64_t param;
+} ForwardInfo;
+
+typedef struct ForwardNode {
+    int kind;
+    int64_t target;
+    bool edge;
+    int64_t child;
+} ForwardNode;
+
+/*@
+inductive forward_header = forward_header(int params, bool owning, int statements, int kind, int args, int root, int param);
+inductive forward_expr = forward_expr(int kind, int target, bool edge, int child);
+
+fixpoint forward_header forward_body(int id);
+fixpoint forward_expr forward_value(int id);
+fixpoint list<int> forward_path(int id);
+predicate forward_flags(int s; int n, list<int> known);
+
+fixpoint bool eligible_body(forward_header f) {
+    return f.params == 1 && f.owning && f.statements == 1 && f.kind == SyntaxKind_value_LEAVE && f.args > 0;
+}
+
+fixpoint bool follows(forward_expr v, list<int> known) {
+    return v.edge || v.target >= 0 && (v.kind == SyntaxKind_value_MEMBER ||
+        v.kind == SyntaxKind_value_CALL && mem(v.target, known));
+}
+
+fixpoint bool valid_forward_path(int n, int expr, list<int> path) {
+    switch (path) {
+        case nil: return false;
+        case cons(id, rest): return expr == id &&
+            (forward_value(id).kind != SyntaxKind_value_CALL || forward_value(id).target < n) &&
+            (forward_value(id).edge || forward_value(id).target >= 0 &&
+                (forward_value(id).kind == SyntaxKind_value_MEMBER || forward_value(id).kind == SyntaxKind_value_CALL) ?
+                valid_forward_path(n, forward_value(id).child, rest) : true);
+    }
+}
+
+fixpoint bool returns_param(int param, list<int> path, list<int> known) {
+    switch (path) {
+        case nil: return false;
+        case cons(id, rest): return follows(forward_value(id), known) ? returns_param(param, rest, known) :
+            forward_value(id).kind == SyntaxKind_value_VARIABLE && forward_value(id).target == param;
+    }
+}
+
+fixpoint bool recognized(int id, list<int> known) {
+    return eligible_body(forward_body(id)) && returns_param(forward_body(id).param, forward_path(id), known);
+}
+
+lemma void path_monotone(int param, list<int> path, list<int> known, list<int> upper)
+    requires subset(known, upper) == true &*& returns_param(param, path, known) == true;
+    ensures returns_param(param, path, upper) == true;
+{
+    switch (path) {
+        case nil:
+        case cons(id, rest):
+            forward_expr v = forward_value(id);
+            if (follows(v, known)) {
+                if (mem(v.target, known)) { mem_subset(v.target, known, upper); }
+                path_monotone(param, rest, known, upper);
+            }
+    }
+}
+
+fixpoint bool closed_forwards(list<int> slots, list<int> known) {
+    switch (slots) {
+        case nil: return true;
+        case cons(x, rest): return (!recognized(length(rest), known) || mem(length(rest), known)) && closed_forwards(rest, known);
+    }
+}
+
+lemma void bounded_forward(int id, list<int> slots, list<int> known, list<int> upper)
+    requires 0 <= id &*& id < length(slots) &*& closed_forwards(slots, upper) == true &*&
+        subset(known, upper) == true &*& recognized(id, known) == true;
+    ensures mem(id, upper) == true;
+{
+    switch (slots) {
+        case nil:
+        case cons(x, rest):
+            if (id == length(rest)) {
+                path_monotone(forward_body(id).param, forward_path(id), known, upper);
+            } else {
+                bounded_forward(id, rest, known, upper);
+            }
+    }
+}
+
+lemma void narrow_ids(list<int> ids, int n)
+    requires forall(ids, (mode_index)(n + 1)) == true &*& distinct(ids) == true;
+    ensures forall(remove(n, ids), (mode_index)(n)) == true &*& (mem(n, ids) || remove(n, ids) == ids);
+{
+    switch (ids) {
+        case nil:
+        case cons(id, rest):
+            narrow_ids(rest, n);
+    }
+}
+
+lemma void count_ids(list<int> slots, list<int> ids)
+    requires forall(ids, (mode_index)(length(slots))) == true &*& distinct(ids) == true;
+    ensures length(ids) <= length(slots);
+{
+    switch (slots) {
+        case nil: switch (ids) { case nil: case cons(id, rest): }
+        case cons(x, xs):
+            narrow_ids(ids, length(xs));
+            distinct_remove(length(xs), ids);
+            count_ids(xs, remove(length(xs), ids));
+    }
+}
+@*/
+
+ForwardInfo forward_info(int s, int64_t id);
+    //@ requires forward_flags(s, ?n, ?known) &*& 0 <= id &*& id < n;
+    /*@ ensures forward_flags(s, n, known) &*& result.args >= 0 &*&
+        forward_body(id) == forward_header(result.params, result.owning, result.statements, result.kind, result.args, result.root, result.param) &*&
+        (eligible_body(forward_body(id)) ? valid_forward_path(n, result.root, forward_path(id)) == true : true); @*/
+ForwardNode forward_node(int64_t id);
+    //@ requires true;
+    //@ ensures forward_value(id) == forward_expr(result.kind, result.target, result.edge, result.child);
+bool forward_flag(int s, int64_t id);
+    //@ requires forward_flags(s, ?n, ?known) &*& 0 <= id &*& id < n;
+    //@ ensures forward_flags(s, n, known) &*& result == mem(id, known);
+void mark_forward(int s, int64_t id);
+    //@ requires forward_flags(s, ?n, ?known) &*& 0 <= id &*& id < n &*& !mem(id, known);
+    //@ ensures forward_flags(s, n, cons(id, known));
+
+@@bool is_forward(int s, int64_t id_2)
+    //@ requires forward_flags(s, ?n, ?known) &*& 0 <= id_2 &*& id_2 < n;
+    //@ ensures forward_flags(s, n, known) &*& result == recognized(id_2, known);
+before while (true) => close exists(forward_path(id_2));
+after while (true) => invariant forward_flags(s, n, known) &*& exists<list<int> >(?remaining) &*&
+after while (true) => valid_forward_path(n, expr_2, remaining) == true &*&
+after while (true) => returns_param(f.param, remaining, known) == recognized(id_2, known);
+after while (true) => @*/ /*@ decreases length(remaining);
+before ForwardNode value_2 => open exists(remaining);
+before ForwardNode value_2 => switch (remaining) { case nil: case cons(id, rest): }
+before expr_2 = value_2.child => close exists(tail(remaining));
+
+@@void find_forwards(int s, int64_t n)
+    /*@ requires forward_flags(s, n, nil) &*& exists<list<int> >(?slots) &*& length(slots) == n &*&
+        exists<list<int> >(?upper) &*& closed_forwards(slots, upper) == true; @*/
+    /*@ ensures forward_flags(s, n, ?known) &*& closed_forwards(slots, known) == true &*&
+        subset(known, upper) == true; @*/
+before bool changed_2 => open exists(slots);
+before bool changed_2 => open exists(upper);
+after while (changed_2) => invariant forward_flags(s, n, ?prior) &*& length(prior) <= n &*& subset(prior, upper) == true &*&
+after while (changed_2) => distinct(prior) == true &*& forall(prior, (mode_index)(n)) == true &*&
+after while (changed_2) => (changed_2 || closed_forwards(slots, prior));
+after while (changed_2) => @*/ /*@ decreases changed_2 ? n - length(prior) + 1 : 0;
+after id_2++) => invariant forward_flags(s, n, ?seen) &*& 0 <= id_2 &*& id_2 <= n &*&
+after id_2++) => distinct(seen) == true &*& forall(seen, (mode_index)(n)) == true &*&
+after id_2++) => length(seen) <= n &*& subset(seen, upper) == true &*& (changed_2 ? length(prior) < length(seen) :
+after id_2++) => seen == prior && closed_forwards(drop(n - id_2, slots), seen));
+after id_2++) => @*/ /*@ decreases n - id_2;
+before bool found => drop_n_plus_one(n - id_2 - 1, slots);
+before bool found => length_drop(n - id_2, slots);
+before mark_forward => bounded_forward(id_2, slots, seen, upper);
+before mark_forward => count_ids(slots, cons(id_2, seen));
+
+@@declarations
+/*@
+inductive direct_edge = direct_edge(int source, int dest, bool forward, int use, bool owning);
+inductive mode_event = mode_event(direct_edge edge, int observed, list<int> after);
+
+fixpoint int demand(direct_edge e, int observed) {
+    return effective_use(argument_mode(observed, e.forward, e.use), e.owning);
+}
+
+fixpoint bool covers_edge(list<int> modes, direct_edge e) {
+    return demand(e, nth(e.source, modes)) <= nth(e.dest, modes);
+}
+
+fixpoint bool mode_ceiling(list<int> ms, list<int> upper) {
+    switch (ms) {
+        case nil: return upper == nil;
+        case cons(x, rest): return upper != nil && 0 <= x && x <= head(upper) &&
+            head(upper) <= AccessMode_value_TAKE && mode_ceiling(rest, tail(upper));
+    }
+}
+
+fixpoint int room(list<int> ms) {
+    switch (ms) {
+        case nil: return 0;
+        case cons(x, rest): return AccessMode_value_TAKE - x + room(rest);
+    }
+}
+
+lemma void mode_limit(list<int> ms, list<int> upper, int i)
+    requires mode_ceiling(ms, upper) == true &*& 0 <= i &*& i < length(ms);
+    ensures 0 <= nth(i, ms) &*& nth(i, ms) <= nth(i, upper) &*& nth(i, upper) <= AccessMode_value_TAKE;
+{
+    switch (ms) {
+        case nil:
+        case cons(x, rest):
+            switch (upper) {
+                case nil:
+                case cons(y, ys): if (i > 0) { mode_limit(rest, ys, i - 1); }
+            }
+    }
+}
+
+lemma void mode_room(list<int> ms, list<int> upper)
+    requires mode_ceiling(ms, upper) == true;
+    ensures 0 <= room(ms) &*& room(ms) <= 2 * length(ms);
+{
+    switch (ms) {
+        case nil:
+        case cons(x, rest): mode_room(rest, tail(upper));
+    }
+}
+
+lemma void mode_increase(list<int> ms, list<int> upper, int i, int x)
+    requires mode_ceiling(ms, upper) == true &*& 0 <= i &*& i < length(ms) &*&
+        nth(i, ms) <= x &*& x <= nth(i, upper);
+    ensures mode_ceiling(update(i, x, ms), upper) == true &*&
+        room(update(i, x, ms)) == room(ms) - (x - nth(i, ms));
+{
+    switch (ms) {
+        case nil:
+        case cons(a, rest):
+            switch (upper) {
+                case nil:
+                case cons(b, bs): if (i > 0) { mode_increase(rest, bs, i - 1, x); }
+            }
+    }
+}
+
+fixpoint direct_edge event_edge(mode_event ev) { return ev.edge; }
+
+fixpoint bool valid_event(list<int> base, list<int> ms, mode_event ev) {
+    return mode_index(length(ms), ev.edge.source) && mode_index(length(ms), ev.edge.dest) &&
+        nth(ev.edge.source, base) <= ev.observed && ev.observed <= nth(ev.edge.source, ms) &&
+        0 <= ev.observed && ev.after == update(ev.edge.dest,
+            stronger_mode(nth(ev.edge.dest, ms), demand(ev.edge, ev.observed)), ms);
+}
+
+fixpoint bool mode_pass(list<int> base, list<int> ms, list<mode_event> events, list<int> final) {
+    switch (events) {
+        case nil: return ms == final;
+        case cons(ev, rest): return valid_event(base, ms, ev) && mode_pass(base, ev.after, rest, final);
+    }
+}
+
+fixpoint bool valid_bound(list<int> upper, direct_edge e) {
+    return covers_edge(upper, e) && (e.owning || nth(e.source, upper) < AccessMode_value_TAKE);
+}
+
+lemma void recursive_modes(list<int> base, list<int> ms, list<mode_event> events, list<int> final, list<int> upper)
+    requires mode_pass(base, ms, events, final) == true &*& mode_ceiling(ms, upper) == true &*&
+        length(base) == length(ms) &*& forall(map(event_edge, events), (valid_bound)(upper)) == true;
+    ensures mode_ceiling(final, upper) == true &*& length(final) == length(ms) &*&
+        (room(final) < room(ms) || final == ms &&
+            (base != ms || forall(map(event_edge, events), (covers_edge)(final))));
+{
+    switch (events) {
+        case nil:
+        case cons(ev, rest):
+            direct_edge e = ev.edge;
+            mode_limit(ms, upper, e.source);
+            mode_limit(ms, upper, e.dest);
+            int next = stronger_mode(nth(e.dest, ms), demand(e, ev.observed));
+            mode_increase(ms, upper, e.dest, next);
+            recursive_modes(base, ev.after, rest, final, upper);
+            if (next == nth(e.dest, ms)) { update_nth_equal(ms, e.dest); }
+    }
+}
+@*/
+
+@@declarations
+/*@
+inductive mode_scan = mode_scan(list<mode_event> events, list<int> after);
+
+fixpoint bool complete_scans(list<direct_edge> edges, list<int> ms, list<mode_scan> scans, list<int> final) {
+    switch (scans) {
+        case nil: return false;
+        case cons(scan, rest): return map(event_edge, scan.events) == edges &&
+            mode_pass(ms, ms, scan.events, scan.after) &&
+            (ms == scan.after ? rest == nil && final == ms : complete_scans(edges, scan.after, rest, final));
+    }
+}
+
+lemma void stable_direct_modes(list<direct_edge> edges, list<int> ms, list<mode_scan> scans, list<int> final, list<int> upper)
+    requires complete_scans(edges, ms, scans, final) == true &*& mode_ceiling(ms, upper) == true &*&
+        forall(edges, (valid_bound)(upper)) == true;
+    ensures mode_ceiling(final, upper) == true &*& forall(edges, (covers_edge)(final)) == true &*&
+        length(scans) <= room(ms) + 1 &*& length(scans) <= 2 * length(ms) + 1;
+{
+    switch (scans) {
+        case nil:
+        case cons(scan, rest):
+            mode_room(ms, upper);
+            recursive_modes(ms, ms, scan.events, scan.after, upper);
+            if (ms != scan.after) {
+                stable_direct_modes(edges, scan.after, rest, final, upper);
+            }
+    }
+}
+@*/

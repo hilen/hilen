@@ -39,19 +39,33 @@ CTidy {
 // These functions of std read values, and some of them can stop the program.
 quiet_function(name: Text) -> Bool {
     if name.starts_with("int") or name.starts_with("uint") {
-        return name.contains("_") and not name.contains("_hash")
+        classes = ["int8" "int16" "int32" "int64" "int128" "uint8" "uint16" "uint32" "uint64" "uint128"]
+        kind = name.split("_")[0].clone()
+        if not classes.contains(kind) or name.size <= kind.size + 1 {
+            return false
+        }
+        operation = name.part(kind.size + 1, name.size - 1)
+        if operation == "from_int128" {
+            return kind != "int128"
+        }
+        if operation == "from_uint128" {
+            return kind != "uint128"
+        }
+        ops = ["add" "sub" "mul" "div" "rem" "pow" "shl" "shr" "from_double"]
+        return ops.contains(operation)
     }
     quiet = ["h_count" "h_compare" "h_starts_with" "h_ends_with" "h_contains" "h_byte" "h_item" "h_text" "h_view" "h_check_index" "h_heap_access" "h_inside" "h_found" "typeof" "sizeof" "if" "return" "while" "switch" "INT64_C" "UINT64_C" "__builtin_sqrt" "__builtin_fabs" "__builtin_floor" "__builtin_ceil" "__builtin_trunc" "__builtin_round" "__builtin_pow" "__builtin_fmod" "__builtin_inf" "__builtin_sin" "__builtin_cos" "__builtin_exp" "__builtin_log"]
-    quiet.contains(name) or name.starts_with("h_find_")
+    quiet.contains(name)
 }
 
-// No function of this list runs code of the program.
+// These helpers neither call user code nor replace borrowed storage.
 tame_function(name: Text) -> Bool {
     if quiet_function(name) {
         return true
     }
-    tame = ["h_trim" "h_share_texts" "h_join" "h_add" "h_append" "h_push" "h_format" "h_list" "h_extend" "h_bytes" "h_char" "h_string" "h_quote" "h_whole" "h_real" "h_copy_text" "h_retain_text" "h_drop_text" "h_array" "h_reserve" "h_Text_part_view" "h_Array_slice_view" "h_take_array" "h_error" "hl_exit" "Text_add"]
-    tame.contains(name) or name.starts_with("hilen_print_")
+    tame = ["h_trim" "h_share_texts" "h_join" "h_format" "h_list" "h_copy_text" "h_retain_text" "h_drop_text" "h_array" "h_Text_part_view" "h_Array_slice_view" "h_take_array" "h_error" "hl_exit" "Text_add"
+        "hilen_print_bool_line" "hilen_print_double_line" "hilen_print_int64_line" "hilen_print_parts" "hilen_print_text_line"]
+    tame.contains(name)
 }
 
 word_byte(byte: U8) -> Bool = lex_letter(byte) or lex_digit(byte) or byte == '_'
@@ -127,9 +141,16 @@ CLine {
         }
     }
 
-    before(word: CWord) -> U8 {
+    prior_index(word: CWord) -> I64 {
         at = word.start - 1
-        while at >= 0 and text.byte(at) == ' ' { at = at - 1 }
+        while at >= 0 and text.byte(at) == ' ' {
+            at = at - 1
+        }
+        at
+    }
+
+    before(word: CWord) -> U8 {
+        at = prior_index(word)
         if at >= 0 {
             text.byte(at)
         } else {
@@ -138,8 +159,8 @@ CLine {
     }
 
     member(word: CWord) -> Bool {
-        prior = before(word)
-        prior == '.' or prior == '>' and word.start > 1 and text.byte(word.start - 2) == '-'
+        at = prior_index(word)
+        at >= 0 and (text.byte(at) == '.' or text.byte(at) == '>' and at > 0 and text.byte(at - 1) == '-')
     }
 
     calls(word: CWord) -> Bool = after(word) == '(' and not member(word)
@@ -176,7 +197,7 @@ CLine {
     effects -> I64 {
         found = 0
         for word in words {
-            if calls(word) and not quiet_function(word.text) {
+            if after(word) == '(' and (member(word) or not quiet_function(word.text)) {
                 found++
             }
         }
@@ -198,11 +219,27 @@ CLine {
 
     wild -> Bool {
         for word in words {
-            if calls(word) and not tame_function(word.text) {
+            if after(word) == '(' and (member(word) or not tame_function(word.text)) {
                 return true
             }
         }
-        text.contains("->invoke(") or text.contains(".invoke(")
+        compact = text.replace(" ", "")
+        compact.contains(")(") or compact.contains("](")
+    }
+
+    saves_address(name: Text) -> Bool {
+        if not text.contains("&") {
+            return false
+        }
+        body = text.trim
+        if not words.is_empty and words[0].text.starts_with("drop_") and body == "{words[0].text}(&{name});" {
+            return false
+        }
+        if body.starts_with("h_add(&") {
+            body = body.part(7, body.size - 1).clone()
+        }
+        compact = body.replace(" ", "").replace("&&", "").replace("(", "")
+        compact.contains("&{name}")
     }
 
     changes(name: Text) -> Bool {
@@ -210,8 +247,8 @@ CLine {
             if word.text != name or member(word) {
                 continue
             }
-            prior = before(word)
-            if prior == '&' and (word.start < 2 or text.byte(word.start - 2) != '&') {
+            prior = prior_index(word)
+            if prior >= 0 and text.byte(prior) == '&' and (prior == 0 or text.byte(prior - 1) != '&') {
                 return true
             }
             at = word.start + word.text.size
@@ -241,7 +278,7 @@ CLine {
         head = body.part(0, at - 1)
         start = head.size
         while start > 0 and word_byte(head.byte(start - 1)) { start = start - 1 }
-        if start == 0 or start == head.size or head.byte(start - 1) != ' ' and head.byte(start - 1) != '*' {
+        if start == 0 or start == head.size or head.byte(0) == '*' or head.byte(start - 1) != ' ' and head.byte(start - 1) != '*' {
             return None
         }
         kind = head.part(0, start - 1).trim
@@ -261,11 +298,14 @@ CLine {
 reach(value: Text) -> Reach {
     line = CLine { text: value.clone() words: c_words(value) }
     known = Reach.Constant
-    if value.contains("->") or value.contains("(*") or value.contains("[") {
+    if value.contains("->") or value.contains("(*") or value.starts_with("*") or value.contains("[") {
         known = Memory
     }
     for word in line.words {
         if line.member(word) {
+            if line.after(word) == '(' {
+                return Effects
+            }
             continue
         }
         if line.calls(word) {
@@ -525,6 +565,16 @@ CTidy {
         }
     }
 
+    // An address can survive a loop back edge or pass through another pointer.
+    exposed(name: Text) -> Bool {
+        for at in holders(name) {
+            if lines[at].saves_address(name) {
+                return true
+            }
+        }
+        false
+    }
+
     // The value of a variable is the same in each line between 2 lines.
     steady(value: Text, from: I64, to: I64, reads: Bool) -> Bool {
         names: [Text] = []
@@ -534,12 +584,22 @@ CTidy {
                 names.append(word.text.clone())
             }
         }
+        for name in names {
+            if exposed(name) {
+                return false
+            }
+        }
         for id = from + 1..to {
             if lines[id].gone {
                 continue
             }
             if reads and (lines[id].opens or lines[id].closes or lines[id].effects > 0 or lines[id].text.contains("->") and lines[id].text.contains(" = ") and lines[id].declaration == None) {
                 return false
+            }
+            if reads {
+                if lines[id].wild or stores(id) {
+                    return false
+                }
             }
             for name in names {
                 if lines[id].changes(name) {
@@ -614,7 +674,7 @@ CTidy {
             return false
         }
         head = text.part(0, at)
-        head.contains("->") or head.contains("*") or head.contains("(")
+        head.contains("->") or head.contains("*") or head.contains("(") or head.contains("[")
     }
 
     // `Text name = t4;` gives the value its name from the start.
@@ -933,6 +993,9 @@ CTidy {
                 if cleared < 0 or made.value.contains(".") {
                     return
                 }
+                if exposed(made.value) {
+                    return
+                }
                 remove(cleared)
                 replace(last, made.name.clone(), made.value.clone())
                 remove(id)
@@ -1009,6 +1072,7 @@ CTidy {
                 test = test.part(1, test.size - 2).clone()
             }
             lines[id].text = "    while ({test}) \{"
+            read(id)
             if lines[id].source.is_empty {
                 lines[id].source = lines[next].source.clone()
             }

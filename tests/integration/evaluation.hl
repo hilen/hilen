@@ -325,3 +325,52 @@ test fields_through_pointers_use_arrows {
     expect(code.contains("self->x"))
     expect(not code.contains("(*self).x"))
 }
+
+test helper_prefixes_preserve_call_order {
+    source = `internal_mark I64 -> I64 {
+        print(a)
+        a
+    }
+    h_find_mark I64 -> I64 {
+        print(a)
+        a
+    }
+    main {
+        print(internal_mark(1) - internal_mark(2))
+        print(h_find_mark(3) - h_find_mark(4))
+    }`
+    prints(source.clone(), `1
+    2
+    -1
+    3
+    4
+    -1
+    `)
+    code = generated_c(source)
+    expect(code.contains("internal_mark_2("))
+    expect(code.contains("h_find_mark_2("))
+    for line in code.lines {
+        expect(line.split("internal_mark_2(").count <= 2)
+        expect(line.split("h_find_mark_2(").count <= 2)
+    }
+}
+
+test dictionary_lookup_runs_user_equality {
+    source = `Key { id: I64 }
+    Key {
+        == Key {
+            print(a.id)
+            id == a.id
+        }
+    }
+    main {
+        first = Key { id: 1 }
+        other = Key { id: 2 }
+        names = [first: 7]
+        print(names.contains(other))
+    }`
+    prints(source.clone(), "2\nfalse\n")
+    code = generated_c(source)
+    expect(code.contains("same_Key(&"))
+    expect(code.contains("h_find_Key_"))
+}

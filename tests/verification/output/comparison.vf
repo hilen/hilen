@@ -1,0 +1,32 @@
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#define HILEN_CALL
+
+typedef struct TextView {VIEW_FIELDS} TextView;
+
+struct HStorage;
+typedef struct Text {
+    TextView view;
+    struct HStorage *owner;
+} Text;
+
+COMPARE_HEAD
+    /*@ requires [?f]chars(first.bytes, first.length, ?xs) &*& [?g]chars(second.bytes, second.length, ?ys) &*&
+        first.length <= SIZE_MAX &*& second.length <= SIZE_MAX; @*/
+    /*@ ensures [f]chars(first.bytes, first.length, xs) &*& [g]chars(second.bytes, second.length, ys) &*&
+        (result == 0) == (xs == ys); @*/
+{
+    //@ if (first.length == 0) { switch (xs) { case nil: case cons(x, tail): } }
+    //@ if (second.length == 0) { switch (ys) { case nil: case cons(y, tail): } }
+COMPARE_BODY
+}
+
+WRAPPER_HEAD
+    /*@ requires [?f]chars(a.view.bytes, a.view.length, ?xs) &*& [?g]chars(b.view.bytes, b.view.length, ?ys) &*&
+        a.view.length <= SIZE_MAX &*& b.view.length <= SIZE_MAX; @*/
+    /*@ ensures [f]chars(a.view.bytes, a.view.length, xs) &*& [g]chars(b.view.bytes, b.view.length, ys) &*&
+        (result == 0) == (xs == ys); @*/
+{
+WRAPPER_BODY
+}

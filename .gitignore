@@ -7,7 +7,9 @@
 /libraries/crypto/native/engine.c
 /libraries/tls/native/engine.c
 /driver/target
+/compiler/target
 /tests/*/target
+/tests/verification/output/checker/target
 /tests/sources/**/target
 /tests/sources/**/hilen.lock
 /tools/wayland/target

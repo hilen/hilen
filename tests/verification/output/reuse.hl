@@ -1,0 +1,41 @@
+Base { items: [Text] }
+
+Base {
+    save -> [Base] = [self]
+}
+
+Child: Base { extra: [Text] }
+
+remove_byte(buffer: [U8]) = buffer.pop()
+
+inspect(size: I64, problem: I64) -> Result {
+    if size == problem {
+        return Err("wrong size")
+    }
+    Ok
+}
+
+forward_text(label: Text) = label
+
+read_all(labels: [Text], early: I64, problem: I64) -> Result {
+    for label in labels {
+        if label.size == early {
+            return Ok
+        }
+        inspect(label.size, problem)?
+        received = forward_text(label)
+        print(received.size)
+    }
+    Ok
+}
+
+main {
+    labels = ["ok" "end"]
+    print(read_all(labels, 3, 5))
+    data = "A".bytes
+    print(remove_byte(data))
+    print(remove_byte(data))
+    record = Child { items: ["book"] extra: ["index"] }
+    records = record.save
+    print(records[0].items)
+}

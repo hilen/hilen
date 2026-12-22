@@ -1,0 +1,137 @@
+
+/*@
+fixpoint bool read_extension(list<int> prior, list<int> current) {
+    switch (current) {
+        case nil: return prior == nil;
+        case cons(e, rest):
+            return e == (prior == nil ? 'u' : head(prior)) && read_extension(tail(prior), rest);
+    }
+}
+
+lemma void preserve_reads(int state, list<int> prior, list<int> current, list<int> after)
+    requires read_extension(prior, current) && balanced(state, append(prior, cons('u', after)));
+    ensures balanced(state, append(current, after)) == true;
+{
+    switch (current) {
+        case nil:
+        case cons(e, rest):
+            switch (prior) {
+                case nil: preserve_reads(state, nil, rest, after);
+                case cons(p, ps):
+                    if (e == 'o' || e == 'r') { preserve_reads(OWNED, ps, rest, after); }
+                    else if (e == 'b') { preserve_reads(VIEW, ps, rest, after); }
+                    else if (e == 'u') { preserve_reads(state, ps, rest, after); }
+                    else if (e == 'z' || state == CLEARED) { preserve_reads(CLEARED, ps, rest, after); }
+                    else { preserve_reads(SPENT, ps, rest, after); }
+            }
+    }
+}
+
+lemma void compose_reads(list<int> prior, list<int> middle, list<int> current)
+    requires read_extension(prior, middle) && read_extension(middle, current);
+    ensures read_extension(prior, current) == true;
+{
+    switch (current) {
+        case nil:
+        case cons(e, rest):
+            switch (middle) {
+                case nil:
+                case cons(m, ms): compose_reads(tail(prior), ms, rest);
+            }
+    }
+}
+
+lemma void split_reads(list<int> prior, list<int> current)
+    requires read_extension(prior, current) == true;
+    ensures current == append(prior, drop(length(prior), current)) &*&
+        read_extension(nil, drop(length(prior), current)) == true;
+{
+    switch (current) {
+        case nil:
+        case cons(e, rest):
+            switch (prior) {
+                case nil:
+                case cons(p, ps): split_reads(ps, rest);
+            }
+    }
+}
+
+lemma void add_reads(list<int> prior, list<int> extra)
+    requires read_extension(nil, extra) == true;
+    ensures read_extension(prior, append(prior, extra)) == true;
+{
+    switch (prior) {
+        case nil:
+        case cons(p, ps): add_reads(ps, extra);
+    }
+}
+
+fixpoint bool checked_exits(list<int> prior, list<list<int> > paths) {
+    switch (paths) {
+        case nil: return true;
+        case cons(path, rest): return read_extension(prior, path) && checked_exits(prior, rest);
+    }
+}
+
+fixpoint list<int> iterations(list<int> prior, list<list<int> > paths) {
+    switch (paths) {
+        case nil: return nil;
+        case cons(path, rest): return append(drop(length(prior), path), iterations(prior, rest));
+    }
+}
+
+lemma void repeat_reads(list<int> prior, list<list<int> > paths)
+    requires checked_exits(prior, paths) == true;
+    ensures read_extension(nil, iterations(prior, paths)) == true;
+{
+    switch (paths) {
+        case nil:
+        case cons(path, rest):
+            split_reads(prior, path);
+            repeat_reads(prior, rest);
+            add_reads(drop(length(prior), path), iterations(prior, rest));
+            compose_reads(nil, drop(length(prior), path), iterations(prior, paths));
+    }
+}
+
+lemma void replay_loop(list<int> prior, list<list<int> > paths, list<int> after)
+    requires checked_exits(prior, paths) && balanced(EMPTY, append(prior, cons('u', after)));
+    ensures balanced(EMPTY, append(prior, append(iterations(prior, paths), after))) == true &*&
+        acquisitions(append(prior, append(iterations(prior, paths), after))) ==
+            releases_before_clear(append(prior, append(iterations(prior, paths), after)));
+{
+    repeat_reads(prior, paths);
+    add_reads(prior, iterations(prior, paths));
+    preserve_reads(EMPTY, prior, append(prior, iterations(prior, paths)), after);
+    append_assoc(prior, iterations(prior, paths), after);
+    conserve(EMPTY, append(prior, append(iterations(prior, paths), after)));
+}
+
+predicate event_bytes(Array *a, list<int> events) =
+    [_]a->data |-> ?data &*& [_]a->count |-> length(events) &*&
+    [_]integers_(data, 1, false, length(events), events) &*&
+    (events == nil || has_type(data, &typeid(uint8_t)));
+@*/
+
+uint8_t read_uint8_t(Array *a, int64_t i);
+    //@ requires [_]event_bytes(a, ?events) &*& 0 <= i &*& i < length(events);
+    //@ ensures result == nth(i, events);
+
+LOOP_HEAD
+    /*@ requires [_]event_bytes(prior_2, ?prior) &*& [_]prior_2->count |-> length(prior) &*&
+        [_]event_bytes(current_2, ?current) &*& [_]current_2->count |-> length(current); @*/
+    //@ ensures (result != 0) == read_extension(prior, current);
+{
+    //@ if (length(prior) == 0) { switch (prior) { case nil: case cons(p, ps): } }
+    //@ if (length(current) < length(prior)) { drop_n_plus_one(length(current), prior); }
+LOOP_START
+        /*@ invariant [_]event_bytes(prior_2, prior) &*& [_]prior_2->count |-> length(prior) &*&
+            [_]event_bytes(current_2, current) &*& [_]current_2->count |-> length(current) &*&
+            0 <= i_2 &*& i_2 <= length(current) &*& read_extension(prior, current) ==
+            read_extension(i_2 < length(prior) ? drop(i_2, prior) : nil, drop(i_2, current)); @*/
+        //@ decreases length(current) - i_2;
+    {
+        //@ drop_n_plus_one(i_2, current);
+        //@ if (i_2 < length(prior)) { drop_n_plus_one(i_2, prior); }
+LOOP_REST
+}

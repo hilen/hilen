@@ -1,0 +1,192 @@
+
+@@declarations
+/*@
+inductive loop_line = loop_line(bool gone, bool header, bool negative, bool ends_break, bool opens, bool closes, bool alone, int place);
+inductive loop_edit = loop_edit(int header, int guard, int expression, int place);
+
+predicate loop_input(list<loop_line> lines);
+predicate loop_edits(list<loop_edit> edits);
+predicate new_header(list<loop_edit> edits, int id, int expression, int place);
+predicate written_header(list<loop_edit> edits, int id, int expression, int place);
+
+fixpoint int gap_size(list<loop_line> ls) {
+    switch (ls) {
+        case nil: return 0;
+        case cons(l, rest): return l.gone ? 1 + gap_size(rest) : 0;
+    }
+}
+
+fixpoint bool is_header(loop_line line) {
+    return line.header && !line.negative;
+}
+
+// A negative token denotes the same condition with one outer pair of parentheses removed.
+fixpoint int condition_token(loop_line line, int index) {
+    return line.opens && line.closes && line.alone ? -index - 1 : index;
+}
+
+fixpoint loop_edit convert(int id, loop_line head_line, int next, loop_line test) {
+    return loop_edit(id, next, condition_token(test, next), head_line.place == 0 ? test.place : head_line.place);
+}
+
+fixpoint list<loop_edit> loop_plan(list<loop_line> lines, int id) {
+    switch (lines) {
+        case nil: return nil;
+        case cons(l, rest): return !l.gone && is_header(l) && gap_size(rest) < length(rest) &&
+            nth(gap_size(rest), rest).negative && nth(gap_size(rest), rest).ends_break ?
+            cons(convert(id, l, id + 1 + gap_size(rest), nth(gap_size(rest), rest)), loop_plan(rest, id + 1)) :
+            loop_plan(rest, id + 1);
+    }
+}
+
+fixpoint loop_line hidden_line() {
+    return loop_line(true, false, false, false, false, false, false, 0);
+}
+
+lemma void no_active_lines(list<loop_line> ls, int id)
+    requires gap_size(ls) == length(ls);
+    ensures loop_plan(ls, id) == nil;
+{
+    switch (ls) {
+        case nil:
+        case cons(l, rest):
+            no_active_lines(rest, id + 1);
+    }
+}
+
+lemma void hide_first_guard(list<loop_line> ls, int id, int skip)
+    requires 0 <= skip &*& skip < length(ls) &*& gap_size(ls) == skip &*& nth(skip, ls).negative == true;
+    ensures loop_plan(update(skip, hidden_line(), ls), id) == loop_plan(ls, id);
+{
+    switch (ls) {
+        case nil:
+        case cons(l, rest):
+            if (skip > 0) {
+                hide_first_guard(rest, id + 1, skip - 1);
+            }
+    }
+}
+
+lemma void hide_in_suffix(list<loop_line> ls, int first, int at)
+    requires 0 <= first &*& first <= at &*& at < length(ls);
+    ensures drop(first, update(at, hidden_line(), ls)) == update(at - first, hidden_line(), drop(first, ls));
+{
+    switch (ls) {
+        case nil:
+        case cons(l, rest):
+            if (first > 0) {
+                hide_in_suffix(rest, first - 1, at - 1);
+            }
+    }
+}
+@*/
+
+bool loop_gone(int64_t at);
+    //@ requires loop_input(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures loop_input(ls) &*& result == nth(at, ls).gone;
+bool loop_header(int64_t at);
+    //@ requires loop_input(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures loop_input(ls) &*& result == is_header(nth(at, ls));
+bool negative_test(int64_t at);
+    //@ requires loop_input(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures loop_input(ls) &*& result == nth(at, ls).negative;
+bool ends_break(int64_t at);
+    //@ requires loop_input(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures loop_input(ls) &*& result == nth(at, ls).ends_break;
+int64_t guard_test(int64_t at);
+    /*@ requires loop_input(?ls) &*& 0 <= at &*& at < length(ls) &*&
+        nth(at, ls).negative == true &*& nth(at, ls).ends_break == true; @*/
+    //@ ensures loop_input(ls) &*& result == at;
+bool opens_test(int64_t at);
+    //@ requires loop_input(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures loop_input(ls) &*& result == nth(at, ls).opens;
+bool closes_test(int64_t at);
+    //@ requires loop_input(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures loop_input(ls) &*& result == nth(at, ls).closes;
+bool single_test(int64_t at);
+    //@ requires loop_input(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures loop_input(ls) &*& result == nth(at, ls).alone;
+int64_t strip_test(int64_t at);
+    /*@ requires loop_input(?ls) &*& 0 <= at &*& at < length(ls) &*& nth(at, ls).opens == true &*&
+        nth(at, ls).closes == true &*& nth(at, ls).alone == true; @*/
+    //@ ensures loop_input(ls) &*& result == -at - 1;
+int64_t loop_source(int64_t at);
+    //@ requires loop_input(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures loop_input(ls) &*& result == nth(at, ls).place;
+void write_while(int64_t id, int64_t test);
+    //@ requires loop_input(?ls) &*& loop_edits(?done) &*& 0 <= id &*& id < length(ls);
+    //@ ensures loop_input(ls) &*& written_header(done, id, test, nth(id, ls).place);
+void rescan_header(int64_t id);
+    //@ requires written_header(?done, id, ?test, ?place);
+    //@ ensures new_header(done, id, test, place);
+void copy_source(int64_t id, int64_t place);
+    //@ requires new_header(?done, id, ?test, 0);
+    //@ ensures new_header(done, id, test, place);
+void hide_guard(int64_t at);
+    /*@ requires loop_input(?ls) &*& new_header(?done, ?id, ?test, ?place) &*&
+        id < at &*& at < length(ls) &*& nth(at, ls).gone == false; @*/
+    /*@ ensures loop_input(update(at, hidden_line(), ls)) &*&
+        loop_edits(append(done, cons(loop_edit(id, at, test, place), nil))); @*/
+
+@@void tidy_loops(int64_t size)
+    //@ requires loop_input(?original) &*& length(original) == size &*& loop_edits(nil);
+    //@ ensures loop_input(?final_lines) &*& length(final_lines) == size &*& loop_edits(loop_plan(original, 0));
+before for (int64_t id_2 => list<loop_edit> goal = loop_plan(original, 0);
+after id_2++) => invariant loop_input(?ls) &*& length(ls) == size &*& 0 <= id_2 &*& id_2 <= size &*&
+after id_2++) => loop_edits(?done) &*& append(done, loop_plan(drop(id_2, ls), id_2)) == goal;
+after = loop_gone(id_2); => drop_n_plus_one(id_2, ls);
+before int64_t next_2 => list<loop_line> rest = drop(id_2 + 1, ls);
+before int64_t next_2 => int skip = gap_size(rest);
+after while (next_2 < size) => invariant loop_input(ls) &*& id_2 < next_2 &*& next_2 <= size &*&
+after while (next_2 < size) => skip == next_2 - id_2 - 1 + gap_size(drop(next_2, ls));
+before if (!loop_gone => drop_n_plus_one(next_2, ls);
+before return; => no_active_lines(rest, id_2 + 1);
+before int64_t body_2 => nth_drop(skip, id_2 + 1, ls);
+before hide_guard => hide_in_suffix(ls, id_2 + 1, next_2);
+before hide_guard => hide_first_guard(rest, id_2 + 1, skip);
+before hide_guard => append_assoc(done, cons(convert(id_2, nth(id_2, ls), next_2, nth(next_2, ls)), nil), loop_plan(rest, id_2 + 1));
+
+@@declarations
+/*@
+inductive loop_flow = fallthrough | again | leave_loop | leave_function | propagate_error | halted;
+inductive iteration = iteration(evaluation test, list<int> body, loop_flow flow);
+inductive loop_result = loop_result(loop_flow flow, int checks, int bodies, list<int> events);
+
+fixpoint loop_result prepend_events(list<int> events, int bodies, loop_result rest) {
+    return loop_result(rest.flow, rest.checks + 1, rest.bodies + bodies, append(events, rest.events));
+}
+
+// An exhausted trace represents a finite prefix, even when the loop never exits.
+fixpoint loop_result guarded_for(list<iteration> trace) {
+    switch (trace) {
+        case nil: return loop_result(again, 0, 0, nil);
+        case cons(i, tail): return i.test.stopped ? loop_result(halted, 1, 0, i.test.events) :
+            !i.test.value ? loop_result(leave_loop, 1, 0, i.test.events) :
+            prepend_events(append(i.test.events, i.body), 1, i.flow == fallthrough || i.flow == again ?
+                guarded_for(tail) : loop_result(i.flow, 0, 0, nil));
+    }
+}
+
+fixpoint loop_result while_loop(list<iteration> trace) {
+    switch (trace) {
+        case nil: return loop_result(again, 0, 0, nil);
+        case cons(i, tail): return i.test.value && !i.test.stopped ?
+            (i.flow == fallthrough || i.flow == again ?
+                prepend_events(append(i.test.events, i.body), 1, while_loop(tail)) :
+                loop_result(i.flow, 1, 1, append(i.test.events, i.body))) :
+            loop_result(i.test.stopped ? halted : leave_loop, 1, 0, i.test.events);
+    }
+}
+
+lemma void loop_preserves_effects(list<iteration> trace)
+    requires true;
+    ensures guarded_for(trace) == while_loop(trace);
+{
+    switch (trace) {
+        case nil:
+        case cons(i, rest):
+            loop_preserves_effects(rest);
+            append_nil(append(i.test.events, i.body));
+    }
+}
+@*/

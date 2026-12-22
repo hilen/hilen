@@ -1,0 +1,92 @@
+
+PAIR_FIELDS
+#undef h_push
+#define h_push(type, array, value) append_effect(&(array), value)
+#undef h_text
+#define h_text(s) literal_text(s)
+#define h_compare(a, b) compare_texts(a, b)
+#define h_found(p) (p)
+#define NULL 0
+
+/*@
+inductive link = link(list<char>, list<char>);
+
+fixpoint bool present(list<link> slots, list<char> name) {
+    switch (slots) {
+        case nil: return false;
+        case cons(e, rest): return switch (e) {
+            case link(key, owner): return name == key || present(rest, name);
+        };
+    }
+}
+
+fixpoint list<char> owner_of(list<link> slots, list<char> name) {
+    switch (slots) {
+        case nil: return nil;
+        case cons(e, rest): return switch (e) {
+            case link(key, owner): return name == key ? owner : owner_of(rest, name);
+        };
+    }
+}
+
+fixpoint bool valid_chain(nat depth, list<link> slots, list<char> name) {
+    switch (depth) {
+        case zero: return owner_of(slots, name) == nil;
+        case succ(d): return owner_of(slots, name) == nil ||
+            present(slots, owner_of(slots, name)) && valid_chain(d, slots, owner_of(slots, name));
+    }
+}
+
+fixpoint list<change> with_owners(nat depth, list<link> slots, list<char> name, list<char> op, list<change> prior) {
+    switch (depth) {
+        case zero: return append(prior, cons(change(name, op), nil));
+        case succ(d): return append(owner_of(slots, name) == nil ? prior :
+            with_owners(d, slots, owner_of(slots, name), "u", prior), cons(change(name, op), nil));
+    }
+}
+
+predicate bindings(Array *a, list<link> slots);
+
+lemma void absent_owner(list<link> slots, list<char> name)
+    requires present(slots, name) == false;
+    ensures owner_of(slots, name) == nil;
+{
+    switch (slots) {
+        case nil:
+        case cons(e, rest): switch (e) { case link(key, owner): absent_owner(rest, name); }
+    }
+}
+@*/
+
+Text_Slot_value_map_pair *h_find_Text_Slot_value_map(Array *a, Text name);
+    //@ requires [_]bindings(a, ?slots);
+    /*@ ensures (result != 0) == present(slots, name_bytes(name)) &*&
+        (result == 0 ? true :
+            pointer_within_limits(&result->value) == true &*&
+            [_]result->value.@slot.origin@ |-> ?owner &*& name_bytes(owner) == owner_of(slots, name_bytes(name))); @*/
+
+Effect_value h_copy_Effect_value(Effect_value e);
+    //@ requires true;
+    /*@ ensures name_bytes(result.@effect.slot@) == name_bytes(e.@effect.slot@) &*&
+        name_bytes(result.@effect.action@) == name_bytes(e.@effect.action@); @*/
+
+void append_effect(Array **a, Effect_value e);
+    //@ requires *a |-> ?old &*& effects(old, ?xs);
+    /*@ ensures *a |-> ?now &*& effects(now, append(xs, cons(change(name_bytes(e.@effect.slot@),
+        name_bytes(e.@effect.action@)), nil))); @*/
+
+PREDICT_HEAD
+    /*@ requires [_]bindings(values_2, ?slots) &*& 0 <= remaining_2 &*&
+        *events_2 |-> ?old &*& effects(old, ?prior); @*/
+    /*@ ensures (result != 0) == valid_chain(nat_of_int(remaining_2), slots, name_bytes(event_2.@effect.slot@)) &*&
+        *events_2 |-> ?now &*& effects(now, result == 0 ? prior :
+            with_owners(nat_of_int(remaining_2), slots, name_bytes(event_2.@effect.slot@),
+                name_bytes(event_2.@effect.action@), prior)); @*/
+{
+    //@ if (!present(slots, name_bytes(event_2.@effect.slot@))) { absent_owner(slots, name_bytes(event_2.@effect.slot@)); }
+    //@ if (remaining_2 > 0) { succ_int(remaining_2 - 1); }
+PREDICT_BODY
+}
+#undef h_compare
+#undef h_text
+#define h_text(s) (s)

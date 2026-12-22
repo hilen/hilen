@@ -1,0 +1,43 @@
+
+RANGE_HEAD
+    //@ requires true;
+    /*@ ensures result == (0 <= first_2 && first_2 <= last_2 && 0 < width_2 && 0 < size_2 &&
+        first_2 + width_2 <= last_2 + size_2 && last_2 + size_2 <= total_2 ? last_2 + size_2 : -1); @*/
+{
+RANGE_BODY
+}
+
+IMPLICIT_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (
+        name_bytes(parent_2) == "ForStmt" && position_2 == 1 && name_bytes(child_2) == nil ||
+        name_bytes(parent_2) == "InitListExpr" && name_bytes(child_2) == "ImplicitValueInitExpr" ||
+        position_2 == 0 && name_bytes(parent_2) == "TypedefDecl" && name_bytes(child_2) == "ElaboratedType" ||
+        position_2 == 0 && name_bytes(parent_2) == "ElaboratedType" && name_bytes(child_2) == "RecordType"); @*/
+{
+IMPLICIT_BODY
+}
+
+/*@
+fixpoint bool blank(list<int> bytes) {
+    switch (bytes) {
+        case nil: return true;
+        case cons(b, rest): return (b == 9 || b == 10 || b == 32) && blank(rest);
+    }
+}
+@*/
+
+SIGNATURE
+    /*@ requires [?f]bytes_2->data |-> ?p &*& [?g]bytes_2->count |-> ?n &*&
+        [?r]integers_(p, 1, false, n, ?xs) &*& (n == 0 || has_type(p, &typeid(uint8_t))); @*/
+    /*@ ensures [f]bytes_2->data |-> p &*& [g]bytes_2->count |-> n &*&
+        [r]integers_(p, 1, false, n, xs) &*& (result != 0) == blank(xs); @*/
+{
+START
+        /*@ invariant [f]bytes_2->data |-> p &*& [g]bytes_2->count |-> n &*&
+            [r]integers_(p, 1, false, n, xs) &*& 0 <= i &*& i <= n &*& blank(xs) == blank(drop(i, xs)); @*/
+        //@ decreases n - i;
+    {
+        //@ drop_n_plus_one(i, xs);
+BODY
+END

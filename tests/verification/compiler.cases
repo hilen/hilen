@@ -1,0 +1,169 @@
+direct-leaked-child render_direct /^[a-z0-9_]* render_direct(/,/^}/ { /transfer_2 = false;/d; }
+direct-lost-parent render_direct /^[a-z0-9_]* render_direct(/,/^}/ { /commit_parent(s, parent_retain_2);/d; }
+direct-early-parent render_direct /^[a-z0-9_]* render_direct(/,/^}/ { s/parent_retain_2 = \(t[0-9]*\);/parent_retain_2 = \1; commit_parent(s, parent_retain_2);/; }
+direct-wrong-parent-type render_direct /^[a-z0-9_]* render_direct(/,/^}/ { s/retain_parent(id_2_2, parent_2, projection_2)/retain_parent(id_2_2, a.actual_type, projection_2)/; }
+direct-lost-transfer render_direct /^[a-z0-9_]* render_direct(/,/^}/ { s/id_2_2, transfer_2);/id_2_2, false);/; }
+direct-wrong-parameter render_direct /^[a-z0-9_]* render_direct(/,/^}/ { s/= a.param;/= a.id;/; }
+direct-wrong-parent render_direct /^[a-z0-9_]* render_direct(/,/^}/ { s/pass_value(s, id_2_2, projection_2)/pass_value(s, id_2_2, !projection_2)/; }
+direct-wrong-indirect render_direct /^[a-z0-9_]* render_direct(/,/^}/ { s/a.ty <= 14/a.ty < 14/; }
+direct-wrong-pointer render_direct /^[a-z0-9_]* render_direct(/,/^}/ { s/a.variable \&\& a.incoming/a.variable || a.incoming/; }
+direct-wrong-place render_direct /^[a-z0-9_]* render_direct(/,/^}/ { s/pass_address(s, arg_2_2, projection_2)/pass_address(s, arg_2_2, false)/; }
+direct-unmarked-write render_direct /^[a-z0-9_]* render_direct(/,/^}/ { /mark_argument(s, id_2_2);/d; }
+direct-lost-literal render_direct /^[a-z0-9_]* render_direct(/,/^}/ { /pass_literal(s, id_2_2,/d; }
+direct-lost-hold prepare_direct /^[a-z0-9_]* prepare_direct(/,/^}/ { /emit_hold(self_2, id_2, transfer_2);/d; }
+direct-weak-as-value prepare_direct /^[a-z0-9_]* prepare_direct(/,/^}/ { s/= prepare_weak(/= prepare_value(/; }
+direct-lost-weak-owner prepare_weak /^[a-z0-9_]* prepare_weak(/,/^}/ { /emit_hold(self_2, arg_2, false);/d; }
+direct-lost-weak-retain prepare_weak /^[a-z0-9_]* prepare_weak(/,/^}/ { /weak_retain(self_2, id_2, arg_2);/d; }
+direct-outer-cleanup prepare_value /^[a-z0-9_]* prepare_value(/,/^}/ { s/emit_finish(self_2, floor_2);/emit_finish(self_2, 0);/; }
+direct-ignored-error prepare_value /^[a-z0-9_]* prepare_value(/,/^}/ { s/return false;/return true;/; }
+direct-skipped-release propagate_pending /^[a-z0-9_]* propagate_pending(/,/^}/ { s/emit_release(self_2, slot->id);/if (!slot->transfer) emit_release(self_2, slot->id);/; }
+direct-wrong-index emit_indexed /^[a-z0-9_]* emit_indexed(/,/^}/ { s/final_kind == SyntaxKind_value_INDEX/final_kind != SyntaxKind_value_INDEX/; }
+direct-skipped-field emit_indexed /^[a-z0-9_]* emit_indexed(/,/^}/ { s/current != SyntaxKind_value_MEMBER/current == SyntaxKind_value_MEMBER/; }
+callback-receiver-as-argument render_invoke /^[A-Za-z0-9_]* [*]*render_invoke(/,/^}/ { s/if (i_2 != 0)/if (i_2 != 1)/; }
+callback-skip-repeated-id render_invoke /^[A-Za-z0-9_]* [*]*render_invoke(/,/^}/ { s/if (i_2 != 0)/if (arg_2 != ((int64_t *)inputs->data)[0])/; }
+callback-transfer render_invoke /^[A-Za-z0-9_]* [*]*render_invoke(/,/^}/ { s/prepare_callback(self_2, arg_2, false)/prepare_callback(self_2, arg_2, true)/; }
+callback-wrong-argument render_invoke /^[A-Za-z0-9_]* [*]*render_invoke(/,/^}/ { s/use_push(args_2, arg_2);/use_push(args_2, id_2);/; }
+callback-ignore-error render_invoke /^[A-Za-z0-9_]* [*]*render_invoke(/,/^}/ { s/if (!prepared)/if (prepared)/; }
+callback-wrong-slot render_invoke /^[A-Za-z0-9_]* [*]*render_invoke(/,/^}/ { s/callback_slot(self_2, ty_2, id_2)/callback_slot(self_2, ty_2, line_2)/; }
+callback-lost-result render_invoke /^[A-Za-z0-9_]* [*]*render_invoke(/,/^}/ { s/list_2, dest_2);/list_2, -1);/; }
+callback-wrong-base render_invoke /^[A-Za-z0-9_]* [*]*render_invoke(/,/^}/ { s/self_2, base_2, list_2/self_2, id_2, list_2/; }
+callback-wrong-arity resolve_dynamic /^[A-Za-z0-9_]* [*]*resolve_dynamic(/,/^}/ { s/if (n != expected)/if (n == expected)/; }
+callback-wrong-type resolve_dynamic /^[A-Za-z0-9_]* [*]*resolve_dynamic(/,/^}/ { s/resolve_type(s, part_2, i_2, arg_2)/resolve_type(s, part_2, i_2, base_2)/; }
+callback-lost-input resolve_dynamic /^[A-Za-z0-9_]* [*]*resolve_dynamic(/,/^}/ { /use_push(args_2, arg_2);/d; }
+callback-wrong-element resolve_element /^[A-Za-z0-9_]* [*]*resolve_element(/,/^}/ { s/use_push(args, item_2);/use_push(args, callable_2);/; }
+skipped-helper-name helper_index /^[a-z0-9_]* helper_index(/,/^}/ { s/if (helper_compare(table, h_i, key) == 0)/if (helper_compare(table, h_i, key) != 0)/; }
+wrong-integer-class policy_quiet /^[a-z0-9_]* policy_quiet(/,/^}/ { s/helper_index(0, kind_2)/helper_index(1, kind_2)/; }
+unknown-operation policy_quiet /^[a-z0-9_]* policy_quiet(/,/^}/ { s/helper_index(1, operation_2)/helper_index(0, operation_2)/; }
+unchecked-conversion policy_quiet /^[a-z0-9_]* policy_quiet(/,/^}/ { s/wide_class(kind_2, 0) != 0/wide_class(kind_2, 0) == 0/; }
+wrong-quiet-table policy_quiet /^[a-z0-9_]* policy_quiet(/,/^}/ { s/helper_index(2, name_2)/helper_index(3, name_2)/; }
+wrong-tame-table policy_tame /^[a-z0-9_]* policy_tame(/,/^}/ { s/helper_index(3, name_2)/helper_index(2, name_2)/; }
+ignored-quiet-call policy_tame /^[a-z0-9_]* policy_tame(/,/^}/ { s/if (policy_quiet(name_2))/if (!policy_quiet(name_2))/; }
+escaped-drop-address saved_address /^[a-z0-9_]* saved_address(/,/^}/ { s/= compare_drop(\(.*\)) == 0;/= compare_drop(\1) != 0;/; }
+skipped-add-argument saved_address /^[a-z0-9_]* saved_address(/,/^}/ { s/body_2 = true;/body_2 = false;/; }
+ignored-address tidy_exposed /^[a-z0-9_]* tidy_exposed(/,/^}/ { s/= saved_address(/= !saved_address(/; }
+ignored-alias tidy_steady /^[a-z0-9_]* tidy_steady(/,/^}/ { s/if (tidy_exposed/if (!tidy_exposed/; }
+ignored-indirect-store tidy_steady /^[a-z0-9_]* tidy_steady(/,/^}/ { s/ || tidy_stores(self_2, id_2)//; }
+ignored-indirect-call tidy_steady /^[a-z0-9_]* tidy_steady(/,/^}/ { s/= tidy_wild(/= !tidy_wild(/; }
+aliased-return tidy_return_moved /^[a-z0-9_]* tidy_return_moved(/,/^}/ { s/= tidy_exposed(/= !tidy_exposed(/; }
+discarded-field-effect lex_effects /^[a-z0-9_]* lex_effects(/,/^}/ { s/lex_member(s, word_2.start) || //; }
+missed-field-call lex_wild /^[a-z0-9_]* lex_wild(/,/^}/ { s/lex_member(s, word_2.start) || //; }
+quoted-word lex_words /^[A-Za-z0-9_]* [*]*lex_words(/,/^}/ { s/byte_2 == 39/byte_2 == 38/; }
+broken-escape lex_words /^[A-Za-z0-9_]* [*]*lex_words(/,/^}/ { s/if (lex_byte(text_2, i_2) == 92)/if (lex_byte(text_2, i_2) == 93)/; }
+numeric-word lex_words /^[A-Za-z0-9_]* [*]*lex_words(/,/^}/ { s/if (!hilen_fn_compiler_lex_digit(byte_2))/if (hilen_fn_compiler_lex_digit(byte_2))/; }
+wrong-word-boundary lex_words /^[A-Za-z0-9_]* [*]*lex_words(/,/^}/ { s/lex_byte(text_2, i_2) == 46/lex_byte(text_2, i_2) == 45/; }
+spaced-field lex_prior_index /^[A-Za-z0-9_]* [*]*lex_prior_index(/,/^}/ { s/!= 32/!= 9/; }
+missing-arrow lex_member /^[A-Za-z0-9_]* [*]*lex_member(/,/^}/ { s/== 45/== 43/; }
+field-call lex_calls /^[A-Za-z0-9_]* [*]*lex_calls(/,/^}/ { s/!lex_member/lex_member/; }
+missed-effect lex_effects /^[A-Za-z0-9_]* [*]*lex_effects(/,/^}/ { s/!lex_quiet/lex_quiet/; }
+missed-computed-call lex_wild /^[A-Za-z0-9_]* [*]*lex_wild(/,/^}/ { s/computed_call(s, true)/computed_call(s, false)/; }
+missed-address lex_changes /^[A-Za-z0-9_]* [*]*lex_changes(/,/^}/ { s/!= 38/== 38/; }
+field-write lex_changes /^[A-Za-z0-9_]* [*]*lex_changes(/,/^}/ { s/|| lex_member/|| !lex_member/; }
+short-operator-list lex_changes /^[A-Za-z0-9_]* [*]*lex_changes(/,/^}/ { s/j < 9;/j < 8;/; }
+wrong-assignment lex_assigned_at /^[A-Za-z0-9_]* [*]*lex_assigned_at(/,/^}/ { s/== 61/== 60/; }
+missed-index-store lex_stores /^[A-Za-z0-9_]* [*]*lex_stores(/,/^}/ { s/store_marker(text_2, head_2, 3)/store_marker(text_2, head_2, 2)/; }
+unscanned-replacement indexed_replace /^void indexed_replace(/,/^}/ { /use_read(s, id_2);/d; }
+wrong-initial-scan indexed_append /^void indexed_append(/,/^}/ { s/use_read(s, size - 1);/use_read(s, size);/; }
+unhidden-index-line indexed_hide /^void indexed_hide(/,/^}/ { /mark_gone(s, at);/d; }
+missed-borrow-change borrow_uses /^void borrow_uses(/,/^}/ { s/= borrow_changes(/= !borrow_changes(/; }
+ignored-borrow-return borrow_uses /^void borrow_uses(/,/^}/ { s/ || borrow_return(body_2)//; }
+missed-borrow-drop borrow_uses /^void borrow_uses(/,/^}/ { /use_push(drops_2, at_2);/d; }
+missed-borrow-use borrow_substitute /^void borrow_substitute(/,/^}/ { s/if (at_2_4 != id_2)/if (at_2_4 == id_2)/; }
+wrong-rename-name tidy_name_value /^void tidy_name_value(/,/^}/ { / = current_count(/s/, dest);/, temp);/; }
+wrong-forward-name tidy_forward /^void tidy_forward(/,/^}/ { / = current_holders(/s/, temp);/, raw);/; }
+wrong-reference-name tidy_constant_text /^void tidy_constant_text(/,/^}/ { / = current_holders(/s/, name);/, initial);/; }
+stale-loop-words tidy_loops /^void tidy_loops(/,/^}/ { /rescan_header(id_2);/d; }
+unordered-holders use_sort /^Array [*]use_sort(/,/^}/ { s/h_next < h_items/h_next > h_items/; }
+repeated-use use_count /^int64_t use_count(/,/^}/ { s/found_2 = int64_add(found_2, 1);/found_2 = 1;/; }
+member-count use_count /^int64_t use_count(/,/^}/ { s/matches = !/matches = /; }
+duplicate-holder use_holders /^Array [*]use_holders(/,/^}/ { s/break;/continue;/; }
+missed-holder use_holders /^Array [*]use_holders(/,/^}/ { /use_push(found_2, id_2);/d; }
+removed-candidate use_holders /^Array [*]use_holders(/,/^}/ { s/if (use_gone/if (!use_gone/; }
+stale-candidate use_holders /^Array [*]use_holders(/,/^}/ { s/word_2) == name_2/word_2) != name_2/; }
+duplicate-index-entry use_read /^void use_read(/,/^}/ { s/position >= 0/position > 0/; }
+missed-index-entry use_read /^void use_read(/,/^}/ { /index_append(self_2, key, id_2);/d; }
+wrong-field hilen_fn_compiler_heap_key s/field_2), 1);/field_2), 0);/
+missing-field-marker summary_change /^void summary_change(/,/^}/s/, 4294967295);/, 0);/
+missed-overlap summary_reaches s/key_2 == whole_2/key_2 != whole_2/
+borrowed-move hilen_fn_compiler_move_rule s/return MoveRule_value_BORROWED;/return MoveRule_value_ALLOW;/
+wrong-loop-scope hilen_fn_compiler_loop_move s/local_2 < outer_2/local_2 <= outer_2/
+wrong-transfer emit_hold s/pending, id_2, transfer_2);/pending, id_2, !transfer_2);/
+wrong-helper emit_release s/drop_helper(snapshot, ty_2)/retain_helper(snapshot, ty_2)/
+released-transfer emit_finish s/if (!arg_2.transfer)/if (arg_2.transfer)/
+past-floor emit_finish s/pending->count > floor_2/pending->count >= floor_2/
+cleared-projection emit_access s/= !projected;/= projected;/
+missed-change tidy_steady s/= tidy_changes(/= !tidy_changes(/
+short-borrow tidy_borrow s/int64_add(last_2, 1), false/last_2, false/
+missed-call tidy_borrow /^void tidy_borrow(/,/^}/s/= tidy_wild(/= !tidy_wild(/
+missed-store tidy_borrow /^void tidy_borrow(/,/^}/s/= tidy_stores(/= !tidy_stores(/
+wrong-drop-line tidy_borrow s/tidy_remove(self_2, at_2_3);/tidy_remove(self_2, next_2);/
+extra-return-use tidy_return_moved s/used_2->count != 2/used_2->count < 2/
+changed-return tidy_return_moved s/= changes_at(/= !changes_at(/
+crossed-return-block tidy_return_moved s/ || opens_at(at_2)//
+returned-member tidy_return_moved s/ || has_member(origin)//
+wrong-return-clear tidy_return_moved s/remove_move(self_2, cleared_2);/remove_move(self_2, id_2);/
+rename-collision tidy_name_value /^void tidy_name_value(/,/^}/s/ > 0;/ > 1;/
+rename-nested tidy_name_value s/if (depth_2 != 0)/if (depth_2 > 1)/
+missed-rename tidy_name_value s/if (at_2_2 != id_2)/if (at_2_2 == id_2)/
+erased-owner tidy_name_value /^void tidy_name_value(/,/^}/s/remove_move(self_2, id_2);/remove_move(self_2, first_2);/
+wrong-adjacency fwd_next_to s/if (!fwd_gone(at_2))/if (fwd_gone(at_2))/
+discarded-call tidy_forward /^void tidy_forward(/,/^}/s/ != Reach_value_EFFECTS/ == Reach_value_EFFECTS/
+repeated-call tidy_forward /^void tidy_forward(/,/^}/s/ != 1;/ < 1;/
+crossed-loop tidy_forward s/= fwd_looped(/= !fwd_looped(/
+reordered-read tidy_forward s/= fwd_reads_memory(/= !fwd_reads_memory(/
+reordered-call tidy_forward s/= fwd_next_to(/= !fwd_next_to(/
+skipped-condition join_next_line s/if (!join_gone(next_2))/if (join_gone(next_2))/
+inverted-test tidy_join_tests s/op_2 = JOIN_AND;/op_2 = JOIN_OR;/
+self-referencing-test tidy_join_tests /^int32_t tidy_join_tests(/,/^}/s/ != 1;/ > 2;/
+moved-error-site tidy_join_tests s/= join_stops(/= !join_stops(/
+leftover-assignment tidy_join_tests s/join_remove(self_2, inner_2);/join_remove(self_2, start_2);/
+wrong-list-target tidy_lists s/compare_target(parts_2, name_2) != 0/compare_target(parts_2, name_2) == 0/
+mixed-list-types tidy_lists s/compare_kind(parts_2, kind_2) != 0/compare_kind(parts_2, kind_2) == 0/
+grouped-call tidy_lists /^void tidy_lists(/,/^}/s/far_2 == Reach_value_EFFECTS/far_2 != Reach_value_EFFECTS/
+self-reading-list tidy_lists /^void tidy_lists(/,/^}/s/ != 1;/ > 2;/
+wrong-push-line tidy_lists s/mark_push(at_2);/mark_push(id_2);/
+skipped-loop-guard tidy_loops s/if (!loop_gone(next_2))/if (loop_gone(next_2))/
+inverted-loop-test tidy_loops s/!negative_test(body_2)/negative_test(body_2)/
+wrong-loop-location tidy_loops s/loop_source(next_2)/loop_source(id_2)/
+hidden-loop-header tidy_loops s/hide_guard(next_2);/hide_guard(id_2);/
+wrong-text-owner tidy_constant_text /^void tidy_constant_text(/,/^}/s/!ref_literal(initial)/ref_literal(initial)/
+ignored-text-change tidy_constant_text /^void tidy_constant_text(/,/^}/s/= ref_changes(/= !ref_changes(/
+ignored-capture tidy_plain_function /^void tidy_plain_function(/,/^}/s/= ref_changes(/= !ref_changes(/
+erased-function tidy_plain_function /^void tidy_plain_function(/,/^}/s/tidy_remove(self_2, at_2_2);/tidy_remove(self_2, id_2);/
+skipped-text-pass tidy_pipeline /passes_constant_text(tidy_2, id_2_4);/d
+missed-retry-forward tidy_pipeline /passes_forward(tidy_2, id_2_6);/d
+stopped-retry tidy_pipeline s/^                joined_2 = true;/                joined_2 = false;/
+wrong-pass-order tidy_pipeline s/passes_lists(tidy_2);/passes_loops(tidy_2);/
+mode-missing-active record_modes /^void record_modes(/,/^}/ { /add_active(s, param_2);/d; }
+mode-wrong-take record_modes /^void record_modes(/,/^}/ { s/add_take(s, param_2);/add_change(s, param_2);/; }
+mode-read-change record_modes /^void record_modes(/,/^}/ { s/mode_2 == AccessMode_value_CHANGE/mode_2 == AccessMode_value_READ/; }
+mode-missed-first lookup_change /^int32_t lookup_change(/,/^}/ { s/return found >= 0;/return found > 0;/; }
+infer-result-mode infer_arguments /^void infer_arguments(/,/^}/ { s/modes\[params\[at_2_2\]\]/uses[i_2]/; }
+infer-forward-all infer_arguments /^void infer_arguments(/,/^}/ { s/if (forward && uses\[i_2\] == AccessMode_value_READ)/if (forward)/; }
+infer-no-borrow infer_arguments /^void infer_arguments(/,/^}/ { /mode_2 = (unsigned char)AccessMode_value_READ;/d; }
+infer-lost-argument infer_arguments /^void infer_arguments(/,/^}/ { /uses\[args\[at_2_2\]\] = mode_2;/d; }
+infer-lost-take infer_local /^bool infer_local(/,/^}/ { s/modes\[local_2_3\] != AccessMode_value_TAKE && //; }
+infer-heap-owner infer_local /^bool infer_local(/,/^}/ { s/!through_heap && //; }
+infer-scalar-take infer_local /^bool infer_local(/,/^}/ { /uses\[i_2\] = (unsigned char)AccessMode_value_READ;/d; }
+infer-lost-change infer_local /^bool infer_local(/,/^}/ { /changed_2 = true;/d; }
+forward-extra-param is_forward /^bool is_forward(/,/^}/ { s/f.params != 1/f.params == 0/; }
+forward-nonowner is_forward /^bool is_forward(/,/^}/ { s/ || !f.owning//; }
+forward-side-effect is_forward /^bool is_forward(/,/^}/ { s/f.statements != 1/f.statements == 0/; }
+forward-other-local is_forward /^bool is_forward(/,/^}/ { s/ && value_2.target == f.param//; }
+forward-unresolved is_forward /^bool is_forward(/,/^}/ { s/ && forward_flag(s, value_2.target)//; }
+forward-no-edge is_forward /^bool is_forward(/,/^}/ { s/value_2.edge || //; }
+forward-no-retry find_forwards /^void find_forwards(/,/^}/ { s/^                changed_2 = true;/                changed_2 = false;/; }
+forward-self-cycle find_forwards /^void find_forwards(/,/^}/ { s/found = \(t[0-9]*\);/found = true;/; }
+scan-no-take repeat_inference /^void repeat_inference(/,/^}/ { /uses\[arg_2_4\] = (unsigned char)AccessMode_value_TAKE;/d; }
+scan-no-clear repeat_inference /^void repeat_inference(/,/^}/ { /elements\[local_2_2\] = -1;/d; }
+scan-no-retry repeat_inference /^void repeat_inference(/,/^}/ { s/^                changed_2 = true;/                changed_2 = false;/; }
+scan-ignored-write repeat_inference /^void repeat_inference(/,/^}/ { s/modes\[local_2_2\] != AccessMode_value_READ/modes[local_2_2] == AccessMode_value_TAKE/; }
+scan-skipped-first repeat_inference /^void repeat_inference(/,/^}/ { s/while (i_2 > 0)/while (i_2 > 1)/; }
+scan-lost-retry repeat_inference /^void repeat_inference(/,/^}/ { s/place.heap, changed_2);/place.heap, false);/; }
+input-negative hilen_fn_compiler_valid_inputs /^int32_t hilen_fn_compiler_valid_inputs(/,/^}/ { s/input_2 < 0 || //; }
+input-self hilen_fn_compiler_valid_inputs /^int32_t hilen_fn_compiler_valid_inputs(/,/^}/ { s/input_2 >= limit_2/input_2 > limit_2/; }
+input-later ordered_inputs /^bool ordered_inputs(/,/^}/ { s/valid_inputs(expr_inputs, i_2)/valid_inputs(expr_inputs, u)/; }
+input-statement ordered_inputs /^bool ordered_inputs(/,/^}/ { s/valid_inputs(stmt_inputs, u)/valid_inputs(stmt_inputs, m)/; }
+input-invalid-mode statement_uses /^void statement_uses(/,/^}/ { s/dest1, AccessMode_value_TAKE/dest1, 3/; }
+input-overwrite-parent child_uses /^void child_uses(/,/^}/ { s/dest3 = child_id(i_2, at_2)/dest3 = i_2/; }
+input-overwrite-call child_uses /^void child_uses(/,/^}/ { s/dest12 = child_id(i_2, at_2_2)/dest12 = i_2/; }
+input-wrong-slot write_use /^void write_use(/,/^}/ { s/uses\[dest\] =/uses[0] =/; }

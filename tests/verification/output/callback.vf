@@ -1,0 +1,100 @@
+#define H_OUT 1
+
+typedef struct Item {
+    size_t *drop_refs;
+    Text name;
+} Item;
+
+size_t *h_drop_counter(void);
+    //@ requires hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX;
+    //@ ensures hilen_live |-> k + 1 &*& result != 0 &*& malloc_block(result, sizeof(size_t)) &*& *result |-> 1;
+
+void drop_Item(Item *p);
+    /*@ requires exists<Text>(?name) &*& p->drop_refs |-> ?counter &*& counter != 0 &*&
+        p->name.bytes |-> name.bytes &*& p->name.size |-> name.size &*& p->name.owner |-> name.owner &*&
+        malloc_block(counter, sizeof(size_t)) &*& *counter |-> 1 &*& copied(name, ?xs) &*&
+        hilen_live |-> ?k &*& k >= (name.size == 0 ? 1 : 2); @*/
+    /*@ ensures p->drop_refs |-> 0 &*& p->name.bytes |-> name.bytes &*& p->name.size |-> name.size &*&
+        p->name.owner |-> name.owner &*& hilen_live |-> k - (name.size == 0 ? 1 : 2); @*/
+
+#define h_bytes(p, n, s) write_bytes(p, (size_t)(n), s)
+void write_bytes(const char *p, size_t count, int stream);
+    //@ requires [?f]chars(p, count, ?xs) &*& stream == H_OUT;
+    //@ ensures [f]chars(p, count, xs);
+void h_char(char c, int stream);
+    //@ requires stream == H_OUT;
+    //@ ensures true;
+uint8_t h_byte(Text text, int64_t index);
+    //@ requires [?f]chars(text.bytes, text.size, ?xs) &*& 0 <= index &*& index < text.size;
+    //@ ensures [f]chars(text.bytes, text.size, xs);
+
+@RENDER_HEAD@
+    /*@ requires [?f]chars(@RENDER@.name.bytes, @RENDER@.name.size, ?data) &*& @RENDER@.name.bytes != 0 &*&
+        @RENDER@.name.size <= SIZE_MAX &*& sizeof(struct HStorage) < SIZE_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*& hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    /*@ ensures [f]chars(@RENDER@.name.bytes, @RENDER@.name.size, data) &*& copied(result, data) &*&
+        result.size == @RENDER@.name.size &*& hilen_live |-> (@RENDER@.name.size == 0 ? k : k + 1) &*& hilen_clones |-> c + 1; @*/
+{
+@RENDER_BODY@
+}
+
+@SHOW_HEAD@
+    /*@ requires [?f]chars(@SHOW@.bytes, @SHOW@.size, ?data) &*& @SHOW@.bytes != 0 &*&
+        0 <= @SHOW@.size &*& @SHOW@.size <= SIZE_MAX &*& sizeof(struct HStorage) < SIZE_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 3 <= INT64_MAX &*& hilen_clones |-> ?c &*& 0 <= c &*& c + 2 <= INT64_MAX; @*/
+    //@ ensures [f]chars(@SHOW@.bytes, @SHOW@.size, data) &*& hilen_live |-> k &*& hilen_clones |-> c + 2;
+{
+@create@
+    //@ open copied(item.name, data);
+    //@ if (item.name.size == 0) { close chars((char *)item.name.bytes, 0, nil); }
+@render@
+        //@ open copied(h_rendered, ?rendered);
+        //@ if (h_rendered.size == 0) { close chars((char *)h_rendered.bytes, 0, nil); }
+@write@
+        //@ if (h_rendered.size == 0) { open chars((char *)h_rendered.bytes, 0, _); }
+        //@ close copied(h_rendered, rendered);
+@cleanup@
+    //@ if (item.name.size == 0) { open chars((char *)item.name.bytes, 0, _); }
+    //@ close copied(item.name, data);
+    //@ close exists(item.name);
+@drop@
+}
+
+@TEST_HEAD@
+    /*@ requires [?f]chars(@TEST@.bytes, @TEST@.size, ?data) &*& @TEST@.bytes != 0 &*&
+        0 <= @TEST@.size &*& @TEST@.size <= SIZE_MAX &*& @TEST@.size <= INT64_MAX &*& sizeof(struct HStorage) < SIZE_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 3 <= INT64_MAX &*& hilen_clones |-> ?c &*& 0 <= c &*& c + 2 <= INT64_MAX; @*/
+    /*@ ensures [f]chars(@TEST@.bytes, @TEST@.size, data) &*& hilen_live |-> k &*& hilen_clones |-> c + 2 &*&
+        (result == 0 || result == 1); @*/
+{
+@TEST_BODY@
+}
+
+@SEARCH_HEAD@
+    /*@ requires @SEARCH@->count |-> ?n &*& @SEARCH@->data |-> ?p &*& readable(p, n, ?values) &*&
+        0 <= n &*& pointer_within_limits(p) == true &*& pointer_within_limits((Text *)p + n) == true &*&
+        sizeof(struct HStorage) < SIZE_MAX &*& hilen_live |-> ?k &*& 0 <= k &*& k + 3 <= INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c + 2*n <= INT64_MAX; @*/
+    /*@ ensures @SEARCH@->count |-> n &*& @SEARCH@->data |-> p &*& readable(p, n, values) &*&
+        hilen_live |-> k &*& hilen_clones |-> ?end &*& c <= end &*& end <= c + 2*n &*& (result == 0 || result == 1); @*/
+{
+@init@
+    //@ close visited(p, 0, values, values);
+@loop@
+        /*@ invariant @flag@ == false &*& @SEARCH@->count |-> n &*& @SEARCH@->data |-> p &*& 0 <= @counter@ &*& @counter@ <= n &*&
+            visited(p, @counter@, values, ?rest) &*& readable((Text *)p + @counter@, n - @counter@, rest) &*&
+            hilen_live |-> k &*& hilen_clones |-> c + 2*@counter@; @*/
+        //@ decreases n - @counter@;
+    {
+        //@ mul_mono_l(0, @counter@, sizeof(Text));
+        //@ mul_mono_l(@counter@ + 1, n, sizeof(Text));
+        //@ open readable((Text *)p + @counter@, n - @counter@, rest);
+        //@ assert readable((Text *)p + @counter@ + 1, n - @counter@ - 1, ?tail);
+@load@
+@test@
+        //@ close visited(p, @counter@ + 1, values, tail);
+@branch@
+    }
+    //@ if (!@flag@) { reunite(p, n, n); }
+@return@
+}

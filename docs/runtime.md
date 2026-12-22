@@ -5,6 +5,10 @@ It cannot write local files, open native sockets or start child processes.
 
 ## Text
 
+The [array and text proofs](verification.md) describe how the runtime
+tracks initialized fields, storage shared by several texts and the last
+release of a buffer.
+
 Use `lowercase` and `uppercase` for Unicode case conversion. The
 `characters` array contains one text value per Unicode code point.
 Use `utf16_length` for offsets measured in UTF-16 units. The methods

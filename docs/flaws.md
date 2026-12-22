@@ -4,57 +4,6 @@ Each section names a flaw in the design of Hilen or its compiler and gives
 the proof. The programs build with the installed `hl`. The times are from an
 Apple M1 Pro under Linux.
 
-## A `drop` or `text` method can free what is still in use
-
-[`heap_loans.hl`](../compiler/heap_loans.hl) refuses a change of a heap
-while a part of it is still read, like a slice or the array that `map` runs
-over. It follows the calls that stand in the source. A `drop` method runs with
-no call in the source, and so does a `text` method behind `print`. So the rule
-does not see a change inside of them.
-
-```hilen
-Bag {
-    items: [Text]
-}
-
-Eraser {
-    bag: Weak<Bag>
-}
-
-Eraser {
-    drop {
-        bag.items = []
-    }
-}
-
-clear(w: Weak<Bag>) {
-    eraser = Eraser { bag: w }
-    print("cleared")
-}
-
-note(w: Weak<Bag>, item: Text) -> Text {
-    clear(w)
-    item + "!"
-}
-
-main {
-    h = Heap.new(Bag { items: ["one {1}" "two {2}"] })
-    w = h.weak
-    print(h.items.map(note(w, a)))
-}
-```
-
-`hl run -fsanitize=address -g main.hl` stops with a use after free. The
-paths are cut to the file name:
-
-```text
-ERROR: AddressSanitizer: heap-use-after-free
-READ of size 5 thread T0
-    #2 in h_join values.h:162
-    #3 in note main.hl:22
-    #4 in hilen_main main.hl:28
-```
-
 ## The methods of built-in types live in the checker
 
 The methods of arrays, sets, dictionaries, `Text` and `Option` are matched

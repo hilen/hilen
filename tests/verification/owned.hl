@@ -1,0 +1,6 @@
+main {
+    rows = ["a".bytes "b".bytes]
+    copy = rows.clone()
+    print(rows)
+    print(copy)
+}

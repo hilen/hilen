@@ -1,0 +1,11 @@
+mixed-retain Text_retain s/if (text.owner) text.owner->refs++;/if (text.owner) text.owner->refs += 0;/
+mixed-extra-reference Text_retain s/text.owner->refs++;/text.owner->refs += 2;/
+mixed-release Text_drop s/text.owner->refs--;/text.owner->refs -= 0;/
+mixed-premature Text_drop s/if (text.owner->refs) return;/if (text.owner->refs > 1) return;/
+mixed-duplicate Text_drop s/text_free(text.owner);/text_free(text.owner); text_free(text.owner);/
+mixed-skip h_drop_texts s/h_drop_text(\*slot);/(void)slot;/
+mixed-drop-twice h_drop_texts s/h_drop_text(\*slot);/h_drop_text(*slot); h_drop_text(*slot);/
+mixed-index h_drop_texts s/Text \*slot = (Text \*)list->data + i;/Text *slot = (Text *)list->data;/
+mixed-slice h_drop_texts s/if (!owner) {/if (owner) {/
+mixed-root h_drop_texts s/list = owner;/list = 0;/
+mixed-array-count h_drop_texts s/list->refs--;/list->refs -= 0;/

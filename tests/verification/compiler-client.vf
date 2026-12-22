@@ -1,0 +1,14 @@
+void check_overlap(Array *map, int64_t changed_type, int64_t changed_field, int64_t read_type, int64_t read_field)
+    /*@ requires keys(map, ?prior) &*& 0 <= changed_type &*& changed_type <= 2147483647 &*&
+        0 <= read_type &*& read_type <= 2147483647 &*& -1 <= changed_field &*& changed_field <= 4294967293 &*&
+        -1 <= read_field &*& read_field <= 4294967293; @*/
+    //@ ensures keys(map, _);
+{
+    HeapSummary_value summary = {map, 0, 0};
+    int64_t change = hilen_fn_compiler_heap_key(changed_type, changed_field);
+    int64_t read = hilen_fn_compiler_heap_key(read_type, read_field);
+    summary_change(&summary, 0, change);
+    int32_t hit = summary_reaches(summary, read);
+    //@ if (read_type < changed_type) { assert base_key(read) + 4294967295 < base_key(change); } else if (changed_type < read_type) { assert base_key(change) + 4294967295 < base_key(read); }
+    //@ assert (hit != 0) == (overlaps(prior, read) || (read_type == changed_type && (read_field == changed_field || read_field == -1 || changed_field == -1)));
+}

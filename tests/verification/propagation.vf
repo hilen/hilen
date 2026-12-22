@@ -1,0 +1,98 @@
+
+@@declarations
+bool scan_test(void);
+    //@ requires true;
+    //@ ensures true;
+int64_t binding_count(void);
+    //@ requires true;
+    //@ ensures 0 <= result;
+int64_t input_count(int64_t i);
+    //@ requires true;
+    //@ ensures result == length(input_ids(true, i)) &*& result >= 0;
+int64_t checked_parameter(int64_t at, int64_t n);
+    //@ requires 0 <= at &*& 0 <= n;
+    //@ ensures 0 <= result &*& result < n;
+
+/*@
+lemma void valid_at(list<int> ms, int i)
+    requires forall(ms, legal_mode) == true &*& 0 <= i &*& i < length(ms);
+    ensures legal_mode(nth(i, ms)) == true;
+{
+    mem_nth(i, ms);
+    forall_mem(nth(i, ms), ms, legal_mode);
+}
+
+@*/
+
+int parameter_use(unsigned char *modes, int64_t n, int64_t at)
+    //@ requires uchars(modes, n, ?ms) &*& forall(ms, legal_mode) == true &*& 0 <= at;
+    //@ ensures uchars(modes, n, ms) &*& legal_mode(result) == true;
+{
+    int64_t id = checked_parameter(at, n);
+    //@ valid_at(ms, id);
+    return modes[id];
+}
+
+int64_t read_input(bool expr, int64_t i, int64_t at);
+    //@ requires 0 <= at;
+    //@ ensures at < length(input_ids(expr, i)) &*& result == nth(at, input_ids(expr, i));
+
+int64_t child_id(int64_t i, int64_t at)
+    //@ requires forall(input_ids(true, i), (mode_index)(i)) == true &*& 0 <= at;
+    //@ ensures 0 <= result &*& result < i &*& result == nth(at, input_ids(true, i));
+{
+    int64_t id = read_input(true, i, at);
+    //@ mem_nth(at, input_ids(true, i));
+    //@ forall_mem(id, input_ids(true, i), (mode_index)(i));
+    return id;
+}
+
+int64_t subject_id(int64_t stmt, int64_t u)
+    //@ requires forall(input_ids(false, stmt), (mode_index)(u)) == true;
+    //@ ensures 0 <= result &*& result < u;
+{
+    int64_t id = read_input(false, stmt, 0);
+    //@ mem_nth(0, input_ids(false, stmt));
+    //@ forall_mem(id, input_ids(false, stmt), (mode_index)(u));
+    return id;
+}
+
+void write_use(unsigned char *uses, int64_t u, int64_t limit, int64_t dest, int mode)
+    /*@ requires uchars(uses, u, ?us) &*& forall(us, legal_mode) == true &*& legal_mode(mode) == true &*&
+        0 <= dest &*& dest < limit &*& limit <= u; @*/
+    /*@ ensures uchars(uses, u, ?out) &*& out == update(dest, mode, us) &*&
+        forall(out, legal_mode) == true &*& drop(limit, out) == drop(limit, us); @*/
+{
+    //@ earlier_argument(us, dest, limit, mode);
+    //@ legal_argument(us, dest, mode);
+    uses[dest] = (unsigned char)mode;
+}
+
+@@void statement_uses(unsigned char *uses, int64_t u, int64_t m)
+    /*@ requires uchars(uses, u, ?us) &*& forall(us, legal_mode) == true &*& exists<list<int> >(?ss) &*&
+        length(ss) == m &*& checked_rows(false, u, ss) == true; @*/
+    //@ ensures uchars(uses, u, ?out) &*& forall(out, legal_mode) == true;
+before for (int64_t stmt => open exists(ss);
+after stmt++) => invariant uchars(uses, u, ?current) &*& forall(current, legal_mode) == true &*& 0 <= stmt &*& stmt <= m;
+after stmt++) => @*/ /*@ decreases m - stmt;
+before int64_t dest0 => checked_row(false, u, ss, stmt);
+before int64_t subject_2 => checked_row(false, u, ss, stmt);
+after binding++) => invariant uchars(uses, u, ?prior) &*& forall(prior, legal_mode) == true &*& 0 <= binding &*& binding <= groups;
+after binding++) => @*/ /*@ decreases groups - binding;
+
+@@void child_uses(unsigned char *uses, int64_t u, int64_t i_2, unsigned char *modes, int64_t n)
+    /*@ requires uchars(modes, n, ?ms) &*& forall(ms, legal_mode) == true &*&
+        uchars(uses, u, ?us) &*& forall(us, legal_mode) == true &*& 0 <= i_2 &*& i_2 < u &*&
+        forall(input_ids(true, i_2), (mode_index)(i_2)) == true; @*/
+    //@ ensures uchars(modes, n, ms) &*& uchars(uses, u, ?out) &*& forall(out, legal_mode) == true &*& drop(i_2, out) == drop(i_2, us);
+after item++) => invariant uchars(uses, u, ?current) &*& forall(current, legal_mode) == true &*& drop(i_2, current) == drop(i_2, us) &*& 0 <= item &*& item <= argc;
+after item++) => @*/ /*@ decreases argc - item;
+after literal++) => invariant uchars(uses, u, ?current) &*& forall(current, legal_mode) == true &*& drop(i_2, current) == drop(i_2, us) &*& 0 <= literal &*& literal <= argc;
+after literal++) => @*/ /*@ decreases argc - literal;
+after at_2++) => invariant uchars(uses, u, ?current) &*& forall(current, legal_mode) == true &*& drop(i_2, current) == drop(i_2, us) &*& 1 <= at_2 &*& (at_2 <= argc || at_2 == 1);
+after at_2++) => @*/ /*@ decreases argc - at_2;
+after binding++) => invariant uchars(uses, u, ?current) &*& forall(current, legal_mode) == true &*& drop(i_2, current) == drop(i_2, us) &*& 0 <= binding &*& binding <= groups;
+after binding++) => @*/ /*@ decreases groups - binding;
+after at_2_2++) => invariant uchars(modes, n, ms) &*& uchars(uses, u, ?current) &*& forall(current, legal_mode) == true &*& drop(i_2, current) == drop(i_2, us) &*& 0 <= at_2_2 &*& at_2_2 <= argc;
+after at_2_2++) => @*/ /*@ decreases argc - at_2_2;
+before write_use(uses, u, i_2, dest3 => { assert uchars(uses, u, ?cur); valid_at(cur, i_2); }

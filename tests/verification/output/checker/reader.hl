@@ -1,0 +1,490 @@
+Location {
+    offset: I64 = -1
+    size: I64 = 0
+    included: Bool = false
+    expanded: Bool = false
+    spelling: I64 = -1
+    width: I64 = 0
+}
+
+Node {
+    identity: Text = ""
+    previous: Text = ""
+    reference_id: Text = ""
+    kind: Text = ""
+    name: Text = ""
+    ty: Text = ""
+    operator: Text = ""
+    cast: Text = ""
+    reference: Text = ""
+    reference_kind: Text = ""
+    arrow: Bool = false
+    postfix: Bool = false
+    literal: Text = ""
+    begin: Location = Location {}
+    end: Location = Location {}
+    children: [I64] = []
+}
+
+read_reference(reader: JsonReader, node: Node) -> Result {
+    open_object(reader)?
+    kind = ""
+    name = ""
+    while true {
+        key = field_name(reader)?
+        if key.is_empty {
+            break
+        } else if key == "id" {
+            node.reference_id = reader.quoted?
+        } else if key == "kind" {
+            kind = reader.quoted?
+        } else if key == "name" {
+            name = reader.quoted?
+        } else {
+            reader.skip?
+        }
+    }
+    node.reference_kind = kind
+    node.reference = name
+    Ok
+}
+
+field_name(reader: JsonReader) -> Result<Text> {
+    reader.space()
+    if reader.peek == '}' {
+        reader.at++
+        return Ok("")
+    }
+    if reader.peek == ',' {
+        reader.at++
+        reader.space()
+    }
+    key = reader.quoted?
+    reader.space()
+    if reader.peek != ':' or key.is_empty {
+        return Err("invalid Clang property")
+    }
+    reader.at++
+    reader.space()
+    Ok(key)
+}
+
+open_object(reader: JsonReader) -> Result {
+    reader.space()
+    if reader.peek != '{' {
+        return Err("expected a Clang object")
+    }
+    reader.at++
+    Ok
+}
+
+location(reader: JsonReader) -> Result<Location> {
+    open_object(reader)?
+    point = Location {}
+    spelling = Location {}
+    while true {
+        key = field_name(reader)?
+        if key.is_empty {
+            break
+        } else if key == "offset" {
+            point.offset = reader.number<I64>()?
+        } else if key == "tokLen" {
+            point.size = reader.number<I64>()?
+        } else if key == "spellingLoc" {
+            spelling = location(reader)?
+        } else if key == "expansionLoc" {
+            point = location(reader)?
+            point.expanded = true
+        } else {
+            if key == "includedFrom" {
+                point.included = true
+            }
+            reader.skip?
+        }
+    }
+    if point.expanded and not spelling.included {
+        point.spelling = spelling.offset
+        point.width = spelling.size
+    }
+    Ok(point)
+}
+
+read_range(reader: JsonReader, node: Node) -> Result {
+    open_object(reader)?
+    while true {
+        key = field_name(reader)?
+        if key.is_empty {
+            break
+        } else if key == "begin" {
+            node.begin = location(reader)?
+        } else if key == "end" {
+            node.end = location(reader)?
+        } else {
+            reader.skip?
+        }
+    }
+    Ok
+}
+
+read_type(reader: JsonReader) -> Result<Text> {
+    open_object(reader)?
+    name = ""
+    while true {
+        key = field_name(reader)?
+        if key.is_empty {
+            break
+        } else if key == "qualType" {
+            name = reader.quoted?
+        } else {
+            reader.skip?
+        }
+    }
+    Ok(name)
+}
+
+Declaration {
+    name: Text = ""
+    identity: Text = ""
+    ty: Text = ""
+    kind: Text = ""
+}
+
+record_declaration(node: Node, decl: Declaration) -> Void {
+    decl.name = node.name.clone()
+    decl.identity = node.identity.clone()
+    decl.ty = node.ty.clone()
+    decl.kind = node.kind.clone()
+}
+
+same_binding(ref: Node, decl: Declaration) -> Bool {
+    ref.reference_id == decl.identity and ref.reference == decl.name and
+        ref.reference_kind == decl.kind and ref.ty == decl.ty
+}
+
+Declarations {
+    functions: [Text: Declaration] = [:]
+    aliases: [Text: Text] = [:]
+    members: [Text: Declaration] = [:]
+}
+
+Declarations {
+    member(record: Text, field: Node) -> Result {
+        key = "{record}.{field.name}"
+        if field.kind != "FieldDecl" or field.identity.is_empty or field.name.is_empty or field.ty.is_empty or members.contains(key) {
+            return Err("invalid field {key}")
+        }
+        decl = Declaration {}
+        record_declaration(field, decl)
+        members[key] = decl
+        Ok
+    }
+}
+
+read_children(reader: JsonReader, nodes: [Node], declarations: Declarations, depth: I64) -> Result<[I64]> {
+    if reader.peek != '[' {
+        return Err("expected Clang children")
+    }
+    children: [I64] = []
+    reader.at++
+    reader.space()
+    while reader.peek != ']' {
+        child = read_node(reader, nodes, declarations, depth + 1)?
+        if child >= 0 {
+            children.append(child)
+        }
+        reader.space()
+        if reader.peek == ']' {
+            break
+        }
+        if reader.peek != ',' {
+            return Err("expected another Clang child")
+        }
+        reader.at++
+        reader.space()
+        if reader.peek == ']' {
+            return Err("missing Clang child")
+        }
+    }
+    reader.at++
+    Ok(children)
+}
+
+read_node(reader: JsonReader, nodes: [Node], declarations: Declarations, depth: I64) -> Result<I64> {
+    open_object(reader)?
+    node = Node {}
+    loc = Location {}
+    implicit = false
+    while true {
+        key = field_name(reader)?
+        if key.is_empty {
+            break
+        } else if key == "id" {
+            node.identity = reader.quoted?
+        } else if key == "kind" {
+            node.kind = reader.quoted?
+        } else if key == "name" {
+            node.name = reader.quoted?
+        } else if key == "loc" {
+            loc = location(reader)?
+        } else if key == "isImplicit" {
+            implicit = reader.peek == 't'
+            reader.skip?
+        } else if depth == 1 and loc.included and key == "inner" and node.kind == "RecordDecl" and node.name == "Array" {
+            fields: [Node] = []
+            children = read_children(reader, fields, declarations, depth)?
+            for field in children {
+                declarations.member("Array", fields[field])?
+            }
+        } else if depth == 1 and loc.included and (key != "type" or node.kind != "FunctionDecl" and node.kind != "TypedefDecl") {
+            reader.skip?
+        } else if depth == 1 and key == "inner" and loc.offset < 0 and implicit and node.kind == "TypedefDecl" {
+            reader.skip?
+        } else if key == "range" {
+            read_range(reader, node)?
+        } else if key == "opcode" {
+            node.operator = reader.quoted?
+        } else if key == "castKind" {
+            node.cast = reader.quoted?
+        } else if key == "referencedDecl" {
+            read_reference(reader, node)?
+        } else if key == "previousDecl" {
+            node.previous = reader.quoted?
+        } else if key == "referencedMemberDecl" {
+            node.reference_id = reader.quoted?
+        } else if key == "isArrow" {
+            node.arrow = reader.peek == 't'
+            reader.skip?
+        } else if key == "isPostfix" {
+            node.postfix = reader.peek == 't'
+            reader.skip?
+        } else if key == "value" and node.kind == "IntegerLiteral" {
+            node.literal = reader.quoted?
+        } else if key == "type" {
+            node.ty = read_type(reader)?
+        } else if key == "inner" {
+            node.children = read_children(reader, nodes, declarations, depth)?
+        } else {
+            reader.skip?
+        }
+    }
+    if depth == 1 {
+        if node.kind == "FunctionDecl" {
+            if node.identity.is_empty or node.name.is_empty or node.ty.is_empty or declarations.functions.contains(node.identity) {
+                return Err("invalid function declaration {node.name}")
+            }
+            decl = Declaration {}
+            record_declaration(node, decl)
+            declarations.functions[node.identity.clone()] = decl
+        } else if loc.included and node.kind == "TypedefDecl" and (node.name == "size_t" or node.name == "Array") {
+            if node.ty.is_empty or declarations.aliases.contains(node.name) and declarations.aliases[node.name] != node.ty {
+                return Err("invalid header alias {node.name}")
+            }
+            declarations.aliases[node.name.clone()] = node.ty.clone()
+        }
+        if loc.included or loc.offset < 0 and implicit and node.kind == "TypedefDecl" {
+            return Ok(-1)
+        }
+        if loc.offset < 0 {
+            return Err("unlocated declaration {node.kind} {node.name}")
+        }
+    }
+    id = nodes.count
+    nodes.append(node)
+    Ok(id)
+}
+
+subtree_start(children: [I64], starts: [I64]) -> I64 {
+    parent = starts.count
+    first = parent
+    next = parent
+    for i = 0..children.count {
+        child = children[i]
+        if child < 0 or child >= parent {
+            return -1
+        }
+        start = starts[child]
+        if start < 0 or start > child {
+            return -1
+        }
+        if first == parent {
+            first = start
+        } else if start != next {
+            return -1
+        }
+        next = child + 1
+    }
+    if next != parent {
+        return -1
+    }
+    first
+}
+
+range_end(total: I64, first: I64, width: I64, last: I64, size: I64) -> I64 {
+    if total < 0 or first < 0 or last < first or width <= 0 or size <= 0 {
+        return -1
+    }
+    if last > total - size or first > total - width {
+        return -1
+    }
+    if first + width > last + size {
+        return -1
+    }
+    last + size
+}
+
+implicit_child(parent: Text, child: Text, position: I64) -> Bool {
+    if parent == "ForStmt" {
+        return position == 1 and child == ""
+    }
+    if parent == "InitListExpr" {
+        return child == "ImplicitValueInitExpr"
+    }
+    if position != 0 {
+        return false
+    }
+    parent == "TypedefDecl" and child == "ElaboratedType" or parent == "ElaboratedType" and child == "RecordType"
+}
+
+valid_structure(nodes: [Node], starts: [I64]) -> Bool {
+    if nodes.is_empty or not starts.is_empty {
+        return false
+    }
+    for i = 0..nodes.count {
+        start = subtree_start(nodes[i].children, starts)
+        if start < 0 {
+            return false
+        }
+        starts.append(start)
+    }
+    starts[nodes.count - 1] == 0
+}
+
+Unit {
+    source: Text
+    nodes: [Node] = []
+    root: I64 = -1
+    declarations: Declarations = Declarations {}
+    fields: [Text: Text] = [:]
+    layouts: [Text: I64] = [:]
+    trusted: [Text] = []
+    drop_prototype: I64 = -1
+}
+
+Unit {
+    structure -> Result {
+        if nodes.is_empty or root != nodes.count - 1 or nodes[root].kind != "TranslationUnitDecl" {
+            return Err("unaccounted syntax root")
+        }
+        starts: [I64] = []
+        if not valid_structure(nodes, starts) {
+            return Err("invalid child sequence at node {starts.count}")
+        }
+        ends: [I64] = []
+        for id = 0..nodes.count {
+            node = nodes[id]
+            unlocated = node.begin.offset == -1 and node.begin.size == 0 and node.end.offset == -1 and node.end.size == 0
+            after = -1
+            if not unlocated {
+                after = range_end(source.size, node.begin.offset, node.begin.size, node.end.offset, node.end.size)
+                if after < 0 or node.begin.included or node.end.included or id == root {
+                    return Err("invalid source range for {node.kind} at node {id}")
+                }
+            }
+            for position = 0..node.children.count {
+                child = node.children[position]
+                if ends[child] < 0 {
+                    if not implicit_child(node.kind, nodes[child].kind, position) {
+                        return Err("unlocated child of {node.kind} at node {child}")
+                    }
+                } else if id != root and (nodes[child].begin.offset < node.begin.offset or ends[child] > after) {
+                    return Err("child outside source range at node {id}")
+                }
+            }
+            ends.append(after)
+        }
+        Ok
+    }
+
+    raw(id: I64) -> Text {
+        node = nodes[id].clone()
+        after = node.end.offset + node.end.size
+        source.part(node.begin.offset, after - 1).clone()
+    }
+
+    line(id: I64) -> Text {
+        value = raw(id)
+        if nodes[id].kind == "CallExpr" and value == "h_push" {
+            value = source.part(nodes[id].begin.offset, source.size - 1).split(";")[0].clone()
+        }
+        value.lines.filter(not a.starts_with("#line ")).map(a.trim.clone()).filter(not a.is_empty).join(" ")
+    }
+
+    parse(dump: Text) -> Result {
+        reader = JsonReader { text: dump at: 0 }
+        root = read_node(reader, nodes, declarations, 0)?
+        reader.space()
+        if reader.at != reader.text.size {
+            return Err("incomplete Clang tree")
+        }
+        structure?
+        known = contracts
+        names = Set<Text>()
+        top = nodes[root].children.clone()
+        for i = 0..top.count {
+            id = top[i]
+            node = nodes[id].clone()
+            name = node.name.clone()
+            if node.kind == "RecordDecl" {
+                if i + 1 >= top.count or node.children.is_empty {
+                    return Err("incomplete record")
+                }
+                alias = top[i + 1]
+                if nodes[alias].kind != "TypedefDecl" or nodes[alias].name != name or not line(alias).contains(line(id)) {
+                    return Err("unsupported record {name}")
+                }
+                for field in node.children {
+                    declarations.member(name, nodes[field])?
+                }
+                payload = nodes[node.children.last!].clone()
+                if payload.kind != "FieldDecl" or not regex.compile("f[0-9]+")?.matches(payload.name)? and
+                    not (name == "Item" and payload.name == "name") {
+                    return Err("unsupported payload")
+                }
+                fields[name.clone()] = payload.name.clone()
+                layouts[name] = alias
+                continue
+            }
+            if name == "Item_drop" and node.kind == "FunctionDecl" {
+                if drop_prototype < 0 and line(id) == "static void Item_drop(Item self)" and node.ty == "void (Item)" {
+                    drop_prototype = id
+                    continue
+                }
+                if drop_prototype < 0 or nodes[drop_prototype].identity != node.previous or node.ty != "void (Item)" {
+                    return Err("unmatched item drop declaration")
+                }
+            }
+            if not names.insert(name.clone()) {
+                return Err("duplicate declaration {name}")
+            }
+            if known.contains(name) {
+                expected = known[name].clone()
+                for ty in fields.keys {
+                    expected = expected.replace("@{ty}", fields[ty])
+                }
+                if line(id) != expected {
+                    return Err("changed helper or layout {name}")
+                }
+                trusted.append(name)
+            } else if node.kind != "FunctionDecl" or node.children.is_empty or nodes[node.children.last!].kind != "CompoundStmt" {
+                return Err("unsupported declaration {name}")
+            }
+        }
+        if not names.contains("main") or not names.contains("hilen_main") {
+            return Err("missing entry")
+        }
+        if drop_prototype >= 0 and not names.contains("Item_drop") {
+            return Err("missing item drop definition")
+        }
+        Ok
+    }
+}

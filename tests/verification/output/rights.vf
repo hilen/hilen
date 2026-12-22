@@ -1,0 +1,71 @@
+//@ #include <nat.gh>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
+typedef struct Array {ARRAY_FIELDS} Array;
+
+enum State { EMPTY, VIEW, OWNED, SPENT, CLEARED };
+
+/*@
+fixpoint bool balanced(int state, list<int> events) {
+    switch (events) {
+        case nil: return state != OWNED;
+        case cons(e, rest):
+            return e == 'o' ? state == EMPTY && balanced(OWNED, rest) :
+                   e == 'b' ? state == EMPTY && balanced(VIEW, rest) :
+                   e == 'r' ? state == VIEW && balanced(OWNED, rest) :
+                   e == 'u' ? (state == VIEW || state == OWNED) && balanced(state, rest) :
+                   e == 'z' ? state == SPENT && balanced(CLEARED, rest) :
+                   e == 'd' && state == CLEARED ? balanced(CLEARED, rest) :
+                   (e == 't' || e == 'd') && state == OWNED && balanced(SPENT, rest);
+    }
+}
+
+fixpoint int acquisitions(list<int> events) {
+    switch (events) {
+        case nil: return 0;
+        case cons(e, rest): return (e == 'o' || e == 'r' ? 1 : 0) + acquisitions(rest);
+    }
+}
+
+fixpoint int releases_before_clear(list<int> events) {
+    switch (events) {
+        case nil: return 0;
+        case cons(e, rest): return e == 'z' ? 0 : (e == 't' || e == 'd' ? 1 : 0) + releases_before_clear(rest);
+    }
+}
+
+lemma void conserve(int state, list<int> events)
+    requires balanced(state, events) == true;
+    ensures 0 <= acquisitions(events) &*& acquisitions(events) <= (state == EMPTY || state == VIEW ? 1 : 0) &*&
+        (state == CLEARED || releases_before_clear(events) == acquisitions(events) + (state == OWNED ? 1 : 0));
+{
+    switch (events) {
+        case nil:
+        case cons(e, rest):
+            if (e == 'o' || e == 'r') { conserve(OWNED, rest); }
+            else if (e == 'b') { conserve(VIEW, rest); }
+            else if (e == 'u') { conserve(state, rest); }
+            else if (e == 'z' || state == CLEARED) { conserve(CLEARED, rest); }
+            else { conserve(SPENT, rest); }
+    }
+}
+@*/
+
+SIGNATURE
+    /*@ requires [?f]events_2->data |-> ?p &*& [?g]events_2->count |-> ?n &*&
+        [?r]integers_(p, 1, false, n, ?xs) &*& (n == 0 || has_type(p, &typeid(uint8_t))); @*/
+    /*@ ensures [f]events_2->data |-> p &*& [g]events_2->count |-> n &*& [r]integers_(p, 1, false, n, xs) &*&
+        (result != 0) == balanced(EMPTY, xs) &*&
+        (result == 0 || acquisitions(xs) <= 1 && releases_before_clear(xs) == acquisitions(xs)); @*/
+{
+START
+        /*@ invariant [f]events_2->data |-> p &*& [g]events_2->count |-> n &*& [r]integers_(p, 1, false, n, xs) &*&
+            0 <= i &*& i <= n &*& balanced(EMPTY, xs) == balanced(state_2, drop(i, xs)); @*/
+        //@ decreases n - i;
+    {
+        //@ drop_n_plus_one(i, xs);
+BODY
+    //@ if (state_2 != OWNED) { conserve(EMPTY, xs); }
+END

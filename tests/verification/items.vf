@@ -1,0 +1,167 @@
+
+@@declarations
+typedef struct Item {
+ITEM_FIELDS
+} Item;
+
+size_t *counter_alloc(size_t bytes);
+    //@ requires bytes == sizeof(size_t);
+    //@ ensures result == 0 ? true : malloc_block(result, bytes) &*& *result |-> _;
+
+void counter_free(size_t *ptr);
+    //@ requires malloc_block(ptr, sizeof(size_t)) &*& *ptr |-> 0;
+    //@ ensures true;
+
+/*@
+predicate held(size_t *counter, HStorage *owner, int refs) =
+    counter != 0 &*& malloc_block(counter, sizeof(size_t)) &*& *counter |-> refs &*&
+    (owner == 0 ? true : owner->refs |-> refs &*& last_owner(owner, _));
+
+predicate item_fields(Item *p; size_t *counter, HStorage *owner) =
+    struct_Text_padding(&p->name) &*& struct_TextView_padding(&p->name.view) &*&
+    p->drop_refs |-> counter &*& p->name.owner |-> owner &*&
+    p->name.view.bytes |-> ?bytes &*& p->name.view.length |-> ?len;
+@*/
+
+@@[[maybe_unused]] static _Atomic size_t *h_drop_counter(void)
+    //@ requires hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX;
+    //@ ensures hilen_live |-> k + 1 &*& result != 0 &*& malloc_block(result, sizeof(size_t)) &*& *result |-> 1;
+
+@@static inline void h_retain_Item(Item value)
+    //@ requires held(value.drop_refs, value.name.owner, 1);
+    //@ ensures held(value.drop_refs, value.name.owner, 2);
+before if (value.drop_refs) => open held(value.drop_refs, value.name.owner, 1);
+before h_retain_text => close references(value.name.owner, value.name.owner == 0 ? 0 : 1);
+finish open references(value.name.owner, _);
+finish close held(value.drop_refs, value.name.owner, 2);
+
+@@static void Item_drop(Item self)
+    //@ requires self.drop_refs == 0 &*& ghost_cell<int>(?id, 0) &*& self.name.view.length <= INT64_MAX &*& INT64_MIN <= self.name.view.length;
+    //@ ensures ghost_cell<int>(id, 1);
+before hilen_print_int64_line => ghost_cell_mutate(id, 1);
+
+@@static void drop_Item(Item *self)
+    /*@ requires item_fields(self, ?counter, ?owner) &*& held(counter, owner, ?r) &*& (r == 1 || r == 2) &*&
+        hilen_live |-> ?k &*& k >= (owner == 0 ? 1 : 2); @*/
+    /*@ ensures item_fields(self, r == 1 ? (size_t *)0 : counter, owner) &*&
+        (r == 1 ? hilen_live |-> k - (owner == 0 ? 1 : 2) : held(counter, owner, 1) &*& hilen_live |-> k); @*/
+before if (self->drop_refs) => open item_fields(self, counter, owner);
+before if (self->drop_refs) => open held(counter, owner, r);
+before if (self->drop_refs) => int id = create_ghost_cell<int>(0);
+before h_drop_text => assert ghost_cell<int>(id, r == 1 ? 1 : 0);
+before h_drop_text => ghost_cell_leak(id);
+before h_drop_text => close references(owner, owner == 0 ? 0 : r);
+before h_drop_text => if (owner != 0 && r == 1) { open last_owner(owner, _); }
+finish close item_fields(self, r == 1 ? (size_t *)0 : counter, owner);
+finish if (r == 2) { close held(counter, owner, 1); }
+
+@@static inline void h_drop_Item(Item value)
+    /*@ requires held(value.drop_refs, value.name.owner, 1) &*& hilen_live |-> ?k &*&
+        k >= (value.name.owner == 0 ? 1 : 2); @*/
+    //@ ensures hilen_live |-> k - (value.name.owner == 0 ? 1 : 2);
+before drop_Item(&local); => close item_fields(&local, value.drop_refs, value.name.owner);
+finish open item_fields(&local, _, _);
+
+@@declarations
+/*@
+predicate item_slots(Item *p, int n, int cost) =
+    n >= 0 &*& (n == 0 ? cost == 0 :
+        struct_Item_padding(p) &*& item_fields(p, ?counter, ?owner) &*& held(counter, owner, 1) &*&
+        item_slots(p + 1, n - 1, ?rest) &*& rest >= 0 &*& cost == rest + (owner == 0 ? 1 : 2));
+
+predicate item_gap(Item *p, int n, int i, int cost, HStorage *selected) =
+    0 <= i &*& i < n &*& struct_Item_padding(p) &*&
+    (i == 0 ?
+        item_slots(p + 1, n - 1, ?rest) &*& rest >= 0 &*& cost == rest + (selected == 0 ? 1 : 2) :
+        item_fields(p, ?counter, ?owner) &*& held(counter, owner, 1) &*&
+        item_gap(p + 1, n - 1, i - 1, ?rest, selected) &*& rest >= 0 &*& cost == rest + (owner == 0 ? 1 : 2));
+
+lemma void select_item(Item *p, int n, int i)
+    requires item_slots(p, n, ?cost) &*& 0 <= i &*& i < n;
+    ensures item_gap(p, n, i, cost, ?s) &*& item_fields(p + i, ?c, s) &*& held(c, s, 1) &*& cost >= (s == 0 ? 1 : 2);
+{
+    open item_slots(p, n, cost);
+    if (i > 0) {
+        select_item(p + 1, n - 1, i - 1);
+    }
+    assert item_fields(p + i, ?counter, ?owner);
+    close item_gap(p, n, i, cost, owner);
+}
+
+lemma void restore_item(Item *p, int n, int i, int cost)
+    requires item_gap(p, n, i, cost, ?s) &*& item_fields(p + i, ?c, s) &*& held(c, s, 1);
+    ensures item_slots(p, n, cost);
+{
+    open item_gap(p, n, i, cost, s);
+    if (i > 0) {
+        assert item_gap(p + 1, n - 1, i - 1, ?rest, s);
+        restore_item(p + 1, n - 1, i - 1, rest);
+    }
+    close item_slots(p, n, cost);
+}
+
+predicate item_array(Array *a, int live, int left, Array *survivor, int count) =
+    0 <= left &*& left <= live &*& live <= INT64_MAX - 1 &*&
+    (a == 0 ? live == left &*& survivor == 0 :
+        a->refs |-> ?r &*& r > 0 &*&
+        (r > 1 ? survivor == a &*& count == r - 1 &*& live == left :
+            malloc_block_Array(a) &*& a->owner |-> ?parent &*& a->data |-> ?p &*&
+            a->count |-> ?n &*& a->capacity |-> ?cap &*&
+            (parent != 0 ? item_array(parent, live - 1, left, survivor, count) :
+                survivor == 0 &*& 0 <= n &*& n <= cap &*& cap * sizeof(Item) <= SIZE_MAX &*&
+                item_slots(p, n, ?cost) &*& cost >= 0 &*&
+                live == left + cost + (cap == 0 ? 1 : 2) &*&
+                (cap == 0 ? p == 0 :
+                    p != 0 &*& pointer_within_limits(p) == true &*& malloc_block(p, cap * sizeof(Item)) &*&
+                    pointer_within_limits(p + cap * sizeof(Item)) == true &*&
+                    chars_((char *)p + n * sizeof(Item), (cap - n) * sizeof(Item), _)))));
+@*/
+
+@@static inline void h_drop_Item_list(Array * value)
+    //@ requires item_array(value, ?live, ?left, ?survivor, ?count) &*& hilen_live |-> live;
+    //@ ensures hilen_live |-> left &*& (survivor == 0 ? true : survivor->refs |-> count);
+before if (!value) => open item_array(value, live, left, survivor, count);
+before for (int64_t => assert value->count |-> ?n &*& value->capacity |-> ?cap &*& value->data |-> ?p;
+before for (int64_t => close chars_((char *)p, 0, nil);
+after i++) => invariant value->data |-> p &*& value->count |-> n &*& 0 <= i &*& i <= n &*&
+after i++) => chars_((char *)p, i * sizeof(Item), _) &*& item_slots((Item *)p + i, n - i, ?cost) &*& cost >= 0 &*&
+after i++) => hilen_live |-> left + cost + (cap == 0 ? 0 : 1) &*& left + cost + (cap == 0 ? 0 : 1) < live;
+before Item *slot => mul_mono_l(0, i, sizeof(Item));
+before Item *slot => mul_mono_l(i + 1, cap, sizeof(Item));
+before h_drop_Item(*slot); => open item_slots(slot, n - i, cost);
+before h_drop_Item(*slot); => open item_fields(slot, ?counter, ?owner);
+after h_drop_Item(*slot); => { open_struct(slot); chars__join((char *)p); }
+before Array_free_storage => open item_slots((Item *)p + n, 0, _);
+before Array_free_storage => if (cap == 0) { open chars_((char *)p, 0, _); } else { chars__join((char *)p); }
+
+@@static Result_2 check_item(int64_t size, int64_t fail)
+    //@ requires true;
+    //@ ensures result.f2.owner == 0 &*& result.tag == (size == fail ? RESULT_ERR : RESULT_OK);
+
+@@static Item take_item(Item item)
+    //@ requires true;
+    //@ ensures result == item;
+
+@@static Result_2 walk_items(Array *items, int64_t skip, int64_t stop, int64_t leave, int64_t fail)
+    /*@ requires items != 0 &*& items->refs |-> 1 &*& header(items, 0, ?cap, ?p, ?n) &*&
+        0 <= n &*& n <= cap &*& cap * sizeof(Item) <= SIZE_MAX &*& item_slots(p, n, ?cost) &*& cost >= 0 &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + cap * sizeof(Item)) == true &*&
+        (cap == 0 ? p == 0 : p != 0 &*& malloc_block(p, cap * sizeof(Item)) &*&
+            chars_((char *)p + n * sizeof(Item), (cap - n) * sizeof(Item), _)) &*&
+        hilen_live |-> ?live &*& live < INT64_MAX &*& live >= cost + (cap == 0 ? 1 : 2); @*/
+    //@ ensures result.f2.owner == 0 &*& hilen_live |-> live - cost - (cap == 0 ? 1 : 2);
+before for (int64_t => open header(v11, 0, cap, p, n);
+before for (int64_t => int left = live - cost - (cap == 0 ? 1 : 2);
+after i++) => invariant 0 <= i &*& i <= n &*& v11->count |-> n &*& v11->data |-> p &*&
+after i++) => malloc_block_Array(v11) &*& v11->owner |-> 0 &*& v11->capacity |-> cap &*& v11->refs |-> 1 &*&
+after i++) => (cap == 0 ? p == 0 : malloc_block(p, cap * sizeof(Item)) &*&
+after i++) => chars_((char *)p + n * sizeof(Item), (cap - n) * sizeof(Item), _)) &*&
+after i++) => item_slots(p, n, cost) &*& hilen_live |-> live;
+before Item *slot => mul_mono_l(0, i, sizeof(Item));
+before Item *slot => mul_mono_l(i + 1, cap, sizeof(Item));
+before Item *slot => select_item(p, n, i);
+before Item item = => open item_fields(slot, ?counter, ?owner);
+before h_retain_Item => close item_fields(slot, counter, owner);
+before drop_Item(&received); => close item_fields(&received, counter, owner);
+after drop_Item(&received); => { open item_fields(&received, counter, owner); restore_item(p, n, i, cost); }
+before h_drop_Item_list(items); => close item_array(0, left, left, 0, 0);

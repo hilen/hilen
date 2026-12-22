@@ -1,0 +1,267 @@
+
+void append_and_release(void *src, const hilen_type *type, int64_t times)
+    //@ requires [?f]type->size |-> ?width &*& width <= SIZE_MAX &*& chars(src, width, ?v) &*& width > 0 &*& times >= 0 &*& hilen_live |-> 0;
+    //@ ensures [f]type->size |-> width &*& chars(src, width, v) &*& hilen_live |-> 0;
+{
+    Array empty = Array_new(0, type);
+    Array a = empty;
+    int64_t i = 0;
+    while (i < times)
+        /*@ invariant [f]type->size |-> width &*& 0 <= i &*& i <= times &*& chars(src, width, v) &*&
+                      array(&a, width, i, ?c, ?xs) &*& (i == 0) == (c == 0) &*&
+                      hilen_live |-> (i == 0 ? 0 : 1); @*/
+    {
+        Array_append(&a, type, src);
+        i++;
+    }
+    //@ open array(&a, width, i, c, xs);
+    //@ open growable(&a, width, i, c, xs);
+    //@ if (c > 0) { mul_mono_l(1, c, width); }
+    Array_free_storage(&a);
+}
+
+// Dropping both earlier handles must leave the nested view readable.
+char read_nested(Array *root, size_t width, int64_t first, int64_t last,
+                 int64_t start, int64_t end, int64_t index, size_t byte)
+    /*@ requires root != 0 &*& malloc_block_Array(root) &*& root->owner |-> 0 &*&
+            root->refs |-> 1 &*& array(root, width, ?n, ?cap, ?xs) &*& hilen_live |-> 2 &*&
+            0 <= first &*& first <= last &*& last < n &*&
+            0 <= start &*& start <= end &*& end <= last - first &*&
+            0 <= index &*& index <= end - start &*& byte < width; @*/
+    /*@ ensures hilen_live |-> 0 &*& result == nth((first + start + index) * width + byte, xs); @*/
+{
+    //@ open array(root, width, n, cap, xs);
+    //@ open growable(root, width, n, cap, xs);
+    //@ assert root->data |-> ?p;
+    //@ mul_mono_l(1, cap, width);
+    //@ mul_mono_l(n, cap, width);
+    //@ open storage(p, n * width, cap * width, xs);
+    Array *outer = h_Array_slice_at(root, first, last, width, 0, 0);
+    //@ mul_mono_l(0, first, width);
+    //@ mul_mono_l(first, last + 1, width);
+    //@ chars_split(p, first * width);
+    //@ chars_split((char *)p + first * width, (last - first + 1) * width);
+    Array *inner = h_Array_slice_at(outer, start, end, width, 0, 0);
+    //@ close pending(root, root, 3, 4);
+    h_drop_list(root);
+    //@ close pending(outer, root, 2, 3);
+    h_drop_list(outer);
+    //@ mul_mono_l(0, start, width);
+    //@ mul_mono_l(start, end + 1, width);
+    //@ chars_split((char *)p + first * width, start * width);
+    //@ chars_split((char *)p + (first + start) * width, (end - start + 1) * width);
+    char *slot = h_slot(inner, index, width, 0, 0);
+    //@ assert slot == (char *)p + (first + start + index) * width;
+    //@ chars_join((char *)p + (first + start) * width);
+    //@ chars_join((char *)p + first * width);
+    //@ chars_join((char *)p + first * width);
+    //@ chars_join(p);
+    //@ assert chars(p, n * width, xs);
+    //@ mul_mono_l(0, first + start + index, width);
+    //@ mul_mono_l(first + start + index + 1, n, width);
+    //@ int offset = (first + start + index) * width + byte;
+    //@ chars_limits(p);
+    //@ chars_split(p, offset);
+    //@ open chars(slot + byte, n * width - offset, _);
+    char value = slot[byte];
+    //@ close chars(slot + byte, n * width - offset, _);
+    //@ chars_join(p);
+    //@ nth_drop(0, offset, xs);
+    //@ close storage(p, n * width, cap * width, xs);
+    //@ close pending(inner, root, 1, 0);
+    h_drop_list(inner);
+    return value;
+}
+
+// A popped slot is readable until the caller returns its bytes to spare capacity.
+char read_popped_byte(Array *a, const hilen_type *type, size_t byte)
+    /*@ requires [?f]type->size |-> ?w &*& byte < w &*& w <= SIZE_MAX &*&
+            array(a, w, ?n, ?cap, ?xs) &*& n > 0; @*/
+    /*@ ensures [f]type->size |-> w &*& array(a, w, n - 1, cap, take((n - 1) * w, xs)) &*&
+            result == nth((n - 1) * w + byte, xs); @*/
+{
+    Option popped = Array_pop(a, type);
+    //@ assert a->data |-> ?p;
+    //@ mul_mono_l(0, n - 1, w);
+    //@ mul_mono_l(n, cap, w);
+    //@ open storage(p, n * w, cap * w, xs);
+    //@ int offset = (n - 1) * w + byte;
+    //@ chars_limits(p);
+    //@ chars_split(p, offset);
+    char *slot = popped.value;
+    //@ open chars(slot + byte, n * w - offset, _);
+    char value = slot[byte];
+    //@ close chars(slot + byte, n * w - offset, _);
+    //@ chars_join(p);
+    //@ nth_drop(0, offset, xs);
+    //@ chars_split(p, (n - 1) * w);
+    //@ chars_chars__join(slot);
+    return value;
+}
+
+void insert_then_remove(Array *a, int64_t index, const hilen_type *type, void *value)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            array(a, w, ?n, ?cap, ?xs) &*& 0 <= index &*& index <= n &*&
+            [?r]chars(value, w, ?v) &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [t]type->size |-> w &*& array(a, w, n, ?c, xs) &*&
+            [r]chars(value, w, v) &*& hilen_live |-> (cap == 0 ? k + 1 : k); @*/
+{
+    //@ open array(a, w, n, cap, xs);
+    //@ open growable(a, w, n, cap, xs);
+    //@ mul_mono_l(0, index, w);
+    //@ mul_mono_l(index, n, w);
+    Array_insert(a, index, type, value);
+    Array_remove_at(a, index, (size_t)type->size);
+    //@ int offset = index * w;
+    //@ take_append(offset, take(offset, xs), append(v, drop(offset, xs)));
+    //@ drop_append(offset, take(offset, xs), append(v, drop(offset, xs)));
+    //@ drop_append(w, v, drop(offset, xs));
+}
+
+// Insertion transfers one release obligation. Removal consumes just that obligation.
+void insert_owned_then_release(Array *a, int64_t index, const hilen_type *type, void *value)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            [?f]type->release |-> ?destroy &*& destroy != 0 &*& [?g]type->inner |-> ?inner &*&
+            [_]is_hilen_on_element(destroy, w, inner, destroy, false) &*&
+            array(a, w, ?n, ?cap, ?xs) &*& elements(destroy, inner, w, n, xs) &*&
+            0 <= index &*& index <= n &*& chars(value, w, ?v) &*& disposable(destroy)(inner, v) &*&
+            hilen_live |-> ?live &*& 0 < live &*& live < INT64_MAX &*& hilen_clones |-> ?clones &*& clones >= 0; @*/
+    /*@ ensures [t]type->size |-> w &*& [f]type->release |-> destroy &*& [g]type->inner |-> inner &*&
+            array(a, w, n, ?c, xs) &*& elements(destroy, inner, w, n, xs) &*&
+            chars(value, w, v) &*& counters(); @*/
+{
+    //@ open array(a, w, n, cap, xs);
+    //@ open growable(a, w, n, cap, xs);
+    //@ mul_mono_l(0, index, w);
+    //@ mul_mono_l(index, n, w);
+    //@ int offset = index * w;
+    //@ split_elements(destroy, inner, w, index, n - index, take(offset, xs), drop(offset, xs));
+    Array_insert(a, index, type, value);
+    //@ add_element(destroy, inner, w, index, take(offset, xs), v);
+    //@ join_elements(destroy, inner, w, index + 1, n - index, append(take(offset, xs), v), drop(offset, xs));
+    //@ append_assoc(take(offset, xs), v, drop(offset, xs));
+    //@ close counters();
+    Array_remove(a, index, type);
+    //@ take_append(offset, take(offset, xs), append(v, drop(offset, xs)));
+    //@ drop_append(offset, take(offset, xs), append(v, drop(offset, xs)));
+    //@ drop_append(w, v, drop(offset, xs));
+}
+
+void take_last(Array *a, const hilen_type *type, void *target)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            [?f]type->release |-> ?destroy &*& destroy != 0 &*& [?g]type->inner |-> ?inner &*&
+            array(a, w, ?n, ?cap, ?xs) &*& n > 0 &*& elements(destroy, inner, w, n, xs) &*&
+            chars_(target, w, _); @*/
+    /*@ ensures [t]type->size |-> w &*& [f]type->release |-> destroy &*& [g]type->inner |-> inner &*&
+            array(a, w, n - 1, cap, take((n - 1) * w, xs)) &*&
+            elements(destroy, inner, w, n - 1, take((n - 1) * w, xs)) &*&
+            chars(target, w, drop((n - 1) * w, xs)) &*& disposable(destroy)(inner, drop((n - 1) * w, xs)); @*/
+{
+    Option last = Array_pop(a, type);
+    //@ assert a->data |-> ?p;
+    //@ mul_mono_l(0, n - 1, w);
+    //@ mul_mono_l(n, cap, w);
+    //@ open storage(p, n * w, cap * w, xs);
+    //@ int offset = (n - 1) * w;
+    //@ chars_split(p, offset);
+    //@ split_elements(destroy, inner, w, n - 1, 1, take(offset, xs), drop(offset, xs));
+    //@ open elements(destroy, inner, w, 1, drop(offset, xs));
+    //@ open elements(destroy, inner, w, 0, _);
+    memcpy(target, last.value, (size_t)type->size);
+    //@ chars_chars__join(last.value);
+}
+
+void clone_then_release(Array *a, const hilen_type *type)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            [?g]type->inner |-> ?inner &*& [?f]type->release |-> ?destroy &*& [?b]type->clone |-> ?copy &*&
+            destroy != 0 &*& copy != 0 &*& [_]is_hilen_on_element(copy, w, inner, destroy, true) &*&
+            [_]is_hilen_on_element(destroy, w, inner, destroy, false) &*&
+            a->owner |-> 0 &*& a->refs |-> 0 &*& array(a, w, ?n, ?cap, ?xs) &*& cap > 0 &*&
+            elements(destroy, inner, w, n, xs) &*& hilen_live |-> ?live &*& 0 < live &*& live < INT64_MAX &*&
+            hilen_clones |-> ?clones &*& 0 <= clones &*& clones < INT64_MAX; @*/
+    /*@ ensures [t]type->size |-> w &*& [g]type->inner |-> inner &*&
+            [f]type->release |-> destroy &*& [b]type->clone |-> copy &*&
+            a->owner |-> 0 &*& a->refs |-> 0 &*& array(a, w, n, cap, xs) &*&
+            elements(destroy, inner, w, n, xs) &*&
+            hilen_live |-> ?left &*& left >= 0 &*& hilen_clones |-> ?total &*& total >= 0; @*/
+{
+    //@ open array(a, w, n, cap, xs);
+    //@ open growable(a, w, n, cap, xs);
+    //@ assert a->data |-> ?p;
+    //@ mul_mono_l(1, cap, w);
+    //@ open storage(p, n * w, cap * w, xs);
+    Array other = Array_clone(a, type);
+    //@ open counters();
+    Array_drop(other, type);
+    //@ close storage(p, n * w, cap * w, xs);
+}
+
+// A concrete element owns a separate byte allocation. Copying the pointer cannot create a second owner.
+/*@
+predicate_family_instance disposable(release_byte)(void *inner, list<char> bytes) =
+    inner == 0 &*& storage(pointer_of_chars(bytes), 1, 1, ?contents);
+@*/
+
+void release_byte(void *slot, const hilen_type *inner)
+    /*@ requires inner == 0 &*& chars(slot, sizeof(void *), ?xs) &*&
+            disposable(release_byte)(0, xs) &*& counters(); @*/
+    //@ ensures chars(slot, sizeof(void *), xs) &*& counters();
+{
+    void *p = 0;
+    //@ open disposable(release_byte)(0, xs);
+    //@ pointer_to_chars(&p);
+    memcpy(&p, slot, sizeof(void *));
+    //@ chars_to_pointer(&p);
+    free(p);
+}
+
+void copy_byte(void *slot, const hilen_type *inner)
+    /*@ requires inner == 0 &*& chars(slot, sizeof(void *), ?xs) &*&
+            disposable(release_byte)(0, xs) &*& counters(); @*/
+    /*@ ensures chars(slot, sizeof(void *), ?ys) &*& counters() &*&
+            disposable(release_byte)(0, xs) &*& disposable(release_byte)(0, ys); @*/
+{
+    void *p = 0;
+    void *fresh = 0;
+    //@ open disposable(release_byte)(0, xs);
+    //@ pointer_to_chars(&p);
+    memcpy(&p, slot, sizeof(void *));
+    //@ chars_to_pointer(&p);
+    //@ close storage(0, 0, 0, nil);
+    void *allocated = realloc(0, 1);
+    if (!allocated) hilen_stop("out of memory");
+    fresh = allocated;
+    //@ open storage(allocated, 0, 1, nil);
+    //@ open chars(allocated, 0, nil);
+    //@ assert storage(pointer_of_chars(xs), 1, 1, ?contents);
+    //@ open storage(pointer_of_chars(xs), 1, 1, contents);
+    memcpy(fresh, p, 1);
+    //@ close chars_((char *)allocated + 1, 0, nil);
+    //@ close storage(allocated, 1, 1, contents);
+    //@ close storage(pointer_of_chars(xs), 1, 1, contents);
+    //@ close disposable(release_byte)(0, xs);
+    //@ pointer_to_chars(&fresh);
+    memcpy(slot, &fresh, sizeof(void *));
+    //@ close disposable(release_byte)(0, chars_of_pointer(allocated));
+    //@ chars_to_pointer(&fresh);
+}
+
+void check_owned_byte_copy(Array *a)
+    /*@ requires copy_byte != 0 &*& release_byte != 0 &*&
+            a->owner |-> 0 &*& a->refs |-> 0 &*& array(a, sizeof(void *), ?n, ?cap, ?xs) &*& cap > 0 &*&
+            elements(release_byte, 0, sizeof(void *), n, xs) &*&
+            hilen_live |-> ?live &*& 0 < live &*& live < INT64_MAX &*&
+            hilen_clones |-> ?clones &*& 0 <= clones &*& clones < INT64_MAX; @*/
+    /*@ ensures a->owner |-> 0 &*& a->refs |-> 0 &*& array(a, sizeof(void *), n, cap, xs) &*&
+            elements(release_byte, 0, sizeof(void *), n, xs) &*&
+            hilen_live |-> ?left &*& left >= 0 &*& hilen_clones |-> ?total &*& total >= 0; @*/
+{
+    hilen_type type = {(int64_t)sizeof(void *), copy_byte, release_byte, 0};
+    /*@ produce_function_pointer_chunk hilen_on_element(copy_byte)(sizeof(void *), 0, release_byte, true)(slot, inner) {
+        call();
+    } @*/
+    /*@ produce_function_pointer_chunk hilen_on_element(release_byte)(sizeof(void *), 0, release_byte, false)(slot, inner) {
+        call();
+    } @*/
+    clone_then_release(a, &type);
+}

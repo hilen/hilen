@@ -1,0 +1,81 @@
+
+LAYOUT
+
+/*@
+inductive forest = empty_nodes | branch(int, list<char>, list<char>, forest, forest);
+
+fixpoint list<int> roots(forest f) {
+    switch (f) {
+        case empty_nodes: return nil;
+        case branch(id, k, r, kids, siblings): return cons(id, roots(siblings));
+    }
+}
+
+fixpoint list<int> local_refs(int id, list<char> k, list<char> r) {
+    return k == "DeclRefExpr" && (r == "VarDecl" || r == "ParmVarDecl") ? cons(id, nil) : nil;
+}
+
+fixpoint list<int> references(forest f) {
+    switch (f) {
+        case empty_nodes: return nil;
+        case branch(id, k, r, kids, siblings):
+            return append(append(local_refs(id, k, r), references(kids)), references(siblings));
+    }
+}
+
+predicate entry(Array *nodes, int id, list<char> k, list<char> r, list<int> children);
+predicate child_ids(Array *a, list<int> ids);
+predicate output_ids(Array **out, list<int> ids);
+
+predicate trees(Array *nodes, forest f) =
+    switch (f) {
+        case empty_nodes: return emp;
+        case branch(id, k, r, kids, siblings):
+            return [_]entry(nodes, id, k, r, roots(kids)) &*& trees(nodes, kids) &*& trees(nodes, siblings);
+    };
+@*/
+
+#define h_item(type, nodes, id) read_entry(nodes, id)
+Node_value read_entry(Array *nodes, int64_t id);
+    //@ requires [_]entry(nodes, id, ?k, ?r, ?xs);
+    /*@ ensures name_bytes(result.@node.kind@) == k &*& name_bytes(result.@node.reference_kind@) == r &*&
+        [_]child_ids(result.@node.children@, xs) &*&
+        [_]result.@node.children@->count |-> length(xs) &*& [_]result.@node.children@->data |-> ?p &*&
+        [_]integers_(p, 8, true, length(xs), xs) &*& (xs == nil || has_type(p, &typeid(int64_t))); @*/
+
+void h_retain_Node_value(Node_value node);
+    //@ requires true;
+    //@ ensures true;
+void h_drop_Node_value(Node_value node);
+    //@ requires true;
+    //@ ensures true;
+
+#define h_push(type, array, id) append_id(&(array), id)
+void append_id(Array **out, int64_t id);
+    //@ requires output_ids(out, ?ids);
+    //@ ensures output_ids(out, append(ids, cons(id, nil)));
+
+SIGNATURE
+    /*@ requires [_]entry(nodes_2, id_2, ?k, ?r, ?xs) &*& trees(nodes_2, ?kids) &*&
+        xs == roots(kids) &*& output_ids(refs_2, ?prior); @*/
+    /*@ ensures output_ids(refs_2, append(prior, append(local_refs(id_2, k, r), references(kids)))); @*/
+{
+START
+    //@ append_assoc(prior, local_refs(id_2, k, r), references(kids));
+LOOP
+        /*@ invariant 0 <= i &*& i <= length(xs) &*& trees(nodes_2, ?rest) &*& roots(rest) == drop(i, xs) &*&
+            [_]node_2.@node.children@->count |-> length(xs) &*& [_]node_2.@node.children@->data |-> ?ptr &*&
+            [_]integers_(ptr, 8, true, length(xs), xs) &*& (xs == nil || has_type(ptr, &typeid(int64_t))) &*&
+            output_ids(refs_2, ?done) &*& append(done, references(rest)) ==
+                append(prior, append(local_refs(id_2, k, r), references(kids))); @*/
+        //@ decreases length(xs) - i;
+    {
+        //@ drop_n_plus_one(i, xs);
+        //@ open trees(nodes_2, rest);
+        //@ switch (rest) { case empty_nodes: case branch(id, ck, cr, sub, tail): append_assoc(done, append(local_refs(id, ck, cr), references(sub)), references(tail)); }
+BODY
+    }
+    //@ assert trees(nodes_2, ?rest);
+    //@ open trees(nodes_2, rest);
+    //@ switch (rest) { case empty_nodes: case branch(id, ck, cr, sub, tail): }
+}

@@ -1,6 +1,13 @@
 FIELD_SPACE = 4294967296
 ANY_FIELD = 4294967295
 
+HeapLoanCheck {
+    Statement(I64 [I64])
+    Cleanup(I64 [I64] [I64])
+    Slice(I64 I64 I64)
+    Callback(I64 I64)
+}
+
 HeapSummary {
     keys: Set<I64> = Set<I64>()
     calls: Set<I64> = Set<I64>()
@@ -69,6 +76,60 @@ HeapSummary {
 }
 
 LifetimePlan {
+    implicit_calls(p: TypedProgram, ty: I64, printing: Bool, summary: HeapSummary) {
+        if ty <= LAST_BUILTIN or not printing and (not has_drops or not owning[ty]) {
+            return
+        }
+        pending = [ty]
+        seen = Set<I64>()
+        while not pending.is_empty {
+            id = pending.pop!
+            if id <= LAST_BUILTIN or not seen.insert(id) {
+                continue
+            }
+            item = p.types[id]
+            if printing {
+                method = p.text_method(id)
+                if method >= 0 {
+                    summary.calls.insert(method)
+                    continue
+                }
+            } else {
+                if item.destructor >= 0 {
+                    summary.calls.insert(item.destructor);
+                }
+                if item.parent >= 0 {
+                    pending.append(item.parent)
+                }
+            }
+            if item.heap >= 0 {
+                if item.family == "Heap" {
+                    pending.append(item.heap)
+                }
+                continue
+            }
+            for field in item.fields {
+                pending.append(p.locals[field].ty)
+            }
+            if item.element >= 0 {
+                pending.append(item.element)
+            }
+            if item.fixed_element >= 0 {
+                pending.append(item.fixed_element)
+            }
+            if item.key >= 0 {
+                pending.append(item.key)
+                pending.append(item.mapped)
+            }
+        }
+    }
+
+    cleanup_calls(p: TypedProgram, locals: [I64], summary: HeapSummary) {
+        for local in locals {
+            implicit_calls(p, p.locals[local].ty, false, summary)
+        }
+    }
+
     // The heap value that an expression is a part of. A slice or a name of a
     // part leads on to the place it was made from.
     heap_part(p: TypedProgram, id: I64, loans: [I64: I64]) -> I64 {
@@ -100,6 +161,19 @@ LifetimePlan {
 
     heap_expression(p: TypedProgram, id: I64, adding: Bool, summary: HeapSummary) {
         expr = p.expressions[id]
+        printing = expr.kind == SyntaxKind.Interpolated or expr.kind == SyntaxKind.Call and
+            (expr.target == NO_INDEX or expr.target == SYSTEM_CALL and p.token(expr.site).value == "eprint")
+        if printing {
+            for arg in expr.args {
+                implicit_calls(p, p.expressions[arg].ty, true, summary)
+            }
+        }
+        if has_drops {
+            cleanup_calls(p, p.ownership.early[id], summary)
+            if places[id].local < 0 and uses[id] == AccessMode.Read {
+                implicit_calls(p, expr.ty, false, summary)
+            }
+        }
         if uses[id] != AccessMode.Read and places[id].through_heap {
             none: [I64: I64] = [:]
             key = heap_part(p, id, none)
@@ -112,6 +186,7 @@ LifetimePlan {
         }
         if expr.target == HEAP_TAKE or expr.target == EXPLICIT_DROP {
             summary.free(p, p.expressions[expr.args[0]].ty)
+            implicit_calls(p, p.expressions[expr.args[0]].ty, false, summary)
         }
         if expr.kind == SyntaxKind.Lambda {
             return
@@ -147,6 +222,9 @@ LifetimePlan {
         step = p.statements[id]
         if step.destination >= 0 {
             heap_expression(p, step.destination, false, summary)
+            implicit_calls(p, p.expressions[step.destination].ty, false, summary)
+        } else if step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Guard and not step.guard_new {
+            implicit_calls(p, p.locals[step.local].ty, false, summary)
         }
         for arg in step.args { heap_expression(p, arg, false, summary) }
     }
@@ -154,7 +232,17 @@ LifetimePlan {
     heap_block(p: TypedProgram, block: I64, summary: HeapSummary) {
         for id in p.blocks[block].statements {
             heap_statement(p, id, summary)
+            if has_drops {
+                cleanup_calls(p, p.ownership.exits[id], summary)
+                iterator = p.statements[id].iterator
+                if iterator >= 0 {
+                    implicit_calls(p, p.locals[iterator].ty, false, summary)
+                }
+            }
             for child in p.statements[id].blocks { heap_block(p, child, summary) }
+        }
+        if has_drops {
+            cleanup_calls(p, p.ownership.drops[block], summary)
         }
     }
 
@@ -274,43 +362,18 @@ heap_change(p: TypedProgram, key: I64, name: Text, line: I64) -> Text {
 }
 
 LifetimeCheck {
-    heap_step(p: TypedProgram, id: I64) -> Result {
-        if effects.loans.is_empty and heap_walks.is_empty {
-            return Ok
+    heap_cleanup(p: TypedProgram, locals: [I64], live: [I64]) {
+        if not plan.has_drops or heap_walks.is_empty and (effects.loans.is_empty or live.is_empty) {
+            return
         }
-        summary = HeapSummary {}
-        plan.heap_statement(p, id, summary)
-        step = p.statements[id]
-        site = if step.args.is_empty or step.kind == SyntaxKind.Assign {
-            step.site
-        } else {
-            p.expressions[step.args[0]].site
-        }
-        if step.destination < 0 and (step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Guard and not step.guard_new) {
-            summary.free(p, p.locals[step.local].ty)
-        } else if step.destination >= 0 {
-            summary.free(p, p.expressions[step.destination].ty)
-        }
-        for local in plan.live[id] {
-            from = effects.loans.get(local).value_or(NO_INDEX)
-            if from < 0 {
-                continue
-            }
-            key = plan.heap_part(p, from, effects.loans)
-            if effects.reached(p, plan, key, summary) {
-                return Err(p.problem(site, heap_change(p, key, "`{p.locals[local].name}`", p.expressions[from].site.pos.line)))
+        for local in locals {
+            if p.locals[local].ty > LAST_BUILTIN {
+                heap_checks.append(HeapLoanCheck.Cleanup(local live.clone() heap_walks.clone()))
             }
         }
-        for from in heap_walks {
-            key = plan.heap_part(p, from, effects.loans)
-            if effects.reached(p, plan, key, summary) {
-                return Err(p.problem(site, heap_change(p, key, "the array of this loop", p.expressions[from].site.pos.line)))
-            }
-        }
-        Ok
     }
 
-    heap_slice(p: TypedProgram, id: I64) -> Result {
+    heap_slice(p: TypedProgram, id: I64) {
         for arg in p.expressions[id].args {
             if not slice_call(p, p.expressions[arg]) {
                 continue
@@ -319,17 +382,10 @@ LifetimeCheck {
             if key < 0 {
                 continue
             }
-            summary = HeapSummary {}
-            plan.heap_expression(p, id, false, summary)
-            if effects.reached(p, plan, key, summary) {
-                site = p.expressions[arg].site
-                return Err(p.problem(site, heap_change(p, key, "this slice", site.pos.line)))
-            }
+            heap_checks.append(HeapLoanCheck.Slice(id arg key))
         }
-        Ok
     }
 
-    // The function of `map` or `fold` runs while the array is read.
     heap_callback(p: TypedProgram, id: I64) -> Result {
         expr = p.expressions[id].clone()
         // `find` gives a part of its array, and the check of a part does not look at what it is made of.
@@ -343,6 +399,94 @@ LifetimeCheck {
         if key < 0 {
             return Ok
         }
+        heap_checks.append(HeapLoanCheck.Callback(id key))
+        Ok
+    }
+
+    held_array(p: TypedProgram, arg: I64) -> Bool {
+        at = arg
+        while p.expressions[at].kind == SyntaxKind.Member or p.expressions[at].kind == SyntaxKind.Index {
+            at = p.expressions[at].args[0]
+        }
+        p.expressions[at].target != HEAP_DEREF and plan.heap_part(p, arg, effects.loans) >= 0
+    }
+}
+
+HeapLoanPass {
+    plan: LifetimePlan
+    effects: HeapEffects
+}
+
+HeapLoanPass {
+    // A callback can call a function whose cleanup is decided later.
+    run(p: TypedProgram, checks: [HeapLoanCheck]) -> Result {
+        for check in checks {
+            check {
+                Statement(id walks) {
+                    heap_step(p, id, walks)?
+                }
+                Cleanup(local live walks) {
+                    summary = HeapSummary {}
+                    plan.implicit_calls(p, p.locals[local].ty, false, summary)
+                    if not summary.calls.is_empty {
+                        check_heap_effects(p, summary, p.locals[local].site, live, walks)?
+                    }
+                }
+                Slice(id arg key) {
+                    summary = HeapSummary {}
+                    plan.heap_expression(p, id, false, summary)
+                    if effects.reached(p, plan, key, summary) {
+                        site = p.expressions[arg].site
+                        return Err(p.problem(site, heap_change(p, key, "this slice", site.pos.line)))
+                    }
+                }
+                Callback(id key) {
+                    check_callback(p, id, key)?
+                }
+            }
+        }
+        Ok
+    }
+
+    heap_step(p: TypedProgram, id: I64, walks: [I64]) -> Result {
+        summary = HeapSummary {}
+        plan.heap_statement(p, id, summary)
+        step = p.statements[id]
+        site = if step.args.is_empty or step.kind == SyntaxKind.Assign {
+            step.site
+        } else {
+            p.expressions[step.args[0]].site
+        }
+        if step.destination < 0 and (step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Guard and not step.guard_new) {
+            summary.free(p, p.locals[step.local].ty)
+        } else if step.destination >= 0 {
+            summary.free(p, p.expressions[step.destination].ty)
+        }
+        check_heap_effects(p, summary, site, plan.live[id], walks)
+    }
+
+    check_heap_effects(p: TypedProgram, summary: HeapSummary, site: SourceSite, live: [I64], walks: [I64]) -> Result {
+        for local in live {
+            from = effects.loans.get(local).value_or(NO_INDEX)
+            if from < 0 {
+                continue
+            }
+            key = plan.heap_part(p, from, effects.loans)
+            if effects.reached(p, plan, key, summary) {
+                return Err(p.problem(site, heap_change(p, key, "`{p.locals[local].name}`", p.expressions[from].site.pos.line)))
+            }
+        }
+        for from in walks {
+            key = plan.heap_part(p, from, effects.loans)
+            if effects.reached(p, plan, key, summary) {
+                return Err(p.problem(site, heap_change(p, key, "the array of this loop", p.expressions[from].site.pos.line)))
+            }
+        }
+        Ok
+    }
+
+    check_callback(p: TypedProgram, id: I64, key: I64) -> Result {
+        expr = p.expressions[id]
         summary = HeapSummary {}
         code = expr.args.last!
         called = p.expressions[code]
@@ -359,13 +503,5 @@ LifetimeCheck {
             return Err(p.problem(expr.site, "the function of `{name}` can change the array it runs over, which is a part of {type_article(held)} `{held}`. Write `.clone()` in front of `.{name}`"))
         }
         Ok
-    }
-
-    held_array(p: TypedProgram, arg: I64) -> Bool {
-        at = arg
-        while p.expressions[at].kind == SyntaxKind.Member or p.expressions[at].kind == SyntaxKind.Index {
-            at = p.expressions[at].args[0]
-        }
-        p.expressions[at].target != HEAP_DEREF and plan.heap_part(p, arg, effects.loans) >= 0
     }
 }

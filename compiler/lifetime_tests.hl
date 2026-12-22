@@ -1,0 +1,16 @@
+test lifetime_inputs_must_precede_their_expression {
+    expect(valid_inputs([], 0))
+    expect(valid_inputs([0 2 1], 3))
+    expect(not valid_inputs([0 -1], 3))
+    expect(not valid_inputs([0 3], 3))
+    expect(not valid_inputs([4], 3))
+    tree = parse_source(`main { print(1) }`)!
+    program = check_program([SourceUnit { path: "unit.hl" tree: tree }])!
+    expect(ordered_inputs(program))
+    program.expressions[0].args.append(0)
+    expect(not ordered_inputs(program))
+    program.expressions[0].args.remove(0)
+    count = program.expressions.count
+    program.statements[0].args.append(count)
+    expect(not ordered_inputs(program))
+}

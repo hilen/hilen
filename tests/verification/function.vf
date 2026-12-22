@@ -1,0 +1,66 @@
+
+@@declarations
+typedef struct HClosure {
+    size_t refs;
+    void *drop;
+} HClosure;
+
+typedef void invoke_closure(HClosure *state, void **args, void *out);
+    //@ requires true;
+    //@ ensures true;
+typedef struct HFunction {
+    HClosure *state;
+    invoke_closure *invoke;
+} HFunction;
+
+void h_invoke6(HClosure *state, void **args, void *out);
+    //@ requires true;
+    //@ ensures true;
+
+/*@
+predicate environment(HClosure *s);
+predicate closure_refs(HClosure *s; int refs) =
+    s == 0 ? refs == 0 : s->refs |-> refs &*& 0 < refs &*& refs <= SIZE_MAX;
+@*/
+
+typedef void release_closure(HClosure *s);
+    //@ requires s->refs |-> 0 &*& s->drop |-> _ &*& environment(s);
+    //@ ensures true;
+
+@@static inline void h_retain_function(HFunction function)
+    //@ requires closure_refs(function.state, ?n) &*& n < SIZE_MAX;
+    //@ ensures closure_refs(function.state, n == 0 ? 0 : n + 1);
+before if (function.state) => open closure_refs(function.state, n);
+
+@@static inline void h_drop_function(HFunction function)
+    /*@ requires closure_refs(function.state, ?n) &*& (n == 1 ? function.state->drop |-> ?callback &*&
+        is_release_closure(callback) == true &*& environment(function.state) : true); @*/
+    //@ ensures n == 1 ? true : closure_refs(function.state, n == 0 ? 0 : n - 1);
+before if (function.state) => open closure_refs(function.state, n);
+
+@@declarations
+void stateless_calls(Text literal, HFunction fn, char *ops, int64_t n)
+    /*@ requires literal.owner == 0 &*& fn.state == 0 &*& 0 <= literal.view.length &*&
+        [?f]chars(literal.view.bytes, literal.view.length, ?xs) &*& [?g]chars(ops, n, ?actions) &*&
+        0 <= n &*& n <= SIZE_MAX &*& hilen_live |-> ?k &*& 0 <= k; @*/
+    /*@ ensures [f]chars(literal.view.bytes, literal.view.length, xs) &*& [g]chars(ops, n, actions) &*&
+        hilen_live |-> k; @*/
+{
+    for (int64_t i = 0; i < n; i++)
+        //@ invariant 0 <= i &*& i <= n &*& [g]chars(ops, n, actions) &*& hilen_live |-> k;
+    {
+        char op = ops[i];
+        if (op == 0) {
+            h_retain_text(literal);
+            //@ open references(0, 0);
+        } else if (op == 1) {
+            h_drop_text(literal);
+        } else if (op == 2) {
+            h_retain_function(fn);
+            //@ open closure_refs(0, 0);
+        } else {
+            h_drop_function(fn);
+            //@ open closure_refs(0, 0);
+        }
+    }
+}

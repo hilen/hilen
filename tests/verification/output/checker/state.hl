@@ -1,0 +1,209 @@
+Slot {
+    declaration: Declaration = Declaration {}
+    kind: Text
+    events: Text
+    origin: Text = ""
+    building: Bool = false
+}
+
+Path {
+    function: Text
+    exit: Text
+    slots: [[Text]] = []
+}
+
+State {
+    values: [Text: Slot] = [:]
+    changes: [Text] = []
+}
+
+record_change(changes: [Text], slot: Slot, name: Text, event: Text) -> Void {
+    changes.append(name.clone())
+    changes.append(event.clone())
+    slot.events += event
+    slot.building = false
+    if event == "r" {
+        slot.origin = ""
+    }
+}
+
+State {
+    kind(name: Text) -> Result<Text> {
+        if not values.contains(name) {
+            return Err("missing value {name}")
+        }
+        Ok(values[name].kind.clone())
+    }
+
+    put(name: Text, ty: Text, event: Text) -> Result {
+        if values.contains(name) {
+            return Err("shadowed value {name}")
+        }
+        slot = Slot { kind: ty.clone() events: "" }
+        record_change(changes, slot, name, event)
+        slot.building = ty == "empty"
+        values[name] = slot
+        Ok
+    }
+
+    view(name: Text, ty: Text, owner: Text) -> Result {
+        act(owner, "u", "")?
+        put(name.clone(), ty, "b")?
+        values[name].origin = owner
+        Ok
+    }
+
+    act(name: Text, event: Text, expected: Text) -> Result {
+        if not values.contains(name) or not expected.is_empty and values[name].kind != expected {
+            return Err("wrong or missing value {name}")
+        }
+        origin = values[name].origin.clone()
+        if not origin.is_empty {
+            act(origin, "u", "")?
+        }
+        record_change(changes, values[name], name, event)
+        Ok
+    }
+
+    push_target(array: Text, ty: Text) -> Result {
+        current = kind(array)?
+        if not values[array].building or current != "empty" and current != ty {
+            return Err("wrong push destination")
+        }
+        values[array].kind = ty
+        act(array, "u", "")?
+        values[array].building = true
+        Ok
+    }
+
+    push(array: Text, value: Text, base: Bool) -> Result {
+        target = if base {
+            "bases"
+        } else {
+            "rows"
+        }
+        push_target(array, target)?
+        act(value, "t", if base {
+                "base"
+            } else {
+                "words"
+        })
+    }
+}
+
+Frame {
+    start: State = State {}
+    reads: Set<Text> = Set<Text>()
+    array: Text = ""
+    index: Text = ""
+    step: I64 = -1
+    counter: I64 = -1
+    guard: I64 = -1
+    bound: I64 = -1
+}
+
+Signature {
+    inputs: [Text] = []
+    output: Text = "void"
+    borrow: Bool = false
+}
+
+FunctionProof {
+    function: Text
+    digest: Text
+    layouts: [Text]
+}
+
+Certificate {
+    version: I64 = 6
+    source: Text
+    profile: Text
+    functions: [Text] = []
+    trusted: [Text] = []
+    loops: I64 = 0
+    pops: [FunctionProof] = []
+    readers: [FunctionProof] = []
+    callbacks: [FunctionProof] = []
+    texts: [FunctionProof] = []
+    paths: [Path] = []
+    coverage: Inventory = Inventory {}
+}
+
+Analysis {
+    unit: Unit
+    scan: Coverage = Coverage {}
+    proof: Certificate
+    signatures: [Text: Signature] = [:]
+    callback_parts: [I64] = []
+    function: Text = ""
+    returns: Text = "void"
+    error: Text = ""
+}
+
+Analysis {
+    finish(state: State, reason: Text, frame: Frame) -> Result {
+        path = Path { function: function.clone() exit: reason.clone() }
+        for name in frame.start.values.keys {
+            if not state.values.contains(name) {
+                return Err("loop loses outer owner {name}")
+            }
+        }
+        for name in state.values.keys.sorted {
+            value = state.values[name]
+            if frame.start.values.contains(name) {
+                prior = frame.start.values[name]
+                if value.kind != prior.kind or value.declaration.identity != prior.declaration.identity or
+                    value.origin != prior.origin or value.building != prior.building or not loop_reads(prior.events.bytes, value.events.bytes) {
+                    return Err("loop changes outer owner {name}")
+                }
+                if value.events.size > prior.events.size {
+                    frame.reads.insert(name.clone());
+                }
+            } else {
+                if not check_rights(value.events.bytes) {
+                    return Err("{function} {reason}: unbalanced {name} [{value.events}]")
+                }
+                path.slots.append([name.clone() value.events.clone()])
+            }
+        }
+        proof.paths.append(path)
+        Ok
+    }
+}
+
+spelling(kind: Text) -> Text {
+    if kind == "item" {
+        return "Item"
+    }
+    if kind == "text" {
+        return "Text"
+    }
+    if kind == "int" {
+        return "int64_t"
+    }
+    if kind == "result" {
+        return "Result_2"
+    }
+    if kind == "option" {
+        return "Option_U8"
+    }
+    if kind == "base" {
+        return "Base_value"
+    }
+    if kind == "child" {
+        return "Child_value"
+    }
+    "Array *"
+}
+
+groups(text: Text, pattern: Text) -> Result<[Text]> {
+    regex.compile(pattern)?.search(text, 0)? {
+        None Ok([])
+        Some(found) {
+            if found.start != 0 or found.end != text.size {
+                return Ok([])
+            }
+            Ok(found.groups.map(a.value_or("")))
+        }
+    }
+}

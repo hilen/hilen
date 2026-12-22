@@ -1,0 +1,228 @@
+
+@@declarations
+typedef struct CTemporary_value {
+    int64_t id;
+    bool transfer;
+} CTemporary_value;
+
+#define OPTION_NONE 0
+#define OPTION_SOME 1
+typedef struct Option_CTemporary_value {
+    int tag;
+    CTemporary_value payload;
+} Option_CTemporary_value;
+
+typedef struct TextToken {
+    int64_t ty;
+    int64_t id;
+} Text;
+
+typedef struct CEmitter_value {
+    Array *types;
+    Array *owning;
+    Array *pending;
+    Text source;
+} CEmitter_value;
+
+/*@
+inductive temporary = temporary(int id, bool transfer);
+inductive emission = release(int ty, int id) | retain(int ty, int id) | capture_value(int ty, int id) | clear_place(int ty, int id);
+predicate helper_token(Text helper; bool retaining, int ty);
+predicate command_token(Text token; emission command);
+
+predicate type_table(Array *a; list<int> types);
+predicate output(Text *s; list<emission> written);
+
+predicate emitter(CEmitter_value *e, Array *q, list<int> types, list<int> owners, list<emission> written) =
+    struct_CEmitter_value_padding(e) &*& e->types |-> ?t &*& e->owning |-> ?o &*& e->pending |-> q &*&
+    e->source.ty |-> ?ty &*& e->source.id |-> ?id &*& struct_TextToken_padding(&e->source) &*&
+    type_table(t, types) &*& keys(o, owners) &*& output(&e->source, written);
+
+predicate slots(CTemporary_value *p, int n, list<int> types, list<int> owners; list<temporary> jobs) =
+    0 <= n &*&
+    (n == 0 ? jobs == nil :
+        struct_CTemporary_value_padding(p + (n - 1)) &*&
+        (p + (n - 1))->id |-> ?id &*& (p + (n - 1))->transfer |-> ?move &*&
+        0 <= id &*& id < length(types) &*& mem(nth(id, types), owners) == true &*&
+        slots(p, n - 1, types, owners, ?rest) &*& jobs == cons(temporary(id, move), rest)) &*& length(jobs) == n;
+
+predicate stack(Array *q, list<int> types, list<int> owners, list<temporary> jobs) =
+    q->count |-> ?n &*& q->data |-> ?p &*& q->capacity |-> ?cap &*&
+    slots(p, n, types, owners, jobs) &*& 0 <= n &*& n == length(jobs) &*& n <= cap &*&
+    pointer_within_limits(p) == true &*& pointer_within_limits((CTemporary_value *)p + cap) == true &*&
+    chars_((char *)p + n * sizeof(CTemporary_value), (cap - n) * sizeof(CTemporary_value), _);
+
+fixpoint list<emission> releases(list<temporary> jobs, list<int> types) {
+    switch (jobs) {
+        case nil: return nil;
+        case cons(job, rest): return job.transfer ? releases(rest, types) :
+            cons(release(nth(job.id, types), job.id), releases(rest, types));
+    }
+}
+@*/
+
+int64_t expression_type(Array *a, int64_t id);
+    //@ requires type_table(a, ?types) &*& 0 <= id &*& id < length(types);
+    //@ ensures type_table(a, types) &*& result == nth(id, types);
+
+void push_pending(Array *q, int64_t id, bool transfer);
+    /*@ requires stack(q, ?types, ?owners, ?jobs) &*& 0 <= id &*& id < length(types) &*&
+        mem(nth(id, types), owners) == true &*& length(jobs) < INT64_MAX; @*/
+    //@ ensures stack(q, types, owners, cons(temporary(id, transfer), jobs));
+
+void h_retain_CEmitter_value(CEmitter_value e);
+    //@ requires true;
+    //@ ensures true;
+void h_drop_CEmitter_value(CEmitter_value e);
+    //@ requires true;
+    //@ ensures true;
+Text drop_helper(CEmitter_value e, int64_t ty);
+    //@ requires true;
+    //@ ensures helper_token(result, false, ty);
+Text retain_helper(CEmitter_value e, int64_t ty);
+    //@ requires true;
+    //@ ensures helper_token(result, true, ty);
+Text format_call(Text helper, int64_t id);
+    //@ requires helper_token(helper, ?retaining, ?ty);
+    //@ ensures command_token(result, retaining ? retain(ty, id) : release(ty, id));
+void h_drop_text(Text text);
+    //@ requires true;
+    //@ ensures true;
+void h_add(Text *s, Text command);
+    //@ requires output(s, ?written) &*& command_token(command, ?operation);
+    //@ ensures output(s, append(written, cons(operation, nil)));
+
+@@void emit_hold(CEmitter_value *self_2, int64_t id_2, bool transfer_2)
+    /*@ requires emitter(self_2, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?jobs) &*&
+        0 <= id_2 &*& id_2 < length(types) &*& length(jobs) < INT64_MAX; @*/
+    /*@ ensures emitter(self_2, q, types, owners, written) &*&
+        stack(q, types, owners, mem(nth(id_2, types), owners) ? cons(temporary(id_2, transfer_2), jobs) : jobs); @*/
+before int64_t ty_2 => open emitter(self_2, q, types, owners, written);
+finish close emitter(self_2, q, types, owners, written);
+
+@@void emit_release(CEmitter_value *self_2, int64_t id_2)
+    //@ requires emitter(self_2, ?q, ?types, ?owners, ?written) &*& 0 <= id_2 &*& id_2 < length(types);
+    /*@ ensures emitter(self_2, q, types, owners, mem(nth(id_2, types), owners) ?
+        append(written, cons(release(nth(id_2, types), id_2), nil)) : written); @*/
+before int64_t ty_2 => open emitter(self_2, q, types, owners, written);
+finish assert output(&self_2->source, ?done);
+finish close emitter(self_2, q, types, owners, done);
+
+@@void emit_finish(CEmitter_value *self_2, int64_t floor_2)
+    /*@ requires emitter(self_2, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?jobs) &*&
+        0 <= floor_2 &*& floor_2 <= length(jobs); @*/
+    /*@ ensures emitter(self_2, q, types, owners, append(written, releases(take(length(jobs) - floor_2, jobs), types))) &*&
+        stack(q, types, owners, drop(length(jobs) - floor_2, jobs)); @*/
+before while => open stack(q, types, owners, jobs);
+before while => open emitter(self_2, q, types, owners, written);
+before while => assert q->data |-> ?p &*& q->capacity |-> ?cap &*& self_2->types |-> ?t &*& self_2->owning |-> ?o;
+before while => list<emission> goal = append(written, releases(take(length(jobs) - floor_2, jobs), types));
+after while (self_2->pending->count > floor_2) => invariant self_2->pending |-> q &*& q->count |-> ?n &*& floor_2 <= n &*& n <= cap &*&
+after while (self_2->pending->count > floor_2) => q->data |-> p &*& slots(p, n, types, owners, ?todo) &*& length(todo) == n &*&
+after while (self_2->pending->count > floor_2) => chars_((char *)p + n * sizeof(CTemporary_value), (cap - n) * sizeof(CTemporary_value), _) &*&
+after while (self_2->pending->count > floor_2) => struct_CEmitter_value_padding(self_2) &*& self_2->types |-> ?table &*& self_2->owning |-> ?map &*&
+after while (self_2->pending->count > floor_2) => self_2->source.ty |-> ?ty &*& self_2->source.id |-> ?id &*& struct_TextToken_padding(&self_2->source) &*&
+after while (self_2->pending->count > floor_2) => type_table(table, types) &*& keys(map, owners) &*& output(&self_2->source, ?done) &*&
+after while (self_2->pending->count > floor_2) => append(done, releases(take(n - floor_2, todo), types)) == goal &*&
+after while (self_2->pending->count > floor_2) => drop(n - floor_2, todo) == drop(length(jobs) - floor_2, jobs);
+before self_2->pending->count--; => open slots(p, n, types, owners, todo);
+before self_2->pending->count--; => mul_mono_l(0, n - 1, sizeof(CTemporary_value));
+before self_2->pending->count--; => mul_mono_l(n, cap, sizeof(CTemporary_value));
+before if (!arg_2.transfer) => assert slots(p, n - 1, types, owners, ?rest);
+before if (!arg_2.transfer) => open_struct((CTemporary_value *)p + (n - 1));
+before if (!arg_2.transfer) => chars__join((char *)p + (n - 1) * sizeof(CTemporary_value));
+before emit_release => close emitter(self_2, q, types, owners, done);
+after emit_release(self_2, arg_2.id); => {
+after emit_release(self_2, arg_2.id); => open emitter(self_2, q, types, owners, _);
+after emit_release(self_2, arg_2.id); => append_assoc(done, cons(release(nth(arg_2.id, types), arg_2.id), nil), releases(take(n - 1 - floor_2, rest), types));
+after emit_release(self_2, arg_2.id); => }
+finish close emitter(self_2, q, types, owners, goal);
+finish close stack(q, types, owners, drop(length(jobs) - floor_2, jobs));
+
+@@declarations
+typedef struct ProgramExpr_value {
+    int kind;
+    int64_t ty;
+} ProgramExpr_value;
+
+enum AccessKind { SyntaxKind_value_VARIABLE, SyntaxKind_value_MEMBER, SyntaxKind_value_INDEX, SyntaxKind_value_CALL, SyntaxKind_value_LEAVE };
+
+Text format_capture(Text line, Text ty, int64_t id, Text place);
+    //@ requires place.id == id;
+    //@ ensures command_token(result, capture_value(ty.ty, id));
+Text format_clear(Text place, Text ty);
+    //@ requires true;
+    //@ ensures command_token(result, clear_place(ty.ty, place.id));
+/*@
+fixpoint int node_kind(int id);
+fixpoint int node_base(int id);
+fixpoint list<int> member_chain(int id);
+
+fixpoint bool valid_chain(list<int> types, int id, list<int> chain) {
+    switch (chain) {
+        case nil: return 0 <= id && id < length(types) && node_kind(id) != SyntaxKind_value_MEMBER;
+        case cons(base, rest): return 0 <= id && id < length(types) && node_kind(id) == SyntaxKind_value_MEMBER &&
+            node_base(id) == base && valid_chain(types, base, rest);
+    }
+}
+
+fixpoint int base_expression(int id, list<int> chain) {
+    switch (chain) {
+        case nil: return id;
+        case cons(base, rest): return base_expression(base, rest);
+    }
+}
+
+fixpoint bool indexed_access(int id) {
+    return node_kind(base_expression(id, member_chain(id))) == SyntaxKind_value_INDEX;
+}
+
+lemma void chain_bounds(list<int> types, int id, list<int> chain)
+    requires valid_chain(types, id, chain) == true;
+    ensures 0 <= id &*& id < length(types) &*& (node_kind(id) == SyntaxKind_value_MEMBER) == (chain != nil);
+{
+    switch (chain) { case nil: case cons(base, rest): }
+}
+@*/
+
+int place_kind(Array *types, int64_t id);
+    //@ requires type_table(types, ?ts) &*& 0 <= id &*& id < length(ts);
+    //@ ensures type_table(types, ts) &*& result == node_kind(id);
+int64_t member_base(Array *types, int64_t id);
+    //@ requires type_table(types, ?ts) &*& 0 <= id &*& id < length(ts) &*& node_kind(id) == SyntaxKind_value_MEMBER;
+    //@ ensures type_table(types, ts) &*& result == node_base(id);
+
+@@int32_t emit_indexed(CEmitter_value self_2, int64_t id_2)
+    //@ requires type_table(self_2.types, ?ts) &*& valid_chain(ts, id_2, member_chain(id_2)) == true;
+    //@ ensures type_table(self_2.types, ts) &*& (result != 0) == indexed_access(id_2);
+before while (true) => close exists(member_chain(id_2));
+after while (true) => invariant type_table(self_2.types, ts) &*& exists<list<int> >(?remaining) &*&
+after while (true) => valid_chain(ts, base_2, remaining) == true &*& base_expression(base_2, remaining) == base_expression(id_2, member_chain(id_2));
+before int current = place_kind => open exists(remaining);
+before int current = place_kind => chain_bounds(ts, base_2, remaining);
+before base_2 = member_base => switch (remaining) { case nil: case cons(base, rest): }
+before base_2 = member_base => close exists(tail(remaining));
+
+@@declarations
+/*@
+fixpoint list<emission> access_code(list<emission> prior, int kind, int ty, int id, list<int> owners, list<int> moves, bool indexed) {
+    return append(append(prior, cons(capture_value(ty, id), nil)),
+        !mem(ty, owners) || !(kind == SyntaxKind_value_VARIABLE || kind == SyntaxKind_value_MEMBER || kind == SyntaxKind_value_INDEX)
+        ? nil : cons(mem(id, moves) && !indexed ? clear_place(ty, id) : retain(ty, id), nil));
+}
+@*/
+
+@@void emit_access(CEmitter_value *self_2, int64_t id_2, ProgramExpr_value expr_2, Text line_2, Text ty_2, Text text_2, Array *moves)
+    /*@ requires emitter(self_2, ?q, ?types, ?owners, ?written) &*& valid_chain(types, id_2, member_chain(id_2)) == true &*&
+        expr_2.kind == node_kind(id_2) &*& expr_2.ty == nth(id_2, types) &*&
+        moves->count |-> ?n &*& moves->data |-> ?p &*& integers_(p, 8, true, n, ?ids) &*&
+        (n == 0 || has_type(p, &typeid(int64_t))) &*& text_2.id == id_2 &*& ty_2.ty == expr_2.ty; @*/
+    /*@ ensures emitter(self_2, q, types, owners, access_code(written, expr_2.kind, expr_2.ty, id_2, owners, ids, indexed_access(id_2))) &*&
+        moves->count |-> n &*& moves->data |-> p &*& integers_(p, 8, true, n, ids); @*/
+before Text capture => open emitter(self_2, q, types, owners, written);
+after h_i++) => invariant moves->count |-> n &*& moves->data |-> p &*& integers_(p, 8, true, n, ids) &*&
+after h_i++) => 0 <= h_i &*& h_i <= n &*& found == -1 &*& !mem(id_2, take(h_i, ids));
+before found = h_i; => mem_nth(h_i, ids);
+after break; } => take_plus_one(h_i, ids);
+finish assert output(&self_2->source, ?done);
+finish close emitter(self_2, q, types, owners, done);

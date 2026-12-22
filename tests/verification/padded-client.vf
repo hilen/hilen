@@ -1,0 +1,517 @@
+
+/*@
+fixpoint bool initialized(list<option<char> > bytes) {
+    switch (bytes) {
+        case nil: return true;
+        case cons(b, rest): return b != none && initialized(rest);
+    }
+}
+
+lemma void initialized_bytes(list<option<char> > bytes)
+    requires initialized(bytes) == true;
+    ensures bytes == map(some, map(the, bytes));
+{
+    switch (bytes) {
+        case nil:
+        case cons(b, rest):
+            switch (b) { case none: case some(v): }
+            initialized_bytes(rest);
+    }
+}
+
+fixpoint bool fields_ready(nat n, int width, int offset, int size, list<option<char> > bytes) {
+    switch (n) {
+        case zero: return bytes == nil;
+        case succ(prev): return width <= length(bytes) && initialized(take(size, drop(offset, bytes))) &&
+            fields_ready(prev, width, offset, size, drop(width, bytes));
+    }
+}
+
+lemma void append_field(nat n, int w, int offset, int size, list<option<char> > xs, list<option<char> > v)
+    requires 0 <= offset &*& 0 < size &*& offset + size <= w &*& length(v) == w &*&
+        fields_ready(n, w, offset, size, xs) == true &*& initialized(take(size, drop(offset, v))) == true;
+    ensures fields_ready(succ(n), w, offset, size, append(xs, v)) == true;
+{
+    switch (n) {
+        case zero:
+        case succ(prev):
+            drop_append_le(offset, xs, v);
+            take_append(size, drop(offset, xs), v);
+            drop_append_le(w, xs, v);
+            append_field(prev, w, offset, size, drop(w, xs), v);
+    }
+}
+
+lemma void select_field(nat n, int i, int w, int offset, int size, list<option<char> > xs)
+    requires fields_ready(n, w, offset, size, xs) == true &*& 0 <= i &*& i < int_of_nat(n) &*&
+        0 <= offset &*& 0 < size &*& offset + size <= w;
+    ensures 0 <= i * w + offset &*& i * w + offset + size <= length(xs) &*&
+        initialized(take(size, drop(i * w + offset, xs))) == true;
+{
+    switch (n) {
+        case zero:
+        case succ(prev):
+            if (i > 0) {
+                select_field(prev, i - 1, w, offset, size, drop(w, xs));
+                append_take_drop_n(xs, w);
+                drop_append(i * w + offset, take(w, xs), drop(w, xs));
+            }
+    }
+}
+
+predicate field_gap(char *p, int at, int size, int used, list<option<char> > bytes) =
+    0 <= at &*& 0 < size &*& at + size <= used &*& used == length(bytes) &*&
+    (at == 0 ? true : chars_(p, at, take(at, bytes))) &*&
+    (at + size == used ? true : chars_(p + at + size, used - at - size, drop(size, drop(at, bytes))));
+
+lemma void field_bytes(char *p, int n, int i, int w, int offset, int size)
+    requires [?f]chars_(p, n * w, ?xs) &*& fields_ready(nat_of_int(n), w, offset, size, xs) == true &*&
+        0 <= i &*& i < n &*& 0 <= offset &*& 0 < size &*& offset + size <= w;
+    ensures [f]field_gap(p, i * w + offset, size, n * w, xs) &*&
+        [f]chars(p + i * w + offset, size, map(the, take(size, drop(i * w + offset, xs))));
+{
+    select_field(nat_of_int(n), i, w, offset, size, xs);
+    int at = i * w + offset;
+    if (at != 0) { chars__split(p, at); }
+    if (at + size != n * w) { chars__split(p + at, size); }
+    initialized_bytes(take(size, drop(at, xs)));
+    chars__to_chars(p + at);
+    close [f]field_gap(p, at, size, n * w, xs);
+}
+
+lemma void return_field(char *p, int at, int size, int used, list<option<char> > xs)
+    requires [?f]field_gap(p, at, size, used, xs) &*& initialized(take(size, drop(at, xs))) == true &*&
+        [f]chars(p + at, size, map(the, take(size, drop(at, xs))));
+    ensures [f]chars_(p, used, xs);
+{
+    open [f]field_gap(p, at, size, used, xs);
+    length_drop(at, xs);
+    append_take_drop_n(xs, at);
+    append_take_drop_n(drop(at, xs), size);
+    initialized_bytes(take(size, drop(at, xs)));
+    chars_to_chars_(p + at);
+    if (at + size != used) { chars__join(p + at); }
+    if (at != 0) { chars__join(p); }
+}
+
+lemma void aligned_sum(int a, int b, int alignment)
+    requires 0 <= a &*& 0 <= b &*& 0 < alignment &*& a % alignment == 0 &*& b % alignment == 0;
+    ensures (a + b) % alignment == 0;
+{
+    div_rem_nonneg(a, alignment);
+    div_rem_nonneg(b, alignment);
+    div_rem_nonneg_unique(a + b, alignment, a / alignment + b / alignment, 0);
+}
+
+lemma void aligned_stride(nat i, int width, int alignment)
+    requires 0 < width &*& 0 < alignment &*& width % alignment == 0;
+    ensures (int_of_nat(i) * width) % alignment == 0;
+{
+    switch (i) {
+        case zero: div_rem_nonneg_unique(0, alignment, 0, 0);
+        case succ(prev):
+            aligned_stride(prev, width, alignment);
+            mul_mono_l(int_of_nat(i), int_of_nat(prev) + 1, width);
+            mul_mono_l(int_of_nat(prev) + 1, int_of_nat(i), width);
+            assert int_of_nat(i) * width == int_of_nat(prev) * width + width;
+            mul_mono_l(0, int_of_nat(prev), width);
+            aligned_sum(int_of_nat(prev) * width, width, alignment);
+    }
+}
+
+lemma void slot_alignment(int base, int width, int offset, int size, int i, int n, int alignment)
+    requires 0 <= base &*& 0 <= offset &*& 0 < size &*& offset + size <= width &*&
+        0 <= i &*& i < n &*& base + n * width <= UINTPTR_MAX &*& 0 < alignment &*&
+        base % alignment == 0 &*& width % alignment == 0 &*& offset % alignment == 0;
+    ensures base <= base + i * width + offset &*& base + i * width + offset + size <= base + n * width &*&
+        (base + i * width + offset) % alignment == 0;
+{
+    mul_mono_l(0, i, width);
+    mul_mono_l(i + 1, n, width);
+    aligned_stride(nat_of_int(i), width, alignment);
+    aligned_sum(base, i * width, alignment);
+    aligned_sum(base + i * width, offset, alignment);
+}
+
+lemma void slice_field(char *p, char *view, int n, int first, int last, int i, int w, int offset, int size)
+    requires [?f]chars_(p, n * w, ?xs) &*& fields_ready(nat_of_int(n), w, offset, size, xs) == true &*&
+        0 <= first &*& last < n &*& 0 <= i &*& i < last - first + 1 &*& view == p + first * w &*&
+        0 <= offset &*& 0 < size &*& offset + size <= w;
+    ensures [f]field_gap(p, (first + i) * w + offset, size, n * w, xs) &*&
+        [f]chars(view + i * w + offset, size, map(the, take(size, drop((first + i) * w + offset, xs)))) &*&
+        initialized(take(size, drop((first + i) * w + offset, xs))) == true;
+{
+    select_field(nat_of_int(n), first + i, w, offset, size, xs);
+    field_bytes(p, n, first + i, w, offset, size);
+}
+
+predicate selected(Array *a, int w, int n, int cap, list<option<char> > bytes, char *p, int at, int size) =
+    a->count |-> n &*& a->capacity |-> cap &*& a->data |-> p &*&
+    0 < w &*& 0 < n &*& n <= cap &*& cap * w <= SIZE_MAX &*& length(bytes) == n * w &*&
+    p != 0 &*& malloc_block(p, cap * w) &*& pointer_within_limits(p + cap * w) == true &*&
+    field_gap(p, at, size, n * w, bytes) &*& initialized(take(size, drop(at, bytes))) == true &*&
+    chars_(p + n * w, cap * w - n * w, _);
+
+lemma void borrow_field(Array *a, int n, int i, int w, int offset, int size)
+    requires array(a, w, n, ?cap, ?xs) &*& fields_ready(nat_of_int(n), w, offset, size, xs) == true &*&
+        0 <= i &*& i < n &*& 0 <= offset &*& 0 < size &*& offset + size <= w;
+    ensures selected(a, w, n, cap, xs, ?p, i * w + offset, size) &*&
+        chars(p + i * w + offset, size, map(the, take(size, drop(i * w + offset, xs))));
+{
+    open array(a, w, n, cap, xs);
+    open growable(a, w, n, cap, xs);
+    assert a->data |-> ?p;
+    mul_mono_l(1, n, w);
+    mul_mono_l(n, cap, w);
+    open storage(p, n * w, cap * w, xs);
+    select_field(nat_of_int(n), i, w, offset, size, xs);
+    field_bytes(p, n, i, w, offset, size);
+    close selected(a, w, n, cap, xs, p, i * w + offset, size);
+}
+
+lemma void end_borrow(Array *a, int w, int n, int cap, list<option<char> > xs, char *p, int at, int size)
+    requires selected(a, w, n, cap, xs, p, at, size) &*& chars(p + at, size, map(the, take(size, drop(at, xs))));
+    ensures array(a, w, n, cap, xs);
+{
+    open selected(a, w, n, cap, xs, p, at, size);
+    return_field(p, at, size, n * w, xs);
+    mul_mono_l(1, n, w);
+    mul_mono_l(n, cap, w);
+    close storage(p, n * w, cap * w, xs);
+    close growable(a, w, n, cap, xs);
+    close array(a, w, n, cap, xs);
+}
+
+lemma void read_pointer(char *field, void *value)
+    requires chars(field, sizeof(void *), chars_of_pointer(value)) &*& has_type(field, &typeid(void *)) == true &*&
+        (void *)0 <= value &*& value <= (void *)UINTPTR_MAX;
+    ensures pointer((void **)field, value);
+{
+    chars_to_pointer(field);
+}
+
+lemma void read_length(char *field, int length)
+    requires chars(field, 8, chars_of_integers(8, true, cons(length, nil))) &*&
+        integers_of_chars(8, true, chars_of_integers(8, true, cons(length, nil))) == cons(length, nil) &*&
+        has_type(field, &typeid(int64_t)) == true;
+    ensures integers_(field, 8, true, 1, cons(length, nil)) &*& has_type(field, &typeid(int64_t)) == true;
+{
+    chars_to_integers_(field, 8, true, 1);
+}
+
+lemma void finish_pop(Array *a, int w, int n, int cap, char *p, list<option<char> > xs)
+    requires a->count |-> n - 1 &*& a->capacity |-> cap &*& a->data |-> p &*&
+        0 < n &*& n <= cap &*& 0 < w &*& storage(p, n * w, cap * w, xs);
+    ensures array(a, w, n - 1, cap, take((n - 1) * w, xs));
+{
+    mul_mono_l(1, n, w);
+    mul_mono_l(n, cap, w);
+    open storage(p, n * w, cap * w, xs);
+    if (n > 1) {
+        mul_mono_l(1, n - 1, w);
+        chars__split(p, (n - 1) * w);
+    }
+    chars__join(p + (n - 1) * w);
+    close storage(p, (n - 1) * w, cap * w, take((n - 1) * w, xs));
+    close growable(a, w, n - 1, cap, take((n - 1) * w, xs));
+    close array(a, w, n - 1, cap, take((n - 1) * w, xs));
+}
+
+fixpoint list<char> field_value(list<option<char> > xs, int offset, int size) {
+    return map(the, take(size, drop(offset, xs)));
+}
+
+fixpoint bool text_encoding(Text value, int lenAt, int ownerAt, list<option<char> > xs) {
+    return length(xs) == sizeof(Text) && sizeof(void *) <= lenAt && lenAt + 8 <= ownerAt &&
+        ownerAt + sizeof(void *) <= sizeof(Text) &&
+        pointer_within_limits(value.view.bytes) && pointer_within_limits(value.owner) &&
+        initialized(take(sizeof(void *), xs)) && initialized(take(8, drop(lenAt, xs))) &&
+        initialized(take(sizeof(void *), drop(ownerAt, xs))) &&
+        field_value(xs, 0, sizeof(void *)) == chars_of_pointer(value.view.bytes) &&
+        field_value(xs, lenAt, 8) == chars_of_integers(8, true, cons(value.view.length, nil)) &&
+        integers_of_chars(8, true, field_value(xs, lenAt, 8)) == cons(value.view.length, nil) &&
+        field_value(xs, ownerAt, sizeof(void *)) == chars_of_pointer(value.owner);
+}
+
+fixpoint bool text_access(char *p, int lenAt, int ownerAt) {
+    return has_type(p, &typeid(void *)) && has_type(p + lenAt, &typeid(int64_t)) &&
+        has_type(p + ownerAt, &typeid(void *));
+}
+
+lemma void borrow_text_pointer(char *p, int offset, void *value)
+    requires chars_(p, sizeof(Text), ?xs) &*& 0 <= offset &*& offset + sizeof(void *) <= sizeof(Text) &*&
+        initialized(take(sizeof(void *), drop(offset, xs))) == true &*&
+        field_value(xs, offset, sizeof(void *)) == chars_of_pointer(value) &*&
+        pointer_within_limits(value) == true &*& has_type(p + offset, &typeid(void *)) == true;
+    ensures field_gap(p, offset, sizeof(void *), sizeof(Text), xs) &*& pointer((void **)(p + offset), value);
+{
+    field_bytes(p, 1, 0, sizeof(Text), offset, sizeof(void *));
+    read_pointer(p + offset, value);
+}
+
+lemma void restore_text_pointer(char *p, int offset, void *value)
+    requires field_gap(p, offset, sizeof(void *), sizeof(Text), ?xs) &*& pointer((void **)(p + offset), value) &*&
+        initialized(take(sizeof(void *), drop(offset, xs))) == true &*&
+        field_value(xs, offset, sizeof(void *)) == chars_of_pointer(value);
+    ensures chars_(p, sizeof(Text), xs);
+{
+    pointer_to_chars(p + offset);
+    return_field(p, offset, sizeof(void *), sizeof(Text), xs);
+}
+
+lemma void borrow_text_length(char *p, int lenAt, int ownerAt, Text value)
+    requires chars_(p, sizeof(Text), ?xs) &*& text_encoding(value, lenAt, ownerAt, xs) == true &*&
+        text_access(p, lenAt, ownerAt) == true;
+    ensures field_gap(p, lenAt, 8, sizeof(Text), xs) &*& integers_(p + lenAt, 8, true, 1, cons(value.view.length, nil)) &*&
+        has_type(p + lenAt, &typeid(int64_t)) == true;
+{
+    field_bytes(p, 1, 0, sizeof(Text), lenAt, 8);
+    read_length(p + lenAt, value.view.length);
+}
+
+lemma void unpack_field(char *p, int size, int width)
+    requires chars_(p, width, ?bytes) &*& 0 < size &*& size <= width &*& initialized(take(size, bytes)) == true;
+    ensures chars(p, size, map(the, take(size, bytes))) &*& chars_(p + size, width - size, drop(size, bytes));
+{
+    initialized_bytes(take(size, bytes));
+    chars__split(p, size);
+    chars__to_chars(p);
+}
+
+predicate_ctor text_element(int lenAt, int ownerAt)(list<option<char> > bytes) =
+    exists<Text>(?value) &*& text_encoding(value, lenAt, ownerAt, bytes) == true &*& owned(value, ?data);
+
+lemma void mark_initialized(list<char> bytes)
+    requires true;
+    ensures initialized(map(some, bytes)) == true &*& map(the, map(some, bytes)) == bytes;
+{
+    switch (bytes) {
+        case nil:
+        case cons(b, rest): mark_initialized(rest);
+    }
+}
+
+lemma void pack_field(char *p, int size, int width)
+    requires 0 < size &*& size <= width &*& chars(p, size, ?data) &*& chars_(p + size, width - size, ?padding);
+    ensures chars_(p, width, ?bytes) &*& initialized(take(size, bytes)) == true &*&
+        map(the, take(size, bytes)) == data &*& drop(size, bytes) == padding;
+{
+    mark_initialized(data);
+    chars_chars__join(p);
+    take_append(size, map(some, data), padding);
+    drop_append(size, map(some, data), padding);
+}
+
+predicate text_cells(char *p, int lenAt, int ownerAt, Text value) =
+    sizeof(void *) <= lenAt &*& lenAt + 8 <= ownerAt &*& ownerAt + sizeof(void *) <= sizeof(Text) &*&
+    pointer((void **)p, value.view.bytes) &*& chars_(p + sizeof(void *), lenAt - sizeof(void *), _) &*&
+    integers_(p + lenAt, 8, true, 1, cons(value.view.length, nil)) &*& has_type(p + lenAt, &typeid(int64_t)) == true &*&
+    chars_(p + lenAt + 8, ownerAt - lenAt - 8, _) &*&
+    pointer((void **)(p + ownerAt), value.owner) &*& chars_(p + ownerAt + sizeof(void *), sizeof(Text) - ownerAt - sizeof(void *), _);
+
+lemma void decode_text(char *p, int lenAt, int ownerAt, Text value)
+    requires chars_(p, sizeof(Text), ?xs) &*& text_encoding(value, lenAt, ownerAt, xs) == true &*&
+        text_access(p, lenAt, ownerAt) == true;
+    ensures text_cells(p, lenAt, ownerAt, value);
+{
+    chars__split(p, ownerAt);
+    chars__split(p, lenAt);
+    list<option<char> > first = take(lenAt, xs);
+    list<option<char> > second = drop(lenAt, take(ownerAt, xs));
+    list<option<char> > third = drop(ownerAt, xs);
+    take_append(lenAt, take(ownerAt, xs), third);
+    append_take_drop_n(take(ownerAt, xs), lenAt);
+    append_take_drop_n(xs, ownerAt);
+    append_assoc(first, second, third);
+    take_append(sizeof(void *), first, append(second, third));
+    drop_append(lenAt, first, append(second, third));
+    take_append(8, second, third);
+    unpack_field(p + ownerAt, sizeof(void *), sizeof(Text) - ownerAt);
+    read_pointer(p + ownerAt, value.owner);
+    unpack_field(p + lenAt, 8, ownerAt - lenAt);
+    read_length(p + lenAt, value.view.length);
+    unpack_field(p, sizeof(void *), lenAt);
+    read_pointer(p, value.view.bytes);
+    close text_cells(p, lenAt, ownerAt, value);
+}
+
+lemma void encode_text(char *p, int lenAt, int ownerAt, Text value)
+    requires text_cells(p, lenAt, ownerAt, value);
+    ensures chars_(p, sizeof(Text), ?xs) &*& text_encoding(value, lenAt, ownerAt, xs) == true &*&
+        text_access(p, lenAt, ownerAt) == true;
+{
+    open text_cells(p, lenAt, ownerAt, value);
+    pointer_limits(p);
+    pointer_limits(p + ownerAt);
+    pointer_to_chars(p);
+    integers__to_chars(p + lenAt);
+    pointer_to_chars(p + ownerAt);
+    pack_field(p, sizeof(void *), lenAt);
+    pack_field(p + lenAt, 8, ownerAt - lenAt);
+    pack_field(p + ownerAt, sizeof(void *), sizeof(Text) - ownerAt);
+    assert chars_(p, lenAt, ?first);
+    assert chars_(p + lenAt, ownerAt - lenAt, ?second);
+    assert chars_(p + ownerAt, sizeof(Text) - ownerAt, ?third);
+    chars__join(p + lenAt);
+    chars__join(p);
+    take_append(sizeof(void *), first, append(second, third));
+    drop_append(lenAt, first, append(second, third));
+    take_append(8, second, third);
+    drop_append(ownerAt, first, append(second, third));
+    drop_append(ownerAt - lenAt, second, third);
+}
+
+lemma void pack_owned_text(char *p, int lenAt, int ownerAt, Text value)
+    requires text_cells(p, lenAt, ownerAt, value) &*& owned(value, ?data);
+    ensures chars_(p, sizeof(Text), ?xs) &*& text_element(lenAt, ownerAt)(xs) &*&
+        text_access(p, lenAt, ownerAt) == true &*& text_encoding(value, lenAt, ownerAt, xs) == true;
+{
+    encode_text(p, lenAt, ownerAt, value);
+    assert chars_(p, sizeof(Text), ?xs);
+    close exists(value);
+    close text_element(lenAt, ownerAt)(xs);
+}
+
+lemma void text_fields(nat count, int lenAt, int ownerAt, int offset, int size)
+    requires slot_rights(text_element(lenAt, ownerAt), sizeof(Text), int_of_nat(count), ?xs) &*&
+        ((offset == 0 || offset == ownerAt) && size == sizeof(void *) || offset == lenAt && size == 8);
+    ensures slot_rights(text_element(lenAt, ownerAt), sizeof(Text), int_of_nat(count), xs) &*&
+        fields_ready(count, sizeof(Text), offset, size, xs) == true;
+{
+    int w = sizeof(Text);
+    open slot_rights(text_element(lenAt, ownerAt), w, int_of_nat(count), xs);
+    switch (count) {
+        case zero: switch (xs) { case nil: case cons(x, rest): }
+        case succ(prev):
+            int cut = int_of_nat(prev) * w;
+            mul_mono_l(0, int_of_nat(prev), w);
+            append_take_drop_n(xs, cut);
+            open text_element(lenAt, ownerAt)(drop(cut, xs));
+            text_fields(prev, lenAt, ownerAt, offset, size);
+            append_field(prev, w, offset, size, take(cut, xs), drop(cut, xs));
+            close text_element(lenAt, ownerAt)(drop(cut, xs));
+    }
+    close slot_rights(text_element(lenAt, ownerAt), w, int_of_nat(count), xs);
+}
+
+lemma void take_text(Array *a, int n, int cap, char *p, int lenAt, int ownerAt)
+    requires a->count |-> n - 1 &*& a->capacity |-> cap &*& a->data |-> p &*&
+        0 < n &*& n <= cap &*& storage(p, n * sizeof(Text), cap * sizeof(Text), ?xs) &*&
+        text_access(p + (n - 1) * sizeof(Text), lenAt, ownerAt) == true &*&
+        slot_rights(text_element(lenAt, ownerAt), sizeof(Text), n - 1, take((n - 1) * sizeof(Text), xs)) &*&
+        text_element(lenAt, ownerAt)(drop((n - 1) * sizeof(Text), xs));
+    ensures array(a, sizeof(Text), n - 1, cap, take((n - 1) * sizeof(Text), xs)) &*&
+        slot_rights(text_element(lenAt, ownerAt), sizeof(Text), n - 1, take((n - 1) * sizeof(Text), xs)) &*&
+        owned(?value, ?data) &*& text_encoding(value, lenAt, ownerAt, drop((n - 1) * sizeof(Text), xs)) == true;
+{
+    open text_element(lenAt, ownerAt)(drop((n - 1) * sizeof(Text), xs));
+    open exists<Text>(?value);
+    int w = sizeof(Text);
+    mul_mono_l(1, n, w);
+    mul_mono_l(n, cap, w);
+    open storage(p, n * w, cap * w, xs);
+    if (n > 1) {
+        mul_mono_l(1, n - 1, w);
+        chars__split(p, (n - 1) * w);
+    }
+    int cut = (n - 1) * w;
+    decode_text(p + cut, lenAt, ownerAt, value);
+    encode_text(p + cut, lenAt, ownerAt, value);
+    assert chars_(p + cut, w, ?last);
+    if (n > 1) { chars__join(p); }
+    take_append(cut, take(cut, xs), last);
+    close storage(p, n * w, cap * w, append(take(cut, xs), last));
+    finish_pop(a, w, n, cap, p, append(take(cut, xs), last));
+}
+
+fixpoint bool text_addresses(char *p, nat count, int lenAt, int ownerAt) {
+    switch (count) {
+        case zero: return true;
+        case succ(prev): return text_addresses(p, prev, lenAt, ownerAt) &&
+            text_access(p + int_of_nat(prev) * sizeof(Text), lenAt, ownerAt);
+    }
+}
+
+predicate typed_texts(char *p, nat count, int lenAt, int ownerAt, list<Text> values) =
+    switch (count) {
+        case zero: return values == nil;
+        case succ(prev): return typed_texts(p, prev, lenAt, ownerAt, ?rest) &*&
+            text_cells(p + int_of_nat(prev) * sizeof(Text), lenAt, ownerAt, ?value) &*&
+            owned(value, ?data) &*& values == cons(value, rest);
+    };
+
+fixpoint bool encoded(nat count, int lenAt, int ownerAt, list<Text> values, list<option<char> > xs) {
+    switch (count) {
+        case zero: return values == nil && xs == nil;
+        case succ(prev):
+            return values != nil && text_encoding(head(values), lenAt, ownerAt, drop(int_of_nat(prev) * sizeof(Text), xs)) &&
+                encoded(prev, lenAt, ownerAt, tail(values), take(int_of_nat(prev) * sizeof(Text), xs));
+    }
+}
+
+lemma void pack_texts(char *p, nat count, int lenAt, int ownerAt)
+    requires typed_texts(p, count, lenAt, ownerAt, ?values);
+    ensures chars_(p, int_of_nat(count) * sizeof(Text), ?xs) &*&
+        slot_rights(text_element(lenAt, ownerAt), sizeof(Text), int_of_nat(count), xs) &*&
+        encoded(count, lenAt, ownerAt, values, xs) == true &*& text_addresses(p, count, lenAt, ownerAt) == true;
+{
+    int w = sizeof(Text);
+    open typed_texts(p, count, lenAt, ownerAt, values);
+    switch (count) {
+        case zero:
+            close chars_(p, 0, nil);
+            close slot_rights(text_element(lenAt, ownerAt), w, 0, nil);
+        case succ(prev):
+            int cut = int_of_nat(prev) * w;
+            pack_texts(p, prev, lenAt, ownerAt);
+            assert chars_(p, cut, ?prefix);
+            if (cut == 0) { open chars_(p, 0, prefix); }
+            pack_owned_text(p + cut, lenAt, ownerAt, head(values));
+            assert chars_(p + cut, w, ?last);
+            if (cut != 0) { chars__join(p); }
+            take_append(cut, prefix, last);
+            drop_append(cut, prefix, last);
+            transfer_element(text_element(lenAt, ownerAt), w, int_of_nat(prev), prefix, last);
+    }
+}
+
+lemma void same_text(Text a, Text b, int lenAt, int ownerAt, list<option<char> > xs)
+    requires text_encoding(a, lenAt, ownerAt, xs) && text_encoding(b, lenAt, ownerAt, xs);
+    ensures a.view.bytes == b.view.bytes &*& a.view.length == b.view.length &*& a.owner == b.owner;
+{
+    pointer_of_chars_of_pointer(a.view.bytes);
+    pointer_of_chars_of_pointer(b.view.bytes);
+    pointer_of_chars_of_pointer(a.owner);
+    pointer_of_chars_of_pointer(b.owner);
+}
+
+lemma void unpack_texts(char *p, nat count, int lenAt, int ownerAt, list<Text> values)
+    requires slot_rights(text_element(lenAt, ownerAt), sizeof(Text), int_of_nat(count), ?xs) &*&
+        chars_(p, int_of_nat(count) * sizeof(Text), xs) &*&
+        encoded(count, lenAt, ownerAt, values, xs) == true &*& text_addresses(p, count, lenAt, ownerAt) == true;
+    ensures typed_texts(p, count, lenAt, ownerAt, values);
+{
+    switch (count) {
+        case zero:
+            open slot_rights(text_element(lenAt, ownerAt), sizeof(Text), 0, xs);
+            open chars_(p, 0, xs);
+        case succ(prev):
+            int w = sizeof(Text);
+            open slot_rights(text_element(lenAt, ownerAt), w, int_of_nat(count), xs);
+            int cut = int_of_nat(prev) * w;
+            mul_mono_l(0, int_of_nat(prev), w);
+            mul_mono_l(int_of_nat(prev), int_of_nat(count), w);
+            open text_element(lenAt, ownerAt)(drop(cut, xs));
+            open exists<Text>(?value);
+            same_text(value, head(values), lenAt, ownerAt, drop(cut, xs));
+            open owned(value, ?data);
+            close owned(head(values), data);
+            if (cut != 0) { chars__split(p, cut); }
+            decode_text(p + cut, lenAt, ownerAt, head(values));
+            if (cut == 0) { close chars_(p, 0, nil); }
+            unpack_texts(p, prev, lenAt, ownerAt, tail(values));
+            switch (values) { case nil: case cons(v, rest): }
+    }
+    close typed_texts(p, count, lenAt, ownerAt, values);
+}
+@*/

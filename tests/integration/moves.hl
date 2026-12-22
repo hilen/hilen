@@ -974,3 +974,194 @@ test mutable_arguments_reject_aliases_but_allow_distinct_fields {
     }
     `, `another argument`)
 }
+
+test direct_call_releases_pending_arguments_on_error {
+    source = `Ticket { label: Text }
+    Ticket {
+        drop {
+            print("drop {label}")
+        }
+    }
+    ticket Text -> Ticket = Ticket { label: a.clone() }
+    choose Bool -> Result<I64> {
+        if a {
+            return Err("stop")
+        }
+        Ok(7)
+    }
+    collect(kept: Ticket, read: Ticket, number: I64) -> [Ticket] {
+        print("call {read.label} {number}")
+        [kept]
+    }
+    run Bool -> Result {
+        values = collect(ticket("first"), ticket("second"), choose(a)?)
+        print(values[0].label)
+        Ok
+    }
+    main {
+        print(run(true))
+        print(run(false))
+    }`
+    freed(source, `drop second
+    drop first
+    Err("stop")
+    call second 7
+    drop second
+    first
+    drop first
+    Ok
+    `)
+}
+
+test direct_call_preserves_mutable_projections_on_error {
+    freed(`Box { rows: [Text] }
+    choose Bool -> Result<Text> {
+        if a {
+            return Err("stop")
+        }
+        Ok("!")
+    }
+    change(item: Text, tail: Text) {
+        item += tail
+    }
+    run(box: Box, fail: Bool) -> Result {
+        change(box.rows[0], choose(fail)?)
+        Ok
+    }
+    main {
+        box = Box { rows: ["old"] }
+        print(run(box, true))
+        print(box.rows[0])
+        print(run(box, false))
+        print(box.rows[0])
+    }`, `Err("stop")
+    old
+    Ok
+    old!
+    `)
+}
+
+test direct_call_weak_owner_lives_to_dispatch_or_error {
+    source = `Node { number: I64 }
+    Node {
+        drop {
+            print("drop {number}")
+        }
+    }
+    node I64 -> Heap<Node> = Heap.new(Node { number: a })
+    check Bool -> Result<I64> {
+        if a {
+            return Err("stop")
+        }
+        Ok(2)
+    }
+    read(value: Weak<Node>, extra: I64) -> I64 = value.number + extra
+    run(n: I64, fail: Bool) -> Result<I64> = Ok(read(node(n), check(fail)?))
+    main {
+        print(run(10, true))
+        print(run(20, false))
+    }`
+    freed(source, `drop 10
+    Err("stop")
+    drop 20
+    Ok(22)
+    `)
+}
+
+test direct_call_keeps_indexed_fields_in_the_array {
+    freed(`Inner { word: Text }
+    Row { item: Inner }
+    keep Text -> [Text] = [a]
+    first [Row] -> [Text] = keep(a[0].item.word)
+    main {
+        rows = [Row { item: Inner { word: "hello".clone() } }]
+        saved = keep(rows[0].item.word.clone())
+        rows[0].item.word += "!"
+        print(saved[0])
+        print(rows[0].item.word)
+        moved = first(rows)
+        print(moved[0])
+    }`, "hello\nhello!\nhello!\n")
+}
+
+test direct_call_to_a_consuming_parent_releases_child_fields {
+    freed(embed_text("../verification/direct.hl"), `["base"]
+    `)
+}
+
+test direct_call_to_a_parent_with_a_later_error {
+    output = checked_output(`Base { items: [Text] }
+    Base {
+        drop {
+            print("base {items[0]}")
+        }
+        keep I64 -> [Base] {
+            print("called {a}")
+            [self]
+        }
+    }
+    Child: Base { extra: [Text] }
+    Child {
+        drop {
+            print("child {extra[0]}")
+        }
+    }
+    Leaf: Child { more: [Text] }
+    choose Bool -> Result<I64> {
+        if a {
+            return Err("stop")
+        }
+        Ok(42)
+    }
+    run(label: Text, fail: Bool) -> Result {
+        leaf = Leaf { items: [label.clone()] extra: [label.clone()] more: ["more"] }
+        kept = leaf.keep(choose(fail)?)
+        print(kept[0].items)
+        Ok
+    }
+    main {
+        print(run("failure", true))
+        print(run("success", false))
+    }`, "")
+    for label in ["success" "failure"] {
+        expect(output.split("base {label}").count == 2)
+        expect(output.split("child {label}").count == 2)
+    }
+    expect(output.split("called 42").count == 2)
+    expect(output.contains(`Err("stop")`))
+    expect(output.contains(`["success"]`))
+}
+
+test recursive_call_modes_follow_the_whole_cycle {
+    source = `finish(words: [Text], note: Text, kept: [Text], n: I64) -> [Text] {
+        if n > 0 {
+            return start(words, note, kept, n - 1)
+        }
+        words.append(note.clone())
+        kept.append("done")
+        kept
+    }
+
+    middle(words: [Text], note: Text, kept: [Text], n: I64) -> [Text] {
+        finish(words, note, kept, n)
+    }
+
+    start(words: [Text], note: Text, kept: [Text], n: I64) -> [Text] {
+        middle(words, note, kept, n)
+    }
+
+    main {
+        words = ["first"]
+        note = "second"
+        kept = ["last"]
+        print(start(words, note, kept, 2))
+        print(words)
+        print(note)
+    }
+    `
+    freed(source.clone(), `["last" "done"]
+    ["first" "second"]
+    second
+    `)
+    rejects_with(source.replace("print(note)", "print(kept)"), "moved away")
+}

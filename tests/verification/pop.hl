@@ -1,0 +1,6 @@
+pop_byte(items: [U8]) = items.pop()
+
+main {
+    bytes = "ab".bytes
+    print(pop_byte(bytes))
+}

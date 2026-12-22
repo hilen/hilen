@@ -956,3 +956,117 @@ test a_heap_can_change_after_a_function_ran_over_its_array {
     5
     `)
 }
+
+test implicit_heap_calls_in_array_callbacks {
+    head = `Bag { items: [I64] count: I64 }
+    Watch { bag: Weak<Bag> }
+    `
+    tail = `
+    main {
+        h = Heap.new(Bag { items: [1 2] count: 0 })
+        w = h.weak
+        print(h.items.map(note(w, a)))
+    }
+    `
+    drop_case = `Watch {
+        drop {
+            bag.items.append(3)
+        }
+    }
+    note(w: Weak<Bag>, n: I64) -> I64 {
+        watch = Watch { bag: w.clone() }
+        n
+    }
+    `
+    text_case = `Watch {
+        text {
+            bag.items.append(3)
+            "watch"
+        }
+    }
+    note(w: Weak<Bag>, n: I64) -> I64 {
+        watch = Watch { bag: w.clone() }
+        print(watch)
+        n
+    }
+    `
+    for body in [
+        drop_case
+        drop_case.replace(`watch = Watch { bag: w.clone() }`, `watches = [Watch { bag: w.clone() }]`)
+        text_case
+        text_case.replace("print(watch)", `print("{watch}")`)
+        text_case.replace("print(watch)", "print([watch])")
+    ] {
+        rejects_with(head + body + tail, "the function of `map` can change the array it runs over")
+    }
+    freed(head + drop_case.replace("bag.items.append(3)", "bag.count += 1") + tail, "[1 2]\n")
+    freed(head + text_case.replace("bag.items.append(3)", "bag.count += 1") + tail, "watch\nwatch\n[1 2]\n")
+    freed(head + drop_case + tail.replace("items.map", "items.clone().map"), "[1 2]\n")
+}
+
+test implicit_heap_calls_while_a_slice_is_live {
+    head = `Bag { items: [I64] }
+    Watch { bag: Weak<Bag> }
+    Watch {
+        drop {
+            bag.items.append(3)
+        }
+        text {
+            bag.items.append(4)
+            "watch"
+        }
+    }
+    main {
+        h = Heap.new(Bag { items: [1 2] })
+        w = h.weak
+    `
+    rejects_with(head + `
+        watch = Watch { bag: w.clone() }
+        part = h.items.slice(0, 1)
+        print(watch)
+        print(part)
+    }
+    `, "while `part` is still a part of it")
+    rejects_with(head + `
+        part = h.items.slice(0, 1)
+        if h.items.count > 0 {
+            watch = Watch { bag: w.clone() }
+        }
+        print(part)
+    }
+    `, "while `part` is still a part of it")
+    freed(head + `
+        part = h.items.slice(0, 1)
+        print(part)
+        if h.items.count > 0 {
+            watch = Watch { bag: w.clone() }
+            print(watch)
+        }
+        print(h.items)
+    }
+    `, "[1 2]\nwatch\n[1 2 4 3]\n")
+}
+
+test implicit_heap_calls_after_a_callback_returns_its_owner {
+    freed(`Bag { items: [I64] }
+    Watch { bag: Weak<Bag> }
+    Watch {
+        drop {
+            bag.items.append(3)
+        }
+    }
+    make_watch(w: Weak<Bag>, n: I64) -> Watch {
+        watch = Watch { bag: w.clone() }
+        watch
+    }
+    main {
+        h = Heap.new(Bag { items: [1 2] })
+        w = h.weak
+        if h.items.count > 0 {
+            watches = h.items.map(make_watch(w, a))
+            print(watches.count)
+        }
+        print(h.items)
+    }
+    `, "2\n[1 2 3 3]\n")
+}

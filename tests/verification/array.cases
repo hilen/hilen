@@ -1,0 +1,16 @@
+wrong-count Array_grow s/list->count++;/list->count += 0;/
+missing-retain h_Array_slice_at s/view->owner->refs++;/view->owner->refs += 0;/
+missing-insert Array_insert_at s/memcpy(slot, value, width);/memcpy(slot, value, 0);/
+missing-shift Array_remove_at s/memmove(slot, slot + width, .*);/memmove(slot, slot + width, 0);/
+wrong-pop pop_byte s/t1.f1 = .*;/t1.f1 = 0;/
+double-visit hilen_each_element s/value(slot, type->inner);/value(slot, type->inner); value(slot, type->inner);/
+shallow-copy copy_byte /memcpy(slot, &fresh, sizeof(void \*));/d
+missing-row-drop h_drop_U8_list_list /h_drop_list(row);/d
+overwritten-prefix Array_add s/list.data + left, second->data/list.data, second->data/
+bad-reverse Array_reversed s/list->count - 1 - at, (size_t)type->size/list->count - at, (size_t)type->size/
+long-search Array_find s/at < list->count; at++)/at <= list->count; at++)/
+skipped-element hilen_merge_sort s/right++;/right += 2;/
+bad-insertion ordered s/h_items\[h_j\] = h_next;/h_items[h_j + 1] = h_next;/
+empty-list-copy h_list_of /^static Array \*h_list_of(/,/^}/s/items, count \* width);/items, 0);/
+lost-list-count h_list_of /^static Array \*h_list_of(/,/^}/s/list->count = (int64_t)count;/list->count = 0;/
+repeated-first-item construct_pushes s/Array_push(a, items + (size_t)i \* width, width);/Array_push(a, items, width);/

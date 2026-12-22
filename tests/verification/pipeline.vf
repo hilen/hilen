@@ -1,0 +1,125 @@
+
+@@declarations
+enum Pass {
+    borrow_scan, return_scan, name_scan, reference_scan, borrow_again, text_refs, function_refs,
+    merge_scan, first_merge, first_forward, repeat_scan, retry_merge, retry_forward, convert_loops, render_body
+};
+
+/*@
+inductive position = position(int phase, int index, bool joined);
+predicate cursor(int phase, int i, bool joined) = ghost_cell<position>(?token, position(phase, i, joined));
+
+// The trace contains visible values, ownership transfers, cleanup and exits.
+predicate source_trace(int body, list<int> trace);
+predicate code_trace(int size, int live, list<int> trace);
+predicate running(int size, int phase, int i, bool joined, int live, list<int> trace) =
+    0 <= live &*& live <= size &*& cursor(phase, i, joined) &*& code_trace(size, live, trace);
+
+fixpoint int next_scan(int phase) {
+    return phase == borrow_scan ? return_scan :
+        phase == return_scan ? name_scan :
+        phase == name_scan ? reference_scan :
+        phase == reference_scan ? merge_scan : repeat_scan;
+}
+
+lemma void end_scan(int size, int phase)
+    requires running(size, phase, size, false, ?live, ?trace) &*&
+        (phase == borrow_scan || phase == return_scan || phase == name_scan || phase == reference_scan || phase == merge_scan);
+    ensures running(size, next_scan(phase), 0, false, live, trace) &*& 0 <= live &*& live <= size;
+{
+    open running(size, phase, size, false, live, trace);
+    open cursor(phase, size, false);
+    assert ghost_cell<position>(?token, _);
+    ghost_cell_mutate(token, position(next_scan(phase), 0, false));
+    close cursor(next_scan(phase), 0, false);
+    close running(size, next_scan(phase), 0, false, live, trace);
+}
+
+lemma void repeat_round(int size)
+    requires running(size, repeat_scan, size, true, ?live, ?trace);
+    ensures running(size, repeat_scan, 0, false, live, trace);
+{
+    open running(size, repeat_scan, size, true, live, trace);
+    open cursor(repeat_scan, size, true);
+    assert ghost_cell<position>(?token, _);
+    ghost_cell_mutate(token, position(repeat_scan, 0, false));
+    close cursor(repeat_scan, 0, false);
+    close running(size, repeat_scan, 0, false, live, trace);
+}
+@*/
+
+int64_t passes_begin(int64_t body);
+    //@ requires source_trace(body, ?trace);
+    //@ ensures 0 <= result &*& result <= INT64_MAX - 2 &*& running(result, borrow_scan, 0, false, result, trace);
+
+void passes_borrow(int64_t n, int64_t i);
+    /*@ requires running(n, ?phase, i, false, ?a, ?trace) &*& 0 <= i &*& i < n &*&
+        (phase == borrow_scan || phase == borrow_again); @*/
+    /*@ ensures running(n, phase == borrow_scan ? borrow_scan : text_refs, phase == borrow_scan ? i + 1 : i,
+        false, ?b, trace) &*& b <= a; @*/
+
+void passes_return_moved(int64_t n, int64_t i);
+    //@ requires running(n, return_scan, i, false, ?a, ?trace) &*& 0 <= i &*& i < n;
+    //@ ensures running(n, return_scan, i + 1, false, ?b, trace) &*& b <= a;
+
+void passes_name_value(int64_t n, int64_t i);
+    //@ requires running(n, name_scan, i, false, ?a, ?trace) &*& 0 <= i &*& i < n;
+    //@ ensures running(n, name_scan, i + 1, false, ?b, trace) &*& b <= a;
+
+bool passes_gone(int64_t n, int64_t i);
+    /*@ requires running(n, ?phase, i, ?hit, ?a, ?trace) &*& 0 <= i &*& i < n &*&
+        (phase == reference_scan || phase == merge_scan || phase == repeat_scan); @*/
+    /*@ ensures running(n, result ? phase : phase == reference_scan ? borrow_again :
+        phase == merge_scan ? first_merge : retry_merge, result ? i + 1 : i, hit, a, trace); @*/
+
+void passes_constant_text(int64_t n, int64_t i);
+    //@ requires running(n, text_refs, i, false, ?a, ?trace) &*& 0 <= i &*& i < n;
+    //@ ensures running(n, function_refs, i, false, ?b, trace) &*& b <= a;
+
+void passes_plain_function(int64_t n, int64_t i);
+    //@ requires running(n, function_refs, i, false, ?a, ?trace) &*& 0 <= i &*& i < n;
+    //@ ensures running(n, reference_scan, i + 1, false, ?b, trace) &*& b <= a;
+
+bool passes_join_tests(int64_t n, int64_t i);
+    /*@ requires running(n, ?phase, i, ?hit, ?a, ?trace) &*& 0 <= i &*& i < n &*&
+        (phase == first_merge || phase == retry_merge); @*/
+    /*@ ensures running(n, phase == first_merge ? first_forward : result ? retry_forward : repeat_scan,
+        phase == retry_merge && !result ? i + 1 : i, phase == retry_merge && (hit || result), ?b, trace) &*&
+        0 <= b &*& (result ? b + 3 == a : b == a); @*/
+
+void passes_forward(int64_t n, int64_t i);
+    /*@ requires running(n, ?phase, i, ?hit, ?a, ?trace) &*& 0 <= i &*& i < n &*&
+        (phase == first_forward || phase == retry_forward); @*/
+    //@ ensures running(n, phase == first_forward ? merge_scan : repeat_scan, i + 1, hit, ?b, trace) &*& 0 <= b &*& b <= a;
+
+void passes_lists(int64_t n);
+    //@ requires running(n, repeat_scan, n, false, ?a, ?trace);
+    //@ ensures running(n, convert_loops, 0, false, ?b, trace) &*& b <= a;
+void passes_loops(int64_t n);
+    //@ requires running(n, convert_loops, 0, false, ?a, ?trace);
+    //@ ensures running(n, render_body, 0, false, ?b, trace) &*& b <= a;
+int64_t passes_text(int64_t n);
+    //@ requires running(n, render_body, 0, false, ?a, ?trace);
+    //@ ensures source_trace(result, trace) &*& code_trace(n, a, trace);
+void passes_finish(int64_t n);
+    //@ requires code_trace(n, ?a, ?trace);
+    //@ ensures true;
+
+@@int64_t tidy_pipeline(int64_t body_2)
+    //@ requires source_trace(body_2, ?trace);
+    //@ ensures source_trace(result, trace);
+after id_2++) => invariant 0 <= id_2 &*& id_2 <= tidy_2 &*& running(tidy_2, borrow_scan, id_2, false, _, trace);
+before for (int64_t id_2_2 => end_scan(tidy_2, borrow_scan);
+after id_2_2++) => invariant 0 <= id_2_2 &*& id_2_2 <= tidy_2 &*& running(tidy_2, return_scan, id_2_2, false, _, trace);
+before for (int64_t id_2_3 => end_scan(tidy_2, return_scan);
+after id_2_3++) => invariant 0 <= id_2_3 &*& id_2_3 <= tidy_2 &*& running(tidy_2, name_scan, id_2_3, false, _, trace);
+before for (int64_t id_2_4 => end_scan(tidy_2, name_scan);
+after id_2_4++) => invariant 0 <= id_2_4 &*& id_2_4 <= tidy_2 &*& running(tidy_2, reference_scan, id_2_4, false, _, trace);
+before for (int64_t id_2_5 => end_scan(tidy_2, reference_scan);
+after id_2_5++) => invariant 0 <= id_2_5 &*& id_2_5 <= tidy_2 &*& running(tidy_2, merge_scan, id_2_5, false, _, trace);
+before bool joined_2 => end_scan(tidy_2, merge_scan);
+after while (joined_2) => invariant running(tidy_2, repeat_scan, joined_2 ? 0 : tidy_2, false, ?budget, trace) &*& 0 <= budget;
+after while (joined_2) => @*/ /*@ decreases joined_2 ? budget + 1 : 0;
+after id_2_6++) => invariant 0 <= id_2_6 &*& id_2_6 <= tidy_2 &*&
+after id_2_6++) => running(tidy_2, repeat_scan, id_2_6, joined_2, ?live, trace) &*& 0 <= live &*& (joined_2 ? live + 3 <= budget : live == budget);
+after id_2_6++) => @*/ /*@ decreases tidy_2 - id_2_6;

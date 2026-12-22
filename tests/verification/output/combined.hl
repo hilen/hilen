@@ -1,0 +1,43 @@
+Base { items: [Text] }
+
+Base {
+    store -> [Base] = [self]
+}
+
+Child: Base { extra: [Text] }
+
+last_byte(data: [U8]) = data.pop()
+
+verify_size(length: I64, limit: I64) -> Result {
+    if length == limit {
+        return Err("limit")
+    }
+    Ok
+}
+
+pass_text(value: Text) = value
+
+visit(names: [Text], limit: I64, stop: I64, skip: I64) -> Result {
+    for name in names {
+        if name.size == stop {
+            break
+        }
+        if name.size == skip {
+            continue
+        }
+        verify_size(name.size, limit)?
+        taken = pass_text(name)
+        print(taken.size)
+    }
+    Ok
+}
+
+main {
+    bytes = "hilen".bytes
+    print(last_byte(bytes))
+    child = Child { items: ["red" "green"] extra: ["other"] }
+    saved = child.store
+    print(saved[0].items)
+    names = ["a" "blue" "red"]
+    print(visit(names, 3, 5, 1))
+}

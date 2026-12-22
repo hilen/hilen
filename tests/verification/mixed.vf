@@ -1,0 +1,257 @@
+
+@@declarations
+/*@
+fixpoint int uses(HStorage *s, list<HStorage *> owners) {
+    switch (owners) {
+        case nil: return 0;
+        case cons(x, rest): return (x == s && s != 0 ? 1 : 0) + uses(s, rest);
+    }
+}
+
+lemma_auto void uses_bounds(HStorage *s, list<HStorage *> owners)
+    requires true;
+    ensures 0 <= uses(s, owners) && (s != 0 || uses(s, owners) == 0);
+{
+    switch (owners) {
+        case nil:
+        case cons(x, rest): uses_bounds(s, rest);
+    }
+}
+
+fixpoint bool registered(list<HStorage *> keys, list<HStorage *> owners) {
+    switch (owners) {
+        case nil: return true;
+        case cons(s, rest): return (s == 0 || mem(s, keys)) && registered(keys, rest);
+    }
+}
+
+fixpoint int frees(list<HStorage *> keys, list<HStorage *> owners, list<HStorage *> outside) {
+    switch (keys) {
+        case nil: return 0;
+        case cons(k, rest): return (uses(k, owners) > 0 && uses(k, outside) == 0 ? 1 : 0) + frees(rest, owners, outside);
+    }
+}
+
+lemma_auto void frees_bounds(list<HStorage *> keys, list<HStorage *> owners, list<HStorage *> outside)
+    requires true;
+    ensures 0 <= frees(keys, owners, outside) && (owners != nil || frees(keys, owners, outside) == 0);
+{
+    switch (keys) {
+        case nil:
+        case cons(k, rest): frees_bounds(rest, owners, outside);
+    }
+}
+
+predicate bucket(HStorage *s, int local, int external) =
+    local == 0 && external == 0 ? emp :
+        s->refs |-> local + external &*& local + external <= SIZE_MAX &*&
+        (external == 0 ? last_owner(s, _) : true);
+
+predicate counts(list<HStorage *> keys, list<HStorage *> owners, list<HStorage *> outside) =
+    switch (keys) {
+        case nil: return emp;
+        case cons(s, rest): return s != 0 &*& !mem(s, rest) &*&
+            bucket(s, uses(s, owners), uses(s, outside)) &*& counts(rest, owners, outside);
+    };
+
+predicate others(list<HStorage *> keys, list<HStorage *> owners, list<HStorage *> outside, HStorage *selected) =
+    switch (keys) {
+        case nil: return emp;
+        case cons(s, rest): return s != 0 &*& !mem(s, rest) &*&
+            (s == selected ? true : bucket(s, uses(s, owners), uses(s, outside))) &*&
+            others(rest, owners, outside, selected);
+    };
+
+lemma void skip_owner(list<HStorage *> keys, HStorage *s, list<HStorage *> tail, list<HStorage *> outside)
+    requires counts(keys, cons(s, tail), outside) &*& !mem(s, keys);
+    ensures others(keys, tail, outside, s) &*& frees(keys, cons(s, tail), outside) == frees(keys, tail, outside);
+{
+    open counts(keys, cons(s, tail), outside);
+    switch (keys) {
+        case nil:
+        case cons(k, rest): skip_owner(rest, s, tail, outside);
+    }
+    close others(keys, tail, outside, s);
+}
+
+lemma void select_owner(list<HStorage *> keys, HStorage *s, list<HStorage *> tail, list<HStorage *> outside)
+    requires counts(keys, cons(s, tail), outside) &*& (s == 0 || mem(s, keys));
+    ensures others(keys, tail, outside, s) &*& references(s, ?n) &*& n == uses(s, cons(s, tail)) + uses(s, outside) &*&
+        (s != 0 && uses(s, outside) == 0 ? last_owner(s, _) : true) &*&
+        frees(keys, cons(s, tail), outside) == frees(keys, tail, outside) + (n == 1 ? 1 : 0);
+{
+    open counts(keys, cons(s, tail), outside);
+    switch (keys) {
+        case nil: close references(s, 0);
+        case cons(k, rest):
+            if (s == k) {
+                open bucket(k, uses(k, cons(s, tail)), uses(k, outside));
+                close references(s, 1 + uses(s, tail) + uses(s, outside));
+                skip_owner(rest, s, tail, outside);
+            } else {
+                select_owner(rest, s, tail, outside);
+            }
+    }
+    close others(keys, tail, outside, s);
+}
+
+lemma void restore_others(list<HStorage *> keys, HStorage *s, list<HStorage *> tail, list<HStorage *> outside)
+    requires others(keys, tail, outside, s) &*& !mem(s, keys);
+    ensures counts(keys, tail, outside);
+{
+    open others(keys, tail, outside, s);
+    switch (keys) {
+        case nil:
+        case cons(k, rest): restore_others(rest, s, tail, outside);
+    }
+    close counts(keys, tail, outside);
+}
+
+lemma void restore_owner(list<HStorage *> keys, HStorage *s, list<HStorage *> tail, list<HStorage *> outside)
+    requires others(keys, tail, outside, s) &*& (s == 0 || mem(s, keys)) &*&
+        (s == 0 ? true : bucket(s, uses(s, tail), uses(s, outside)));
+    ensures counts(keys, tail, outside);
+{
+    open others(keys, tail, outside, s);
+    switch (keys) {
+        case nil:
+        case cons(k, rest):
+            if (s == k) {
+                restore_others(rest, s, tail, outside);
+            } else {
+                restore_owner(rest, s, tail, outside);
+            }
+    }
+    close counts(keys, tail, outside);
+}
+@*/
+
+@@declarations
+/*@
+predicate owner_slots(Text *p, int n, list<HStorage *> owners) =
+    0 <= n &*& (n == 0 ? owners == nil :
+        text_slot(p, _, _, ?s) &*& owner_slots(p + 1, n - 1, ?rest) &*& owners == cons(s, rest));
+
+predicate mixed_pending(Array *a, Array *root, int refs, int left, list<HStorage *> keys, list<HStorage *> outside) =
+    root != 0 &*& refs > 0 &*& 0 <= left &*& left < INT64_MAX &*&
+    (a == 0 ? refs == 1 &*& hilen_live |-> left &*& counts(keys, nil, outside) :
+        root->refs |-> refs &*&
+        (refs == 1 ?
+            header(root, 0, ?cap, ?p, ?n) &*& 0 <= n &*& n <= cap &*& cap * sizeof(Text) <= SIZE_MAX &*&
+            owner_slots(p, n, ?owners) &*& registered(keys, owners) == true &*& counts(keys, owners, outside) &*&
+            pointer_within_limits(p) == true &*& pointer_within_limits(p + cap * sizeof(Text)) == true &*&
+            (cap == 0 ? p == 0 : malloc_block(p, cap * sizeof(Text)) &*&
+                chars_((char *)p + n * sizeof(Text), (cap - n) * sizeof(Text), _)) &*&
+            left + frees(keys, owners, outside) + (a == root ? 0 : 1) + (cap == 0 ? 1 : 2) <= INT64_MAX &*&
+            hilen_live |-> left + frees(keys, owners, outside) + (a == root ? 0 : 1) + (cap == 0 ? 1 : 2)
+        : hilen_live |-> left + (a == root ? 0 : 1)) &*&
+        (a == root ? true : a->refs |-> 1 &*& header(a, root, 0, _, _)));
+
+lemma void interleaved_example(HStorage *a, HStorage *b)
+    requires a != 0 &*& b != 0 &*& a != b &*& a->refs |-> 3 &*& b->refs |-> 2 &*& last_owner(b, _);
+    ensures counts(cons(a, cons(b, nil)), cons(a, cons(b, cons((HStorage *)0, cons(a, cons(b, nil))))), cons(a, nil)) &*&
+        frees(cons(a, cons(b, nil)), cons(a, cons(b, cons((HStorage *)0, cons(a, cons(b, nil))))), cons(a, nil)) == 1;
+{
+    list<HStorage *> owners = cons(a, cons(b, cons((HStorage *)0, cons(a, cons(b, nil)))));
+    close bucket(a, 2, 1);
+    close bucket(b, 2, 0);
+    close counts(nil, owners, cons(a, nil));
+    close counts(cons(b, nil), owners, cons(a, nil));
+    close counts(cons(a, cons(b, nil)), owners, cons(a, nil));
+}
+
+lemma void surviving_owner(HStorage *a, HStorage *b)
+    requires counts(cons(a, cons(b, nil)), nil, cons(a, nil));
+    ensures a->refs |-> 1;
+{
+    open counts(cons(a, cons(b, nil)), nil, cons(a, nil));
+    open counts(cons(b, nil), nil, cons(a, nil));
+    open counts(nil, nil, cons(a, nil));
+    open bucket(a, _, _);
+    open bucket(b, _, _);
+}
+
+lemma void skip_registered(list<HStorage *> keys, HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
+    requires counts(keys, owners, outside) &*& !mem(s, keys);
+    ensures others(keys, owners, outside, s);
+{
+    open counts(keys, owners, outside);
+    switch (keys) {
+        case nil:
+        case cons(k, rest): skip_registered(rest, s, owners, outside);
+    }
+    close others(keys, owners, outside, s);
+}
+
+lemma void isolate_owner(list<HStorage *> keys, HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
+    requires counts(keys, owners, outside) &*& (s == 0 || mem(s, keys));
+    ensures others(keys, owners, outside, s) &*& (s == 0 ? true : bucket(s, uses(s, owners), uses(s, outside)));
+{
+    open counts(keys, owners, outside);
+    switch (keys) {
+        case nil:
+        case cons(k, rest):
+            if (k == s) {
+                skip_registered(rest, s, owners, outside);
+            } else {
+                isolate_owner(rest, s, owners, outside);
+            }
+    }
+    close others(keys, owners, outside, s);
+}
+
+lemma void add_reference(list<HStorage *> keys, HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
+    requires others(keys, owners, outside, s);
+    ensures others(keys, cons(s, owners), outside, s);
+{
+    open others(keys, owners, outside, s);
+    switch (keys) {
+        case nil:
+        case cons(k, rest):
+            if (k != s) {}
+            add_reference(rest, s, owners, outside);
+    }
+    close others(keys, cons(s, owners), outside, s);
+}
+@*/
+
+@@static inline void Text_retain(Text text)
+    /*@ requires counts(?keys, ?owners, ?outside) &*&
+        (text.owner == 0 || mem(text.owner, keys) && 0 < uses(text.owner, owners) + uses(text.owner, outside)) &*&
+        uses(text.owner, owners) + uses(text.owner, outside) < SIZE_MAX; @*/
+    //@ ensures counts(keys, cons(text.owner, owners), outside);
+before if (text.owner) => isolate_owner(keys, text.owner, owners, outside);
+before if (text.owner) => if (text.owner != 0) { open bucket(text.owner, _, _); }
+finish if (text.owner != 0) { close bucket(text.owner, uses(text.owner, cons(text.owner, owners)), uses(text.owner, outside)); }
+finish add_reference(keys, text.owner, owners, outside);
+finish restore_owner(keys, text.owner, cons(text.owner, owners), outside);
+
+@@[[maybe_unused]] static void h_drop_texts(Array *list)
+    //@ requires mixed_pending(list, ?root, ?refs, ?left, ?keys, ?outside);
+    //@ ensures hilen_live |-> left &*& (refs == 1 ? counts(keys, nil, outside) : root->refs |-> refs - 1);
+before hilen_live-- => assert hilen_live |-> ?live;
+before for (int64_t => assert list->data |-> ?p &*& list->count |-> ?n &*& list->capacity |-> ?cap;
+before for (int64_t => close chars_((char *)p, 0, nil);
+after i++) => invariant 0 <= i &*& i <= n &*& list->data |-> p &*& list->count |-> n &*&
+after i++) => chars_((char *)p, i * sizeof(Text), _) &*& owner_slots((Text *)p + i, n - i, ?owners) &*&
+after i++) => registered(keys, owners) == true &*& counts(keys, owners, outside) &*&
+after i++) => hilen_live |-> left + frees(keys, owners, outside) + (cap == 0 ? 0 : 1) &*&
+after i++) => left + frees(keys, owners, outside) + (cap == 0 ? 0 : 1) < live;
+before Text *slot => mul_mono_l(0, i, sizeof(Text));
+before Text *slot => mul_mono_l(i + 1, cap, sizeof(Text));
+before h_drop_text(*slot) => open owner_slots(slot, n - i, owners);
+before h_drop_text(*slot) => assert text_slot(slot, ?data, ?len, ?s);
+before h_drop_text(*slot) => assert owner_slots(slot + 1, n - i - 1, ?rest);
+before h_drop_text(*slot) => select_owner(keys, s, rest, outside);
+before h_drop_text(*slot) => assert references(s, ?count);
+before h_drop_text(*slot) => if (count == 1) { open last_owner(s, _); }
+before h_drop_text(*slot) => open text_slot(slot, data, len, s);
+after h_drop_text(*slot); => {
+after h_drop_text(*slot); =>     if (s != 0) { close bucket(s, uses(s, rest), uses(s, outside)); }
+after h_drop_text(*slot); =>     restore_owner(keys, s, rest, outside);
+after h_drop_text(*slot); =>     close text_slot(slot, data, len, s);
+after h_drop_text(*slot); =>     forget_slot(slot);
+after h_drop_text(*slot); =>     chars__join((char *)p);
+after h_drop_text(*slot); => }
+before Array_free_storage(list); => open owner_slots((Text *)p + n, 0, _);
+before Array_free_storage(list); => if (cap == 0) { open chars_((char *)p, 0, _); } else { chars__join((char *)p); }

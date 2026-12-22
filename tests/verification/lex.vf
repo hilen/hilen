@@ -1,0 +1,165 @@
+
+@@declarations
+/*@
+inductive lex_span = lex_span(int start, int end);
+fixpoint bool bounded_span(int n, lex_span span) {
+    return 0 <= span.start && span.start < span.end && span.end <= n;
+}
+
+inductive lex_mode = outside | identifier(int start) | numeric | quoted(int delimiter) | escaped(int delimiter);
+
+fixpoint bool ascii_letter(int b) {
+    return b == 95 || 65 <= b && b <= 90 || 97 <= b && b <= 122;
+}
+
+fixpoint bool ascii_digit(int b) { return 48 <= b && b <= 57; }
+fixpoint bool ascii_word(int b) { return ascii_digit(b) || ascii_letter(b); }
+
+fixpoint lex_mode begin_token(int b, int pos) {
+    return b == 34 || b == 39 ? quoted(b) : ascii_letter(b) ? identifier(pos) : ascii_digit(b) ? numeric : outside;
+}
+
+fixpoint list<lex_span> scan_bytes(list<int> bs, int pos, lex_mode state) {
+    switch (bs) {
+        case nil: return switch (state) {
+            case outside: return nil;
+            case numeric: return nil;
+            case quoted(q): return nil;
+            case escaped(q): return nil;
+            case identifier(start): return cons(lex_span(start, pos), nil);
+        };
+        case cons(b, tail): return switch (state) {
+            case outside: return scan_bytes(tail, pos + 1, begin_token(b, pos));
+            case quoted(q): return scan_bytes(tail, pos + 1, b == q ? outside : b == 92 ? escaped(q) : state);
+            case escaped(q): return scan_bytes(tail, pos + 1, quoted(q));
+            case numeric: return scan_bytes(tail, pos + 1, ascii_word(b) || b == 46 ? numeric : begin_token(b, pos));
+            case identifier(start): return ascii_word(b) ? scan_bytes(tail, pos + 1, state) :
+                cons(lex_span(start, pos), scan_bytes(tail, pos + 1, begin_token(b, pos)));
+        };
+    }
+}
+
+fixpoint list<lex_span> scan_from(list<int> bs, int i, lex_mode mode) {
+    return scan_bytes(i < length(bs) ? drop(i, bs) : nil, i, mode);
+}
+
+lemma void lex_step(list<int> bs, int i)
+    requires 0 <= i &*& i < length(bs);
+    ensures drop(i, bs) == cons(nth(i, bs), i + 1 < length(bs) ? drop(i + 1, bs) : nil);
+{
+    drop_n_plus_one(i, bs);
+}
+
+lemma void skip_escape(list<int> bs, int i, int q)
+    requires 0 <= i &*& i < length(bs) &*& nth(i, bs) == 92 &*& q != 92;
+    ensures scan_from(bs, i, quoted(q)) == scan_from(bs, i + 2, quoted(q));
+{
+    lex_step(bs, i);
+    if (i + 1 < length(bs)) { lex_step(bs, i + 1); }
+}
+
+predicate lex_text(int s; list<int> bs);
+predicate lex_result(Array *a; list<lex_span> tokens);
+@*/
+
+uint8_t lex_byte(int s, int64_t at);
+    //@ requires lex_text(s, ?bs) &*& 0 <= at &*& at < length(bs);
+    //@ ensures lex_text(s, bs) &*& result == nth(at, bs);
+Array *lex_empty(void);
+    //@ requires true;
+    //@ ensures lex_result(result, nil);
+void lex_push(Array *a, int64_t start, int64_t last);
+    //@ requires lex_result(a, ?tokens) &*& 0 <= start &*& start <= last &*& length(tokens) < INT64_MAX;
+    //@ ensures lex_result(a, append(tokens, cons(lex_span(start, last + 1), nil)));
+
+@@int32_t hilen_fn_compiler_lex_letter(uint8_t a_2)
+    //@ requires true;
+    //@ ensures (result != 0) == ascii_letter(a_2);
+
+@@int32_t hilen_fn_compiler_lex_digit(uint8_t a_2)
+    //@ requires true;
+    //@ ensures (result != 0) == ascii_digit(a_2);
+
+@@int32_t hilen_fn_compiler_word_byte(uint8_t byte_2)
+    //@ requires true;
+    //@ ensures (result != 0) == ascii_word(byte_2);
+
+@@Array *lex_words(int text_2, int64_t size)
+    //@ requires lex_text(text_2, ?bs) &*& size == length(bs) &*& size <= INT64_MAX - 2;
+    //@ ensures lex_text(text_2, bs) &*& lex_result(result, scan_bytes(bs, 0, outside)) &*& forall(scan_bytes(bs, 0, outside), (bounded_span)(size)) == true;
+before Array *words_2 => list<lex_span> goal = scan_bytes(bs, 0, outside);
+before Array *words_2 => if (size == 0) { switch (bs) { case nil: case cons(b, rest): } }
+after while (i_2 < size) => invariant lex_text(text_2, bs) &*& lex_result(words_2, ?done) &*& length(done) <= i_2 &*& 0 <= i_2 &*& i_2 <= size + 2 &*&
+after while (i_2 < size) => forall(done, (bounded_span)(size)) == true &*& append(done, scan_from(bs, i_2, outside)) == goal;
+before uint8_t byte_2 => lex_step(bs, i_2);
+after while (i_2 < quote_limit) => invariant lex_text(text_2, bs) &*& length(done) <= i_2 &*& 0 <= i_2 &*& i_2 <= size + 1 &*&
+after while (i_2 < quote_limit) => append(done, scan_from(bs, i_2, quoted(byte_2))) == goal;
+before if (!(lex_byte => lex_step(bs, i_2);
+before if (lex_byte => if (nth(i_2, bs) == 92) { skip_escape(bs, i_2, byte_2); }
+before int64_t word_limit => lex_mode mode = ascii_digit(byte_2) ? numeric : identifier(start_2);
+after while (i_2 < word_limit) => invariant lex_text(text_2, bs) &*& start_2 <= i_2 &*& i_2 <= size &*&
+after while (i_2 < word_limit) => append(done, scan_from(bs, i_2, i_2 == start_2 ? outside : mode)) == goal;
+before if (!((hilen_fn_compiler_word_byte => lex_step(bs, i_2);
+before lex_push => forall_append(done, cons(lex_span(start_2, i_2), nil), (bounded_span)(size));
+before lex_push => append_assoc(done, cons(lex_span(start_2, i_2), nil), scan_from(bs, i_2, outside));
+
+@@declarations
+/*@
+fixpoint int space_count(list<int> bytes) {
+    switch (bytes) {
+        case nil: return 0;
+        case cons(b, tail): return b == 32 ? 1 + space_count(tail) : 0;
+    }
+}
+
+fixpoint int prior_offset(list<int> bs, int start) {
+    return start - 1 - space_count(reverse(take(start, bs)));
+}
+
+fixpoint int next_byte(list<int> bs) {
+    switch (bs) {
+        case nil: return 0;
+        case cons(b, tail): return b == 32 ? next_byte(tail) : b;
+    }
+}
+
+fixpoint bool field_at(list<int> bs, int at) {
+    return at >= 0 && (nth(at, bs) == 46 || nth(at, bs) == 62 && at > 0 && nth(at - 1, bs) == 45);
+}
+
+fixpoint bool field_token(list<int> bs, int start) {
+    return field_at(bs, prior_offset(bs, start));
+}
+
+fixpoint bool call_token(list<int> bs, lex_span token) {
+    return next_byte(drop(token.end, bs)) == 40 && !field_token(bs, token.start);
+}
+
+lemma void prior_step(list<int> bs, int i)
+    requires 0 <= i &*& i < length(bs);
+    ensures prior_offset(bs, i + 1) == (nth(i, bs) == 32 ? prior_offset(bs, i) : i);
+{
+    take_plus_one(i, bs);
+    reverse_append(take(i, bs), cons(nth(i, bs), nil));
+}
+@*/
+
+@@int64_t lex_prior_index(int s, int64_t start)
+    //@ requires lex_text(s, ?bs) &*& 0 <= start &*& start <= length(bs);
+    //@ ensures lex_text(s, bs) &*& result == prior_offset(bs, start) &*& -1 <= result &*& result < start;
+after while (at_2 >= 0) => invariant lex_text(s, bs) &*& -1 <= at_2 &*& at_2 < start &*& prior_offset(bs, at_2 + 1) == prior_offset(bs, start);
+before if (lex_byte => prior_step(bs, at_2);
+
+@@int32_t lex_after(int s, int64_t start, int64_t width, int64_t size)
+    //@ requires lex_text(s, ?bs) &*& 0 <= start &*& 0 <= width &*& start + width <= size &*& size == length(bs);
+    //@ ensures lex_text(s, bs) &*& result == next_byte(drop(start + width, bs)) &*& 0 <= result &*& result <= 255;
+after while (at_2 < size) => invariant lex_text(s, bs) &*& 0 <= at_2 &*& at_2 <= size &*& next_byte(drop(at_2, bs)) == next_byte(drop(start + width, bs));
+before if (lex_byte => drop_n_plus_one(at_2, bs);
+
+@@int32_t lex_member(int s, int64_t start)
+    //@ requires lex_text(s, ?bs) &*& 0 <= start &*& start <= length(bs);
+    //@ ensures lex_text(s, bs) &*& (result != 0) == field_token(bs, start);
+
+@@int32_t lex_calls(int s, int64_t start, int64_t width, int64_t size)
+    //@ requires lex_text(s, ?bs) &*& 0 <= start &*& 0 <= width &*& start + width <= size &*& size == length(bs);
+    //@ ensures lex_text(s, bs) &*& (result != 0) == call_token(bs, lex_span(start, start + width));

@@ -128,7 +128,7 @@ HILEN_CALL int Text_compare(TextView first, TextView second) {
     if (found != 0) {
         return found;
     }
-    return (first.length > second.length) - (first.length < second.length);
+    return (int)(first.length > second.length) - (int)(first.length < second.length);
 }
 
 HILEN_CALL bool Text_lt(TextView first, TextView second) {

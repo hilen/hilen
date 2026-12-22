@@ -1,0 +1,4 @@
+compare-prefix Text_compare s/first.length < second.length ?/first.length > second.length ?/
+compare-byte Text_compare s/return found;/return 0;/
+compare-length Text_compare s/return (int)(first.length > second.length) - (int)(first.length < second.length);/return 0;/
+compare-wrapper h_compare s/Text_compare(a.view, b.view)/Text_compare(a.view, a.view)/

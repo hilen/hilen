@@ -1,0 +1,102 @@
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+//@ #include <bitops.gh>
+//@ #include <listex.gh>
+
+#define HILEN_CALL
+#define nullptr 0
+#define h_reserve(a, n, w) h_reserve_at(a, n, w, 0, 0)
+
+int64_t hilen_live;
+
+typedef uint8_t Option_Case;
+enum Option_Tags {
+OPTION_TAGS
+};
+typedef struct Option {
+OPTION_FIELDS
+} Option;
+typedef struct hilen_type {
+SIZE_FIELD
+} hilen_type;
+
+typedef struct Array {
+ARRAY_FIELDS
+} Array;
+
+typedef struct TextView {
+VIEW_FIELDS
+} TextView;
+typedef struct HStorage {
+STORAGE_FIELDS
+} HStorage;
+typedef struct Text {
+    TextView view;
+    HStorage *owner;
+} Text;
+
+/*@
+@block@
+
+@owned@
+
+predicate storage(void *p, int used, int size; list<option<char> > bytes) =
+    0 <= used &*& used <= size &*& size <= SIZE_MAX &*&
+    (size == 0 ? p == 0 &*& bytes == nil :
+        p != 0 &*& malloc_block(p, size) &*& pointer_within_limits(p + size) == true &*&
+        (used == 0 ? bytes == nil : chars_(p, used, bytes)) &*&
+        chars_((char *)p + used, size - used, _));
+
+predicate growable(Array *a, int width; int n, int cap, list<option<char> > bytes) =
+    a->count |-> n &*& a->capacity |-> cap &*&
+    0 < width &*& 0 <= n &*& 0 <= cap &*&
+    (n > cap ? cap == 0 &*& bytes == nil :
+        a->data |-> ?p &*& storage(p, n * width, cap * width, bytes) &*& length(bytes) == n * width);
+
+predicate array(Array *a, int width; int n, int cap, list<option<char> > bytes) =
+    growable(a, width, n, cap, bytes) &*& n <= cap;
+
+predicate slot_rights(predicate(list<option<char> >) element, int w, int n, list<option<char> > bytes) =
+    0 < w &*& 0 <= n &*& length(bytes) == n * w &*&
+    (n == 0 ? true :
+        slot_rights(element, w, n - 1, take((n - 1) * w, bytes)) &*&
+        element(drop((n - 1) * w, bytes)));
+
+lemma void transfer_element(predicate(list<option<char> >) element, int w, int n, list<option<char> > xs, list<option<char> > v)
+    requires slot_rights(element, w, n, xs) &*& element(v) &*& length(v) == w;
+    ensures slot_rights(element, w, n + 1, append(xs, v));
+{
+    open slot_rights(element, w, n, xs);
+    take_append(n * w, xs, v);
+    drop_append(n * w, xs, v);
+    close slot_rights(element, w, n, xs);
+    close slot_rights(element, w, n + 1, append(xs, v));
+}
+@*/
+
+void hilen_stop(const char *message);
+    //@ requires true;
+    //@ ensures false;
+
+void h_stop(const char *file, int line, const char *message, const char *name, int64_t first, int64_t second, int64_t third);
+    //@ requires true;
+    //@ ensures false;
+
+void *realloc(void *ptr, size_t size);
+    //@ requires storage(ptr, ?used, ?old, ?bytes) &*& used <= size &*& size > 0;
+    //@ ensures result == 0 ? storage(ptr, used, old, bytes) : storage(result, used, size, bytes);
+
+void free(void *ptr);
+    //@ requires storage(ptr, ?used, ?size, ?bytes);
+    //@ ensures true;
+
+Array *hl_alloc_zero(size_t count, size_t size);
+    //@ requires count == 1 &*& size == sizeof(Array);
+    /*@ ensures result == 0 ? true : malloc_block_Array(result) &*& result->owner |-> 0 &*&
+            result->data |-> 0 &*& result->count |-> 0 &*& result->capacity |-> 0 &*& result->refs |-> 0; @*/
+
+// Byte copies preserve the initialization state of padding.
+void __builtin_memcpy(void *dest, const void *source, size_t count);
+    //@ requires chars_(dest, count, _) &*& [?f]chars_(source, count, ?bytes);
+    //@ ensures chars_(dest, count, bytes) &*& [f]chars_(source, count, bytes);

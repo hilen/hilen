@@ -1,0 +1,552 @@
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <string.h>
+//@ #include <bitops.gh>
+//@ #include <listex.gh>
+
+#define HILEN_CALL
+#define nullptr 0
+#define __builtin_memcpy memcpy
+
+typedef uint8_t Option_Case;
+enum Option_Tags {
+OPTION_TAGS
+};
+
+typedef struct Option {
+OPTION_FIELDS
+} Option;
+
+typedef struct Option_U8 {
+BYTE_FIELDS
+} Option_U8;
+
+// The descriptor model includes only the fields read by these operations.
+struct hilen_type;
+int64_t hilen_live;
+int64_t hilen_clones;
+
+/*@
+predicate counters() =
+    hilen_live |-> ?live &*& live > 0 &*& hilen_clones |-> ?clones &*& clones >= 0;
+
+predicate_family disposable(void *callback)(void *inner, list<char> bytes);
+
+predicate elements(void *destroy, void *inner, int w, int n, list<char> bytes) =
+    0 < w &*& 0 <= n &*& length(bytes) == n * w &*&
+    (n == 0 || destroy == 0 ? true :
+        disposable(destroy)(inner, take(w, bytes)) &*&
+        elements(destroy, inner, w, n - 1, drop(w, bytes)));
+
+lemma void join_elements(void *destroy, void *inner, int w, int n, int m, list<char> xs, list<char> ys)
+    requires elements(destroy, inner, w, n, xs) &*& elements(destroy, inner, w, m, ys) &*& destroy != 0;
+    ensures elements(destroy, inner, w, n + m, append(xs, ys));
+{
+    open elements(destroy, inner, w, n, xs);
+    if (n == 0) {
+        switch (xs) { case nil: case cons(x, tail): }
+    } else {
+        mul_mono_l(1, n, w);
+        take_append(w, xs, ys);
+        drop_append_le(w, xs, ys);
+        join_elements(destroy, inner, w, n - 1, m, drop(w, xs), ys);
+        open elements(destroy, inner, w, n - 1 + m, append(drop(w, xs), ys));
+        close elements(destroy, inner, w, n - 1 + m, append(drop(w, xs), ys));
+        close elements(destroy, inner, w, n + m, append(xs, ys));
+    }
+}
+
+lemma void split_elements(void *destroy, void *inner, int w, int n, int m, list<char> xs, list<char> ys)
+    requires elements(destroy, inner, w, n + m, append(xs, ys)) &*& destroy != 0 &*&
+             0 <= n &*& 0 <= m &*& length(xs) == n * w;
+    ensures elements(destroy, inner, w, n, xs) &*& elements(destroy, inner, w, m, ys);
+{
+    open elements(destroy, inner, w, n + m, append(xs, ys));
+    if (n == 0) {
+        switch (xs) { case nil: case cons(x, tail): }
+        close elements(destroy, inner, w, m, ys);
+    } else {
+        mul_mono_l(1, n, w);
+        take_append(w, xs, ys);
+        drop_append_le(w, xs, ys);
+        split_elements(destroy, inner, w, n - 1, m, drop(w, xs), ys);
+    }
+    close elements(destroy, inner, w, n, xs);
+}
+
+lemma void add_element(void *destroy, void *inner, int w, int n, list<char> xs, list<char> last)
+    requires elements(destroy, inner, w, n, xs) &*& destroy != 0 &*& 0 < w &*&
+             length(last) == w &*& disposable(destroy)(inner, last);
+    ensures elements(destroy, inner, w, n + 1, append(xs, last));
+{
+    close elements(destroy, inner, w, 0, nil);
+    close elements(destroy, inner, w, 1, last);
+    join_elements(destroy, inner, w, n, 1, xs, last);
+}
+@*/
+
+typedef void hilen_on_element/*@(int w, void *child, void *destroy, bool copying)@*/(void *slot, const struct hilen_type *inner);
+    /*@ requires inner == child &*& chars(slot, w, ?xs) &*&
+            disposable(destroy)(child, xs) &*& counters(); @*/
+    /*@ ensures chars(slot, w, ?ys) &*& counters() &*&
+            (copying ? disposable(destroy)(child, xs) &*& disposable(destroy)(child, ys) : ys == xs); @*/
+
+typedef struct hilen_type {
+SIZE_FIELD
+    hilen_on_element *clone;
+    hilen_on_element *release;
+    const struct hilen_type *inner;
+} hilen_type;
+
+typedef struct Array {
+ARRAY_FIELDS
+} Array;
+
+/*@
+predicate storage(void *p, int used, int size; list<char> bytes) =
+    0 <= used &*& used <= size &*& size <= SIZE_MAX &*&
+    (size == 0 ? p == 0 &*& bytes == nil :
+        p != 0 &*& malloc_block(p, size) &*&
+        pointer_within_limits(p + size) == true &*&
+        chars(p, used, bytes) &*& chars_((char *)p + used, size - used, _));
+
+predicate growable(Array *a, int width; int n, int cap, list<char> bytes) =
+    a->count |-> n &*& a->capacity |-> cap &*&
+    0 < width &*& 0 <= n &*& 0 <= cap &*&
+    (n > cap ? cap == 0 &*& bytes == nil :
+        a->data |-> ?p &*& storage(p, n * width, cap * width, bytes) &*& length(bytes) == n * width);
+
+predicate array(Array *a, int width; int n, int cap, list<char> bytes) =
+    growable(a, width, n, cap, bytes) &*& n <= cap;
+
+// Plain arrays have no element cleanup or dictionary index.
+predicate header(Array *a; Array *parent, int capacity, void *data) =
+    malloc_block_Array(a) &*& a->owner |-> parent &*& a->count |-> _ &*&
+    a->data |-> data &*& a->capacity |-> capacity;
+
+predicate pending(Array *a, Array *root, int refs, int remaining) =
+    root != 0 &*& refs > 0 &*& 0 <= remaining &*& remaining <= INT64_MAX - 3 &*&
+    (a == 0 ? refs == 1 &*& hilen_live |-> remaining :
+        root->refs |-> refs &*&
+        (refs == 1 ?
+            header(root, 0, ?cap, ?p) &*& storage(p, ?used, ?size, ?xs) &*&
+            (cap == 0) == (size == 0) &*&
+            hilen_live |-> remaining + (a == root ? 0 : 1) + (cap == 0 ? 1 : 2)
+        : hilen_live |-> remaining + (a == root ? 0 : 1)) &*&
+        (a == root ? true : a->refs |-> 1 &*& header(a, root, 0, _)));
+
+// Each row owns its header and, if allocated, one byte buffer.
+predicate rows(list<void *> ps, int cost) =
+    switch (ps) {
+        case nil: return cost == 0;
+        case cons(p, tail): return
+            p != 0 &*& ((Array *)p)->refs |-> 1 &*& header(p, 0, ?cap, ?data) &*&
+            storage(data, ?used, ?size, ?xs) &*& (cap == 0) == (size == 0) &*&
+            rows(tail, ?rest) &*& rest >= 0 &*& cost == rest + (cap == 0 ? 1 : 2);
+    };
+
+predicate matrix(Array *a, int live, int left, Array *survivor, int count) =
+    0 <= left &*& left <= live &*& live <= INT64_MAX - 3 &*&
+    (a == 0 ? live == left &*& survivor == 0 :
+        a->refs |-> ?r &*& r > 0 &*&
+        (r > 1 ? survivor == a &*& count == r - 1 &*& live == left :
+            malloc_block_Array(a) &*& a->owner |-> ?parent &*& a->data |-> ?p &*&
+            a->count |-> ?n &*& a->capacity |-> ?cap &*&
+            (parent != 0 ? matrix(parent, live - 1, left, survivor, count) :
+                survivor == 0 &*& 0 <= n &*& n <= cap &*& cap * sizeof(void *) <= SIZE_MAX &*&
+                pointers(p, n, ?ps) &*& rows(ps, ?cost) &*& cost >= 0 &*&
+                live == left + cost + (cap == 0 ? 1 : 2) &*&
+                (cap == 0 ? p == 0 :
+                    p != 0 &*& malloc_block(p, cap * sizeof(void *)) &*&
+                    pointer_within_limits(p + cap * sizeof(void *)) == true &*&
+                    chars_((char *)p + n * sizeof(void *), (cap - n) * sizeof(void *), _)))));
+@*/
+
+// Failure reporting and the allocator are trusted boundaries.
+void hilen_stop(const char *message);
+    //@ requires true;
+    //@ ensures false;
+
+// Spare capacity need not contain initialized bytes.
+void *realloc(void *ptr, size_t size);
+    //@ requires storage(ptr, ?used, ?old, ?bytes) &*& used <= size &*& size > 0;
+    //@ ensures result == 0 ? storage(ptr, used, old, bytes) : storage(result, used, size, bytes);
+
+void free(void *ptr);
+    //@ requires storage(ptr, ?used, ?size, ?bytes);
+    //@ ensures true;
+
+void h_stop(const char *file, int line, const char *message, const char *name, int64_t first, int64_t second, int64_t third);
+    //@ requires true;
+    //@ ensures false;
+
+Array *hl_alloc_zero(size_t count, size_t size);
+    //@ requires count == 1 &*& size == sizeof(Array);
+    /*@ ensures result == 0 ? true : malloc_block_Array(result) &*& result->owner |-> 0 &*&
+            result->data |-> 0 &*& result->count |-> 0 &*& result->capacity |-> 0 &*& result->refs |-> 0; @*/
+
+void hl_free(Array *ptr);
+    //@ requires ptr == 0 ? true : header(ptr, ?parent, ?cap, _) &*& ptr->refs |-> 0;
+    //@ ensures true;
+
+@@static size_t hilen_array_bytes(int64_t capacity, size_t width)
+    //@ requires 0 <= capacity;
+    //@ ensures result == capacity * width;
+before return (size_t)capacity => div_rem_nonneg(SIZE_MAX, width);
+before return (size_t)capacity => mul_mono_l(0, capacity, width);
+before return (size_t)capacity => mul_mono_l(capacity, SIZE_MAX / width, width);
+
+@@HILEN_CALL void Array_free_storage(Array *list)
+    /*@ requires list->data |-> ?p &*& list->capacity |-> ?cap &*& storage(p, ?used, ?size, ?xs) &*&
+            (cap == 0) == (size == 0) &*& hilen_live |-> ?k &*& 0 <= k; @*/
+    /*@ ensures list->data |-> 0 &*& list->capacity |-> 0 &*& hilen_live |-> (cap == 0 ? k : k - 1); @*/
+before list->data = nullptr => if (cap == 0) { open storage(p, used, size, xs); }
+
+@@HILEN_CALL void Array_resize(Array *list, int64_t capacity, size_t width)
+    /*@ requires array(list, width, ?n, ?cap, ?xs) &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures array(list, width, n, capacity, xs) &*&
+            hilen_live |-> (capacity == 0 ? (cap == 0 ? k : k - 1) : (cap == 0 ? k + 1 : k)); @*/
+before if (capacity < list->count => open array(list, width, n, cap, xs);
+before if (capacity < list->count => open growable(list, width, n, cap, xs);
+before void *data = realloc => mul_mono_l(n, capacity, width);
+before void *data = realloc => mul_mono_l(1, capacity, width);
+before Array_free_storage(list); => if (cap > 0) { mul_mono_l(1, cap, width); }
+before Array_free_storage(list); => switch (xs) { case nil: case cons(x, tail): }
+before return; => close storage(0, 0, 0, nil);
+
+@@static inline void *Array_slot(const Array *list, int64_t index, size_t width)
+    /*@ requires [?f]list->data |-> ?p &*& 0 <= index &*& 0 < width &*& index * width <= SIZE_MAX &*&
+            pointer_within_limits(p + index * width) == true; @*/
+    //@ ensures [f]list->data |-> p &*& result == p + index * width;
+before return (unsigned char *) => mul_mono_l(0, index, width);
+before return (unsigned char *) => mul_mono_l(1, width, index);
+
+@@static inline void Array_grow(Array *list, size_t width)
+    /*@ requires growable(list, width, ?n, ?cap, ?xs) &*& hilen_live |-> ?k &*& 0 <= k &*&
+            k < INT64_MAX; @*/
+    /*@ ensures list->data |-> ?p &*& list->count |-> n + 1 &*& list->capacity |-> ?c &*& 0 <= n &*&
+            0 < width &*& c == (n == cap ? (cap == 0 ? 4 : 2 * cap) : cap) &*& n < c &*&
+            storage(p, n * width, c * width, xs) &*& hilen_live |-> (cap == 0 ? k + 1 : k); @*/
+
+@@static inline void Array_push(Array *list, const void *value, size_t width)
+    /*@ requires array(list, width, ?n, ?cap, ?xs) &*& [?r]chars(value, width, ?v) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures array(list, width, n + 1, ?c, append(xs, v)) &*& c > 0 &*&
+            c == (n == cap ? (cap == 0 ? 4 : 2 * cap) : cap) &*& [r]chars(value, width, v) &*&
+            hilen_live |-> (cap == 0 ? k + 1 : k); @*/
+before __builtin_memcpy => assert list->data |-> ?p &*& list->capacity |-> ?c;
+before __builtin_memcpy => open storage(p, n * width, c * width, xs);
+before __builtin_memcpy => mul_mono_l(n + 1, c, width);
+
+@@HILEN_CALL void Array_append(Array *list, const hilen_type *type, void *value)
+    /*@ requires [?f]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            array(list, w, ?n, ?cap, ?xs) &*& [?r]chars(value, w, ?v) &*& hilen_live |-> ?k &*&
+            0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]type->size |-> w &*& array(list, w, n + 1, ?c, append(xs, v)) &*& c > 0 &*&
+            [r]chars(value, w, v) &*& hilen_live |-> (cap == 0 ? k + 1 : k); @*/
+
+@@static Array hilen_make(int64_t capacity, const hilen_type *type)
+    /*@ requires [?f]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*& 0 <= capacity &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]type->size |-> w &*& result.count == 0 &*& result.capacity == capacity &*&
+            result.refs == 0 &*& result.owner == 0 &*& storage(result.data, 0, capacity * w, nil) &*&
+            hilen_live |-> (capacity == 0 ? k : k + 1); @*/
+before if (capacity) => close storage(0, 0, 0, nil);
+
+@@HILEN_CALL Array Array_new(int64_t count, const hilen_type *type)
+    /*@ requires [?f]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*& 0 <= count &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]type->size |-> w &*& result.count == count &*& result.capacity == count &*&
+            result.refs == 0 &*& result.owner == 0 &*& storage(result.data, 0, count * w, nil) &*&
+            hilen_live |-> (count == 0 ? k : k + 1); @*/
+
+@@HILEN_CALL void Array_insert_at(Array *list, int64_t index, size_t width, const void *value)
+    /*@ requires array(list, width, ?n, ?cap, ?xs) &*& 0 <= index &*& index <= n &*&
+            [?r]chars(value, width, ?v) &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures array(list, width, n + 1, ?c,
+                append(take(index * width, xs), append(v, drop(index * width, xs)))) &*&
+            [r]chars(value, width, v) &*& hilen_live |-> (cap == 0 ? k + 1 : k); @*/
+before unsigned char *slot => assert list->data |-> ?p &*& list->capacity |-> ?c;
+before unsigned char *slot => open storage(p, n * width, c * width, xs);
+before unsigned char *slot => mul_mono_l(0, index, width);
+before unsigned char *slot => mul_mono_l(index, n, width);
+before unsigned char *slot => mul_mono_l(n + 1, c, width);
+before memmove => mul_mono_l(1, width, n);
+before memmove => chars_split(p, index * width);
+before memmove => chars__split((char *)p + n * width, width);
+finish chars_join((char *)slot);
+finish chars_join(p);
+
+@@HILEN_CALL void Array_remove_at(Array *list, int64_t index, size_t width)
+    //@ requires array(list, width, ?n, ?cap, ?xs) &*& 0 <= index &*& index < n;
+    /*@ ensures array(list, width, n - 1, cap,
+                append(take(index * width, xs), drop(width, drop(index * width, xs)))); @*/
+before unsigned char *slot => open array(list, width, n, cap, xs);
+before unsigned char *slot => open growable(list, width, n, cap, xs);
+before unsigned char *slot => assert list->data |-> ?p;
+before unsigned char *slot => mul_mono_l(0, index, width);
+before unsigned char *slot => mul_mono_l(index + 1, n, width);
+before unsigned char *slot => open storage(p, n * width, cap * width, xs);
+before memmove => mul_mono_l(1, width, n);
+before memmove => chars_split(p, index * width);
+before memmove => chars_split((char *)slot, width);
+finish chars_join(p);
+finish chars_chars__join((char *)p + (n - 1) * width);
+
+@@HILEN_CALL Option Array_pop(Array *list, const hilen_type *type)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*& array(list, w, ?n, ?cap, ?xs); @*/
+    /*@ ensures [t]type->size |-> w &*&
+            (n == 0 ? result.tag == OPTION_NONE &*& result.value == 0 &*& array(list, w, n, cap, xs) :
+                result.tag == OPTION_SOME &*& list->data |-> ?p &*& list->capacity |-> cap &*&
+                list->count |-> n - 1 &*& storage(p, n * w, cap * w, xs) &*&
+                result.value == p + (n - 1) * w &*& length(xs) == n * w &*& n <= cap &*& n > 0); @*/
+before if (list->count => open array(list, w, n, cap, xs);
+before if (list->count => open growable(list, w, n, cap, xs);
+before void *last => assert list->data |-> ?p;
+before void *last => mul_mono_l(0, n - 1, w);
+before void *last => mul_mono_l(n, cap, w);
+before void *last => open storage(p, n * w, cap * w, xs);
+
+@@static Option_U8 pop_byte(Array **items)
+    /*@ requires [?f]*items |-> ?a &*& a->data |-> ?p &*& a->count |-> ?n &*&
+            0 <= n &*& n <= SIZE_MAX &*& integers_(p, 1, false, n, ?xs) &*&
+            (n == 0 || has_type(p, &typeid(uint8_t))); @*/
+    /*@ ensures [f]*items |-> a &*& a->data |-> p &*& integers_(p, 1, false, n, xs) &*&
+            (n == 0 ? result.tag == OPTION_NONE &*& a->count |-> 0 :
+                result.tag == OPTION_SOME &*& result.f1 == nth(n - 1, xs) &*& a->count |-> n - 1); @*/
+
+@@static inline int64_t h_index(int64_t index, int64_t count, const char *file, int line)
+    //@ requires 0 <= count;
+    //@ ensures result == index &*& 0 <= index &*& index < count;
+before if (/*@truncating@*/ => truncate_unsigned_def(index, N64);
+before return index; => assert [_]divrem(index, 18446744073709551616, ?q, ?r);
+before return index; => assert r == truncating (uint64_t)index;
+before return index; => if (q < 0) {} else if (q > 0) {}
+
+@@static inline void *h_slot(Array *array, int64_t index, size_t width, const char *file, int line)
+    /*@ requires [?f]array->data |-> ?p &*& [?g]array->count |-> ?n &*&
+            0 <= n &*& width > 0 &*& n * width <= SIZE_MAX &*&
+            [?r]chars(p, n * width, ?xs); @*/
+    /*@ ensures [f]array->data |-> p &*& [g]array->count |-> n &*& [r]chars(p, n * width, xs) &*&
+            0 <= index &*& index < n &*& result == p + index * width &*&
+            (index + 1) * width <= n * width; @*/
+before return Array_slot => if (0 <= index && index < n) { mul_mono_l(0, index, width); mul_mono_l(index + 1, n, width); chars_limits(p); }
+
+@@static inline Array Array_range(const Array *base, int64_t first, int64_t last, size_t width, const char *file, int line)
+    /*@ requires [?f]base->data |-> ?p &*& [?g]base->count |-> ?n &*&
+            0 <= n &*& width > 0 &*& n * width <= SIZE_MAX &*&
+            [?r]chars(p, n * width, ?xs); @*/
+    /*@ ensures [f]base->data |-> p &*& [g]base->count |-> n &*& [r]chars(p, n * width, xs) &*&
+            result.owner == 0 &*& result.capacity == 0 &*& result.refs == 0 &*&
+            (first > last ? result.count == 0 &*& result.data == 0 :
+                0 <= first &*& last < n &*& result.count == last - first + 1 &*&
+                result.data == p + first * width &*& (last + 1) * width <= n * width); @*/
+before void *start = => mul_mono_l(0, first, width);
+before void *start = => mul_mono_l(last + 1, n, width);
+before void *start = => mul_mono_l(first, last + 1, width);
+before void *start = => chars_limits(p);
+
+@@HILEN_CALL void *Array_index(const Array *list, int64_t index, const hilen_type *type)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*&
+            0 <= n &*& n * w <= SIZE_MAX &*& [?r]chars(p, n * w, ?xs); @*/
+    /*@ ensures [t]type->size |-> w &*& [f]list->data |-> p &*& [g]list->count |-> n &*&
+            [r]chars(p, n * w, xs) &*& 0 <= index &*& index < n &*&
+            result == p + index * w &*& (index + 1) * w <= n * w; @*/
+before return Array_slot => if (0 <= index && index < n) { mul_mono_l(0, index, w); mul_mono_l(index + 1, n, w); chars_limits(p); }
+
+@@HILEN_CALL void *Array_index_mut(Array *list, int64_t index, const hilen_type *type)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            list->data |-> ?p &*& list->count |-> ?n &*& list->capacity |-> ?cap &*&
+            0 <= n &*& n <= cap &*& n * w <= SIZE_MAX &*& chars(p, n * w, ?xs); @*/
+    /*@ ensures [t]type->size |-> w &*& list->data |-> p &*& list->count |-> n &*&
+            list->capacity |-> cap &*& chars(p, n * w, xs) &*& 0 <= index &*& index < n &*&
+            result == p + index * w &*& (index + 1) * w <= n * w; @*/
+
+@@HILEN_CALL Array Array_slice_view(const Array *list, int64_t from, int64_t to, const hilen_type *type)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*&
+            0 <= n &*& n * w <= SIZE_MAX &*& [?r]chars(p, n * w, ?xs); @*/
+    /*@ ensures [t]type->size |-> w &*& [f]list->data |-> p &*& [g]list->count |-> n &*&
+            [r]chars(p, n * w, xs) &*& result.owner == 0 &*& result.capacity == 0 &*&
+            result.refs == 0 &*& (from > to ? result.count == 0 &*& result.data == 0 :
+                0 <= from &*& to < n &*& result.count == to - from + 1 &*&
+                result.data == p + from * w &*& (to + 1) * w <= n * w); @*/
+
+@@[[maybe_unused]] static Array *h_array(void)
+    //@ requires hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX;
+    /*@ ensures result != 0 &*& malloc_block_Array(result) &*& result->owner |-> 0 &*&
+            result->data |-> 0 &*& result->count |-> 0 &*& result->capacity |-> 0 &*&
+            result->refs |-> 1 &*& hilen_live |-> k + 1; @*/
+
+@@[[maybe_unused]] static Array *h_Array_slice_at(Array *base, int64_t first, int64_t last, size_t width, const char *file, int line)
+    /*@ requires [?f]base->data |-> ?p &*& [?g]base->count |-> ?n &*&
+            0 <= n &*& width > 0 &*& n * width <= SIZE_MAX &*& [?r]chars(p, n * width, ?xs) &*&
+            [?b]base->owner |-> ?parent &*& (parent == 0 ? base : parent)->refs |-> ?refs &*&
+            0 < refs &*& refs < SIZE_MAX &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]base->data |-> p &*& [g]base->count |-> n &*& [r]chars(p, n * width, xs) &*&
+            [b]base->owner |-> parent &*& hilen_live |-> k + 1 &*&
+            (parent == 0 ? base : parent)->refs |-> (first > last ? refs : refs + 1) &*&
+            result != 0 &*& malloc_block_Array(result) &*& result->refs |-> 1 &*&
+            result->capacity |-> 0 &*&
+            (first > last ? result->count |-> 0 &*& result->data |-> 0 &*& result->owner |-> 0 :
+                0 <= first &*& last < n &*& result->count |-> last - first + 1 &*&
+                result->data |-> p + first * width &*& (last + 1) * width <= n * width &*&
+                result->owner |-> (parent == 0 ? base : parent)); @*/
+
+@@[[maybe_unused]] static void h_drop_list(Array *list)
+    //@ requires list != 0 &*& pending(list, ?root, ?refs, ?remaining);
+    //@ ensures hilen_live |-> remaining &*& (refs > 1 ? root->refs |-> refs - 1 : true);
+
+@@HILEN_CALL void Array_insert(Array *list, int64_t index, const hilen_type *type, void *value)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            array(list, w, ?n, ?cap, ?xs) &*& [?r]chars(value, w, ?v) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [t]type->size |-> w &*& 0 <= index &*& index <= n &*&
+            array(list, w, n + 1, ?c, append(take(index * w, xs), append(v, drop(index * w, xs)))) &*&
+            [r]chars(value, w, v) &*& hilen_live |-> (cap == 0 ? k + 1 : k); @*/
+
+@@HILEN_CALL void Array_remove(Array *list, int64_t index, const hilen_type *type)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            array(list, w, ?n, ?cap, ?xs) &*& [?f]type->release |-> ?destroy &*&
+            [?g]type->inner |-> ?inner &*&
+            elements(destroy, inner, w, n, xs) &*&
+            (destroy != 0 ? [_]is_hilen_on_element(destroy, w, inner, destroy, false) &*& counters() : true); @*/
+    /*@ ensures [t]type->size |-> w &*& [f]type->release |-> destroy &*& [g]type->inner |-> inner &*&
+            0 <= index &*& index < n &*& (destroy == 0 ? true : counters()) &*&
+            array(list, w, n - 1, cap, ?ys) &*&
+            ys == append(take(index * w, xs), drop(w, drop(index * w, xs))) &*&
+            elements(destroy, inner, w, n - 1, ys); @*/
+before int64_t at => open array(list, w, n, cap, xs);
+before int64_t at => open growable(list, w, n, cap, xs);
+before unsigned char *slot => assert list->data |-> ?p;
+before unsigned char *slot => mul_mono_l(0, index, w);
+before unsigned char *slot => mul_mono_l(index + 1, n, w);
+before unsigned char *slot => open storage(p, n * w, cap * w, xs);
+before hilen_on_element *callback => chars_split(p, index * w);
+before hilen_on_element *callback => split_elements(destroy, inner, w, index, n - index, take(index * w, xs), drop(index * w, xs));
+before hilen_on_element *callback => open elements(destroy, inner, w, n - index, drop(index * w, xs));
+before hilen_on_element *callback => chars_split((char *)slot, w);
+before Array_remove_at => if (destroy != 0) { chars_join((char *)slot); chars_join(p); }
+finish assert array(list, w, n - 1, cap, ?remaining);
+finish open array(list, w, n - 1, cap, remaining);
+finish open growable(list, w, n - 1, cap, remaining);
+finish if (destroy != 0) { join_elements(destroy, inner, w, index, n - index - 1, take(index * w, xs), drop(w, drop(index * w, xs))); } else { open elements(destroy, inner, w, n, xs); close elements(destroy, inner, w, n - 1, remaining); }
+
+@@static void hilen_each_element(const Array *list, const hilen_type *type, int up)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            [?g]type->inner |-> ?inner &*& [?f]type->release |-> ?destroy &*& [?b]type->clone |-> ?copy &*&
+            [?d]list->data |-> ?p &*& [?e]list->count |-> ?n &*& 0 <= n &*& n * w <= SIZE_MAX &*&
+            chars(p, n * w, ?xs) &*& elements(destroy, inner, w, n, xs) &*& counters() &*&
+            (up != 0 ? (copy == 0 ? destroy == 0 : destroy != 0 &*&
+                [_]is_hilen_on_element(copy, w, inner, destroy, true)) :
+                (destroy == 0 ? true : [_]is_hilen_on_element(destroy, w, inner, destroy, false))); @*/
+    /*@ ensures [t]type->size |-> w &*& [g]type->inner |-> inner &*&
+            [f]type->release |-> destroy &*& [b]type->clone |-> copy &*&
+            [d]list->data |-> p &*& [e]list->count |-> n &*& chars(p, n * w, ?ys) &*& counters() &*&
+            (up != 0 ? elements(destroy, inner, w, n, xs) &*& elements(destroy, inner, w, n, ys)
+                     : ys == xs); @*/
+before return; => open elements(destroy, inner, w, n, xs);
+before return; => if (up != 0) { close elements(destroy, inner, w, n, xs); close elements(destroy, inner, w, n, xs); }
+before for (int64_t => chars_split(p, 0);
+before for (int64_t => if (up != 0) { close elements(destroy, inner, w, 0, nil); close elements(destroy, inner, w, 0, nil); }
+before for (int64_t => close exists<list<char> >(nil);
+after at++) => invariant 0 <= at &*& at <= n &*& [d]list->data |-> p &*& [e]list->count |-> n &*&
+after at++) => [_]is_hilen_on_element(value, w, inner, destroy, up != 0) &*&
+after at++) => [t]type->size |-> w &*& [g]type->inner |-> inner &*& counters() &*&
+after at++) => exists<list<char> >(?original) &*& chars(p, at * w, ?written) &*&
+after at++) => chars((char *)p + at * w, (n - at) * w, ?rest) &*&
+after at++) => append(original, rest) == xs &*& length(original) == at * w &*&
+after at++) => elements(destroy, inner, w, n - at, rest) &*&
+after at++) => (up != 0 ? elements(destroy, inner, w, at, original) &*& elements(destroy, inner, w, at, written)
+after at++) => : written == original);
+before void *slot = Array_slot => open exists(original);
+before void *slot = Array_slot => mul_mono_l(0, at, w);
+before void *slot = Array_slot => mul_mono_l(at + 1, n, w);
+before void *slot = Array_slot => chars_limits(p);
+before void *slot = Array_slot => open elements(destroy, inner, w, n - at, rest);
+before void *slot = Array_slot => chars_split((char *)p + at * w, w);
+after type->inner); => {
+after type->inner); => assert chars((char *)p + at * w, w, ?next);
+after type->inner); => if (up != 0) {
+after type->inner); =>     add_element(destroy, inner, w, at, original, take(w, rest));
+after type->inner); =>     add_element(destroy, inner, w, at, written, next);
+after type->inner); => }
+after type->inner); => chars_join(p);
+after type->inner); => append_assoc(original, take(w, rest), drop(w, rest));
+after type->inner); => close exists(append(original, take(w, rest)));
+after type->inner); => }
+finish assert chars((char *)p + n * w, 0, ?rest);
+finish open exists<list<char> >(_);
+finish open elements(destroy, inner, w, 0, rest);
+finish switch (rest) { case nil: case cons(x, tail): }
+finish chars_join(p);
+
+@@HILEN_CALL void Array_drop(Array list, const hilen_type *type)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            [?g]type->inner |-> ?inner &*& [?f]type->release |-> ?destroy &*& [?b]type->clone |-> ?copy &*&
+            (destroy == 0 ? true : [_]is_hilen_on_element(destroy, w, inner, destroy, false)) &*&
+            hilen_live |-> ?live &*& live >= 0 &*& hilen_clones |-> ?clones &*& clones >= 0 &*&
+            (list.capacity > 0 ? live > 0 &*& 0 <= list.count &*& list.count <= list.capacity &*&
+                storage(list.data, list.count * w, list.capacity * w, ?xs) &*&
+                elements(destroy, inner, w, list.count, xs) : true); @*/
+    /*@ ensures [t]type->size |-> w &*& [g]type->inner |-> inner &*&
+            [f]type->release |-> destroy &*& [b]type->clone |-> copy &*&
+            hilen_live |-> ?left &*& left >= 0 &*& hilen_clones |-> ?total &*& total >= 0 &*&
+            (list.capacity > 0 ? true : left == live &*& total == clones); @*/
+before hilen_each_element => assert list.data |-> ?p &*& list.count |-> ?n &*& list.capacity |-> ?cap;
+before hilen_each_element => mul_mono_l(1, cap, w);
+before hilen_each_element => assert storage(p, n * w, cap * w, ?xs);
+before hilen_each_element => open storage(p, n * w, cap * w, xs);
+before hilen_each_element => close counters();
+before Array_free_storage => open counters();
+before Array_free_storage => close storage(p, n * w, cap * w, xs);
+
+@@HILEN_CALL Array Array_clone(const Array *list, const hilen_type *type)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+            [?g]type->inner |-> ?inner &*& [?f]type->release |-> ?destroy &*& [?b]type->clone |-> ?clone &*&
+            (clone == 0 ? destroy == 0 : destroy != 0 &*& [_]is_hilen_on_element(clone, w, inner, destroy, true)) &*&
+            list->data |-> ?p &*& list->count |-> ?n &*& list->capacity |-> ?cap &*&
+            list->owner |-> 0 &*& list->refs |-> 0 &*&
+            0 <= n &*& 0 <= cap &*& (cap == 0 || n <= cap) &*& (p == 0) == (n == 0 && cap == 0) &*&
+            [?r]chars(p, n * w, ?xs) &*& elements(destroy, inner, w, n, xs) &*&
+            hilen_live |-> ?live &*& 0 <= live &*& live < INT64_MAX &*&
+            hilen_clones |-> ?clones &*& 0 <= clones &*& clones < INT64_MAX; @*/
+    /*@ ensures [t]type->size |-> w &*& [g]type->inner |-> inner &*&
+            [f]type->release |-> destroy &*& [b]type->clone |-> clone &*&
+            list->data |-> p &*& list->count |-> n &*& list->capacity |-> cap &*&
+            list->owner |-> 0 &*& list->refs |-> 0 &*&
+            [r]chars(p, n * w, xs) &*& elements(destroy, inner, w, n, xs) &*&
+            result.count == n &*& result.capacity == (cap > 0 ? cap : n) &*&
+            result.owner == 0 &*& result.refs == 0 &*&
+            (p == 0 ? result.data == 0 &*& hilen_live |-> live &*& hilen_clones |-> clones :
+                storage(result.data, n * w, result.capacity * w, ?ys) &*&
+                elements(destroy, inner, w, n, ys) &*& counters()); @*/
+before if (list->count => assert copy.data |-> ?dest;
+before if (list->count => mul_mono_l(1, capacity, w);
+before if (list->count => mul_mono_l(n, capacity, w);
+before if (list->count => open storage(dest, 0, capacity * w, nil);
+before if (list->count => open chars(dest, 0, nil);
+before if (list->count => switch ((pointer)dest) { case pointer_ctor(pr, addr): }
+before hilen_each_element => close counters();
+before return copy; => assert chars(dest, n * w, ?ys);
+before return copy; => close storage(dest, n * w, capacity * w, ys);
+before size_t bytes = hilen_array_bytes => chars__split(dest, n * w);
+before hilen_each_element => if (n == 0) { close chars(dest, 0, nil); switch (xs) { case nil: case cons(x, tail): } }
+
+@@static inline void h_drop_U8_list_list(Array * value)
+    //@ requires matrix(value, ?live, ?left, ?survivor, ?count) &*& hilen_live |-> live;
+    //@ ensures hilen_live |-> left &*& (survivor == 0 ? true : survivor->refs |-> count);
+before if (!value) => open matrix(value, live, left, survivor, count);
+before for (int64_t => assert value->count |-> ?n &*& value->capacity |-> ?cap &*& value->data |-> ?p;
+before for (int64_t => assert pointers(p, n, ?ps);
+after i++) => invariant value->data |-> p &*& value->count |-> n &*& 0 <= i &*& i <= n &*&
+after i++) => pointers(p, n, ps) &*& rows(drop(i, ps), ?cost) &*& cost >= 0 &*&
+after i++) => hilen_live |-> left + cost + (cap == 0 ? 0 : 1) &*& left + cost + (cap == 0 ? 0 : 1) < live;
+before h_drop_list(row); => drop_n_plus_one(i, ps);
+before h_drop_list(row); => open rows(drop(i, ps), cost);
+before h_drop_list(row); => assert rows(drop(i + 1, ps), ?rest);
+before h_drop_list(row); => close pending(row, row, 1, left + rest + (cap == 0 ? 0 : 1));
+before Array_free_storage => open rows(nil, _);
+before Array_free_storage => if (cap == 0) { open pointers(p, 0, _); close storage(0, 0, 0, nil); } else { pointers_to_chars(p); close storage(p, n * sizeof(void *), cap * sizeof(void *), _); }

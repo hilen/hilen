@@ -1,3 +1,24 @@
+test json_reader_reads_typed_numbers_at_the_cursor {
+    freed(`main {
+        reader = JsonReader { text: "9007199254740993 1.25 256" at: 0 }
+        whole: Result<I64> = reader.number
+        print(whole?)
+        reader.space()
+        fraction: Result<F64> = reader.number
+        print(fraction?)
+        reader.space()
+        byte: Result<U8> = reader.number
+        byte {
+            Ok(_) exit(1)
+            Err(_) print(reader.at)
+        }
+    }
+    `, `9007199254740993
+    1.25
+    22
+    `)
+}
+
 test json_writes_any_value_on_1_line_and_reads_it_back {
     freed(`Ip {
         V4

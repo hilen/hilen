@@ -1,0 +1,74 @@
+check_word(size: I64, fail: I64) -> Result {
+    if size == fail {
+        return Err("stop")
+    }
+    Ok
+}
+
+take_word(word: Text) = word
+
+walk(words: [Text], skip: I64, stop: I64, leave: I64, fail: I64) -> Result {
+    for word in words {
+        if word.size == skip {
+            continue
+        }
+        if word.size == stop {
+            break
+        }
+        if word.size == leave {
+            return Ok
+        }
+        check_word(word.size, fail)?
+        received = take_word(word)
+        print(received.size)
+    }
+    Ok
+}
+
+borrow_words(words: [Text]) {
+    for word in words {
+        print(word.size)
+    }
+}
+
+clone_words(words: [Text]) {
+    for word in words {
+        copy = word.clone()
+        print(copy.size)
+    }
+}
+
+walk_rows(rows: [[Text]], skip: I64, stop: I64, leave: I64, fail: I64) -> Result {
+    for words in rows {
+        if words.count == skip {
+            continue
+        }
+        if words.count == stop {
+            break
+        }
+        for word in words {
+            if word.size == skip {
+                continue
+            }
+            if word.size == stop {
+                break
+            }
+            if word.size == leave {
+                return Ok
+            }
+            check_word(word.size, fail)?
+            received = take_word(word)
+            print(received.size)
+        }
+    }
+    Ok
+}
+
+main {
+    rows = [["abc"] ["d" "ef"]]
+    print(walk_rows(rows, 5, 6, 7, 8))
+    words = ["abc" "def"]
+    borrow_words(words)
+    clone_words(words)
+    print(walk(words, 1, 2, 3, 4))
+}

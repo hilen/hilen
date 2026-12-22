@@ -1,0 +1,115 @@
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+//@ #include <listex.gh>
+//@ #include <ghost_cells.gh>
+
+typedef struct Array {
+ARRAY_FIELDS
+} Array;
+
+typedef enum AccessMode_value {
+AccessMode_CASES
+} AccessMode_value;
+typedef enum LocalRole_value {
+LocalRole_CASES
+} LocalRole_value;
+typedef enum MoveRule_value {
+MoveRule_CASES
+} MoveRule_value;
+typedef struct HeapSummary_value {
+SUMMARY_FIELDS
+} HeapSummary_value;
+typedef int TypedProgram_value;
+
+#define int64_mul(a,b) ((a)*(b))
+#define int64_add(a,b) ((a)+(b))
+#define int64_sub(a,b) ((a)-(b))
+#define int64_div(a,b) ((a)/(b))
+
+/*@
+predicate keys(Array *map; list<int> entries);
+
+fixpoint int base_key(int key) { return key / 4294967296 * 4294967296; }
+
+lemma void bound_base(int key)
+    requires 0 <= key &*& key <= INT64_MAX;
+    ensures 0 <= base_key(key) &*& base_key(key) + 4294967295 <= INT64_MAX;
+{
+    div_rem_nonneg(key, 4294967296);
+    mul_mono_l(key / 4294967296, 2147483647, 4294967296);
+}
+
+fixpoint bool overlaps(list<int> entries, int key) {
+    return mem(base_key(key), entries) || mem(key, entries) ||
+        (key == base_key(key) && mem(key + 4294967295, entries));
+}
+
+fixpoint int decision(int role, int local, int floor, bool changes, bool heap, bool array, bool dropping) {
+    return dropping ?
+        (role == LocalRole_value_OWNED ? MoveRule_value_ALLOW :
+            role == LocalRole_value_PARAMETER && floor == -1 ? MoveRule_value_TAKE_PARAMETER : MoveRule_value_BORROWED) :
+        local < floor ? MoveRule_value_CAPTURED :
+        role == LocalRole_value_OWNED ? MoveRule_value_ALLOW :
+        role == LocalRole_value_RECEIVER && changes ? MoveRule_value_CHANGED_SELF :
+        floor >= 0 ? MoveRule_value_BORROWED :
+        role == LocalRole_value_RECEIVER_PART && !heap && changes ? MoveRule_value_CHANGED_PART :
+        (role == LocalRole_value_PARAMETER || role == LocalRole_value_RECEIVER) && (array || !heap) ? MoveRule_value_TAKE_PARAMETER :
+        (role == LocalRole_value_PARAMETER_PART || role == LocalRole_value_RECEIVER_PART) && !heap ? MoveRule_value_TAKE_PARAMETER :
+        MoveRule_value_BORROWED;
+}
+@*/
+
+void *h_find_I64_Bool_map(Array *map, int64_t key);
+    //@ requires keys(map, ?entries);
+    //@ ensures keys(map, entries) &*& (result != 0) == mem(key, entries);
+
+void h_put_I64_Bool_map(Array *map, int64_t key);
+    //@ requires keys(map, ?entries);
+    //@ ensures keys(map, cons(key, entries));
+
+@@int64_t hilen_fn_compiler_heap_key(int64_t ty_2, int64_t field_2)
+    //@ requires 0 <= ty_2 &*& ty_2 <= 2147483647 &*& -1 <= field_2 &*& field_2 <= 4294967293;
+    /*@ ensures result == ty_2 * 4294967296 + field_2 + 1 &*& base_key(result) == ty_2 * 4294967296 &*&
+        result >= 0 &*& result <= INT64_MAX &*& result != base_key(result) + 4294967295; @*/
+before return => div_rem_nonneg_unique(ty_2 * 4294967296 + field_2 + 1, 4294967296, ty_2, field_2 + 1);
+
+@@void summary_change(HeapSummary_value *self_2, TypedProgram_value p_2, int64_t key_2)
+    //@ requires self_2->KEY_FIELD |-> ?map &*& keys(map, ?entries) &*& 0 <= key_2 &*& key_2 <= INT64_MAX;
+    //@ ensures self_2->KEY_FIELD |-> map &*& keys(map, cons(base_key(key_2) + 4294967295, cons(key_2, entries)));
+before2 int64_t => bound_base(key_2);
+
+@@int32_t summary_reaches(HeapSummary_value self_2, int64_t key_2)
+    //@ requires keys(self_2.KEY_FIELD, ?entries) &*& 0 <= key_2 &*& key_2 <= INT64_MAX;
+    //@ ensures keys(self_2.KEY_FIELD, entries) &*& (result != 0) == overlaps(entries, key_2);
+before int64_t whole_2 => bound_base(key_2);
+
+@@int32_t hilen_fn_compiler_move_rule(LocalRole_value role_2, int64_t local_2, int64_t floor_2, bool changes_2, bool heap_2, bool array_2, bool dropping_2)
+    //@ requires 0 <= local_2 &*& -1 <= floor_2;
+    //@ ensures result == decision(role_2, local_2, floor_2, changes_2, heap_2, array_2, dropping_2);
+
+@@declarations
+/*@
+fixpoint bool available(int outer, list<int> prior, int local) {
+    return local >= outer || mem(local, prior);
+}
+@*/
+
+@@int64_t hilen_fn_compiler_loop_move(int64_t outer_2, Array *before_2, Array *after_2, bool leaves_2)
+    /*@ requires before_2->count |-> ?m &*& before_2->data |-> ?src &*& integers_(src, 8, true, m, ?prior) &*&
+        after_2->count |-> ?n &*& after_2->data |-> ?dst &*& integers_(dst, 8, true, n, ?later) &*&
+        (n == 0 || has_type(dst, &typeid(int64_t))) &*& (m == 0 || has_type(src, &typeid(int64_t))); @*/
+    /*@ ensures before_2->count |-> m &*& before_2->data |-> src &*& integers_(src, 8, true, m, prior) &*&
+        after_2->count |-> n &*& after_2->data |-> dst &*& integers_(dst, 8, true, n, later) &*&
+        (leaves_2 ? result == -1 : result == -1 ? forall(later, (available)(outer_2, prior)) == true :
+            0 <= result &*& result < n &*& !available(outer_2, prior, nth(result, later)) &*&
+            forall(take(result, later), (available)(outer_2, prior)) == true); @*/
+after at_2++) => invariant 0 <= at_2 &*& at_2 <= n &*& forall(take(at_2, later), (available)(outer_2, prior)) == true &*&
+after at_2++) => before_2->count |-> m &*& before_2->data |-> src &*& integers_(src, 8, true, m, prior) &*&
+after at_2++) => after_2->data |-> dst &*& integers_(dst, 8, true, n, later);
+after h_i++) => invariant 0 <= h_i &*& h_i <= m &*& found == -1 &*& !mem(local_2, take(h_i, prior)) &*&
+after h_i++) => before_2->count |-> m &*& before_2->data |-> src &*& integers_(src, 8, true, m, prior);
+before found = h_i; => mem_nth(h_i, prior);
+after break; } => take_plus_one(h_i, prior);
+before return at_2; => assert !available(outer_2, prior, local_2);
+after int64_t local_2 = ((int64_t*)after_2->data)[at_2]; => { take_plus_one(at_2, later); forall_append(take(at_2, later), cons(local_2, nil), (available)(outer_2, prior)); }

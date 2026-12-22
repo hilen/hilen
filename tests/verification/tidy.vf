@@ -1,0 +1,549 @@
+
+@@declarations
+enum SourceReach { Reach_value_VARIABLES, Reach_value_MEMORY };
+
+/*@
+inductive line_info = line_info(bool gone, list<int> bytes, bool declares, bool barrier);
+
+predicate analysis(list<line_info> lines);
+predicate removed(int tidy, list<int> ids);
+
+fixpoint bool unchanged(list<int> changes, int name) {
+    return !mem(name, changes);
+}
+
+fixpoint bool stable(list<int> names, bool reads, line_info line) {
+    return line.gone || ((!reads || (!line.barrier && !text_wild(line.bytes) && !classified_store(line.bytes, line.declares))) && forall(names, (text_unchanged)(line.bytes)));
+}
+
+fixpoint bool safe_memory(line_info line) {
+    return line.gone || !(text_wild(line.bytes) || classified_store(line.bytes, line.declares));
+}
+
+
+fixpoint list<int> strip_and(list<int> bs, bool pending) {
+    switch (bs) {
+        case nil: return pending ? cons(38, nil) : nil;
+        case cons(b, tail): return b == 38 ? strip_and(tail, !pending) :
+            pending ? cons(38, cons(b, strip_and(tail, false))) : cons(b, strip_and(tail, false));
+    }
+}
+
+fixpoint bool not_open(int b) { return b != 40; }
+
+fixpoint list<int> address_text(list<int> bs, bool skip_add) {
+    return filter(not_open, strip_and(filter(nonspace, skip_add ? drop(7, trimmed_bytes(bs)) : trimmed_bytes(bs)), false));
+}
+
+fixpoint bool address_in(list<int> bs, int name, bool skip_add) {
+    return includes_ascii(address_text(bs, skip_add), cons(38, name_bytes(name)));
+}
+
+fixpoint list<char> first_spelling(list<int> bs) {
+    return name_bytes(token_id(bs, head(scan_bytes(bs, 0, outside))));
+}
+
+fixpoint bool exact_drop(list<int> bs, int name) {
+    return trimmed_bytes(bs) == map(byte_code, append(first_spelling(bs), append("(&", append(name_bytes(name), ");"))));
+}
+
+fixpoint bool may_save(list<int> bs, int name) {
+    return includes_ascii(bs, "&") &&
+        !(scan_bytes(bs, 0, outside) != nil && starts_ascii(map(byte_code, first_spelling(bs)), "drop_") && exact_drop(bs, name)) &&
+        address_in(bs, name, starts_ascii(trimmed_bytes(bs), "h_add(&"));
+}
+
+fixpoint index_line indexed_source(line_info line) {
+    return index_line(line.gone, line_words(line.bytes));
+}
+
+fixpoint bool private_line(int name, line_info line) {
+    return line.gone || count(line_words(line.bytes), (matches_use)(name)) <= 0 || !may_save(line.bytes, name);
+}
+
+fixpoint bool private_name(list<line_info> lines, int name) {
+    return forall(lines, (private_line)(name));
+}
+
+fixpoint bool no_address(list<line_info> lines, int name, int at) {
+    return !may_save(nth(at, lines).bytes, name);
+}
+
+lemma int failed_check<t>(list<t> xs, fixpoint(t, bool) check)
+    requires !forall(xs, check);
+    ensures 0 <= result &*& result < length(xs) &*& !check(nth(result, xs));
+{
+    switch (xs) {
+        case nil:
+        case cons(x, rest):
+            if (!check(x)) { return 0; }
+            int i = failed_check(rest, check);
+            return i + 1;
+    }
+}
+
+lemma void exposure_equivalent(list<line_info> lines, int name, list<index_edit> history)
+    requires legal_edits(0, history) == true &*& current_snapshot(name, history).lines == map(indexed_source, lines);
+    ensures private_name(lines, name) == forall(current_ids(name, history), (no_address)(lines, name));
+{
+    list<int> ids = current_ids(name, history);
+    if (!private_name(lines, name)) {
+        int at = failed_check(lines, (private_line)(name));
+        projected_at(lines, indexed_source, at);
+        holders_after_edits(name, at, history);
+        if (forall(ids, (no_address)(lines, name))) { forall_mem(at, ids, (no_address)(lines, name)); }
+    } else if (!forall(ids, (no_address)(lines, name))) {
+        int i = failed_check(ids, (no_address)(lines, name));
+        int at = nth(i, ids);
+        mem_nth(i, ids);
+        holders_after_edits(name, at, history);
+        projected_at(lines, indexed_source, at);
+        forall_mem(nth(at, lines), lines, (private_line)(name));
+    }
+}
+
+fixpoint bool can_remove(list<line_info> lines, list<int> names, int start, int end, int reach, list<int> drops) {
+    return forall(names, (private_name)(lines)) && length(drops) != 0 && nth(length(drops) - 1, drops) == end &&
+        forall(drop(start + 1, take(end + 1, lines)), (stable)(names, false)) &&
+        (reach == Reach_value_VARIABLES || forall(drop(start + 1, take(end, lines)), safe_memory));
+}
+@*/
+
+bool tidy_gone(int64_t at);
+    //@ requires analysis(?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures analysis(lines) &*& result == nth(at, lines).gone;
+int analysis_text(int64_t at);
+    //@ requires analysis(?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures analysis(lines) &*& lex_text(result, nth(at, lines).bytes) &*& length(nth(at, lines).bytes) <= INT64_MAX - 2;
+bool analysis_declares(int64_t at);
+    //@ requires analysis(?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures analysis(lines) &*& result == nth(at, lines).declares;
+
+static bool tidy_changes(int64_t at, int64_t name)
+    //@ requires analysis(?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures analysis(lines) &*& result == text_changes(nth(at, lines).bytes, name);
+{
+    int text = analysis_text(at);
+    return checked_change(text, name);
+}
+
+static bool tidy_wild(int64_t at)
+    //@ requires analysis(?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures analysis(lines) &*& result == text_wild(nth(at, lines).bytes);
+{
+    int text = analysis_text(at);
+    return checked_wild(text);
+}
+
+static bool tidy_stores(int tidy, int64_t at)
+    //@ requires analysis(?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures analysis(lines) &*& result == classified_store(nth(at, lines).bytes, nth(at, lines).declares);
+{
+    int text = analysis_text(at);
+    int64_t size = lex_size(text);
+    bool declares = analysis_declares(at);
+    bool store = lex_stores(text, size, declares) != 0;
+    end_view(text);
+    return store;
+}
+bool read_barrier(int64_t at);
+    //@ requires analysis(?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures analysis(lines) &*& result == nth(at, lines).barrier;
+void tidy_remove(int tidy, int64_t at);
+    //@ requires removed(tidy, ?ids);
+    //@ ensures removed(tidy, append(ids, cons(at, nil)));
+
+void open_line_index(int s, int64_t name);
+    //@ requires analysis(?ls);
+    /*@ ensures analysis(ls) &*& current_index(s, name, length(ls), ?history, ?ids) &*&
+        current_snapshot(name, history).lines == map(indexed_source, ls); @*/
+void end_line_index(int s, int64_t name);
+    //@ requires current_index(s, name, ?n, ?history, ?ids);
+    //@ ensures true;
+static Array *address_holders(int s, int64_t name)
+    //@ requires analysis(?ls);
+    /*@ ensures analysis(ls) &*& result->count |-> ?n &*& result->data |-> ?p &*& integers_(p, 8, true, n, ?ids) &*&
+        length(ids) == n &*& (n == 0 || has_type(p, &typeid(int64_t))) &*& forall(ids, (valid_use_id)(length(ls))) == true &*&
+        private_name(ls, name) == forall(ids, (no_address)(ls, name)); @*/
+{
+    open_line_index(s, name);
+    //@ open current_index(s, name, length(ls), ?history, ?ids);
+    //@ exposure_equivalent(ls, name, history);
+    //@ close current_index(s, name, length(ls), history, ids);
+    Array *uses = current_holders(s, name);
+    end_line_index(s, name);
+    return uses;
+}
+
+bool has_amp(int64_t at);
+    //@ requires analysis(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures analysis(ls) &*& result == includes_ascii(nth(at, ls).bytes, "&");
+bool has_words(int64_t at);
+    //@ requires analysis(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures analysis(ls) &*& result == (scan_bytes(nth(at, ls).bytes, 0, outside) != nil);
+bool address_drop_helper(int64_t at);
+    //@ requires analysis(?ls) &*& 0 <= at &*& at < length(ls) &*& scan_bytes(nth(at, ls).bytes, 0, outside) != nil;
+    //@ ensures analysis(ls) &*& result == starts_ascii(map(byte_code, first_spelling(nth(at, ls).bytes)), "drop_");
+int compare_drop(int64_t at, int64_t name);
+    //@ requires analysis(?ls) &*& 0 <= at &*& at < length(ls) &*& scan_bytes(nth(at, ls).bytes, 0, outside) != nil;
+    //@ ensures analysis(ls) &*& (result == 0) == exact_drop(nth(at, ls).bytes, name);
+bool add_target(int64_t at);
+    //@ requires analysis(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures analysis(ls) &*& result == starts_ascii(trimmed_bytes(nth(at, ls).bytes), "h_add(&");
+bool compact_address(int64_t at, bool skip, int64_t name);
+    //@ requires analysis(?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures analysis(ls) &*& result == address_in(nth(at, ls).bytes, name, skip);
+
+@@bool saved_address(int64_t self_2, int64_t name_2)
+    //@ requires analysis(?ls) &*& 0 <= self_2 &*& self_2 < length(ls);
+    //@ ensures analysis(ls) &*& result == may_save(nth(self_2, ls).bytes, name_2);
+
+@@bool tidy_exposed(int self_2, int64_t name_2)
+    //@ requires analysis(?ls);
+    //@ ensures analysis(ls) &*& result == !private_name(ls, name_2);
+before for (int64_t i => assert used_2->count |-> ?n &*& used_2->data |-> ?p &*& integers_(p, 8, true, n, ?ids);
+after i++) => invariant analysis(ls) &*& 0 <= i &*& i <= n &*& used_2->count |-> n &*&
+after i++) => used_2->data |-> p &*& integers_(p, 8, true, n, ids) &*&
+after i++) => private_name(ls, name_2) == forall(drop(i, ids), (no_address)(ls, name_2));
+before int64_t at_2 = => drop_n_plus_one(i, ids);
+before int64_t at_2 = => forall_mem(nth(i, ids), ids, (valid_use_id)(length(ls)));
+
+@@bool tidy_steady(int self_2, Array *names_2, int64_t from_2, int64_t to_2, bool reads_2)
+    /*@ requires analysis(?lines) &*& 0 <= from_2 &*& from_2 < to_2 &*& to_2 <= length(lines) &*&
+        names_2->count |-> ?m &*& names_2->data |-> ?p &*& integers_(p, 8, true, m, ?names) &*&
+        (m == 0 || has_type(p, &typeid(int64_t))); @*/
+    /*@ ensures analysis(lines) &*& names_2->count |-> m &*& names_2->data |-> p &*& integers_(p, 8, true, m, names) &*&
+        (result == (forall(names, (private_name)(lines)) && forall(drop(from_2 + 1, take(to_2, lines)), (stable)(names, reads_2)))); @*/
+after j++) => invariant 0 <= j &*& j <= m &*& analysis(lines) &*& names_2->count |-> m &*&
+after j++) => names_2->data |-> p &*& integers_(p, 8, true, m, names) &*&
+after j++) => forall(names, (private_name)(lines)) == forall(drop(j, names), (private_name)(lines));
+before int64_t name_2 = => drop_n_plus_one(j, names);
+before for (int64_t id_2 => bool ok = forall(drop(from_2 + 1, take(to_2, lines)), (stable)(names, reads_2));
+after id_2++) => invariant from_2 < id_2 &*& id_2 <= to_2 &*& analysis(lines) &*&
+after id_2++) => names_2->count |-> m &*& names_2->data |-> p &*& integers_(p, 8, true, m, names) &*&
+after id_2++) => ok == forall(drop(id_2, take(to_2, lines)), (stable)(names, reads_2));
+before if (tidy_gone => drop_n_plus_one(id_2, take(to_2, lines));
+before for (int64_t k => list<int> changed = nth(id_2, lines).bytes;
+after k++) => invariant 0 <= k &*& k <= m &*& analysis(lines) &*& names_2->count |-> m &*&
+after k++) => names_2->data |-> p &*& integers_(p, 8, true, m, names) &*&
+after k++) => forall(names, (text_unchanged)(changed)) == forall(drop(k, names), (text_unchanged)(changed));
+before int64_t name_2_2 => drop_n_plus_one(k, names);
+
+@@void tidy_borrow(int self_2, Array *names_2, int64_t id_2, int64_t next_2, int64_t last_2, int far_2, Array *drops_2)
+    /*@ requires analysis(?lines) &*& 0 <= id_2 &*& id_2 < next_2 &*& next_2 <= last_2 &*&
+        last_2 < length(lines) &*& length(lines) <= INT64_MAX &*&
+        (far_2 == Reach_value_VARIABLES || far_2 == Reach_value_MEMORY) &*&
+        names_2->count |-> ?m &*& names_2->data |-> ?p &*& integers_(p, 8, true, m, ?names) &*&
+        (m == 0 || has_type(p, &typeid(int64_t))) &*& removed(self_2, nil) &*&
+        drops_2->count |-> ?n &*& drops_2->data |-> ?q &*& integers_(q, 8, true, n, ?drops) &*&
+        (n == 0 || has_type(q, &typeid(int64_t))); @*/
+    /*@ ensures analysis(lines) &*& names_2->count |-> m &*& names_2->data |-> p &*& integers_(p, 8, true, m, names) &*&
+        drops_2->count |-> n &*& drops_2->data |-> q &*& integers_(q, 8, true, n, drops) &*&
+        removed(self_2, can_remove(lines, names, id_2, last_2, far_2, drops) ? cons(next_2, drops) : nil); @*/
+before for (int64_t at_2_2 => bool clear = forall(drop(id_2 + 1, take(last_2, lines)), safe_memory);
+after at_2_2++) => invariant id_2 < at_2_2 &*& at_2_2 <= last_2 &*& analysis(lines) &*&
+after at_2_2++) => clear == forall(drop(at_2_2, take(last_2, lines)), safe_memory);
+after !tidy_gone(at_2_2); => drop_n_plus_one(at_2_2, take(last_2, lines));
+after j++) => invariant 0 <= j &*& j <= n &*& drops_2->count |-> n &*& drops_2->data |-> q &*&
+after j++) => integers_(q, 8, true, n, drops) &*& removed(self_2, cons(next_2, take(j, drops)));
+before tidy_remove(self_2, at_2_3); => take_plus_one(j, drops);
+
+@@declarations
+/*@
+inductive pointer_source = shared_cell | local_address(int line, lex_span token, int amp, int offset) | copied_pointer(pointer_source source);
+inductive indirect_site = through_store(int split, int kind) | through_call(lex_span callee) | through_expression(int offset, bool indexed);
+inductive effect = observe | acquire_other | release_other | write_name(lex_span token, int op) | drop_name(int name) |
+    write_through(pointer_source pointer, indirect_site site);
+inductive visit = visit(int at, effect operation);
+
+fixpoint int delta(effect op) {
+    return op == acquire_other ? 1 : op == release_other ? -1 : 0;
+}
+
+fixpoint bool address_origin(list<int> bs, lex_span w, int amp, int offset) {
+    return mem(w, scan_bytes(bs, 0, outside)) && !field_token(bs, w.start) &&
+        0 <= amp && amp < length(bs) && nth(amp, bs) == 38 &&
+        !(starts_ascii(map(byte_code, first_spelling(bs)), "drop_") && exact_drop(bs, token_id(bs, w))) &&
+        0 <= offset && starts_ascii(drop(offset, address_text(bs, starts_ascii(trimmed_bytes(bs), "h_add(&"))), cons(38, name_bytes(token_id(bs, w))));
+}
+
+fixpoint bool valid_pointer(list<line_info> lines, pointer_source ptr) {
+    switch (ptr) {
+        case shared_cell: return true;
+        case local_address(at, w, amp, offset): return 0 <= at && at < length(lines) && !nth(at, lines).gone &&
+            address_origin(nth(at, lines).bytes, w, amp, offset);
+        case copied_pointer(source): return valid_pointer(lines, source);
+    }
+}
+
+fixpoint bool reaches_source(list<line_info> lines, pointer_source ptr, int owner, int reach) {
+    switch (ptr) {
+        case shared_cell: return reach == Reach_value_MEMORY;
+        case local_address(at, w, amp, offset): return token_id(nth(at, lines).bytes, w) == owner;
+        case copied_pointer(source): return reaches_source(lines, source, owner, reach);
+    }
+}
+
+fixpoint bool first_assignment(list<int> bs, int split) {
+    switch (bs) {
+        case nil: return false;
+        case cons(b, tail): return b != 34 && length(tail) >= 2 &&
+            (b == 32 && nth(0, tail) == 61 && nth(1, tail) == 32 ? split == 0 : split > 0 && first_assignment(tail, split - 1));
+    }
+}
+
+fixpoint bool indirect_syntax(line_info line, indirect_site site) {
+    switch (site) {
+        case through_store(split, kind): return !line.declares && 0 <= kind && kind < 4 &&
+            first_assignment(line.bytes, split) && includes_ascii(take(split + 1, line.bytes), marker(kind));
+        case through_call(w): return mem(w, scan_bytes(line.bytes, 0, outside)) && next_byte(drop(w.end, line.bytes)) == 40 &&
+            (field_token(line.bytes, w.start) || !tame_id(token_id(line.bytes, w)));
+        case through_expression(offset, indexed): return 0 <= offset &&
+            starts_ascii(drop(offset, filter(nonspace, line.bytes)), indexed ? "](" : ")(");
+    }
+}
+
+fixpoint bool possible_effect(list<line_info> lines, line_info line, effect op) {
+    switch (op) {
+        case observe: return true;
+        case acquire_other: return true;
+        case release_other: return true;
+        case write_name(w, k): return mem(w, scan_bytes(line.bytes, 0, outside)) && !field_token(line.bytes, w.start) &&
+            mem(k, operator_indices()) && starts_ascii(after_path(drop(w.end, line.bytes)), assignment_op(k));
+        case drop_name(name): return final_drop(line.bytes, scan_bytes(line.bytes, 0, outside), name);
+        case write_through(ptr, site): return valid_pointer(lines, ptr) && indirect_syntax(line, site);
+    }
+}
+
+fixpoint bool invalidates(list<line_info> lines, line_info line, effect op, int owner, int reach) {
+    switch (op) {
+        case observe: return false;
+        case acquire_other: return false;
+        case release_other: return false;
+        case write_name(w, k): return token_id(line.bytes, w) == owner;
+        case drop_name(name): return name == owner;
+        case write_through(ptr, site): return reaches_source(lines, ptr, owner, reach);
+    }
+}
+
+fixpoint bool valid_path(list<visit> path, list<line_info> lines, int start, int end, int others) {
+    switch (path) {
+        case nil: return 0 <= others && others + 2 <= SIZE_MAX;
+        case cons(v, rest): return 0 <= others && others + 2 <= SIZE_MAX &&
+            start < v.at && v.at < end && !nth(v.at, lines).gone && possible_effect(lines, nth(v.at, lines), v.operation) &&
+            valid_path(rest, lines, start, end, others + delta(v.operation));
+    }
+}
+
+fixpoint int run_path(list<visit> path, list<line_info> lines, int owner, int reach, int refs) {
+    switch (path) {
+        case nil: return refs > 0 && refs <= SIZE_MAX ? refs : -1;
+        case cons(v, rest): return refs <= 0 || refs > SIZE_MAX || invalidates(lines, nth(v.at, lines), v.operation, owner, reach) ?
+            -1 : run_path(rest, lines, owner, reach, refs + delta(v.operation));
+    }
+}
+
+lemma void contains_at(list<int> bs, int offset, list<char> literal)
+    requires 0 <= offset &*& literal != nil &*& starts_ascii(drop(offset, bs), literal) == true;
+    ensures includes_ascii(bs, literal) == true;
+{
+    switch (bs) {
+        case nil: switch (literal) { case nil: case cons(c, rest): }
+        case cons(b, tail): if (offset > 0) { contains_at(tail, offset - 1, literal); }
+    }
+}
+
+lemma void local_alias_seen(list<int> bs, lex_span w, int amp, int offset)
+    requires address_origin(bs, w, amp, offset) == true;
+    ensures may_save(bs, token_id(bs, w)) == true &*& count(line_words(bs), (matches_use)(token_id(bs, w))) > 0;
+{
+    int name = token_id(bs, w);
+    drop_n_plus_one(amp, bs);
+    contains_at(bs, amp, "&");
+    contains_at(address_text(bs, starts_ascii(trimmed_bytes(bs), "h_add(&")), offset, cons(38, name_bytes(name)));
+    mem_map(w, scan_bytes(bs, 0, outside), (word_from_span)(bs));
+    count_nonnegative(line_words(bs), (matches_use)(name));
+    if (count(line_words(bs), (matches_use)(name)) == 0) {
+        count_zero_mem(line_words(bs), (matches_use)(name), word_from_span(bs, w));
+    }
+}
+
+lemma void private_pointer(list<line_info> lines, int owner, int reach, pointer_source ptr)
+    requires valid_pointer(lines, ptr) == true &*& private_name(lines, owner) == true &*& reach != Reach_value_MEMORY;
+    ensures !reaches_source(lines, ptr, owner, reach);
+{
+    switch (ptr) {
+        case shared_cell:
+        case local_address(at, w, amp, offset):
+            forall_mem(nth(at, lines), lines, (private_line)(owner));
+            local_alias_seen(nth(at, lines).bytes, w, amp, offset);
+        case copied_pointer(source): private_pointer(lines, owner, reach, source);
+    }
+}
+
+lemma void assigned_here(list<int> bs, int split, int at)
+    requires first_assignment(bs, split) == true;
+    ensures split >= 0 &*& assignment_position(bs, at) == at + split;
+{
+    switch (bs) {
+        case nil:
+        case cons(b, tail): if (split > 0) { assigned_here(tail, split - 1, at + 1); }
+    }
+}
+
+lemma void indirect_barrier(line_info line, indirect_site site)
+    requires !line.gone &*& indirect_syntax(line, site) == true;
+    ensures !safe_memory(line);
+{
+    list<int> bs = line.bytes;
+    switch (site) {
+        case through_store(split, kind):
+            assigned_here(bs, split, 0);
+            if (kind == 0) {} else if (kind == 1) {} else if (kind == 2) {}
+        case through_call(w):
+            if (forall(scan_bytes(bs, 0, outside), (no_user_call)(bs))) {
+                forall_mem(w, scan_bytes(bs, 0, outside), (no_user_call)(bs));
+            }
+        case through_expression(offset, indexed):
+            if (indexed) { contains_at(filter(nonspace, bs), offset, "]("); }
+            else { contains_at(filter(nonspace, bs), offset, ")("); }
+    }
+}
+
+lemma void no_invalidation(list<line_info> lines, line_info line, int owner, int reach, effect op)
+    requires !line.gone &*& private_name(lines, owner) == true &*& !text_changes(line.bytes, owner) &*&
+        (reach != Reach_value_MEMORY || safe_memory(line)) &*& possible_effect(lines, line, op) == true;
+    ensures !invalidates(lines, line, op, owner, reach);
+{
+    list<int> bs = line.bytes;
+    switch (op) {
+        case observe:
+        case acquire_other:
+        case release_other:
+        case write_name(w, k):
+            forall_mem(w, scan_bytes(bs, 0, outside), (read_only_token)(bs, owner));
+        case drop_name(name):
+        case write_through(ptr, site):
+            if (reach == Reach_value_MEMORY) { indirect_barrier(line, site); }
+            else { private_pointer(lines, owner, reach, ptr); }
+    }
+}
+
+lemma void stable_visit(list<line_info> lines, list<int> names, int start, int end, int reach, list<int> drops, int owner, int at)
+    requires 0 <= start &*& start < at &*& at < end &*& end < length(lines) &*&
+        can_remove(lines, names, start, end, reach, drops) == true &*&
+        mem(owner, names) == true &*& nth(at, lines).gone == false;
+    ensures !text_changes(nth(at, lines).bytes, owner) &*& (reach != Reach_value_MEMORY || safe_memory(nth(at, lines)));
+{
+    list<line_info> window = drop(start + 1, take(end + 1, lines));
+    nth_drop(at - start - 1, start + 1, take(end + 1, lines));
+    mem_nth(at - start - 1, window);
+    forall_mem(nth(at, lines), window, (stable)(names, false));
+    forall_mem(owner, names, (text_unchanged)(nth(at, lines).bytes));
+    if (reach == Reach_value_MEMORY) {
+        list<line_info> middle = drop(start + 1, take(end, lines));
+        nth_drop(at - start - 1, start + 1, take(end, lines));
+        mem_nth(at - start - 1, middle);
+        forall_mem(nth(at, lines), middle, safe_memory);
+    }
+}
+
+lemma void borrow_preserves_owner(list<visit> path, list<line_info> lines, list<int> names, int start, int end, int reach, list<int> drops, int owner, int others)
+    requires 0 <= start &*& start < end &*& end < length(lines) &*& mem(owner, names) == true &*&
+        can_remove(lines, names, start, end, reach, drops) == true &*&
+        valid_path(path, lines, start, end, others) == true;
+    ensures run_path(path, lines, owner, reach, others + 1) > 0 &*& run_path(path, lines, owner, reach, others + 2) - 1 == run_path(path, lines, owner, reach, others + 1);
+{
+    switch (path) {
+        case nil:
+        case cons(v, rest):
+            stable_visit(lines, names, start, end, reach, drops, owner, v.at);
+            forall_mem(owner, names, (private_name)(lines));
+            no_invalidation(lines, nth(v.at, lines), owner, reach, v.operation);
+            borrow_preserves_owner(rest, lines, names, start, end, reach, drops, owner, others + delta(v.operation));
+    }
+}
+@*/
+
+@@declarations
+/*@
+inductive borrow_line = borrow_line(bool drop_call, bool suffix, list<int> bytes, bool returns);
+predicate borrow_lines(int name, list<borrow_line> lines);
+
+fixpoint bool selected_drop(int id, int next, list<borrow_line> ls, int at) {
+    return at != id && at != next && nth(at, ls).drop_call && nth(at, ls).suffix;
+}
+
+fixpoint bool borrowable_use(int name, int id, int next, list<borrow_line> ls, int at) {
+    return at == id || at == next || selected_drop(id, next, ls, at) || (!text_changes(nth(at, ls).bytes, name) && !nth(at, ls).returns);
+}
+
+fixpoint list<int> borrow_plan(int name, list<line_info> lines, list<int> names, int id, int next, int reach, list<borrow_line> ls, list<int> ids) {
+    return forall(ids, (borrowable_use)(name, id, next, ls)) &&
+        can_remove(lines, names, id, nth(length(ids) - 1, ids), reach, filter((selected_drop)(id, next, ls), ids)) ?
+        cons(next, filter((selected_drop)(id, next, ls), ids)) : nil;
+}
+
+lemma void last_holder(int name, list<index_edit> history, int next)
+    requires legal_edits(0, history) == true &*& live_use(current_snapshot(name, history).lines, name, next) == true;
+    ensures length(current_ids(name, history)) > 0 &*& next <= nth(length(current_ids(name, history)) - 1, current_ids(name, history)) &*&
+        nth(length(current_ids(name, history)) - 1, current_ids(name, history)) < length(current_snapshot(name, history).lines);
+{
+    holders_after_edits(name, next, history);
+    list<int> ids = current_ids(name, history);
+    int i = index_of(next, ids);
+    mem_nth_index_of(next, ids);
+    int end = length(ids) - 1;
+    stack_top(ids, nil);
+    reverse_lookup(ids, i);
+    reverse_lookup(ids, end);
+    if (i < end) { decreasing_pair(reverse(ids), 0, end - i); }
+    holders_after_edits(name, nth(end, ids), history);
+    mem_nth(end, ids);
+}
+@*/
+
+bool borrow_drop(int64_t at);
+    //@ requires borrow_lines(?name, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures borrow_lines(name, ls) &*& result == nth(at, ls).drop_call;
+bool borrow_suffix(int64_t at, int64_t name);
+    //@ requires borrow_lines(name, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures borrow_lines(name, ls) &*& result == nth(at, ls).suffix;
+int borrow_text(int64_t at, int64_t name);
+    //@ requires borrow_lines(name, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures borrow_lines(name, ls) &*& lex_text(result, nth(at, ls).bytes) &*& length(nth(at, ls).bytes) <= INT64_MAX - 2;
+static bool borrow_changes(int64_t at, int64_t name)
+    //@ requires borrow_lines(name, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures borrow_lines(name, ls) &*& result == text_changes(nth(at, ls).bytes, name);
+{
+    int text = borrow_text(at, name);
+    return checked_change(text, name);
+}
+bool borrow_return(int64_t at);
+    //@ requires borrow_lines(?name, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures borrow_lines(name, ls) &*& result == nth(at, ls).returns;
+
+@@void borrow_uses(int self_2, Array *names_2, int64_t name, int64_t id_2, int64_t next_2, int far_2)
+    /*@ requires analysis(?lines) &*& borrow_lines(name, ?ls) &*& length(ls) == length(lines) &*&
+        0 <= id_2 &*& id_2 < next_2 &*& length(lines) <= INT64_MAX &*&
+        (far_2 == Reach_value_VARIABLES || far_2 == Reach_value_MEMORY) &*&
+        names_2->count |-> ?m &*& names_2->data |-> ?p &*& integers_(p, 8, true, m, ?names) &*&
+        (m == 0 || has_type(p, &typeid(int64_t))) &*& removed(self_2, nil) &*&
+        current_index(self_2, name, length(ls), ?history, ?ids) &*& live_use(current_snapshot(name, history).lines, name, next_2) == true; @*/
+    /*@ ensures analysis(lines) &*& borrow_lines(name, ls) &*& current_index(self_2, name, length(ls), history, ids) &*&
+        names_2->count |-> m &*& names_2->data |-> p &*& integers_(p, 8, true, m, names) &*&
+        removed(self_2, borrow_plan(name, lines, names, id_2, next_2, far_2, ls, ids)); @*/
+before int64_t last_2 => open current_index(self_2, name, length(ls), history, ids);
+before int64_t last_2 => last_holder(name, history, next_2);
+before int64_t last_2 => close current_index(self_2, name, length(ls), history, ids);
+before for (int64_t i => assert used_2->data |-> ?q;
+before for (int64_t i => fixpoint(int, bool) chosen = (selected_drop)(id_2, next_2, ls);
+before for (int64_t i => fixpoint(int, bool) safe = (borrowable_use)(name, id_2, next_2, ls);
+after i++) => invariant borrow_lines(name, ls) &*& 0 <= i &*& i <= length(ids) &*&
+after i++) => used_2->count |-> length(ids) &*& used_2->data |-> q &*& integers_(q, 8, true, length(ids), ids) &*&
+after i++) => use_output(drops_2, ?done) &*& length(done) <= i &*&
+after i++) => append(done, filter(chosen, drop(i, ids))) == filter(chosen, ids) &*& forall(ids, safe) == forall(drop(i, ids), safe);
+before int64_t at_2 = => drop_n_plus_one(i, ids);
+before if (at_2 == => forall_mem(at_2, ids, (valid_use_id)(length(ls)));
+before use_push => append_assoc(done, cons(at_2, nil), filter(chosen, drop(i + 1, ids)));
+before tidy_borrow( => open use_output(drops_2, _);

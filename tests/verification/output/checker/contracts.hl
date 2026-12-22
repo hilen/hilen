@@ -1,0 +1,26 @@
+// Only these complete layouts and helper bodies have trusted contracts.
+contracts -> [Text: Text] {
+    [
+        "Item": `typedef struct Item { _Atomic size_t *drop_refs; Text name; } Item`
+        "h_retain_Item": `static inline void h_retain_Item(Item value) { if (value.drop_refs) (*value.drop_refs)++; h_retain_text(value.name); }`
+        "drop_Item": `static void drop_Item(Item *self) { if (self->drop_refs && !--*self->drop_refs) { hl_free(self->drop_refs); hilen_live--; self->drop_refs = NULL; Item_drop(*self); } h_drop_text(self->name); }`
+        "h_drop_Item": `static inline void h_drop_Item(Item value) { drop_Item(&value); }`
+        "h_drop_Item_list": `static inline void h_drop_Item_list(Array * value) { if (!value || --value->refs) return; hilen_live--; if (value->owner) { h_drop_Item_list(value->owner); hl_free(value); return; } for (int64_t i = 0; i < value->count; i++) h_drop_Item(((Item*)value->data)[i]); Array_free_storage(value); hl_free(value); }`
+        "Base_value": `typedef struct Base_value { Array * @Base_value; } Base_value`
+        "h_retain_Base_value": `static inline void h_retain_Base_value(Base_value value) { h_retain_list(value.@Base_value); }`
+        "drop_Base_value": `static void drop_Base_value(Base_value *self) { h_drop_texts(self->@Base_value); }`
+        "h_drop_Base_value": `static inline void h_drop_Base_value(Base_value value) { drop_Base_value(&value); }`
+        "Child_value": `typedef struct Child_value { Base_value parent; Array * @Child_value; } Child_value`
+        "drop_Child_value": `static void drop_Child_value(Child_value *self) { drop_Base_value(&self->parent); h_drop_texts(self->@Child_value); }`
+        "h_drop_Child_value": `static inline void h_drop_Child_value(Child_value value) { drop_Child_value(&value); }`
+        "h_print_Text_list": `static void h_print_Text_list(HWriter stream, Array * value) { h_char('[', stream); for (int64_t i = 0; i < value->count; i++) { if (i) h_char(' ', stream); h_quote(stream, ((Text*)value->data)[i]); } h_char(']', stream); }`
+        "h_drop_Base_value_list": `static inline void h_drop_Base_value_list(Array * value) { if (!value || --value->refs) return; hilen_live--; if (value->owner) { h_drop_Base_value_list(value->owner); hl_free(value); return; } for (int64_t i = 0; i < value->count; i++) h_drop_Base_value(((Base_value*)value->data)[i]); Array_free_storage(value); hl_free(value); }`
+        "Option_U8": `typedef struct Option_U8 { Option_Case tag; uint8_t @Option_U8; } Option_U8`
+        "h_print_Option_U8": `static void h_print_Option_U8(HWriter stream, Option_U8 value) { switch (value.tag) { case OPTION_SOME: h_string("Some", stream); h_char('(', stream); h_whole(stream, value.@Option_U8, false); h_char(')', stream); break; case OPTION_NONE: h_string("None", stream); break; } }`
+        "Result_2": `typedef struct Result_2 { Result_Case tag; Text @Result_2; } Result_2`
+        "drop_Result_2": `static void drop_Result_2(Result_2 *self) { if (self->tag == RESULT_ERR) h_drop_text(self->@Result_2); }`
+        "h_drop_Result_2": `static inline void h_drop_Result_2(Result_2 value) { drop_Result_2(&value); }`
+        "h_print_Result_2": `static void h_print_Result_2(HWriter stream, Result_2 value) { switch (value.tag) { case RESULT_OK: h_string("Ok", stream); break; case RESULT_ERR: h_string("Err", stream); h_char('(', stream); h_quote(stream, value.@Result_2); h_char(')', stream); break; } }`
+        "h_drop_Text_list_list": `static inline void h_drop_Text_list_list(Array * value) { if (!value || --value->refs) return; hilen_live--; if (value->owner) { h_drop_Text_list_list(value->owner); hl_free(value); return; } for (int64_t i = 0; i < value->count; i++) h_drop_texts(((Array **)value->data)[i]); Array_free_storage(value); hl_free(value); }`
+    ]
+}

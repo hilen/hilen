@@ -1,0 +1,185 @@
+
+@@declarations
+enum JoinOperator { JOIN_AND = 1, JOIN_OR = 2 };
+
+typedef struct Joined {
+    int64_t temp;
+    int64_t left;
+    int64_t op;
+    int64_t right;
+} Joined;
+
+/*@
+inductive test_line = test_line(bool gone, int head, bool closes, bool assigns, int occurrences, bool stops, int place, int rhs);
+inductive test_edit = combine(int at, int temp, int left, int op, int right) | rescan(int at) | omit(int at);
+fixpoint int join_count(test_line line) { return line.occurrences; }
+predicate test_input(int temp, bool temporary, list<test_line> ls);
+predicate test_edits(list<test_edit> edits);
+
+fixpoint int skipped(list<test_line> lines) {
+    switch (lines) {
+        case nil: return 0;
+        case cons(l, rest): return l.gone ? 1 + skipped(rest) : 0;
+    }
+}
+
+fixpoint int following(list<test_line> ls, int id) {
+    return id + 1 + (id >= length(ls) ? 0 : skipped(drop(id + 1, ls)));
+}
+
+fixpoint bool can_join(list<test_line> ls, int id, int start, int inner, int end) {
+    return start + 2 < length(ls) && end < length(ls) &&
+        (nth(start, ls).head == JOIN_AND || nth(start, ls).head == JOIN_OR) &&
+        nth(end, ls).closes && nth(inner, ls).assigns && nth(inner, ls).occurrences == 1 &&
+        (!nth(inner, ls).stops || nth(inner, ls).place == nth(id, ls).place);
+}
+
+fixpoint list<test_edit> joined_code(list<test_line> ls, int id, int start, int inner, int end, int temp, int left) {
+    return cons(omit(end), cons(omit(inner), cons(omit(start), cons(rescan(id),
+        cons(combine(id, temp, left, nth(start, ls).head, nth(inner, ls).rhs), nil)))));
+}
+
+fixpoint int active_count(list<test_line> ls) {
+    switch (ls) {
+        case nil: return 0;
+        case cons(l, rest): return (l.gone ? 0 : 1) + active_count(rest);
+    }
+}
+
+fixpoint test_line omitted_line() {
+    return test_line(true, 0, false, false, 0, false, 0, 0);
+}
+
+fixpoint list<test_line> apply_omissions(list<test_edit> edits, list<test_line> lines) {
+    switch (edits) {
+        case nil: return lines;
+        case cons(e, rest): return switch (e) {
+            case omit(at): return update(at, omitted_line(), apply_omissions(rest, lines));
+            case rescan(at): return apply_omissions(rest, lines);
+            case combine(at, t, left, op, right): return apply_omissions(rest, lines);
+        };
+    }
+}
+
+lemma void omit_active(list<test_line> ls, int at)
+    requires 0 <= at &*& at < length(ls) &*& nth(at, ls).gone == false;
+    ensures active_count(update(at, omitted_line(), ls)) == active_count(ls) - 1;
+{
+    switch (ls) {
+        case nil:
+        case cons(l, rest):
+            if (at > 0) {
+                omit_active(rest, at - 1);
+            }
+    }
+}
+
+lemma void merge_progress(list<test_line> ls, int id, int start, int inner, int end, int t, int left)
+    requires 0 <= id &*& id < start &*& start < inner &*& inner < end &*& end < length(ls) &*&
+        !nth(start, ls).gone &*& !nth(inner, ls).gone &*& !nth(end, ls).gone;
+    ensures active_count(apply_omissions(joined_code(ls, id, start, inner, end, t, left), ls)) == active_count(ls) - 3;
+{
+    omit_active(ls, start);
+    list<test_line> once = update(start, omitted_line(), ls);
+    omit_active(once, inner);
+    omit_active(update(inner, omitted_line(), once), end);
+}
+@*/
+
+bool join_gone(int64_t at);
+    //@ requires test_input(?t, ?tmp, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures test_input(t, tmp, ls) &*& result == nth(at, ls).gone;
+bool join_temporary(int64_t t);
+    //@ requires test_input(t, ?tmp, ?ls);
+    //@ ensures test_input(t, tmp, ls) &*& result == tmp;
+int64_t join_head(int64_t t, bool negated);
+    //@ requires test_input(t, ?tmp, ?ls);
+    //@ ensures test_input(t, tmp, ls) &*& result == (negated ? JOIN_OR : JOIN_AND);
+int compare_head(int64_t at, int64_t pattern);
+    //@ requires test_input(?t, ?tmp, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures test_input(t, tmp, ls) &*& (result == 0) == (nth(at, ls).head == pattern);
+int compare_close(int64_t at);
+    //@ requires test_input(?t, ?tmp, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures test_input(t, tmp, ls) &*& (result == 0) == nth(at, ls).closes;
+bool join_assignment(int64_t at, int64_t t);
+    //@ requires test_input(t, ?tmp, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures test_input(t, tmp, ls) &*& result == nth(at, ls).assigns;
+bool join_stops(int64_t at);
+    //@ requires test_input(?t, ?tmp, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures test_input(t, tmp, ls) &*& result == nth(at, ls).stops;
+int64_t join_place(int64_t size, int64_t at);
+    //@ requires test_input(?t, ?tmp, ?ls) &*& size == length(ls) &*& 0 <= at &*& at < size;
+    //@ ensures test_input(t, tmp, ls) &*& result == nth(at, ls).place;
+int64_t join_rhs(int64_t at, int64_t t);
+    //@ requires test_input(t, ?tmp, ?ls) &*& 0 <= at &*& at < length(ls) &*& nth(at, ls).assigns == true;
+    //@ ensures test_input(t, tmp, ls) &*& result == nth(at, ls).rhs;
+int64_t join_part(int64_t expression, int64_t op);
+    //@ requires op == JOIN_AND || op == JOIN_OR;
+    //@ ensures result == expression;
+Joined join_render(int64_t t, int64_t left, int64_t op, int64_t right);
+    //@ requires true;
+    //@ ensures result.temp == t &*& result.left == left &*& result.op == op &*& result.right == right;
+void join_write(int64_t at, Joined expr);
+    //@ requires test_edits(?edits);
+    //@ ensures test_edits(cons(combine(at, expr.temp, expr.left, expr.op, expr.right), edits));
+void join_read(int64_t size, int64_t at);
+    //@ requires test_edits(?edits) &*& 0 <= at &*& at < size;
+    //@ ensures test_edits(cons(rescan(at), edits));
+void join_remove(int64_t size, int64_t at);
+    //@ requires test_edits(?edits) &*& 0 <= at &*& at < size;
+    //@ ensures test_edits(cons(omit(at), edits));
+
+@@int64_t join_next_line(int64_t self_2, int64_t id_2)
+    /*@ requires test_input(?t, ?tmp, ?ls) &*& self_2 == length(ls) &*& self_2 <= INT64_MAX - 2 &*&
+        0 <= id_2 &*& id_2 <= self_2; @*/
+    /*@ ensures test_input(t, tmp, ls) &*& result == following(ls, id_2) &*& id_2 < result &*&
+        result <= (id_2 == self_2 ? self_2 + 1 : self_2) &*& (result >= self_2 || !nth(result, ls).gone); @*/
+after while (next_2 < self_2) => invariant test_input(t, tmp, ls) &*& id_2 < next_2 &*&
+after while (next_2 < self_2) => next_2 <= (id_2 == self_2 ? self_2 + 1 : self_2) &*&
+after while (next_2 < self_2) => following(ls, id_2) == next_2 + (id_2 == self_2 ? 0 : skipped(drop(next_2, ls)));
+before if (!join_gone => drop_n_plus_one(next_2, ls);
+
+@@int32_t tidy_join_tests(int64_t self_2, int64_t id_2, int64_t temp, int64_t left, bool kind)
+    /*@ requires test_input(temp, ?tmp, ?ls) &*& test_edits(nil) &*& self_2 == length(ls) &*&
+        current_index(self_2, temp, length(ls), ?history, ?ids) &*&
+        map(join_count, ls) == map((occurrences)(temp), current_snapshot(temp, history).lines) &*&
+        self_2 <= INT64_MAX - 2 &*& 0 <= id_2 &*& id_2 < self_2 &*&
+        exists<int>(?start) &*& start == following(ls, id_2) &*&
+        exists<int>(?inner) &*& inner == following(ls, start) &*&
+        exists<int>(?end) &*& end == following(ls, inner); @*/
+    /*@ ensures current_index(self_2, temp, length(ls), history, ids) &*&
+        test_input(temp, tmp, ls) &*& (result != 0) == (kind && tmp && can_join(ls, id_2, start, inner, end)) &*&
+        test_edits(?edits) &*& edits == (result != 0 ? joined_code(ls, id_2, start, inner, end, temp, left) : nil) &*&
+        active_count(apply_omissions(edits, ls)) == active_count(ls) - (result != 0 ? 3 : 0); @*/
+before int64_t begin_2 => projected_at(ls, join_count, inner_2);
+before int64_t begin_2 => projected_at(current_snapshot(temp, history).lines, (occurrences)(temp), inner_2);
+before if (!kind => open current_index(self_2, temp, length(ls), history, ids);
+before if (!kind => close current_index(self_2, temp, length(ls), history, ids);
+before if (!kind => open exists(start);
+before if (!kind => open exists(inner);
+before if (!kind => open exists(end);
+before join_write => merge_progress(ls, id_2, start, inner, end, temp, left);
+
+@@declarations
+/*@
+inductive evaluation = evaluation(bool stopped, bool value, list<int> events);
+
+fixpoint evaluation conditional(bool negated, evaluation first, evaluation second) {
+    return first.stopped || first.value == negated ? first :
+        evaluation(second.stopped, second.value, append(first.events, second.events));
+}
+
+fixpoint evaluation short_circuit(int op, evaluation first, evaluation second) {
+    return first.stopped ? first :
+        (op == JOIN_AND && !first.value) || (op == JOIN_OR && first.value) ? first :
+        evaluation(second.stopped, second.value, append(first.events, second.events));
+}
+
+lemma void join_preserves_evaluation(list<test_line> ls, int id, int start, int inner, int end, evaluation first, evaluation second)
+    requires can_join(ls, id, start, inner, end) == true;
+    ensures short_circuit(nth(start, ls).head, first, second) == conditional(nth(start, ls).head == JOIN_OR, first, second) &*&
+        (nth(inner, ls).stops ? nth(inner, ls).place == nth(id, ls).place : true);
+{
+    assert (nth(start, ls).head == JOIN_AND) == (nth(start, ls).head != JOIN_OR);
+}
+@*/

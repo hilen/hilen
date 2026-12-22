@@ -1,0 +1,326 @@
+whitespace(bytes: [U8]) -> Bool {
+    for byte in bytes {
+        if byte != 9 and byte != 10 and byte != 32 {
+            return false
+        }
+    }
+    true
+}
+
+include_kind(line: Text) -> I64 {
+    if line == `#include "std/std.h"` {
+        return 1
+    }
+    if line == `#include "std/process.h"` {
+        return 2
+    }
+    0
+}
+
+line_directive(bytes: [U8]) -> Bool {
+    state = 0
+    for byte in bytes {
+        if state < 6 {
+            if state == 0 and byte != '#' or state == 1 and byte != 'l' or state == 2 and byte != 'i' or
+                state == 3 and byte != 'n' or state == 4 and byte != 'e' or state == 5 and byte != ' ' {
+                return false
+            }
+            state++
+        } else if state == 6 or state == 7 {
+            if '0' <= byte <= '9' {
+                state = 7
+            } else if state == 7 and byte == ' ' {
+                state = 8
+            } else {
+                return false
+            }
+        } else if state == 8 and byte == '"' {
+            state = 9
+        } else if state == 9 and byte >= 32 and byte <= 126 and byte != '\\' {
+            if byte == '"' {
+                state = 10
+            }
+        } else {
+            return false
+        }
+    }
+    state == 10
+}
+
+complete_ranges(total: I64, bounds: [I64]) -> Bool {
+    next = 0
+    start = true
+    for point in bounds {
+        if start {
+            if point != next {
+                return false
+            }
+        } else {
+            if point <= next {
+                return false
+            }
+            next = point
+        }
+        start = not start
+    }
+    start and next == total
+}
+
+Operation {
+    node: I64
+    offset: I64
+    kind: Text
+    detail: Text
+    scope: Text
+}
+
+Inventory {
+    bytes: I64 = 0
+    nodes: I64 = 0
+    trusted: I64 = 0
+    operations: [Operation] = []
+    effects: [Effect] = []
+}
+
+Coverage {
+    spans: [I64] = []
+    visits: [I64] = []
+    next: I64 = 0
+    inventory: Inventory = Inventory {}
+}
+
+Unit {
+    callee(id: I64) -> Result<Text> {
+        call = nodes[id]
+        if not call.children.is_empty {
+            decay = nodes[call.children[0]]
+            if decay.kind == "ImplicitCastExpr" and decay.cast == "FunctionToPointerDecay" and decay.children.count == 1 {
+                target = nodes[decay.children[0]]
+                if target.kind == "DeclRefExpr" and target.reference_kind == "FunctionDecl" and target.children.is_empty {
+                    if not declarations.functions.contains(target.reference_id) or not same_binding(target, declarations.functions[target.reference_id]) {
+                        return Err("wrong function binding for {target.reference}")
+                    }
+                    inputs: [Text] = []
+                    for i = 1..call.children.count {
+                        ty = nodes[call.children[i]].ty.clone()
+                        if ty == "struct Array *" and declarations.aliases.get("Array").value_or("") == "struct Array" {
+                            ty = "Array *"
+                        }
+                        inputs.append(ty)
+                    }
+                    params = if inputs.is_empty {
+                        "void"
+                    } else {
+                        inputs.join(", ")
+                    }
+                    space = if call.ty.ends_with("*") {
+                        ""
+                    } else {
+                        " "
+                    }
+                    size = declarations.aliases.get("size_t").value_or("size_t")
+                    signature = "{call.ty}{space}({params})"
+                    pointer = "{call.ty}{space}(*)({params})"
+                    if target.ty.replace("size_t", size) != signature.replace("size_t", size) or
+                        decay.ty.replace("size_t", size) != pointer.replace("size_t", size) {
+                        return Err("incorrect call type for {target.reference}")
+                    }
+                    return Ok(target.reference.clone())
+                }
+            }
+        }
+        Err("indirect or unresolved call")
+    }
+
+    operation(id: I64) -> Result<Text> {
+        node = nodes[id]
+        if node.kind == "CallExpr" {
+            return callee(id)
+        }
+        if node.kind == "UnaryOperator" {
+            if not ["!" "&" "*" "++" "--"].contains(node.operator) {
+                return Err("unsupported unary operator {node.operator}")
+            }
+            return Ok(node.operator.clone())
+        }
+        if node.kind == "BinaryOperator" {
+            if not ["=" "==" ">" "!=" "<" "||" "&&" "-" "/"].contains(node.operator) {
+                return Err("unsupported binary operator {node.operator}")
+            }
+            return Ok(node.operator.clone())
+        }
+        if node.kind == "ImplicitCastExpr" or node.kind == "CStyleCastExpr" {
+            if not ["ArrayToPointerDecay" "BitCast" "FunctionToPointerDecay" "IntegralCast"
+                "LValueToRValue" "NoOp" "NullToPointer" "IntegralToBoolean"].contains(node.cast) {
+                return Err("unsupported cast {node.cast}")
+            }
+            return Ok("{node.cast} {node.ty}")
+        }
+        if node.kind == "DeclRefExpr" {
+            return Ok("{node.reference_kind} {node.reference}")
+        }
+        if ["MemberExpr" "VarDecl" "ParmVarDecl" "ArraySubscriptExpr" "ReturnStmt"
+            "CompoundLiteralExpr" "InitListExpr" "ImplicitValueInitExpr" "StringLiteral"].contains(node.kind) {
+            return Ok("{node.name} {node.ty}".trim.clone())
+        }
+        if ["TranslationUnitDecl" "RecordDecl" "TypedefDecl" "ElaboratedType" "RecordType" "FieldDecl"
+            "FunctionDecl" "CompoundStmt" "IntegerLiteral" "CharacterLiteral" "CXXBoolLiteralExpr"
+            "ConstantExpr" "ParenExpr" "IfStmt" "ForStmt" "DeclStmt" "SwitchStmt" "CaseStmt"
+            "UnaryExprOrTypeTraitExpr" "BreakStmt" "ContinueStmt"].contains(node.kind) {
+            return Ok("")
+        }
+        Err("unsupported syntax node {node.kind} at {node.begin.offset}")
+    }
+}
+
+Coverage {
+    gap(source: Text, stop: I64) -> Result {
+        if stop < next or stop > source.size {
+            return Err("overlapping or invalid source range at {stop}")
+        }
+        if stop > next {
+            for line in source.part(next, stop - 1).lines {
+                if not whitespace(line.bytes) and include_kind(line) == 0 and not line_directive(line.bytes) {
+                    return Err("unaccounted source at {next}: {line}")
+                }
+            }
+            spans.append(next)
+            spans.append(stop)
+            next = stop
+        }
+        Ok
+    }
+
+    span(source: Text, first: I64, after: I64) -> Result {
+        gap(source, first)?
+        if after <= first or after > source.size {
+            return Err("invalid source range at {first}")
+        }
+        spans.append(first)
+        spans.append(after)
+        next = after
+        Ok
+    }
+
+    visit(unit: Unit, id: I64, scope: Text) -> Result {
+        node = unit.nodes[id]
+        if node.kind.is_empty {
+            if scope != "loop slot" or not node.children.is_empty {
+                return Err("unexpected empty syntax node")
+            }
+        } else {
+            detail = unit.operation(id)?
+            if not detail.is_empty {
+                inventory.operations.append(Operation { node: id offset: node.begin.offset kind: node.kind.clone() detail: detail scope: scope.clone() })
+            }
+        }
+        if scope == "trusted" {
+            inventory.trusted++
+        }
+        visits.append(id)
+        visits.append(id + 1)
+        Ok
+    }
+
+    tree(unit: Unit, id: I64, scope: Text) -> Result {
+        node = unit.nodes[id]
+        for i = 0..node.children.count {
+            child = node.children[i]
+            if node.kind == "ForStmt" and i == 1 {
+                if not unit.nodes[child].kind.is_empty {
+                    return Err("unexpected loop condition variable")
+                }
+                visit(unit, child, "loop slot")?
+            } else {
+                tree(unit, child, scope)?
+            }
+        }
+        visit(unit, id, scope)
+    }
+
+    leaf(unit: Unit, id: I64, scope: Text, expected: [Text]) -> Result {
+        start = inventory.operations.count
+        tree(unit, id, scope)?
+        calls: [Text] = []
+        for i = start..inventory.operations.count {
+            op = inventory.operations[i]
+            if op.kind == "CallExpr" {
+                calls.append(op.detail.clone())
+            }
+        }
+        if calls.join(" ") != expected.join(" ") {
+            return Err("unexpected calls in {scope}: {calls}")
+        }
+        Ok
+    }
+
+    statement(unit: Unit, id: I64, text: Text) -> Result {
+        node = unit.nodes[id]
+        after = node.end.offset + node.end.size
+        value = text.clone()
+        expected: [Text] = []
+        if node.kind == "DeclStmt" {
+            value = text.split(" = ")[1].clone()
+        }
+        if node.kind == "ReturnStmt" and value.starts_with("return h_copy_text(") {
+            expected = ["h_copy_text"]
+        }
+        if node.kind == "CallExpr" or node.kind == "DeclStmt" {
+            head = value.split("(")[0]
+            if head == "h_push" {
+                expected = ["Array_push"]
+                if value.starts_with("h_push(Item, ") {
+                    expected = ["h_drop_counter" "h_copy_text" "Array_push"]
+                }
+                after = node.begin.offset + text.size
+            } else if head == "h_list" {
+                expected = ["h_list_of"]
+            } else if head == "h_text" {
+                expected = []
+            } else if head == "h_Text_part_view" {
+                expected = ["h_Text_part_at"]
+            } else if head == "hilen_print_text_line" {
+                expected = ["h_view" "hilen_print_text_line"]
+            } else if head == "h_item" {
+                expected = ["h_slot"]
+            } else if head == "h_take_array" {
+                expected = ["h_view" "Text_bytes" "h_take_array"]
+            } else if head == "h_drop_text" {
+                expected = ["Text_drop"]
+            } else if head == "h_retain_text" {
+                expected = ["Text_retain"]
+            } else if head == "hilen_print_bool_line" {
+                expected = [value.split("(")[1].clone() head.clone()]
+            } else if value.contains("(") and not head.is_empty {
+                expected = [head.clone()]
+            }
+        }
+        if node.kind != "DeclStmt" {
+            if after >= unit.source.size or unit.source.byte(after) != ';' {
+                return Err("missing statement terminator at {after}")
+            }
+            after++
+        }
+        span(unit.source, node.begin.offset, after)?
+        leaf(unit, id, "statement", expected)
+    }
+
+    finish(unit: Unit) -> Result {
+        gap(unit.source, unit.source.size)?
+        visit(unit, unit.root, "unit")?
+        if not complete_ranges(unit.source.size, spans) {
+            return Err("incomplete source coverage")
+        }
+        if not complete_ranges(unit.nodes.count, visits) {
+            for i = 0..unit.nodes.count {
+                if 2 * i >= visits.count or visits[2 * i] != i {
+                    return Err("unaccounted {unit.nodes[i].kind} node {i} at {unit.nodes[i].begin.offset}")
+                }
+            }
+            return Err("incomplete syntax coverage")
+        }
+        inventory.bytes = unit.source.size
+        inventory.nodes = unit.nodes.count
+        Ok
+    }
+}

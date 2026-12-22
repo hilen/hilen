@@ -1,45 +1,61 @@
-# Prove memory safety for Array
+# Array memory safety
 
-[Array](../../std/array.h) and [Text](../../std/text.h) each have one
-representation shared by generated code and the standard library.
-[Array growth](../../std/array.c) checks the allocation size and result.
-A resize can invalidate an element address. A slice held by generated
-code retains its owner. A borrowed view in the standard library relies
-on the caller to keep storage alive and stable.
+The goal is to prove that every legal sequence of operations on an
+`Array<T>` is memory safe. The length of the sequence is unrestricted.
+Each element type must say how to read, copy, move and release a value.
+Start with a byte and an owning [Text](../../std/text.h). Keep the same
+[Array layout](../../std/array.h) in generated code and the runtime.
 
-Prove that every sequence of calls that follows the rules below
-is memory safe, regardless of its length.
+## What works
 
-## Proof steps
+The [verification guide](../verification.md) describes the proofs and how
+to run them. The runtime proofs cover individual operations under explicit
+conditions. The experimental checker reads generated code independently
+of the compiler's ownership decisions. It can reject a safe program when
+it does not recognize an operation.
 
-- Distinguish an owner from a [borrowed slice](../ownership.md#slices).
-  An owner has aligned storage for its capacity and a count between zero
-  and capacity. A nonempty slice has zero capacity and points to a range
-  of initialized elements in a live owner. Dropping a slice releases
-  neither the elements nor the buffer.
-- In a consuming loop, prove that the loop takes each element once.
-  On early exit, only the unvisited elements belong to the array.
-- Prove that creation gives a valid array. Prove that each method
-  accesses memory safely and leaves every live array valid. Cover size
-  overflow and allocation failure. Prove that dropping an array releases
-  its resources exactly once.
-- Specify what callers and element callbacks must do. Check that the
-  compiler enforces these rules. For example, a caller cannot keep using
-  an element address after an append moves the buffer.
-- Start with the [VeriFast array example](https://github.com/verifast/verifast/blob/master/examples/arraylist.c).
-  Also evaluate the [Verified Software Toolchain](https://vst.cs.princeton.edu/).
-  Record the assumptions and rerun the proofs whenever the implementation
-  or its contracts change.
+The checker verifies rules for syntax trees, argument positions, declaration
+identity, reads through views and the order of ownership changes. Its loop
+proof allows any finite sequence of checked paths that only read outer
+values. Separate proofs cover selected generated functions, including
+byte pop, loops over text and a callback that prints and drops a record.
 
-## Runtime checks and proofs
+The storage proofs allow padding between fields. They cover moving an
+element into an array, taking the last element out and making its slot
+available again. The text proofs also cover repeated owners in any order
+and references held outside an array. The proofs use a single thread.
 
-Runtime checks can find a failing sequence of calls. A proof must cover
-every valid sequence.
+## Next steps
 
-- Evaluate [Frama-C](https://www.frama-c.com/) on the C23 array code.
-  Check whether E-ACSL can test the same contracts at runtime that WP
-  proves. Use Eva to look for possible overflow and invalid memory access.
-- The [CompCert C interpreter](https://compcert.org/man/manual004.html)
-  checks individual runs for undefined behavior.
-  It supports a subset of C. Its external functions exclude `realloc`,
-  which Array uses to resize its buffer.
+1. **Connect the caller to storage.** Start at the text list in
+   [consume.hl](../../tests/verification/consume.hl). Carry the layout,
+   initialized fields and ownership of each value through construction,
+   a loop read and release. Prove the field types and alignment after
+   allocation and resize. Check that the pointer to a field belongs to
+   the same allocation. Keep padding separate from field values.
+2. **Connect the checker rules.** Prove that the reader gives the checked
+   tree and source ranges to the analysis. Cover skipped headers, macros,
+   implicit conversions and expressions that do not run. Derive each
+   helper's effect from its definition or list its exact contract. Show
+   that every accepted call satisfies the callee's conditions.
+3. **Cover every exit.** Link the branch and loop checks to all paths
+   through the function. Prove that the array and its count stay valid
+   between the loop test and the read. Cover nested loops, partial moves,
+   error returns, callbacks and cleanup during argument evaluation.
+4. **Finish the runtime contracts.** Check overlapping inputs, allocation
+   failure, callbacks that call back into the array and reference count
+   limits. Show when a slice prevents a buffer from moving. Prove that
+   the last release runs each required destructor exactly once.
+5. **Measure coverage.** Extend the checker to nested byte array copies
+   and the search and sorting operations. Run it on larger programs and
+   the compiler itself. Record unsupported constructs, false rejections,
+   added rules and the time for fresh and unchanged builds.
+6. **Check the whole build.** Include all headers, flags, generated
+   helpers, templates, native objects, cached files, mobile entry points
+   and the linker. Tie the evidence to the exact executable. Decide when
+   a build must fail if there is no proof.
+
+Prove concurrent access and the last release across threads separately.
+Extend the rules to dictionaries, sets and heaps only when their contracts
+are clear. Source behavior, leak freedom and the safety of every program
+accepted by the language each need their own argument.

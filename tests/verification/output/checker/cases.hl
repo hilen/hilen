@@ -1,0 +1,630 @@
+import std.file
+import std.system
+import std.time
+import std.json
+
+Trial {
+    inputs: [Text: Text] = [:]
+    failures: I64 = 0
+    tools: Tools
+}
+
+Trial {
+    build(file: Text, dir: Text, source: Text, expected: Text) -> Result {
+        execute(tools.compiler, [file dir.clone()])?
+        if read_file("{dir}/program.c")? != source or not read_file("{dir}/program.h")?.is_empty {
+            return Err("the build differs from the checked source")
+        }
+        for part in read_folder("{dir}/std")? {
+            a = read_bytes("{dir}/std/{part}")?
+            b = read_bytes("{tools.directory}/std/{part}")?
+            if a.count != b.count {
+                return Err("different runtime file {part}")
+            }
+            for i = 0..a.count {
+                if a[i] != b[i] {
+                    return Err("different runtime byte in {part} at {i}")
+                }
+            }
+        }
+        if not expected.is_empty and execute("{dir}/program", [])? != expected {
+            return Err("unexpected program output")
+        }
+        Ok
+    }
+
+    accept(name: Text, expected: Text) -> Result<Certificate> {
+        file = "tests/verification/{name}.hl"
+        source = tools.generate(file)?
+        inputs[name.clone()] = source.clone()
+        start = now.stamp
+        cert = tools.validate(source.clone())?
+        elapsed = now.stamp - start
+        path = "{OUTPUT}/{file_name(name)}.json"
+        write_file(path, pretty_json(cert))?
+        tools.compare(source.clone(), read_file(path)?)?
+        dir = temp_path(true)?
+        built = build(file, dir.clone(), source, expected)
+        remove_tree(dir)?
+        built?
+        if cert.coverage.bytes != source.size or cert.coverage.nodes == 0 or cert.coverage.operations.is_empty {
+            return Err("missing coverage for {name}")
+        }
+        print("{name}: {cert.functions.count} functions, {cert.trusted.count} trusted definitions, {cert.loops} loops, {cert.paths.count} paths, {cert.coverage.nodes} nodes, {elapsed} ms")
+        Ok(cert)
+    }
+
+    reject(name: Text, before: Text, after: Text, expected: Text) -> Result {
+        source = inputs[name].clone()
+        pieces = source.split(before)
+        if pieces.count < 2 {
+            return Err("missing mutation {before}")
+        }
+        changed = pieces[0] + after + pieces.slice(1, pieces.count - 1).join(before)
+        if changed == source {
+            return Err("unchanged mutation {before}")
+        }
+        tools.validate(changed) {
+            Ok(_) { return Err("accepted mutation {before}") }
+            Err(why) {
+                if not why.contains(expected) {
+                    return Err("expected {expected} for {before}, got {why}")
+                }
+            }
+        }
+        failures++
+        Ok
+    }
+
+    stale(source: Text, cert: Certificate) -> Result {
+        tools.compare(source, pretty_json(cert)) {
+            Ok { return Err("accepted stale certificate") }
+            Err(why) {
+                if why != "evidence mismatch" {
+                    return Err(why)
+                }
+            }
+        }
+        Ok
+    }
+
+    reject_tree(unit: Unit, expected: Text) -> Result {
+        tools.analyze(unit) {
+            Ok(_) { return Err("accepted damaged tree, expected {expected}") }
+            Err(why) {
+                if not why.contains(expected) {
+                    return Err("expected {expected}, got {why}")
+                }
+            }
+        }
+        Ok
+    }
+
+    reject_reader(proof: FunctionProof, before: Text, after: Text, expected: Text) -> Result {
+        program = read_file("{OUTPUT}/reader-{proof.digest}.c")?
+        if program.split(before).count != 2 or before == after {
+            return Err("ambiguous read mutation {before}")
+        }
+        changed = program.replace(before, after)
+        tools.prove_function(proof.function.clone(), "reader", changed) {
+            Ok(_) { return Err("accepted changed reader {after}") }
+            Err(why) {
+                if not why.contains("error:") or not why.contains("Verifying function '{proof.function}'") or not why.contains(expected) {
+                    return Err(why)
+                }
+            }
+        }
+        Ok
+    }
+
+    check_readers(consume: Certificate) -> Result {
+        if consume.readers.count != 2 {
+            return Err("missing borrowed text loop proofs")
+        }
+        for proof in consume.readers {
+            program = read_file("{OUTPUT}/reader-{proof.digest}.c")?
+            if proof.layouts.join(" ") != "ILP32 Linux64 LLP64" or digest(program)? != proof.digest {
+                return Err("invalid reader proof for {proof.function}")
+            }
+        }
+        source = inputs["consume"].clone()
+        altered = source.replace("((Text*)words->data)[i]", "*((Text*)words->data + i + 1)")
+        tools.check_read("borrow_words", source, altered) {
+            Ok { return Err("accepted changed instructions") }
+            Err(why) {
+                if not why.contains("different instructions") {
+                    return Err(why)
+                }
+            }
+        }
+        reject_reader(consume.readers[0], "words->data + i", "words->data + i + 1", "No matching heap chunks: [_]Text_bytes")?
+        reject_reader(consume.readers[1], "h_drop_text(copy);", "h_drop_text(word);", "copied")?
+        reject_reader(consume.readers[1], "h_drop_text(copy);", "h_drop_text(copy); h_drop_text(copy);", "copied")?
+        changed = consume.clone()
+        changed.readers[0] = consume.readers[1].clone()
+        stale(source, changed)?
+        print("2 text loops verified, 3 altered readers and 1 changed instruction sequence rejected")
+        Ok
+    }
+
+    check_coverage -> Result {
+        tree = tools.inspect(inputs["direct"].clone())?
+        top = tree.nodes[tree.root].children
+        entry = top.find(tree.nodes[a].name == "hilen_main")!
+        block = tree.nodes[entry].children.last!
+        statements = tree.nodes[block].children
+        at = statements.find(tree.line(a).starts_with("h_print_Text_list("))!
+        pos = statements.index_of(at)!
+        omitted = tree.clone()
+        omitted.nodes[block].children.remove(pos)
+        reject_tree(omitted, "invalid child sequence")?
+        duplicate = tree.clone()
+        duplicate.nodes[block].children.insert(pos, at)
+        reject_tree(duplicate, "invalid child sequence")?
+        missing = tree.clone()
+        missing.nodes[at].children.pop!
+        reject_tree(missing, "invalid child sequence")?
+        cycle = tree.clone()
+        cycle.nodes[at].children[0] = at
+        reject_tree(cycle, "invalid child sequence")?
+        outside = tree.clone()
+        outside.nodes[at].children[0] = tree.nodes.count
+        reject_tree(outside, "invalid child sequence")?
+        negative = tree.clone()
+        negative.nodes[at].children[0] = -1
+        reject_tree(negative, "invalid child sequence")?
+        overflow = tree.clone()
+        overflow.nodes[at].end.offset = 9223372036854775807
+        reject_tree(overflow, "invalid source range")?
+        empty_token = tree.clone()
+        empty_token.nodes[at].begin.size = 0
+        reject_tree(empty_token, "invalid source range")?
+        header_range = tree.clone()
+        header_range.nodes[at].begin.included = true
+        reject_tree(header_range, "invalid source range")?
+        unhandled = tree.clone()
+        unhandled.nodes[tree.nodes[at].children.last!].kind = "UnknownExpr"
+        reject_tree(unhandled, "unsupported syntax node")?
+        redirected = tree.clone()
+        callee = tree.nodes[tree.nodes[at].children[0]].children[0]
+        redirected.nodes[callee].reference = "h_drop_texts"
+        reject_tree(redirected, "wrong function binding")?
+        retarget = tree.clone()
+        retarget.nodes[callee].reference_id = tree.nodes[entry].identity.clone()
+        reject_tree(retarget, "wrong function binding")?
+        wrong_result = tree.clone()
+        wrong_result.nodes[at].ty = "Text"
+        reject_tree(wrong_result, "incorrect call type")?
+        release = statements.find(tree.line(a).starts_with("h_drop_texts("))!
+        refs = Operands {}
+        tree.collect(release, refs)?
+        operand = refs.refs[0]
+        wrapper = tree.nodes[release].children[1]
+        wrong_type = tree.clone()
+        wrong_type.nodes[operand].ty = "Text"
+        reject_tree(wrong_type, "wrong variable binding")?
+        wrong_kind = tree.clone()
+        wrong_kind.nodes[operand].reference_kind = "ParmVarDecl"
+        reject_tree(wrong_kind, "wrong variable binding")?
+        header = tree.nodes[tree.nodes[release].children[0]].children[0]
+        other = statements.find(tree.line(a).starts_with("h_retain_list("))!
+        other_target = tree.nodes[tree.nodes[other].children[0]].children[0]
+        forged = tree.clone()
+        forged.nodes[header].reference_id = tree.nodes[other_target].reference_id.clone()
+        reject_tree(forged, "wrong function binding")?
+        cast = tree.clone()
+        cast.nodes[wrapper].cast = "BitCast"
+        reject_tree(cast, "expected operand ImplicitCastExpr LValueToRValue")?
+        unevaluated = tree.clone()
+        unevaluated.nodes[wrapper].kind = "UnaryExprOrTypeTraitExpr"
+        reject_tree(unevaluated, "unsupported unevaluated operand")?
+        misplaced = tree.clone()
+        misplaced.nodes[operand].begin.offset = 0
+        misplaced.nodes[operand].end.offset = 0
+        reject_tree(misplaced, "child outside source range")?
+        saved = statements.find(tree.line(a).starts_with("Array *kept_2 = "))!
+        kept = tree.nodes[tree.nodes[saved].children[0]].clone()
+        item = statements.find(tree.line(a).contains("h_item("))!
+        member = tree.descend(item, ["DeclStmt" "VarDecl" "ImplicitCastExpr LValueToRValue"])?
+        shifted = tree.clone()
+        shifted.nodes[member].reference_id = tree.declarations.members["Child_value." + tree.fields["Child_value"]].identity.clone()
+        reject_tree(shifted, "wrong member binding for Base_value")?
+        expanded = Operands {}
+        tree.collect(item, expanded)?
+        owner = expanded.refs[0]
+        macro = tree.clone()
+        macro.nodes[owner].begin.spelling = 0
+        macro.nodes[owner].end.spelling = 0
+        reject_tree(macro, "misplaced reference")?
+        wrong_binding = tree.clone()
+        wrong_binding.nodes[operand].reference_id = kept.identity.clone()
+        reject_tree(wrong_binding, "wrong variable binding")?
+        wrong_owner = tree.clone()
+        wrong_owner.nodes[operand].reference_id = kept.identity.clone()
+        wrong_owner.nodes[operand].reference = kept.name.clone()
+        reject_tree(wrong_owner, "wrong reference spelling")?
+        retain = statements.find(tree.line(a).starts_with("h_retain_Base_value("))!
+        projected = tree.nodes[tree.nodes[retain].children[1]].children[0]
+        wrong_parent = tree.clone()
+        wrong_parent.nodes[projected].name = "extra"
+        reject_tree(wrong_parent, "expected operand MemberExpr parent")?
+        extra = tree.clone()
+        extra.nodes.append(Node { kind: "CallExpr" })
+        reject_tree(extra, "unaccounted")?
+        loops = tools.inspect(inputs["consume"].clone())?
+        loop_id = loops.nodes[loops.root].children.find(loops.nodes[a].name == "walk")!
+        body = loops.nodes[loop_id].children.last!
+        first = loops.nodes[body].children.find(loops.nodes[a].kind == "ForStmt")!
+        empty = loops.nodes[first].children[1]
+        update = loops.nodes[first].children[3]
+        backward = loops.clone()
+        backward.nodes[update].operator = "--"
+        reject_tree(backward, "wrong loop step")?
+        zero = loops.descend(loops.nodes[first].children[0], ["DeclStmt" "VarDecl" "ImplicitCastExpr IntegralCast"])?
+        start = loops.clone()
+        start.nodes[zero].literal = "1"
+        reject_tree(start, "invalid loop initializer")?
+        condition = loops.nodes[first].children[2]
+        reversed = loops.clone()
+        reversed.nodes[condition].operator = ">"
+        reject_tree(reversed, "unsupported guard operation")?
+        bound = loops.nodes[loops.nodes[condition].children[1]].children[0]
+        capacity = loops.clone()
+        capacity.nodes[bound].name = "capacity"
+        reject_tree(capacity, "expected operand MemberExpr count")?
+        redirected_bound = loops.clone()
+        redirected_bound.nodes[bound].reference_id = loops.declarations.members["Array.capacity"].identity.clone()
+        reject_tree(redirected_bound, "wrong member binding for Array.count")?
+        wrong_access = loops.clone()
+        wrong_access.nodes[bound].arrow = false
+        reject_tree(wrong_access, "wrong member binding for Array.count")?
+        branches = loops.nodes[loops.nodes[first].children[4]].children
+        failure = branches.find(loops.nodes[a].kind == "IfStmt" and loops.line(a).contains(".tag == RESULT_ERR"))!
+        comparison = loops.nodes[failure].children[0]
+        tag = loops.descend(loops.nodes[comparison].children[1], ["ImplicitCastExpr IntegralCast"])?
+        success = loops.clone()
+        success.nodes[tag].reference = "RESULT_OK"
+        reject_tree(success, "unsupported guard operation")?
+        element = loops.nodes[loops.nodes[first].children[4]].children[0]
+        subscript = loops.descend(element, ["DeclStmt" "VarDecl" "ImplicitCastExpr LValueToRValue"])?
+        offset = loops.nodes[subscript].children[1]
+        pointer = loops.nodes[loops.nodes[subscript].children[0]].children[0]
+        wrong_width = loops.clone()
+        wrong_width.nodes[pointer].ty = "Array **"
+        reject_tree(wrong_width, "wrong indexed element type")?
+        wrong_index = loops.clone()
+        wrong_index.nodes[offset].cast = "IntegralCast"
+        reject_tree(wrong_index, "expected operand ImplicitCastExpr LValueToRValue")?
+        loops.nodes[empty].kind = "CallExpr"
+        reject_tree(loops, "unlocated child of ForStmt")?
+        items = tools.inspect(inputs["items"].clone())?
+        drop = items.nodes[items.root].children.find(items.nodes[a].name == "Item_drop" and a != items.drop_prototype)!
+        detached = items.clone()
+        detached.nodes[drop].previous = items.nodes[drop].identity.clone()
+        reject_tree(detached, "unsupported item drop effect")?
+        changed = items.clone()
+        call = items.nodes[items.nodes[drop].children.last!].children[0]
+        refs_in_drop = Operands {}
+        items.collect(call, refs_in_drop)?
+        changed.nodes[refs_in_drop.refs[0]].reference_id = items.nodes[items.drop_prototype].identity.clone()
+        reject_tree(changed, "wrong variable binding")?
+        print("37 damaged syntax trees rejected")
+        Ok
+    }
+
+    check_programs -> Result {
+        print("compiler {tools.compiler}")
+        pop = accept("pop", "Some(98)\n")?
+        words = accept("words", "abcd\nbc\n")?
+        if words.texts.count != 2 or words.texts[0].digest == words.texts[1].digest {
+            return Err("missing clone or slice proof")
+        }
+        for proof in words.texts {
+            program = read_file("{OUTPUT}/text-return-{proof.digest}.c")?
+            if digest(program)? != proof.digest or proof.layouts.join(" ") != "ILP32 Linux64 LLP64" {
+                return Err("incorrect text proof for {proof.function}")
+            }
+        }
+        changed_text = words.clone()
+        changed_text.texts.pop!
+        stale(inputs["words"].clone(), changed_text)?
+        direct = accept("direct", "")?
+        consume = accept("consume", "")?
+        check_readers(consume)?
+        items = accept("items", "3\n3\nOk\n")?
+        if not items.paths.any(a.function == "Item_drop" and a.slots.count == 1 and a.slots[0][1] == "bu") {
+            return Err("missing item destructor read")
+        }
+        temporary = items.coverage.effects.filter(a.slot.starts_with("item@"))
+        if temporary.map(a.action.clone()).join("") != "otot" {
+            return Err("missing ownership transfer for constructed items")
+        }
+        callback = accept("callback", "one\n3\ntwo\n3\nfalse\n")?
+        if callback.callbacks.count != 2 or callback.callbacks[0].digest == callback.callbacks[1].digest {
+            return Err("missing callback evaluation order")
+        }
+        for i = 0..2 {
+            proof = callback.callbacks[i]
+            order = if i == 0 {
+                "counter"
+            } else {
+                "text"
+            }
+            program = read_file("{OUTPUT}/callback-{order}-{proof.digest}.c")?
+            if digest(program)? != proof.digest or proof.layouts.join(" ") != "ILP32 Linux64 LLP64" {
+                return Err("incorrect callback proof for {order} first")
+            }
+        }
+        missing_order = callback.clone()
+        missing_order.callbacks.pop!
+        stale(inputs["callback"].clone(), missing_order)?
+        combined = accept("output/combined", `Some(110)
+        ["red" "green"]
+        4
+        Err("limit")
+        `)?
+        reuse = accept("output/reuse", `2
+        Ok
+        Some(65)
+        None
+        ["book"]
+        `)?
+        for proof in [pop.pops[0].clone() combined.pops[0].clone() reuse.pops[0].clone()] {
+            if proof.layouts.join(" ") != "ILP32 Linux64 LLP64" {
+                return Err("missing byte pop layout")
+            }
+            program = read_file("{OUTPUT}/pop-{proof.digest}.c")?
+            if digest(program)? != proof.digest {
+                return Err("proof input differs from certificate")
+            }
+        }
+        if combined.pops[0].digest == pop.pops[0].digest or reuse.pops[0].digest == pop.pops[0].digest {
+            return Err("different functions shared a proof")
+        }
+        for reason in ["break" "continue" "return" "error" "back edge" "condition false"] {
+            if not consume.paths.any(a.function == "walk" and a.exit == reason) {
+                return Err("missing walk exit {reason}")
+            }
+            if not items.paths.any(a.function == "walk_items" and a.exit == reason) {
+                return Err("missing item exit {reason}")
+            }
+        }
+        for reason in ["continue" "back edge" "loop exit"] {
+            if not consume.coverage.effects.any(a.path == reason and a.action == "u") {
+                return Err("missing loop read on {reason}")
+            }
+        }
+        equivalent = inputs["pop"].replace("->count > 0", "->count != 0")
+        alternate = tools.validate(equivalent.clone())?
+        if alternate.pops[0].digest == pop.pops[0].digest {
+            return Err("the changed guard reused a proof")
+        }
+        alternate.pops = pop.pops.clone()
+        stale(equivalent, alternate)?
+        original = inputs["direct"].clone()
+        bad = direct.clone()
+        bad.paths[0].slots[0][1] = "b"
+        stale(original.clone(), bad)?
+        other = direct.clone()
+        other.profile = ""
+        stale(original.clone(), other)?
+        removed = direct.clone()
+        removed.coverage.operations.pop!
+        stale(original.clone(), removed)?
+        changed = direct.clone()
+        changed.coverage.effects[0].action = "z"
+        stale(original.clone(), changed)?
+        stale(original + "\n", direct)?
+        Ok
+    }
+
+    check_mutations -> Result {
+        header = `#include "std/std.h"`
+        reject("direct", header, header + "\n" + header, "unsupported preprocessor input")?
+        reject("direct", header, `#include "std/process.h"`, "unsupported preprocessor input")?
+        reject("direct", header, header + "\n#define OMIT 1", "unsupported preprocessor input")?
+        reject("direct", header, header + "\n#line 1 \"file\" extra", "unsupported preprocessor input")?
+        reject("direct", "int main()", header + "\nint main()", "unsupported preprocessor input")?
+        reject("words", "h_drop_text(t5);", "", "unbalanced t5")?
+        reject("words", "return t6;", "return t5;", "unbalanced t5")?
+        reject("words", "h_Text_part_view(word, first, last)", "h_Text_part_view(word, last, first)", "Verifying function 'slice_word'")?
+        reject("words", "h_copy_text(t5)", "h_copy_text(word)", "Verifying function 'slice_word'")?
+        reject("words", "return h_copy_text(word);", "return word;", "unbalanced word")?
+        reject("pop", "->count > 0", "->count >= 0", "has_type")?
+        reject("pop", "[(*items)->count]", "[(*items)->count + 1]", "array chunk")?
+        reject("pop", "t1.f1 = ((uint8_t*)(*items)->data)[(*items)->count];", "t1.f1 = 0;", "nth(")?
+        reject("pop", "(*items)->count--;", "", "array chunk")?
+        reject("pop", "tag = (Option_Case)OPTION_SOME", "tag = (Option_Case)OPTION_NONE", "get_Option_U8_tag")?
+        reject("pop", "(Option_Case)OPTION_NONE, 0", "(Option_Case)OPTION_SOME, 0", "get_Option_U8_tag")?
+        reject("output/combined", "[(*data_2)->count]", "[(*data_2)->count + 1]", "array chunk")?
+        reject("pop", "return t1;", "(*items)->count++; return t1;", "unsupported pop")?
+        reject("direct", "h_retain_Base_value(t7.parent);", "", "missing parent retain")?
+        reject("direct", "h_retain_Base_value(t7.parent);", "h_drop_Child_value(t7); h_retain_Base_value(t7.parent);", "unbalanced")?
+        reject("direct", "h_drop_Child_value(t7);", "", "unbalanced")?
+        reject("direct", "h_retain_list(t12);", "", "unbalanced")?
+        reject("direct", "h_retain_list(value.f0);", "", "changed helper")?
+        reject("direct", "h_drop_texts(self->f2);", "h_drop_texts(self->parent.f0);", "changed helper")?
+        reject("items", "h_retain_Item(item);", "", "unbalanced item")?
+        reject("items", "drop_Item(&received);", "", "unbalanced received")?
+        reject("items", "drop_Item(&item);", "drop_Item(&item); drop_Item(&item);", "unbalanced item")?
+        reject("items", "h_drop_Item_list(v11);", "", "unbalanced v11")?
+        reject("items", "h_retain_text(value.name);", "", "changed helper")?
+        reject("items", "Item_drop(*self);", "", "changed helper")?
+        reject("items", "hilen_print_int64_line((int64_t)self.name.size);", "h_drop_text(self.name);", "unsupported item drop effect")?
+        reject("items", "h_drop_counter(), .name", "NULL, .name", "unsupported call")?
+        reject("callback", "h_drop_text(h_rendered);", "h_drop_text(word);", "copied")?
+        reject("callback", "h_byte(word, 0)", "h_byte(word, 1)", "Verifying function 'matches'")?
+        reject("callback", "word.size) > 0", "word.size) == 0", "Verifying function 'matches'")?
+        reject("callback", "h_i < words->count", "h_i < words->capacity", "Verifying function 'has_match'")?
+        reject("callback", "words->data)[h_i]", "words->data)[h_i + 1]", "unsupported binary operator +")?
+        reject("callback", "words->data)[h_i]", "words->data)[0]", "missing callback element")?
+        reject("callback", "drop_Item(&item);", "", "unexpected calls")?
+        reject("consume", "i < v16->count", "i <= v16->count", "iteration bounds")?
+        reject("consume", "v16->data)[i]", "v16->data)[i+1]", "unbounded element")?
+        reject("consume", "h_retain_text(word);", "", "unbalanced word")?
+        for reason in ["continue" "break"] {
+            drop_before("h_drop_text(word);", "{reason};", "{reason}: unbalanced word")?
+        }
+        for reason in ["return" "error"] {
+            tag = if reason == "return" {
+                "OK"
+            } else {
+                "ERR"
+            }
+            drop_before("h_drop_texts(v16);", "return (Result_2)\{.tag = RESULT_{tag}", "{reason}: unbalanced v16")?
+        }
+        line = "h_drop_text(received);"
+        reject("consume", line, line + " " + line, "back edge: unbalanced received")?
+        reject("consume", line, line + " hilen_print_int64_line((int64_t)received.size);", "back edge: unbalanced received")?
+        reject("consume", line, line + " h_drop_texts(v16);", "changes outer owner")?
+        reject("consume", line, line + " v16->count++;", "unsupported instruction")?
+        print("{failures} altered programs and 9 altered or stale certificates rejected")
+        Ok
+    }
+
+    drop_before(drop: Text, next: Text, why: Text) -> Result {
+        lines = inputs["consume"].lines
+        for i = 0..lines.count {
+            if lines[i].trim == drop {
+                at = i + 1
+                while at < lines.count and lines[at].starts_with("#line ") {
+                    at++
+                }
+                if at < lines.count and lines[at].trim.starts_with(next) {
+                    before = lines.slice(i, at).join("\n")
+                    after = lines.slice(i + 1, at).join("\n")
+                    return reject("consume", before, after, why)
+                }
+            }
+        }
+        Err("missing cleanup before {next}")
+    }
+}
+
+check_proof_edits(suite: Text) -> Result {
+    original = read_file("{OUTPUT}/{suite}.c")?.lines
+    count = 0
+    for row in read_file("tests/verification/{suite}.cases")?.lines {
+        if row.is_empty {
+            continue
+        }
+        name = row.words[0]
+        function = row.words[1]
+        changed = read_file("{OUTPUT}/{name}.c")?.lines
+        if changed.count != original.count {
+            return Err("unexpected line count in {name}")
+        }
+        target = false
+        body = false
+        annotation = false
+        edits = 0
+        for i = 0..original.count {
+            line = original[i]
+            if (line.starts_with("static ") or line.starts_with("HILEN_CALL ")) and line.contains(" {function}(") {
+                target = true
+            }
+            if line.contains("/*@") {
+                annotation = true
+            }
+            if line != changed[i] {
+                if not body or annotation or line.contains("//") or changed[i].contains("//") or changed[i].contains("/*") {
+                    return Err("edit outside the implementation of {function} in {name}")
+                }
+                edits++
+            }
+            if line.contains("@*/") {
+                annotation = false
+            }
+            if target and line == "\{" {
+                body = true
+            } else if line == "}" {
+                body = false
+                target = false
+            }
+        }
+        if edits != 1 {
+            return Err("expected one changed line in {name}, got {edits}")
+        }
+        count++
+    }
+    print("{suite} rejected {count} changes with unchanged proof annotations")
+    Ok
+}
+
+check_histories -> Result {
+    for history in ["" "o" "bu" "ou" "ouu" "oud" "ouuu" "out" "our" "ouz"] {
+        if loop_reads("ou".bytes, history.bytes) != ["ou" "ouu" "ouuu"].contains(history) {
+            return Err("incorrect loop history {history}")
+        }
+    }
+    before = State {}
+    before.put("rows", "rows", "o")?
+    before.view("words", "words", "rows")?
+    before.view("word", "text", "words")?
+    after = before.clone()
+    after.act("word", "r", "text")?
+    after.act("word", "d", "text")?
+    plan = Effects { statement: 4 path: "statement" }
+    plan.add(before, 2, "word", "r")?
+    plan.add(after, 3, "word", "d")?
+    plan.check(before, after, Inventory {})?
+    if plan.events.count != 4 or after.values["word"].events != "brd" or not after.values["word"].origin.is_empty {
+        return Err("wrong ownership after retaining a view")
+    }
+    swapped = after.clone()
+    at = before.changes.count
+    swapped.changes[at] = "words"
+    swapped.changes[at + 2] = "rows"
+    plan.check(before, swapped, Inventory {}) {
+        Ok { return Err("accepted reordered owner reads") }
+        Err(why) {
+            if not why.contains("ownership order mismatch") {
+                return Err(why)
+            }
+        }
+    }
+    omitted = after.clone()
+    omitted.values["rows"].events = before.values["rows"].events.clone()
+    plan.check(before, omitted, Inventory {}) {
+        Ok { return Err("accepted missing owner read") }
+        Err(why) {
+            if not why.contains("ownership event mismatch for rows") {
+                return Err(why)
+            }
+        }
+    }
+    if matches_order(plan.events, after.changes, -1) or matches_order(plan.events, after.changes, at + 1) {
+        return Err("accepted incorrect event boundary")
+    }
+    broken = before.clone()
+    for owner in ["absent" "word"] {
+        broken.values["rows"].origin = owner.clone()
+        invalid = Effects { statement: 4 path: "statement" }
+        invalid.add(broken, 2, "word", "u") {
+            Ok { return Err("accepted invalid owner {owner}") }
+            Err(why) {
+                if not why.contains("invalid owner chain") or not invalid.events.is_empty {
+                    return Err("partial owner reads for {owner}")
+                }
+            }
+        }
+    }
+    Ok
+}
+
+check_output(tools: Tools) -> Result {
+    check_histories?
+    if call_action("Text_drop", 0, 0) != I64('d') {
+        return Err("wrong release action")
+    }
+    trial = Trial { tools: tools }
+    trial.check_programs?
+    trial.check_coverage?
+    trial.check_mutations?
+    for trace in ["bu" "brud" "otzd" "o" "odt" "bt" "brr" "otu" "oz" "q"] {
+        if check_rights(trace.bytes) != ["bu" "brud" "otzd"].contains(trace) {
+            return Err("wrong ownership decision for {trace}")
+        }
+    }
+    Ok
+}

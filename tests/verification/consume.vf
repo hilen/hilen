@@ -1,0 +1,167 @@
+
+@@declarations
+#define h_retain_text Text_retain
+#define RESULT_OK 0
+#define RESULT_ERR 1
+typedef struct Result_2 {
+    uint8_t tag;
+    Text f2;
+} Result_2;
+
+void hilen_print_int64_line(int64_t value);
+    //@ requires true;
+    //@ ensures true;
+
+/*@
+predicate gap(Text *p, int n, int i, int cost, HStorage *selected) =
+    0 <= i &*& i < n &*&
+    (i == 0 ?
+        (selected == 0 ? true : last_owner(selected, _)) &*&
+        texts(p + 1, n - 1, 0, ?rest) &*& rest >= 0 &*& cost == rest + (selected == 0 ? 0 : 1)
+    :
+        text_slot(p, _, _, ?s) &*& (s == 0 ? true : s->refs |-> 1 &*& last_owner(s, _)) &*&
+        gap(p + 1, n - 1, i - 1, ?rest, selected) &*& rest >= 0 &*& cost == rest + (s == 0 ? 0 : 1));
+
+lemma void select_slot(Text *p, int n, int i)
+    requires texts(p, n, 0, ?cost) &*& 0 <= i &*& i < n;
+    ensures gap(p, n, i, cost, ?s) &*& text_slot(p + i, _, _, s) &*& references(s, s == 0 ? 0 : 1);
+{
+    open texts(p, n, 0, cost);
+    if (i == 0) {
+        assert text_slot(p, _, _, ?s);
+        close references(s, s == 0 ? 0 : 1);
+    } else {
+        select_slot(p + 1, n - 1, i - 1);
+    }
+    assert text_slot(p + i, _, _, ?chosen);
+    close gap(p, n, i, cost, chosen);
+}
+
+lemma void restore_slot(Text *p, int n, int i, int cost)
+    requires gap(p, n, i, cost, ?s) &*& text_slot(p + i, _, _, s) &*& (s == 0 ? true : s->refs |-> 1);
+    ensures texts(p, n, 0, cost);
+{
+    open gap(p, n, i, cost, s);
+    if (i != 0) {
+        assert gap(p + 1, n - 1, i - 1, ?rest, s);
+        restore_slot(p + 1, n - 1, i - 1, rest);
+    }
+    close texts(p, n, 0, cost);
+}
+@*/
+
+@@static Result_2 check_word(int64_t size, int64_t fail)
+    //@ requires true;
+    //@ ensures result.f2.owner == 0 &*& result.tag == (size == fail ? RESULT_ERR : RESULT_OK);
+
+@@static Text take_word(Text word)
+    //@ requires true;
+    //@ ensures result == word;
+
+@@static Result_2 walk(Array *words, int64_t skip, int64_t stop, int64_t leave, int64_t fail)
+    /*@ requires words != 0 &*& words->refs |-> 1 &*& header(words, 0, ?cap, ?p, ?n) &*&
+        0 <= n &*& n <= cap &*& cap * sizeof(Text) <= SIZE_MAX &*& texts(p, n, 0, ?cost) &*& cost >= 0 &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + cap * sizeof(Text)) == true &*&
+        (cap == 0 ? p == 0 : malloc_block(p, cap * sizeof(Text)) &*&
+            chars_((char *)p + n * sizeof(Text), (cap - n) * sizeof(Text), _)) &*&
+        hilen_live |-> ?k &*& k <= INT64_MAX &*& k >= cost + (cap == 0 ? 1 : 2); @*/
+    //@ ensures result.f2.owner == 0 &*& hilen_live |-> k - cost - (cap == 0 ? 1 : 2);
+before for (int64_t => open header(v16, 0, cap, p, n);
+before for (int64_t => int left = k - cost - (cap == 0 ? 1 : 2);
+after i++) => invariant 0 <= i &*& i <= n &*& v16->count |-> n &*& v16->data |-> p &*&
+after i++) => malloc_block_Array(v16) &*& v16->owner |-> 0 &*& v16->capacity |-> cap &*& v16->refs |-> 1 &*&
+after i++) => (cap == 0 ? p == 0 : malloc_block(p, cap * sizeof(Text)) &*&
+after i++) => chars_((char *)p + n * sizeof(Text), (cap - n) * sizeof(Text), _)) &*&
+after i++) => texts(p, n, 0, cost) &*& hilen_live |-> k;
+before Text *slot => mul_mono_l(0, i, sizeof(Text));
+before Text *slot => mul_mono_l(i + 1, cap, sizeof(Text));
+before Text *slot => select_slot(p, n, i);
+before Text word = => open text_slot(slot, ?data, ?len, ?owner);
+before h_retain_text => close text_slot(slot, data, len, owner);
+after h_drop_text(received); => restore_slot(p, n, i, cost);
+before h_drop_texts(words); => close pending(0, v16, 1, left);
+
+
+@@declarations
+/*@
+lemma void retire_text(HStorage *s, int len)
+    requires block(s, 1, len) &*& chars((char *)(s + 1), len, ?xs) &*&
+             character((char *)(s + 1) + len, 0);
+    ensures s != 0 &*& references(s, 1) &*& last_owner(s, len);
+{
+    open block(s, 1, len);
+    char *end = (char *)(s + 1) + len;
+    close chars(end + 1, 0, nil);
+    close chars(end, 1, cons(0, nil));
+    chars_join((char *)(s + 1));
+    chars_to_chars_((char *)(s + 1));
+    close references(s, 1);
+    close last_owner(s, len);
+}
+@*/
+
+/*@
+inductive entry = entry(char *bytes, int len, HStorage *owner, list<char> data);
+
+predicate readable(Text *p, int n, list<entry> values) =
+    n >= 0 &*& (n == 0 ? values == nil :
+        text_slot(p, ?b, ?len, ?owner) &*& b != 0 &*& len >= 0 &*& chars(b, len, ?data) &*&
+        readable(p + 1, n - 1, ?rest) &*& values == cons(entry(b, len, owner, data), rest));
+
+predicate visited(Text *p, int i, list<entry> values, list<entry> rest) =
+    i >= 0 &*& (i == 0 ? values == rest :
+        visited(p, i - 1, values, ?prev) &*& text_slot(p + (i - 1), ?b, ?len, ?owner) &*&
+        b != 0 &*& len >= 0 &*& chars(b, len, ?data) &*& prev == cons(entry(b, len, owner, data), rest));
+
+lemma void reunite(Text *p, int n, int i)
+    requires visited(p, i, ?values, ?rest) &*& readable(p + i, n - i, rest);
+    ensures readable(p, n, values);
+{
+    open visited(p, i, values, rest);
+    if (i > 0) {
+        assert visited(p, i - 1, values, ?prev);
+        open readable(p + i, n - i, rest);
+        close readable(p + i, n - i, rest);
+        close readable(p + (i - 1), n - (i - 1), prev);
+        reunite(p, n, i - 1);
+    }
+}
+@*/
+
+@@static void borrow_words(Array *words)
+    /*@ requires words->count |-> ?n &*& words->data |-> ?p &*& readable(p, n, ?values) &*&
+        0 <= n &*& pointer_within_limits(p) == true &*& pointer_within_limits((Text *)p + n) == true; @*/
+    /*@ ensures words->count |-> n &*& words->data |-> p &*& readable(p, n, values); @*/
+before for (int64_t => close visited(p, 0, values, values);
+after i++) => invariant words->count |-> n &*& words->data |-> p &*& 0 <= i &*& i <= n &*&
+after i++) => visited(p, i, values, ?rest) &*& readable((Text *)p + i, n - i, rest);
+before Text *slot => mul_mono_l(0, i, sizeof(Text));
+before Text *slot => mul_mono_l(i + 1, n, sizeof(Text));
+before Text word = => open readable(slot, n - i, rest);
+before Text word = => open text_slot(slot, ?b, ?len, ?owner);
+before Text word = => assert readable(slot + 1, n - i - 1, ?tail);
+after Text word = *slot; => close text_slot(slot, b, len, owner);
+after hilen_print_int64_line((int64_t)word.view.length); => close visited(p, i + 1, values, tail);
+finish reunite(p, n, n);
+
+@@static void clone_words_2(Array *words)
+    /*@ requires words->count |-> ?n &*& words->data |-> ?p &*& readable(p, n, ?values) &*&
+        0 <= n &*& pointer_within_limits(p) == true &*& pointer_within_limits((Text *)p + n) == true &*&
+        sizeof(HStorage) < SIZE_MAX &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c + n <= INT64_MAX; @*/
+    /*@ ensures words->count |-> n &*& words->data |-> p &*& readable(p, n, values) &*&
+        hilen_live |-> k &*& hilen_clones |-> c + n; @*/
+before for (int64_t => close visited(p, 0, values, values);
+after i++) => invariant words->count |-> n &*& words->data |-> p &*& 0 <= i &*& i <= n &*&
+after i++) => visited(p, i, values, ?rest) &*& readable((Text *)p + i, n - i, rest) &*&
+after i++) => hilen_live |-> k &*& hilen_clones |-> c + i;
+before Text *slot => mul_mono_l(0, i, sizeof(Text));
+before Text *slot => mul_mono_l(i + 1, n, sizeof(Text));
+before Text word = => open readable(slot, n - i, rest);
+before Text word = => open text_slot(slot, ?b, ?len, ?owner);
+before Text word = => assert readable(slot + 1, n - i - 1, ?tail);
+after Text word = *slot; => close text_slot(slot, b, len, owner);
+before hilen_print_int64_line => open owned(copy, ?xs);
+before h_drop_text(copy) => if (len == 0) { close references(0, 0); } else { retire_text(copy.owner, len); open last_owner(copy.owner, len); }
+after h_drop_text(copy); => close visited(p, i + 1, values, tail);
+finish reunite(p, n, n);

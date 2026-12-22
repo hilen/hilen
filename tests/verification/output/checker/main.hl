@@ -1,0 +1,139 @@
+import std.json
+import std.file
+import std.system
+import std.time
+
+OUTPUT = "target/verification"
+
+execute(tool: Text, arguments: [Text]) -> Result<Text> {
+    result = capture(tool, arguments)?
+    if result.code != 0 {
+        return Err("{tool} failed: {result.errors}")
+    }
+    Ok(result.output)
+}
+
+digest(text: Text) -> Result<Text> {
+    Ok(crypto.hex(crypto.sha256(text.bytes)?))
+}
+
+Tools {
+    compiler: Text
+    directory: Text
+    clang: Text
+    verifier: Text
+    profile: Text
+    verified: Set<Text> = Set<Text>()
+}
+
+Tools {
+    static load -> Result<Tools> {
+        compiler = resolve_path(env("HILEN_TEST_COMPILER").value_or("driver/target/driver"))?
+        directory = env("HILEN_OUTPUT_HEADERS").value_or(parent_folder(compiler))
+        clang = env("HILEN_NATIVE_CLANG").value_or(env("HILEN_CLANG").value_or("clang"))
+        verifier = env("VERIFAST").value_or("{OUTPUT}/tools/bin/verifast")
+        hash = crypto.sha256_start?
+        hash.update(execute(clang, ["--version"])?.bytes)?
+        for file in read_folder("{directory}/std")?.sorted {
+            if file.ends_with(".h") or file == "libhilen.a" {
+                hash.update(file.bytes)?
+                hash.update([0])?
+                hash.update(read_bytes("{directory}/std/{file}")?)?
+            }
+        }
+        Ok(Tools { compiler: compiler directory: directory clang: clang verifier: verifier profile: crypto.hex(hash.digest?) })
+    }
+
+    generate(file: Text) -> Result<Text> {
+        if file.ends_with(".hl") {
+            return execute(compiler, ["c" file])
+        }
+        if file.ends_with(".c") {
+            return read_file(file)
+        }
+        Err("expected a Hilen or C file")
+    }
+
+    inspect(source: Text) -> Result<Unit> {
+        for byte in source.bytes {
+            if byte != 9 and byte != 10 and (byte < 32 or byte > 126) {
+                return Err("unsupported encoding")
+            }
+        }
+        if source.contains("/*") or source.contains("//") or source.contains("%:") {
+            return Err("unsupported comment or directive")
+        }
+        includes = 0
+        declarations = false
+        for line in source.lines {
+            if line.trim.ends_with("\\") {
+                return Err("unsupported line splice")
+            }
+            if line.trim.starts_with("#") {
+                if not declarations and include_kind(line) == includes + 1 {
+                    includes++
+                } else if not line_directive(line.bytes) {
+                    return Err("unsupported preprocessor input")
+                }
+            } else if not whitespace(line.bytes) {
+                declarations = true
+            }
+        }
+        if includes == 0 {
+            return Err("missing runtime header")
+        }
+        folder = temp_path(true)?
+        path = "{folder}/program.c"
+        write_file(path, source)?
+        parsed = capture(clang, ["-Qunused-arguments" "-std=c23" "-pthread" "-Werror" "-x" "c" "-fsyntax-only" "-Xclang" "-ast-dump=json" "-I" directory.clone() path.clone()])
+        remove_tree(folder)?
+        result = parsed?
+        if result.code != 0 {
+            return Err(result.errors)
+        }
+        unit = Unit { source: source }
+        unit.parse(result.output)?
+        Ok(unit)
+    }
+}
+
+Tools {
+    compare(source: Text, supplied: Text) -> Result {
+        checked = validate(source)?
+        provided: Certificate = from_json(supplied)?
+        if json(checked) != json(provided) {
+            return Err("evidence mismatch")
+        }
+        Ok
+    }
+}
+
+run_checker -> Result {
+    if args.is_empty or args.count > 2 {
+        return Err("expected a Hilen or C file and an optional certificate")
+    }
+    if args[0] == "proof" {
+        rights_proof?
+        return Ok
+    }
+    if args[0] == "proof-edits" {
+        check_proof_edits("output")?
+        return check_proof_edits("comparison")
+    }
+    tools = Tools.load?
+    if args[0] == "verify" {
+        check_output(tools)?
+        return Ok
+    }
+    source = tools.generate(args[0])?
+    if args.count == 2 {
+        tools.compare(source, read_file(args[1])?)?
+        return Ok
+    }
+    print(pretty_json(tools.validate(source)?))
+    Ok
+}
+
+main {
+    run_checker?
+}

@@ -1,0 +1,212 @@
+
+@@declarations
+/*@
+inductive rename_line = rename_line(bool gone, bool opens, bool closes, bool mentions_dest, bool matches);
+
+fixpoint bool mentions_name(int name, index_line line) { return occurrences(name, line) > 0; }
+fixpoint bool mentions_dest(rename_line line) { return line.mentions_dest; }
+
+predicate rename_input(int tidy, int temp, int dest, int kind, list<int> temporaries, list<rename_line> lines);
+
+fixpoint bool same_scope(list<rename_line> body, int depth) {
+    switch (body) {
+        case nil: return depth == 0;
+        case cons(line, rest): return line.gone ? same_scope(rest, depth) :
+            !line.mentions_dest && (!line.closes || depth > 0) &&
+            same_scope(rest, depth + (line.opens ? 1 : 0) - (line.closes ? 1 : 0));
+    }
+}
+
+fixpoint list<move_edit> rename_uses(list<int> uses, int id, int temp, int dest) {
+    switch (uses) {
+        case nil: return cons(erase(id), nil);
+        case cons(at, rest): return at == id ? rename_uses(rest, id, temp, dest) :
+            cons(substitute(at, temp, dest), rename_uses(rest, id, temp, dest));
+    }
+}
+
+fixpoint list<move_edit> rename_plan(list<rename_line> lines, list<int> temps, list<int> uses, int id, int temp, int dest) {
+    return mem(dest, temps) || !mem(temp, temps) || length(uses) < 2 || nth(length(uses) - 1, uses) != id ||
+        !nth(nth(0, uses), lines).matches || !same_scope(drop(nth(0, uses) + 1, take(id, lines)), 0)
+        ? nil : rename_uses(uses, id, temp, dest);
+}
+@*/
+
+bool rename_temporary(int64_t name);
+    //@ requires rename_input(?s, ?t, ?d, ?k, ?temps, ?ls);
+    //@ ensures rename_input(s, t, d, k, temps, ls) &*& result == mem(name, temps);
+bool rename_declares(int s, int64_t at, int64_t t, int64_t k);
+    //@ requires rename_input(s, t, ?d, k, ?temps, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures rename_input(s, t, d, k, temps, ls) &*& result == nth(at, ls).matches;
+bool rename_gone(int64_t at);
+    //@ requires rename_input(?s, ?t, ?d, ?k, ?temps, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures rename_input(s, t, d, k, temps, ls) &*& result == nth(at, ls).gone;
+bool rename_opens(int64_t at);
+    //@ requires rename_input(?s, ?t, ?d, ?k, ?temps, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures rename_input(s, t, d, k, temps, ls) &*& result == nth(at, ls).opens;
+bool rename_closes(int64_t at);
+    //@ requires rename_input(?s, ?t, ?d, ?k, ?temps, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures rename_input(s, t, d, k, temps, ls) &*& result == nth(at, ls).closes;
+
+@@void tidy_name_value(int self_2, int64_t id_2, int64_t temp, int64_t dest, int64_t kind)
+    /*@ requires rename_input(self_2, temp, dest, kind, ?temps, ?ls) &*& move_edits(self_2, nil) &*&
+        0 <= id_2 &*& id_2 < length(ls) &*& length(ls) <= INT64_MAX &*&
+        current_index(self_2, temp, length(ls), ?history, ?ids) &*&
+        map(mentions_dest, ls) == map((mentions_name)(dest), current_snapshot(temp, history).lines); @*/
+    /*@ ensures rename_input(self_2, temp, dest, kind, temps, ls) &*&
+        current_index(self_2, temp, length(ls), history, ids) &*&
+        move_edits(self_2, rename_plan(ls, temps, ids, id_2, temp, dest)); @*/
+before Array *used_2 = current_holders => int n = length(ids);
+before if (used_2->count < 2 => assert used_2->data |-> ?p;
+before for (int64_t at_2 => open current_index(self_2, temp, length(ls), history, ids);
+before for (int64_t at_2 => close current_index(self_2, temp, length(ls), history, ids);
+before for (int64_t at_2 => length_take(id_2, ls);
+before for (int64_t at_2 => list<rename_line> prefix = take(id_2, ls);
+before for (int64_t at_2 => bool ok = same_scope(drop(first_2 + 1, prefix), 0);
+after at_2++) => invariant rename_input(self_2, temp, dest, kind, temps, ls) &*& first_2 < at_2 &*& at_2 <= id_2 &*&
+after at_2++) => used_2->count |-> n &*& used_2->data |-> p &*& integers_(p, 8, true, n, ids) &*&
+after at_2++) => 0 <= depth_2 &*& depth_2 < at_2 &*& ok == same_scope(drop(at_2, prefix), depth_2) &*&
+after at_2++) => current_index(self_2, temp, length(ls), history, ids);
+before if (rename_gone => nth_take(at_2, id_2, ls);
+before if (rename_gone => drop_n_plus_one(at_2, prefix);
+before if (rename_gone => projected_at(ls, mentions_dest, at_2);
+before if (rename_gone => projected_at(current_snapshot(temp, history).lines, (mentions_name)(dest), at_2);
+after i++) => invariant 0 <= i &*& i <= n &*& used_2->count |-> n &*& used_2->data |-> p &*& integers_(p, 8, true, n, ids) &*&
+after i++) => move_edits(self_2, ?done) &*& append(done, rename_uses(drop(i, ids), id_2, temp, dest)) == rename_uses(ids, id_2, temp, dest);
+before int64_t at_2_2 => drop_n_plus_one(i, ids);
+before replace_move => append_assoc(done, cons(substitute(at_2_2, temp, dest), nil), rename_uses(drop(i + 1, ids), id_2, temp, dest));
+
+@@declarations
+/*@
+inductive local_use = local_use(int line, int name, int operation);
+
+fixpoint int edited_name(list<move_edit> edits, int at, int name) {
+    switch (edits) {
+        case nil: return name;
+        case cons(edit, rest): return switch (edit) {
+            case erase(line): return edited_name(rest, at, name);
+            case substitute(line, old, fresh): return edited_name(rest, at, line == at && old == name ? fresh : name);
+        };
+    }
+}
+
+lemma void rename_one(list<int> ids, int id, int temp, int dest, int at, int name)
+    requires temp != dest &*& at != id;
+    ensures edited_name(rename_uses(ids, id, temp, dest), at, name) ==
+        (name == temp && mem(at, ids) ? dest : name);
+{
+    switch (ids) {
+        case nil:
+        case cons(first, rest):
+            rename_one(rest, id, temp, dest, at, first == at && name == temp ? dest : name);
+    }
+}
+
+lemma void scope_excludes_destination(list<rename_line> lines, int at, int depth)
+    requires same_scope(lines, depth) == true &*& 0 <= at &*& at < length(lines) &*& nth(at, lines).gone == false;
+    ensures nth(at, lines).mentions_dest == false;
+{
+    switch (lines) {
+        case nil:
+        case cons(line, rest):
+            if (at > 0) {
+                scope_excludes_destination(rest, at - 1, line.gone ? depth : depth + (line.opens ? 1 : 0) - (line.closes ? 1 : 0));
+            }
+    }
+}
+
+// Use the original name as the identity of the renamed local.
+fixpoint list<local_use> resolved_uses(list<local_use> events, list<move_edit> edits, int temp, int dest) {
+    switch (events) {
+        case nil: return nil;
+        case cons(e, rest): return edited_name(edits, e.line, e.name) == temp ? nil :
+            cons(local_use(e.line, edited_name(edits, e.line, e.name) == dest ?
+            temp : edited_name(edits, e.line, e.name), e.operation), resolved_uses(rest, edits, temp, dest));
+    }
+}
+
+fixpoint bool tracked(list<local_use> events, list<rename_line> lines, list<int> ids, int first, int id, int temp, int dest) {
+    switch (events) {
+        case nil: return true;
+        case cons(e, rest): return first <= e.line && e.line < id && !nth(e.line, lines).gone &&
+            (e.name != temp || mem(e.line, ids)) &&
+            (e.name != dest || (e.line > first && nth(e.line, lines).mentions_dest)) &&
+            tracked(rest, lines, ids, first, id, temp, dest);
+    }
+}
+
+lemma void rename_preserves_uses(list<local_use> events, list<rename_line> lines, list<int> temps, list<int> ids, int id, int temp, int dest)
+    requires 0 <= nth(0, ids) &*& nth(0, ids) < id &*& id < length(lines) &*&
+        rename_plan(lines, temps, ids, id, temp, dest) != nil &*&
+        tracked(events, lines, ids, nth(0, ids), id, temp, dest) == true;
+    ensures resolved_uses(events, rename_plan(lines, temps, ids, id, temp, dest), temp, dest) == events;
+{
+    switch (events) {
+        case nil:
+        case cons(e, rest):
+            int start = nth(0, ids) + 1;
+            if (e.name == dest) {
+                length_take(id, lines);
+                nth_take(e.line, id, lines);
+                nth_drop(e.line - start, start, take(id, lines));
+                scope_excludes_destination(drop(start, take(id, lines)), e.line - start, 0);
+            }
+            rename_one(ids, id, temp, dest, e.line, e.name);
+            rename_preserves_uses(rest, lines, temps, ids, id, temp, dest);
+            switch (e) { case local_use(line, name, op): }
+    }
+}
+@*/
+
+@@void borrow_substitute(int self_2, int64_t id_2, int64_t temp, int64_t origin)
+    /*@ requires current_index(self_2, temp, ?n, ?history, ?ids) &*& move_edits(self_2, nil) &*&
+        0 <= id_2 &*& id_2 < n; @*/
+    /*@ ensures current_index(self_2, temp, n, history, ids) &*&
+        move_edits(self_2, rename_uses(ids, id_2, temp, origin)); @*/
+after k++) => invariant 0 <= k &*& k <= length(ids) &*& used_2->count |-> length(ids) &*&
+after k++) => used_2->data |-> ?p &*& integers_(p, 8, true, length(ids), ids) &*& (length(ids) == 0 || has_type(p, &typeid(int64_t))) &*&
+after k++) => move_edits(self_2, ?done) &*& append(done, rename_uses(drop(k, ids), id_2, temp, origin)) == rename_uses(ids, id_2, temp, origin);
+before int64_t at_2_4 => drop_n_plus_one(k, ids);
+before replace_move => append_assoc(done, cons(substitute(at_2_4, temp, origin), nil), rename_uses(drop(k + 1, ids), id_2, temp, origin));
+
+@@declarations
+/*@
+fixpoint list<index_edit> after_removals(list<index_edit> history, list<int> removed_ids) {
+    switch (removed_ids) {
+        case nil: return history;
+        case cons(x, rest): return after_removals(with_edit(history, hide_line(x)), rest);
+    }
+}
+
+lemma void remaining_uses(list<index_edit> history, int name, list<int> removed_ids, int at)
+    requires legal_edits(0, history) == true &*&
+        forall(removed_ids, (valid_use_id)(length(current_snapshot(name, history).lines))) == true;
+    ensures legal_edits(0, after_removals(history, removed_ids)) == true &*&
+        length(current_snapshot(name, after_removals(history, removed_ids)).lines) == length(current_snapshot(name, history).lines) &*&
+        mem(at, current_ids(name, after_removals(history, removed_ids))) ==
+            (live_use(current_snapshot(name, history).lines, name, at) && !mem(at, removed_ids));
+{
+    switch (removed_ids) {
+        case nil: holders_after_edits(name, at, history);
+        case cons(x, rest):
+            extend_history(index_snapshot(nil, nil), name, history, hide_line(x));
+            remaining_uses(with_edit(history, hide_line(x)), name, rest, at);
+            if (0 <= at && at < length(current_snapshot(name, history).lines)) {
+                list<index_line> ls = current_snapshot(name, history).lines;
+                nth_update(at, x, index_line(true, nth(x, ls).words), ls);
+                if (at == x) { assert nth(at, current_snapshot(name, with_edit(history, hide_line(x))).lines).gone == true; }
+                else { assert nth(at, current_snapshot(name, with_edit(history, hide_line(x))).lines) == nth(at, current_snapshot(name, history).lines); }
+            }
+    }
+}
+
+lemma void substitute_remaining(list<index_edit> history, int temp, int origin, int id, list<int> removed_ids, int at)
+    requires legal_edits(0, history) == true &*& temp != origin &*& at != id &*&
+        forall(removed_ids, (valid_use_id)(length(current_snapshot(temp, history).lines))) == true;
+    ensures edited_name(rename_uses(current_ids(temp, after_removals(history, removed_ids)), id, temp, origin), at, temp) ==
+        (live_use(current_snapshot(temp, history).lines, temp, at) && !mem(at, removed_ids) ? origin : temp);
+{
+    remaining_uses(history, temp, removed_ids, at);
+    rename_one(current_ids(temp, after_removals(history, removed_ids)), id, temp, origin, at, temp);
+}
+@*/

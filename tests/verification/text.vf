@@ -1,0 +1,497 @@
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <string.h>
+//@ #include <listex.gh>
+//@ #include <ghost_cells.gh>
+
+#define HILEN_CALL
+#define nullptr 0
+
+struct hilen_type;
+typedef struct hilen_type hilen_type;
+
+typedef struct Array {
+ARRAY_FIELDS
+} Array;
+
+typedef struct TextView {
+VIEW_FIELDS
+} TextView;
+
+typedef struct Text {
+    TextView view;
+    struct HStorage *owner;
+} Text;
+
+// The flexible byte array starts directly after the two size fields.
+typedef struct HStorage {
+STORAGE_FIELDS
+} HStorage;
+
+#define payload(s) ((char *)((s) + 1))
+
+static char hilen_empty_text[1] = {0};
+int64_t hilen_live;
+int64_t hilen_clones;
+
+/*@
+predicate text_slot(void *slot; char *p, int n, HStorage *owner) =
+    struct_Text_padding(slot) &*& struct_TextView_padding(&((Text *)slot)->view) &*&
+    ((Text *)slot)->view.bytes |-> p &*& ((Text *)slot)->view.length |-> n &*&
+    ((Text *)slot)->owner |-> owner;
+
+predicate last_owner(HStorage *s; int cap) =
+    s->capacity |-> cap &*& malloc_block(s, sizeof(HStorage) + cap + 1) &*&
+    chars_((char *)(s + 1), cap + 1, _);
+
+predicate references(HStorage *s; int n) =
+    s == 0 ? n == 0 : s->refs |-> n &*& 0 < n &*& n <= SIZE_MAX;
+
+predicate block(HStorage *s; int refs, int cap) =
+    s != 0 &*& s->refs |-> refs &*& s->capacity |-> cap &*&
+    0 < refs &*& refs <= SIZE_MAX &*& 0 <= cap &*& cap <= SIZE_MAX - sizeof(HStorage) - 1 &*&
+    malloc_block(s, sizeof(HStorage) + cap + 1) &*&
+    pointer_within_limits((char *)(s + 1)) == true &*&
+    pointer_within_limits((char *)(s + 1) + cap + 1) == true;
+
+predicate editable(char *p, int n, HStorage *s, int offset; int refs, int cap, list<char> xs) =
+    0 <= n &*& n <= SIZE_MAX &*& chars(p, n, xs) &*& references(s, refs) &*&
+    (refs == 1 ?
+        0 <= offset &*& p == (char *)(s + 1) + offset &*&
+        s->capacity |-> cap &*& offset + n <= cap &*& cap <= SIZE_MAX - sizeof(HStorage) - 1 &*&
+        malloc_block(s, sizeof(HStorage) + cap + 1) &*&
+        pointer_within_limits((char *)(s + 1)) == true &*&
+        pointer_within_limits((char *)(s + 1) + cap + 1) == true &*&
+        (offset == 0 ? true : chars_((char *)(s + 1), offset, _)) &*&
+        chars_(p + n, cap + 1 - n - offset, _)
+    : offset == 0 &*& cap == 0);
+
+predicate addition(char *p, int n, list<char> xs, char *bytes, int added; list<char> ys) =
+    added == 0 ? ys == nil : bytes == p ? added == n &*& ys == xs : chars(bytes, added, ys);
+
+predicate appended(Text *text, char *p, int n, HStorage *old, int off, int r, int cap,
+                   list<char> xs, char *bytes, int added, list<char> ys, int k;) =
+    (added == 0 ? text_slot(text, p, n, old) &*& editable(p, n, old, off, r, cap, xs) &*&
+                hilen_live |-> k &*& addition(p, n, xs, bytes, added, ys) :
+            text_slot(text, ?q, n + added, ?s) &*& block(s, 1, ?size) &*& q == (char *)(s + 1) &*&
+            n + added <= size &*& chars(q, n + added, append(xs, ys)) &*&
+            character((char *)q + n + added, 0) &*& chars_((char *)q + n + added + 1, size - n - added, _) &*&
+            (p == bytes ? true : chars(bytes, added, ys)) &*&
+            (r == 1 ? hilen_live |-> k :
+                hilen_live |-> k + 1 &*& chars(p, n, xs) &*& references(old, r == 0 ? 0 : r - 1)));
+
+predicate writable(Text text, int len;) =
+    text.view.length == len &*& text.view.bytes != 0 &*&
+    (len == 0 ? text.owner == 0 :
+        block(text.owner, 1, len) &*& text.view.bytes == (char *)(text.owner + 1) &*&
+        chars_(text.view.bytes, len, _) &*& character((char *)text.view.bytes + len, 0));
+
+predicate owned(Text text, list<char> xs;) =
+    text.view.bytes != 0 &*& 0 <= text.view.length &*& length(xs) == text.view.length &*&
+    (text.view.length == 0 ? text.owner == 0 :
+        block(text.owner, 1, text.view.length) &*& text.view.bytes == (char *)(text.owner + 1) &*&
+        chars(text.view.bytes, text.view.length, xs) &*& character((char *)text.view.bytes + text.view.length, 0));
+
+// A split can give every slot a reference to the same storage.
+predicate texts(Text *p, int n, HStorage *shared; int cost) =
+    0 <= n &*&
+    (n == 0 ? cost == 0 :
+        text_slot(p, _, _, ?s) &*&
+        (shared != 0 ? s == shared :
+            s == 0 ? true : s->refs |-> 1 &*& last_owner(s, _)) &*&
+        texts(p + 1, n - 1, shared, ?rest) &*& rest >= 0 &*&
+        cost == rest + (s == 0 || (shared != 0 && n > 1) ? 0 : 1));
+
+predicate releasing(Text *p, int n, HStorage *shared, int cost) =
+    texts(p, n, shared, cost) &*& cost >= 0 &*&
+    (shared != 0 && n > 0 ? shared->refs |-> n &*& last_owner(shared, _) : true);
+
+inductive region = region(char *, int);
+
+predicate segments(Text *p, int n, HStorage *owner; list<region> parts) =
+    0 <= n &*& (n == 0 ? parts == nil :
+        text_slot(p, ?start, ?size, owner) &*& segments(p + 1, n - 1, owner, ?rest) &*&
+        parts == cons(region(start, size), rest));
+
+lemma void prepare_views(Text *p, int n, HStorage *owner)
+    requires segments(p, n, owner, ?parts);
+    ensures texts(p, n, owner, owner == 0 || n == 0 ? 0 : 1);
+{
+    open segments(p, n, owner, parts);
+    if (n != 0) {
+        prepare_views(p + 1, n - 1, owner);
+        open texts(p + 1, n - 1, owner, ?restCost);
+        close texts(p + 1, n - 1, owner, restCost);
+        if (owner == 0) {} else if (n > 1) {} else { assert n == 1; }
+    }
+    close texts(p, n, owner, owner == 0 || n == 0 ? 0 : 1);
+}
+
+predicate header(Array *a; Array *parent, int capacity, void *data, int count) =
+    malloc_block_Array(a) &*& a->owner |-> parent &*& a->count |-> count &*&
+    a->data |-> data &*& a->capacity |-> capacity;
+
+predicate pending(Array *a, Array *root, int refs, int left) =
+    root != 0 &*& refs > 0 &*& 0 <= left &*& left < INT64_MAX &*&
+    (a == 0 ? refs == 1 &*& hilen_live |-> left :
+        root->refs |-> refs &*&
+        (refs == 1 ?
+            header(root, 0, ?cap, ?p, ?n) &*& 0 <= n &*& n <= cap &*&
+            cap * sizeof(Text) <= SIZE_MAX &*& releasing(p, n, ?shared, ?cost) &*& cost >= 0 &*&
+            pointer_within_limits(p) == true &*& pointer_within_limits(p + cap * sizeof(Text)) == true &*&
+            (cap == 0 ? p == 0 : malloc_block(p, cap * sizeof(Text)) &*&
+                chars_((char *)p + n * sizeof(Text), (cap - n) * sizeof(Text), _)) &*&
+            left + cost + (a == root ? 0 : 1) + (cap == 0 ? 1 : 2) <= INT64_MAX &*&
+            hilen_live |-> left + cost + (a == root ? 0 : 1) + (cap == 0 ? 1 : 2)
+        : hilen_live |-> left + (a == root ? 0 : 1)) &*&
+        (a == root ? true : a->refs |-> 1 &*& header(a, root, 0, _, _)));
+
+lemma void forget_slot(Text *slot)
+    requires text_slot(slot, ?p, ?n, ?s);
+    ensures chars_((char *)slot, sizeof(Text), _);
+{
+    open text_slot(slot, p, n, s);
+    open_struct(slot);
+}
+@*/
+
+void h_stop(const char *file, int line, const char *message, const char *name, int64_t first, int64_t second, int64_t third);
+    //@ requires true;
+    //@ ensures false;
+
+void hilen_stop(const char *message);
+    //@ requires true;
+    //@ ensures false;
+
+HStorage *text_alloc(size_t bytes);
+    //@ requires bytes > sizeof(HStorage);
+    /*@ ensures result == 0 ? true : result->refs |-> _ &*& result->capacity |-> _ &*&
+          pointer_within_limits((char *)(result + 1)) == true &*&
+          malloc_block(result, bytes) &*& pointer_within_limits((char *)result + bytes) == true &*&
+          chars_((char *)(result + 1), bytes - sizeof(HStorage), _); @*/
+
+void text_free(HStorage *s);
+    //@ requires s->refs |-> 0 &*& s->capacity |-> ?cap &*& malloc_block(s, sizeof(HStorage) + cap + 1) &*& chars_((char *)(s + 1), cap + 1, _);
+    //@ ensures true;
+
+Array *hl_alloc_zero(size_t count, size_t size);
+    //@ requires count == 1 &*& size == sizeof(Array);
+    //@ ensures result == 0 ? true : header(result, 0, 0, 0, 0) &*& result->refs |-> 0;
+
+void hl_free(Array *ptr);
+    //@ requires ptr != 0 &*& header(ptr, _, _, _, _) &*& ptr->refs |-> 0;
+    //@ ensures true;
+
+void free(void *data);
+    //@ requires malloc_block(data, ?size) &*& chars_(data, size, _);
+    //@ ensures true;
+
+// This append proof requires disjoint source and destination ranges, including adjacent self-append.
+#define memmove memcpy
+#define h_drop_text Text_drop
+#define h_Text_part_view(text, start, end) h_Text_part_at(text, start, end, nullptr, 0)
+
+@@static HStorage *hilen_text_storage(uint64_t capacity)
+    //@ requires sizeof(HStorage) < SIZE_MAX &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX;
+    /*@ ensures result == 0 ? hilen_live |-> k :
+        block(result, 1, capacity) &*& chars_((char *)(result + 1), capacity + 1, _) &*& hilen_live |-> k + 1; @*/
+
+@@HILEN_CALL Text Text_try_with_length(int64_t length)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& length >= 0 &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures result.view.bytes == 0 ?
+            result.owner == 0 &*& result.view.length == 0 &*& hilen_live |-> k :
+            writable(result, length) &*& hilen_live |-> (length == 0 ? k : k + 1); @*/
+before payload(storage)[length] => open block(storage, 1, length);
+before payload(storage)[length] => chars__split((char *)(storage + 1), length);
+before payload(storage)[length] => open chars_((char *)(storage + 1) + length, 1, _);
+before Text made => open chars_((char *)(storage + 1) + length + 1, 0, _);
+before Text made => close block(storage, 1, length);
+
+@@HILEN_CALL Text Text_with_length(int64_t length)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& length >= 0 &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    //@ ensures writable(result, length) &*& hilen_live |-> (length == 0 ? k : k + 1);
+
+@@HILEN_CALL Text Text_new(const char *bytes, int64_t length)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& length >= 0 &*& [?f]chars(bytes, length, ?xs) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]chars(bytes, length, xs) &*& owned(result, xs) &*&
+            hilen_live |-> (length == 0 ? k : k + 1); @*/
+before if (length > 0) => open writable(text, length);
+before memcpy => open block(text.owner, 1, length);
+before memcpy => close block(text.owner, 1, length);
+
+@@HILEN_CALL Text Text_clone(TextView text)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& 0 <= text.length &*& [?f]chars(text.bytes, text.length, ?xs) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& 0 <= copies &*& copies < INT64_MAX; @*/
+    /*@ ensures [f]chars(text.bytes, text.length, xs) &*&
+            (text.bytes == 0 ? result.view.bytes == 0 &*& result.view.length == 0 &*& result.owner == 0 &*&
+                hilen_live |-> k &*& hilen_clones |-> copies :
+                owned(result, xs) &*& hilen_live |-> (text.length == 0 ? k : k + 1) &*& hilen_clones |-> copies + 1); @*/
+
+@@static inline Text h_copy_text(Text value)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& 0 <= value.view.length &*& value.view.bytes != 0 &*&
+            [?f]chars(value.view.bytes, value.view.length, ?xs) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& 0 <= copies &*& copies < INT64_MAX; @*/
+    /*@ ensures [f]chars(value.view.bytes, value.view.length, xs) &*& owned(result, xs) &*&
+            hilen_live |-> (value.view.length == 0 ? k : k + 1) &*& hilen_clones |-> copies + 1; @*/
+
+@@static inline void Text_retain(Text text)
+    /*@ requires references(text.owner, ?n) &*& n < SIZE_MAX; @*/
+    //@ ensures references(text.owner, n == 0 ? 0 : n + 1);
+before if (text.owner) => open references(text.owner, n);
+
+@@static inline Text h_share(Text text, TextView part)
+    /*@ requires references(text.owner, ?n) &*& n < SIZE_MAX; @*/
+    /*@ ensures result.owner == text.owner &*& result.view == part &*&
+            (references(text.owner, n == 0 ? 0 : n + 1)); @*/
+
+@@HILEN_CALL void Text_drop(Text text)
+    /*@ requires hilen_live |-> ?k &*& 0 <= k &*&
+           references(text.owner, ?n) &*&
+             (n == 1 ? 0 < k &*& text.owner->capacity |-> ?cap &*&
+                 malloc_block(text.owner, sizeof(HStorage) + cap + 1) &*&
+                 chars_((char *)(text.owner + 1), cap + 1, _) : true); @*/
+    /*@ ensures text.owner == 0 ? hilen_live |-> k :
+            (n == 1 ? hilen_live |-> k - 1 : text.owner->refs |-> n - 1 &*& hilen_live |-> k); @*/
+before if (text.owner) => open references(text.owner, n);
+
+@@static inline uint8_t Text_byte_at(TextView text, int64_t at, const char *file, int line)
+    //@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= text.length &*& text.length <= INT64_MAX;
+    /*@ ensures [f]chars(text.bytes, text.length, xs) &*& 0 <= at &*& at < text.length &*&
+            result == truncating (uint8_t)nth(at, xs); @*/
+
+@@static int hilen_inside_letter(TextView text, int64_t at)
+    //@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= at &*& at <= text.length;
+    //@ ensures [f]chars(text.bytes, text.length, xs);
+
+@@HILEN_CALL TextView Text_range(TextView text, int64_t from, int64_t to, const char *file, int line)
+    //@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= text.length &*& text.length <= INT64_MAX &*& pointer_within_limits(text.bytes) == true;
+    /*@ ensures [f]chars(text.bytes, text.length, xs) &*&
+        (to < from ? result.bytes == text.bytes &*& result.length == 0 :
+            0 <= from &*& to < text.length &*& result.bytes == text.bytes + from &*&
+            result.length == to - from + 1); @*/
+before TextView part => chars_limits((char *)text.bytes);
+
+@@static inline Text h_Text_part_at(Text text, int64_t start, int64_t end, const char *file, int line)
+    /*@ requires [?f]chars(text.view.bytes, text.view.length, ?xs) &*& 0 <= text.view.length &*& text.view.length <= INT64_MAX &*&
+            pointer_within_limits(text.view.bytes) == true &*& references(text.owner, ?n) &*& n < SIZE_MAX; @*/
+    /*@ ensures [f]chars(text.view.bytes, text.view.length, xs) &*&
+        (end < start ? result.owner == 0 &*& result.view.length == 0 &*& result.view.bytes == 0 &*&
+            references(text.owner, n) :
+            0 <= start &*& end < text.view.length &*& result.owner == text.owner &*&
+            result.view.bytes == text.view.bytes + start &*& result.view.length == end - start + 1 &*&
+            references(text.owner, n == 0 ? 0 : n + 1)); @*/
+
+@@void Text_clone_callback(void *ptr, const hilen_type *inner)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(ptr, ?p, ?len, ?old) &*&
+            0 <= len &*& (p != 0 || len == 0) &*& [?f]chars(p, len, ?xs) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& 0 <= copies &*& copies < INT64_MAX; @*/
+    /*@ ensures text_slot(ptr, ?q, len, ?fresh) &*& (p == 0) == (q == 0) &*& [f]chars(p, len, xs) &*&
+            hilen_live |-> (len == 0 ? k : k + 1) &*& hilen_clones |-> (p == 0 ? copies : copies + 1) &*&
+            (len == 0 ? fresh == 0 : block(fresh, 1, len) &*& q == (char *)(fresh + 1) &*&
+                chars(q, len, xs) &*& character((char *)q + len, 0)); @*/
+before Text *value => open text_slot(ptr, p, len, old);
+finish if (p != 0) { open owned(copy, xs); }
+
+@@void Text_drop_callback(void *ptr, const hilen_type *inner)
+    /*@ requires text_slot(ptr, ?p, ?len, ?owner) &*& references(owner, ?n) &*&
+            hilen_live |-> ?k &*& 0 <= k &*&
+            (n == 1 ? 0 < k &*& last_owner(owner, _) : true); @*/
+    /*@ ensures text_slot(ptr, p, len, owner) &*&
+            (n == 1 ? hilen_live |-> k - 1 : hilen_live |-> k &*& references(owner, n == 0 ? 0 : n - 1)); @*/
+before Text *value => open text_slot(ptr, p, len, owner);
+before Text *value => if (n == 1) { open last_owner(owner, _); }
+before Text *value => open references(owner, n);
+before Text *value => close references(owner, n);
+
+@@HILEN_CALL void Array_free_storage(Array *list)
+    /*@ requires list->data |-> ?p &*& list->capacity |-> ?cap &*& hilen_live |-> ?k &*&
+        (cap == 0 ? 0 <= k : 0 < k &*& malloc_block(p, ?size) &*& chars_(p, size, _)); @*/
+    //@ ensures list->data |-> 0 &*& list->capacity |-> 0 &*& hilen_live |-> (cap == 0 ? k : k - 1);
+
+@@[[maybe_unused]] static void h_drop_texts(Array *list)
+    //@ requires pending(list, ?root, ?refs, ?left);
+    //@ ensures hilen_live |-> left &*& (refs == 1 ? true : root->refs |-> refs - 1);
+before hilen_live-- => assert hilen_live |-> ?live;
+before for (int64_t => assert list->data |-> ?p &*& list->count |-> ?n &*& list->capacity |-> ?cap;
+before for (int64_t => assert releasing(p, n, ?shared, ?cost0);
+before for (int64_t => close chars_((char *)p, 0, nil);
+after i++) => invariant 0 <= i &*& i <= n &*& list->data |-> p &*& list->count |-> n &*&
+after i++) => chars_((char *)p, i * sizeof(Text), _) &*& releasing((Text *)p + i, n - i, shared, ?cost) &*& cost >= 0 &*&
+after i++) => hilen_live |-> left + cost + (cap == 0 ? 0 : 1) &*& left + cost + (cap == 0 ? 0 : 1) < live;
+before Text *slot => mul_mono_l(0, i, sizeof(Text));
+before Text *slot => mul_mono_l(i + 1, cap, sizeof(Text));
+before h_drop_text(*slot) => open releasing(slot, n - i, shared, cost);
+before h_drop_text(*slot) => open texts(slot, n - i, shared, cost);
+before h_drop_text(*slot) => assert text_slot(slot, ?data, ?len, ?s);
+before h_drop_text(*slot) => assert texts(slot + 1, n - i - 1, shared, ?rest);
+before h_drop_text(*slot) => int count = shared != 0 ? n - i : s == 0 ? 0 : 1;
+before h_drop_text(*slot) => close references(s, count);
+before h_drop_text(*slot) => if (count == 1) { open last_owner(s, _); }
+before h_drop_text(*slot) => open text_slot(slot, data, len, s);
+after h_drop_text(*slot); => {
+after h_drop_text(*slot); =>     close text_slot(slot, data, len, s);
+after h_drop_text(*slot); =>     forget_slot(slot);
+after h_drop_text(*slot); =>     chars__join((char *)p);
+after h_drop_text(*slot); =>     close releasing(slot + 1, n - i - 1, shared, rest);
+after h_drop_text(*slot); => }
+before Array_free_storage(list); => open releasing((Text *)p + n, 0, shared, ?k);
+before Array_free_storage(list); => open texts((Text *)p + n, 0, shared, k);
+before Array_free_storage(list); => if (cap == 0) { open chars_((char *)p, 0, _); } else { chars__join((char *)p); }
+
+@@[[maybe_unused]] static Array *h_array(void)
+    //@ requires hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX;
+    //@ ensures result != 0 &*& header(result, 0, 0, 0, 0) &*& result->refs |-> 1 &*& hilen_live |-> k + 1;
+
+@@static inline Array *h_take_array(Array list)
+    //@ requires hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX;
+    /*@ ensures result != 0 &*& header(result, 0, list.capacity, list.data, list.count) &*&
+            result->refs |-> 1 &*& hilen_live |-> k + 1; @*/
+
+@@[[maybe_unused]] static Array *h_share_texts(Array views, Text text)
+    /*@ requires hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+            references(text.owner, ?r) &*& r + views.count <= SIZE_MAX &*&
+            0 <= views.count &*& views.count <= INT64_MAX &*&
+            pointer_within_limits(views.data) == true &*&
+            pointer_within_limits(views.data + views.count * sizeof(Text)) == true &*&
+            segments(views.data, views.count, 0, ?parts0); @*/
+    /*@ ensures result != 0 &*& header(result, 0, views.capacity, views.data, views.count) &*&
+            result->refs |-> 1 &*& hilen_live |-> k + 1 &*&
+            references(text.owner, text.owner == 0 ? 0 : r + views.count) &*&
+            segments(views.data, views.count, text.owner, parts0); @*/
+before for (int64_t => switch ((pointer)parts) { case pointer_ctor(pr, addr): }
+before for (int64_t => if (views.count == 0) { open segments(parts, 0, 0, parts0); close segments(parts, 0, 0, nil); }
+before for (int64_t => open references(text.owner, r);
+before for (int64_t => close references(text.owner, r);
+after i++) => requires 0 <= i &*& i <= views.count &*& segments(parts + i, views.count - i, 0, ?tail) &*&
+after i++) => (i == views.count ? tail == nil : true) &*&
+after i++) => references(text.owner, text.owner == 0 ? 0 : r + i);
+after i++) => @*/ /*@ ensures segments(parts + old_i, views.count - old_i, text.owner, tail) &*&
+after i++) => references(text.owner, text.owner == 0 ? 0 : r + views.count);
+before Text *slot => mul_mono_l(0, i, sizeof(Text));
+before Text *slot => mul_mono_l(i + 1, views.count, sizeof(Text));
+before Text share => open segments(slot, views.count - i, 0, tail);
+before Text share => open text_slot(slot, ?start, ?size, 0);
+before Text share => if (i + 1 == views.count) { open segments(slot + 1, 0, 0, _); close segments(slot + 1, 0, 0, nil); }
+
+@@static Text clone_word_2(Text word)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& 0 <= word.view.length &*& word.view.bytes != 0 &*&
+            [?f]chars(word.view.bytes, word.view.length, ?xs) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& 0 <= copies &*& copies < INT64_MAX; @*/
+    /*@ ensures [f]chars(word.view.bytes, word.view.length, xs) &*& owned(result, xs) &*&
+            hilen_live |-> (word.view.length == 0 ? k : k + 1) &*& hilen_clones |-> copies + 1; @*/
+
+@@static Text slice_word(Text word, int64_t first, int64_t last)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& word.view.length <= INT64_MAX &*&
+            0 <= first &*& first <= last &*& last < word.view.length &*&
+            pointer_within_limits(word.view.bytes) == true &*& word.view.bytes != 0 &*&
+            chars(word.view.bytes, word.view.length, ?xs) &*& references(word.owner, ?r) &*& r < SIZE_MAX &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& 0 <= copies &*& copies < INT64_MAX; @*/
+    /*@ ensures chars(word.view.bytes, word.view.length, xs) &*& references(word.owner, r) &*&
+            owned(result, take(last - first + 1, drop(first, xs))) &*&
+            hilen_live |-> k + 1 &*& hilen_clones |-> copies + 1; @*/
+before Text t5 => open references(word.owner, r);
+before Text t5 => close references(word.owner, r);
+before Text t6 => chars_split((char *)word.view.bytes, first);
+before Text t6 => chars_split((char *)t5.view.bytes, last - first + 1);
+before h_drop_text => chars_join((char *)t5.view.bytes);
+before h_drop_text => chars_join((char *)word.view.bytes);
+before Text t6 => if (t5.view.bytes == 0) { chars_zero(); }
+
+@@HILEN_CALL void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(text, ?p, ?n, ?old) &*&
+            editable(p, n, old, ?off, ?r, ?cap, ?xs) &*& 0 <= added &*&
+            addition(p, n, xs, bytes, added, ?ys) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    //@ ensures appended(text, p, n, old, off, r, cap, xs, bytes, added, ys, k);
+before if (added < 0 => open text_slot(text, p, n, old);
+before if (added < 0 => open editable(p, n, old, off, r, cap, xs);
+before if (added < 0 => open references(old, r);
+before if (added < 0 => open addition(p, n, xs, bytes, added, ys);
+before if (text->view.length) => open block(storage, 1, capacity < 32 ? 32 : capacity);
+before if (text->view.length) => chars__split((char *)(storage + 1), n);
+before if (text->view.length) => if (n == 0) { switch (xs) { case nil: case cons(x, tail): } open chars_((char *)(storage + 1), 0, _); }
+before payload(storage)[length] => if (n > 0) { chars_join((char *)(storage + 1)); }
+before memmove => if (n == 0 && storage == old) { open chars(p, 0, xs); }
+before if (storage != text->owner) => if (r == 1 && off != 0) { chars_chars__join((char *)p); chars__join((char *)(old + 1)); }
+
+@@HILEN_CALL Text Text_add(TextView first, TextView second)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*&
+            0 <= first.length &*& first.length <= INT64_MAX &*& [?f]chars(first.bytes, first.length, ?xs) &*&
+            0 <= second.length &*& second.length <= INT64_MAX &*& [?g]chars(second.bytes, second.length, ?ys) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]chars(first.bytes, first.length, xs) &*& [g]chars(second.bytes, second.length, ys) &*&
+            owned(result, append(xs, ys)) &*& hilen_live |-> (first.length + second.length == 0 ? k : k + 1); @*/
+before if (text.view.length => open writable(text, first.length + second.length);
+before if (first.length) => open block(text.owner, 1, first.length + second.length);
+before if (first.length) => chars__split(into, first.length);
+before if (first.length) => if (first.length == 0) { open chars_(into, 0, _); switch (xs) { case nil: case cons(x, tail): } }
+before if (second.length) => if (second.length == 0) { open chars_(into + first.length, 0, _); switch (ys) { case nil: case cons(x, tail): } }
+after memcpy(into + first.length, second.bytes, (size_t)second.length); => if (first.length > 0 && second.length > 0) { chars_join(into); }
+
+@@static inline Text h_join(Text first, Text second)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*&
+            0 <= first.view.length &*& first.view.length <= INT64_MAX &*& [?f]chars(first.view.bytes, first.view.length, ?xs) &*&
+            0 <= second.view.length &*& second.view.length <= INT64_MAX &*& [?g]chars(second.view.bytes, second.view.length, ?ys) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]chars(first.view.bytes, first.view.length, xs) &*& [g]chars(second.view.bytes, second.view.length, ys) &*&
+            owned(result, append(xs, ys)) &*& hilen_live |-> (first.view.length + second.view.length == 0 ? k : k + 1); @*/
+
+@@HILEN_CALL void Text_add_assign(Text *text, TextView piece)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(text, ?p, ?n, ?old) &*&
+            editable(p, n, old, ?off, ?r, ?cap, ?xs) &*& 0 <= piece.length &*&
+            addition(p, n, xs, piece.bytes, piece.length, ?ys) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    //@ ensures appended(text, p, n, old, off, r, cap, xs, piece.bytes, piece.length, ys, k);
+
+@@static inline void h_add(Text *dest, Text text)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(dest, ?p, ?n, ?old) &*&
+            editable(p, n, old, ?off, ?r, ?cap, ?xs) &*& 0 <= text.view.length &*&
+            addition(p, n, xs, text.view.bytes, text.view.length, ?ys) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    //@ ensures appended(dest, p, n, old, off, r, cap, xs, text.view.bytes, text.view.length, ys, k);
+
+@@HILEN_CALL TextView Text_part_view(TextView text, int64_t from, int64_t to)
+    /*@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= text.length &*&
+            text.length <= INT64_MAX &*& pointer_within_limits(text.bytes) == true; @*/
+    /*@ ensures [f]chars(text.bytes, text.length, xs) &*&
+        (to < from ? result.bytes == text.bytes &*& result.length == 0 :
+            0 <= from &*& to < text.length &*& result.bytes == text.bytes + from &*&
+            result.length == to - from + 1); @*/
+
+@@HILEN_CALL Text Text_part(TextView text, int64_t from, int64_t to)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& chars(text.bytes, text.length, ?xs) &*&
+            0 <= text.length &*& text.length <= INT64_MAX &*& pointer_within_limits(text.bytes) == true &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures chars(text.bytes, text.length, xs) &*&
+        (to < from ? owned(result, nil) &*& hilen_live |-> k :
+            0 <= from &*& to < text.length &*& owned(result, take(to - from + 1, drop(from, xs))) &*&
+            hilen_live |-> k + 1); @*/
+before Text copy = Text_new => if (to < from) { close chars((char *)text.bytes, 0, nil); } else { chars_split((char *)text.bytes, from); chars_split((char *)part.bytes, to - from + 1); }
+before return copy; => if (to < from) { open chars((char *)text.bytes, 0, nil); } else { chars_join((char *)part.bytes); chars_join((char *)text.bytes); }
+
+@@HILEN_CALL int64_t Text_byte(TextView text, int64_t at)
+    //@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= text.length &*& text.length <= INT64_MAX;
+    /*@ ensures [f]chars(text.bytes, text.length, xs) &*& 0 <= at &*& at < text.length &*&
+            result == truncating (uint8_t)nth(at, xs); @*/
+
+@@HILEN_CALL int64_t Text_size(TextView text)
+    //@ requires 0 <= text.length;
+    //@ ensures result == text.length;
+
+@@HILEN_CALL bool Text_is_empty(TextView text)
+    //@ requires 0 <= text.length;
+    //@ ensures result == (text.length == 0);
+
+@@HILEN_CALL int64_t Text_count(TextView text)
+    //@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= text.length &*& text.length <= INT64_MAX;
+    //@ ensures [f]chars(text.bytes, text.length, xs) &*& 0 <= result &*& result <= text.length;
+after at++) => invariant [f]chars(text.bytes, text.length, xs) &*& 0 <= letters &*& letters <= at &*& at <= text.length;

@@ -1,0 +1,40 @@
+import std.file
+
+Unit {
+    text_source(id: I64) -> Result<Text> {
+        func = nodes[id]
+        parts = func.children
+        lines = raw(id).lines.filter(not a.starts_with("#line "))
+        if lines.count < 3 or not lines[0].ends_with(" \{") or lines.last! != "}" {
+            return Err("unsupported text return")
+        }
+        shared = read_file("{ROOT}/reader.vf")?.split("void hilen_print_int64_line(")[0].clone()
+        shared = shared.replace("typedef struct Array \{@array@} Array;", "")
+        template = read_file("{ROOT}/text.vf")?.split("@function@")
+        single = parts.count == 2
+        section = if single {
+            template[1].clone()
+        } else {
+            template[2].clone()
+        }
+        section = section.replace("@head@", lines[0].part(0, lines[0].size - 3))
+        section = section.replace("@word@", nodes[parts[0]].name)
+        if single {
+            if lines.count != 3 {
+                return Err("unexpected clone body")
+            }
+            section = section.replace("@return@", lines[1])
+        } else {
+            statements = nodes[parts.last!].children
+            if parts.count != 4 or lines.count != 6 or statements.count != 4 {
+                return Err("unexpected slice body")
+            }
+            view = descend(statements[0], ["DeclStmt"])?
+            section = section.replace("@first@", nodes[parts[1]].name).replace("@last@", nodes[parts[2]].name)
+            section = section.replace("@part@", nodes[view].name)
+            section = section.replace("@view@", lines[1]).replace("@copy@", lines[2])
+            section = section.replace("@drop@", lines[3]).replace("@return@", lines[4])
+        }
+        Ok(shared + template[0] + section)
+    }
+}

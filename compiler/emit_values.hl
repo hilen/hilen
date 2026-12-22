@@ -1,22 +1,24 @@
-CEmitter {
+TypedProgram {
     text_method(ty: I64) -> I64 {
         if ty <= LAST_BUILTIN {
             return NO_INDEX
         }
-        for id = 0..program.functions.count {
-            func = program.functions[id]
+        for id = 0..functions.count {
+            func = functions[id]
             if func.receiver < 0 or func.name != "text" or func.result != TEXT_TYPE or func.params.count != 1 {
                 continue
             }
-            if program.locals[func.receiver].ty == ty {
+            if locals[func.receiver].ty == ty {
                 return id
             }
         }
         NO_INDEX
     }
+}
 
+CEmitter {
     print_value(ty: I64, value: Text, quoted: Bool, stream: Text) {
-        method = text_method(ty)
+        method = program.text_method(ty)
         if method >= 0 {
             local = program.functions[method].receiver
             argument = if changed(local) {
@@ -169,6 +171,7 @@ CEmitter {
         }
         params = program.functions[expr.target].params.clone()
         args: [Text] = []
+        parent_retain = ""
         for i = 0..params.count {
             id = expr.args[i]
             projection = ""
@@ -201,9 +204,20 @@ CEmitter {
                     }
                 }
                 transfer = program.ownership.takes.contains(params[i])
+                if transfer and not projection.is_empty {
+                    transfer = false
+                    parent = program.locals[params[i]].ty
+                    if owning.contains(parent) {
+                        parent_retain = "    {helper("retain", parent)}(t{id}{projection});\n"
+                    }
+                }
                 call_argument(id, transfer)?
                 args.append("t{id}{projection}")
             }
+        }
+        // A later argument can exit before the parent is passed to the callee.
+        if not parent_retain.is_empty {
+            source += parent_retain
         }
         list = args.join(", ")
         Ok("{symbol_name(expr.target)}({list})")

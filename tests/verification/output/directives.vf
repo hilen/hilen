@@ -1,0 +1,44 @@
+
+HEADER_HEAD
+    //@ requires true;
+    /*@ ensures result == (name_bytes(line_2) == "#include \"std/std.h\"" ? 1 :
+        name_bytes(line_2) == "#include \"std/process.h\"" ? 2 : 0); @*/
+{
+HEADER_BODY
+}
+
+/*@
+fixpoint bool marker(int state, list<int> bytes) {
+    switch (bytes) {
+        case nil: return state == 10;
+        case cons(b, rest):
+            return state == 0 ? b == '#' && marker(1, rest) :
+                   state == 1 ? b == 'l' && marker(2, rest) :
+                   state == 2 ? b == 'i' && marker(3, rest) :
+                   state == 3 ? b == 'n' && marker(4, rest) :
+                   state == 4 ? b == 'e' && marker(5, rest) :
+                   state == 5 ? b == ' ' && marker(6, rest) :
+                   state == 6 ? '0' <= b && b <= '9' && marker(7, rest) :
+                   state == 7 ? (b == ' ' ? marker(8, rest) : '0' <= b && b <= '9' && marker(7, rest)) :
+                   state == 8 ? b == 34 && marker(9, rest) :
+                   state == 9 && 32 <= b && b <= 126 && b != 92 && marker(b == 34 ? 10 : 9, rest);
+    }
+}
+@*/
+
+SIGNATURE
+    /*@ requires [?f]bytes_2->data |-> ?p &*& [?g]bytes_2->count |-> ?n &*&
+        [?r]integers_(p, 1, false, n, ?xs) &*& (n == 0 || has_type(p, &typeid(uint8_t))); @*/
+    /*@ ensures [f]bytes_2->data |-> p &*& [g]bytes_2->count |-> n &*&
+        [r]integers_(p, 1, false, n, xs) &*& (result != 0) == marker(0, xs); @*/
+{
+START
+        /*@ invariant [f]bytes_2->data |-> p &*& [g]bytes_2->count |-> n &*&
+            [r]integers_(p, 1, false, n, xs) &*& 0 <= i &*& i <= n &*& 0 <= state_2 &*& state_2 <= 10 &*&
+            marker(0, xs) == marker(state_2, drop(i, xs)); @*/
+        //@ decreases n - i;
+    {
+        //@ drop_n_plus_one(i, xs);
+        //@ if (state_2 < 6) { if (state_2 <= 0) {} else if (state_2 <= 1) {} else if (state_2 <= 2) {} else if (state_2 <= 3) {} else if (state_2 <= 4) {} }
+BODY
+END

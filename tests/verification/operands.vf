@@ -1,0 +1,25 @@
+
+@@declarations
+static bool first_test(int *trace, bool result_value)
+    //@ requires *trace |-> 0;
+    //@ ensures *trace |-> 1 &*& result == result_value;
+{
+    *trace = 1;
+    return result_value;
+}
+
+static bool second_test(int *trace, bool result_value)
+    //@ requires *trace |-> 1;
+    //@ ensures *trace |-> 12 &*& result == result_value;
+{
+    *trace = *trace * 10 + 2;
+    return result_value;
+}
+
+static bool more_steps(int64_t *checks, int64_t limit)
+    //@ requires *checks |-> ?n &*& 0 <= n &*& n <= limit &*& limit < INT64_MAX;
+    //@ ensures *checks |-> n + 1 &*& result == (n < limit);
+{
+    *checks = *checks + 1;
+    return *checks <= limit;
+}

@@ -1,0 +1,48 @@
+
+/*@
+fixpoint bool partitioned(int total, int cursor, bool start, list<int> bounds) {
+    switch (bounds) {
+        case nil: return start && cursor == total;
+        case cons(point, rest):
+            return (start ? point == cursor : point > cursor) && partitioned(total, point, !start, rest);
+    }
+}
+
+fixpoint int containing(int position, int left, bool start, list<int> bounds) {
+    switch (bounds) {
+        case nil: return 0;
+        case cons(point, rest):
+            return (!start && left <= position && position < point ? 1 : 0) + containing(position, point, !start, rest);
+    }
+}
+
+lemma void unique_range(int position, int total, int cursor, bool start, list<int> bounds)
+    requires partitioned(total, cursor, start, bounds) == true;
+    ensures cursor <= total &*& containing(position, cursor, start, bounds) ==
+        (cursor <= position && position < total ? 1 : 0);
+{
+    switch (bounds) {
+        case nil:
+        case cons(point, rest):
+            unique_range(position, total, point, !start, rest);
+    }
+}
+@*/
+
+SIGNATURE
+    /*@ requires [?f]bounds_2->data |-> ?p &*& [?g]bounds_2->count |-> ?n &*&
+        [?r]integers_(p, 8, true, n, ?xs) &*& (n == 0 || has_type(p, &typeid(int64_t))) &*& exists<int>(?position); @*/
+    /*@ ensures [f]bounds_2->data |-> p &*& [g]bounds_2->count |-> n &*& [r]integers_(p, 8, true, n, xs) &*&
+        (result != 0) == partitioned(total_2, 0, true, xs) &*&
+        (result == 0 || containing(position, 0, true, xs) == (0 <= position && position < total_2 ? 1 : 0)); @*/
+{
+    //@ open exists(position);
+START
+        /*@ invariant [f]bounds_2->data |-> p &*& [g]bounds_2->count |-> n &*& [r]integers_(p, 8, true, n, xs) &*&
+            0 <= i &*& i <= n &*& partitioned(total_2, 0, true, xs) == partitioned(total_2, next_2, start_2, drop(i, xs)); @*/
+        //@ decreases n - i;
+    {
+        //@ drop_n_plus_one(i, xs);
+BODY
+    //@ if (start_2 && next_2 == total_2) { unique_range(position, total_2, 0, true, xs); }
+END

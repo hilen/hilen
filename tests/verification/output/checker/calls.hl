@@ -1,0 +1,212 @@
+State {
+    scalar(expr: Text) -> Result {
+        if regex.compile("[0-9]+")?.matches(expr)? {
+            return Ok
+        }
+        size = groups(expr, `\(?\(int64_t\)([[:alnum:]_]+)\.size\)?`)?
+        if not size.is_empty {
+            return act(size[1], "u", "text")
+        }
+        field = groups(expr, `\(?\(int64_t\)([[:alnum:]_]+)\.name\.size\)?`)?
+        if not field.is_empty {
+            return act(field[1], "u", "item")
+        }
+        if expr.ends_with("->count") {
+            return act(expr.part(0, expr.size - 8), "u", "words")
+        }
+        act(expr, "u", "int")
+    }
+}
+
+Analysis {
+    invoke(state: State, text: Text) -> Result<Text> {
+        call = groups(text, `([[:alnum:]_]+)\((.*)\)`)?
+        if call.is_empty or not signatures.contains(call[1]) {
+            return Err("unsupported call {text}")
+        }
+        sig = signatures[call[1]]
+        inputs = call[2].split(", ")
+        if inputs.count != sig.inputs.count {
+            return Err("argument count")
+        }
+        for i = 0..inputs.count {
+            kind = sig.inputs[i]
+            arg = inputs[i]
+            if kind == "int" {
+                state.scalar(arg)?
+            } else if kind == "bytes" {
+                if not arg.starts_with("&") {
+                    return Err("expected byte array address")
+                }
+                state.act(arg.part(1, arg.size - 1), "u", kind)?
+            } else {
+                if kind == "base" and arg.ends_with(".parent") {
+                    state.act(arg.part(0, arg.size - 8), "u", "child")?
+                    if not state.values.contains(arg) {
+                        return Err("missing parent retain")
+                    }
+                }
+                state.act(arg, if sig.borrow {
+                        "u"
+                    } else {
+                        "t"
+                    }, kind)?
+            }
+        }
+        Ok(sig.output.clone())
+    }
+
+    initialize(state: State, name: Text, value: Text, frame: Frame) -> Result {
+        if regex.compile(`h_text\("[^"\\]*"\)`)?.matches(value)? {
+            return state.put(name, "text", "o")
+        }
+        view = groups(value, `h_Text_part_view\(([[:alnum:]_]+), ([[:alnum:]_]+), ([[:alnum:]_]+)\)`)?
+        if not view.is_empty {
+            state.act(view[1], "u", "text")?
+            state.act(view[2], "u", "int")?
+            state.act(view[3], "u", "int")?
+            return state.put(name, "text", "o")
+        }
+        if value == "h_array()" {
+            return state.put(name, "empty", "o")
+        }
+        if regex.compile(`h_list\(Text, h_text\("[^"\\]*"\)(, h_text\("[^"\\]*"\))*\)`)?.matches(value)? {
+            return state.put(name, "words", "o")
+        }
+        if regex.compile(`h_take_array\(Text_bytes\(h_view\(h_text\("[^"\\]*"\)\)\)\)`)?.matches(value)? {
+            return state.put(name, "bytes", "o")
+        }
+        if state.values.contains(value) {
+            kind = state.kind(value)?
+            state.act(value, "t", "")?
+            return state.put(name, kind, "o")
+        }
+        child = groups(value, `\(Child_value\)\{\.parent\.(f[0-9]+) = ([[:alnum:]_]+), \.(f[0-9]+) = ([[:alnum:]_]+)\}`)?
+        if not child.is_empty {
+            if child[1] != unit.fields["Base_value"] or child[3] != unit.fields["Child_value"] {
+                return Err("wrong initializer fields")
+            }
+            state.act(child[2], "t", "words")?
+            state.act(child[4], "t", "words")?
+            return state.put(name, "child", "o")
+        }
+        copy = groups(value, `h_copy_text\(([[:alnum:]_]+)\)`)?
+        if not copy.is_empty {
+            state.act(copy[1], "u", "text")?
+            return state.put(name, "text", "o")
+        }
+        member = groups(value, `h_item\(Base_value, ([[:alnum:]_]+), [0-9]+\)\.(f[0-9]+)`)?
+        if not member.is_empty {
+            if member[2] != unit.fields["Base_value"] or state.kind(member[1])? != "bases" {
+                return Err("wrong inherited field")
+            }
+            return state.view(name, "words", member[1].clone())
+        }
+        element = groups(value, `\(\((Text\*|Item\*|Array \*\*)\)([[:alnum:]_]+)->data\)\[(.+)\]`)?
+        if not element.is_empty {
+            if frame.array != element[2] or frame.index != element[3] {
+                return Err("unbounded element read")
+            }
+            list = if element[1] == "Text*" {
+                "words"
+            } else if element[1] == "Item*" {
+                "items"
+            } else {
+                "rows"
+            }
+            item = if list == "words" {
+                "text"
+            } else if list == "items" {
+                "item"
+            } else {
+                "words"
+            }
+            if state.kind(element[2])? != list {
+                return Err("wrong element type")
+            }
+            state.act(element[3], "u", "int")?
+            return state.view(name, item, element[2].clone())
+        }
+        output = invoke(state, value)?
+        if output == "void" {
+            return Err("missing result")
+        }
+        event = if output == "option" {
+            "b"
+        } else {
+            "o"
+        }
+        state.put(name, output, event)
+    }
+
+    call_statement(state: State, text: Text, id: I64) -> Result {
+        if text == `h_char('\n', H_OUT)` {
+            return Ok
+        }
+        word = groups(text, `hilen_print_text_line\(h_view\(([[:alnum:]_]+)\)\)`)?
+        if not word.is_empty {
+            return state.act(word[1], "u", "text")
+        }
+        print_call = groups(text, `([[:alnum:]_]+)\(H_OUT, ([[:alnum:]_]+)\)`)?
+        if not print_call.is_empty {
+            printers = ["h_print_Text_list": "words" "h_print_Option_U8": "option" "h_print_Result_2": "result"]
+            if printers.contains(print_call[1]) {
+                return state.act(print_call[2], "u", printers[print_call[1]])
+            }
+        }
+        size = groups(text, `hilen_print_int64_line\((.+)\)`)?
+        if not size.is_empty {
+            return state.scalar(size[1])
+        }
+        printed = groups(text, `hilen_print_bool_line\(([[:alnum:]_]+\([[:alnum:]_]+\))\)`)?
+        if not printed.is_empty {
+            if invoke(state, printed[1])? != "bool" {
+                return Err("incorrect predicate output")
+            }
+            return Ok
+        }
+        drop_item = groups(text, `drop_Item\(&([[:alnum:]_]+)\)`)?
+        if not drop_item.is_empty {
+            return state.act(drop_item[1], "d", "item")
+        }
+        single = groups(text, `([[:alnum:]_]+)\(([[:alnum:]_]+)\)`)?
+        if not single.is_empty {
+            drops = ["h_drop_text": "text" "h_drop_texts": "words" "h_drop_list": "bytes" "h_drop_Result_2": "result" "h_drop_Item_list": "items"
+                "h_drop_Text_list_list": "rows" "h_drop_Base_value_list": "bases" "h_drop_Child_value": "child"]
+            if drops.contains(single[1]) {
+                return state.act(single[2], "d", drops[single[1]])
+            }
+            if single[1] == "h_retain_Item" {
+                return state.act(single[2], "r", "item")
+            }
+            if single[1] == "h_retain_list" or single[1] == "h_retain_text" {
+                return state.act(single[2], "r", if single[1] == "h_retain_list" {
+                        "words"
+                    } else {
+                        "text"
+                })
+            }
+        }
+        parent = groups(text, `h_retain_Base_value\(([[:alnum:]_]+)\.parent\)`)?
+        if not parent.is_empty {
+            state.act(parent[1], "u", "child")?
+            name = "{parent[1]}.parent"
+            state.put(name.clone(), "base", "b")?
+            return state.act(name, "r", "base")
+        }
+        push = groups(text, `h_push\((Base_value|Array \*), ([[:alnum:]_]+), ([[:alnum:]_]+)\)`)?
+        if not push.is_empty {
+            return state.push(push[2], push[3], push[1] == "Base_value")
+        }
+        item = groups(text, `h_push\(Item, ([[:alnum:]_]+), \(Item\)\{\.drop_refs = h_drop_counter\(\), \.name = h_copy_text\(h_text\("[^"\\]*"\)\)\}\)`)?
+        if not item.is_empty {
+            state.push_target(item[1], "items")?
+            state.put("item@{id}", "item", "o")?
+            return state.act("item@{id}", "t", "item")
+        }
+        if invoke(state, text)? != "void" {
+            return Err("discarded call result")
+        }
+        Ok
+    }
+}

@@ -1,0 +1,132 @@
+import std.file
+
+callback_types -> [Text] {
+    ["Text (Item)" "void (Text)" "int32_t (Text)" "int32_t (Array *)"]
+}
+
+Analysis {
+    check_callback(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        at = callback_parts.count
+        if at >= callback_types.count or callback_types[at] != node.ty or node.children.count != 2 {
+            return Err("unsupported callback signature {node.ty}")
+        }
+        calls: [Text] = []
+        if at == 0 {
+            calls = ["h_copy_text"]
+        } else if at == 1 {
+            calls = ["h_drop_counter" "h_copy_text" unit.nodes[callback_parts[0]].name.clone() "h_bytes" "Text_drop" "h_char" "drop_Item"]
+        } else if at == 2 {
+            calls = [unit.nodes[callback_parts[1]].name.clone() "Text_byte_at"]
+        } else {
+            calls = [unit.nodes[callback_parts[2]].name.clone()]
+        }
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "callback", calls)?
+        callback_parts.append(id)
+        if callback_parts.count == callback_types.count {
+            for order in ["counter" "text"] {
+                program = unit.callback_source(callback_parts, tools, order)?
+                proof.callbacks.append(tools.prove_function(function.clone(), "callback-{order}", program)?)
+            }
+            signatures[function.clone()] = Signature { inputs: ["words"] output: "bool" borrow: true }
+            proof.loops++
+            callback_parts = []
+        }
+        Ok
+    }
+}
+
+Unit {
+    callback_source(parts: [I64], tools: Tools, order: Text) -> Result<Text> {
+        shared = read_file("{ROOT}/reader.vf")?.split("@head@")[0].clone()
+        template = shared.replace("@array@", array_fields(tools.directory)?) + read_file("{ROOT}/callback.vf")?
+        roles = ["RENDER" "SHOW" "TEST" "SEARCH"]
+        expanded = source.clone()
+        for i = 0..parts.count {
+            id = parts[i]
+            func = nodes[id]
+            param = nodes[func.children[0]].name
+            original = raw(id)
+            code = original.clone()
+            counter = ""
+            if i == 1 {
+                literal = "(Item)\{.drop_refs = h_drop_counter(), .name = h_copy_text({param})}"
+                if code.split(literal).count != 2 {
+                    return Err("unsupported callback item initializer")
+                }
+                code = code.replace(literal, "\{h_drop_counter(), h_copy_text({param})}")
+            } else if i == 3 {
+                body = nodes[func.children[1]]
+                if body.children.count != 3 or nodes[body.children[1]].kind != "ForStmt" {
+                    return Err("unsupported callback loop")
+                }
+                loop = nodes[body.children[1]]
+                if loop.children.count != 5 {
+                    return Err("invalid callback loop")
+                }
+                index = descend(loop.children[0], ["DeclStmt"])?
+                counter = nodes[index].name.clone()
+                result = descend(body.children[0], ["DeclStmt"])?
+                template = template.replace("@counter@", counter).replace("@flag@", nodes[result].name)
+                indexed = "((Text*){param}->data)[{counter}]"
+                if code.split(indexed).count != 2 {
+                    return Err("missing callback element")
+                }
+                code = code.replace(indexed, "*((Text*){param}->data + {counter})")
+                statements = nodes[loop.children[4]].children
+                if statements.count != 3 {
+                    return Err("unsupported callback body")
+                }
+                call = raw(statements[1])
+                if not regex.compile(`bool [[:alnum:]_]+ = [[:alnum:]_]+\([[:alnum:]_]+\);`)?.matches(call)? or code.split(call).count != 2 {
+                    return Err("unsupported callback result")
+                }
+                code = code.replace(call, call.part(0, call.size - 2) + " != 0;")
+            }
+            if code != original {
+                if expanded.split(original).count != 2 {
+                    return Err("ambiguous callback function")
+                }
+                expanded = expanded.replace(original, code)
+            }
+            lines = code.lines.filter(not a.starts_with("#line "))
+            if lines.count < 3 or not lines[0].ends_with(" \{") or lines.last! != "}" {
+                return Err("unsupported callback body")
+            }
+            role = roles[i]
+            template = template.replace("@{role}@", param)
+            template = template.replace("@{role}_HEAD@", lines[0].part(0, lines[0].size - 3))
+            if i == 3 {
+                if lines.count != 9 or not lines[2].ends_with(" \{") or lines[6].trim != "}" or lines[5].split("break;").count != 2 {
+                    return Err("unsupported callback exit {lines}")
+                }
+                template = template.replace("@init@", lines[1]).replace("@loop@", lines[2].part(0, lines[2].size - 3))
+                template = template.replace("@load@", lines[3]).replace("@test@", lines[4])
+                template = template.replace("@branch@", lines[5].replace("break;", "/*@ reunite(p, n, {counter} + 1); @*/ break;")).replace("@return@", lines[7])
+            } else if i == 1 {
+                if lines.count != 11 or not lines[2].trim.starts_with("\{") or not lines[5].trim.starts_with("h_bytes(") {
+                    return Err("unsupported item print block")
+                }
+                if lines[1].trim != "Item item = \{h_drop_counter(), h_copy_text({param})};" {
+                    return Err("unsupported item construction")
+                }
+                first = "    size_t *drop_count = h_drop_counter();"
+                second = "    Text item_name = h_copy_text({param});"
+                create = if order == "counter" {
+                    first + "\n" + second
+                } else {
+                    second + "\n" + first
+                }
+                create += "\n    Item item = \{drop_count, item_name};"
+                template = template.replace("@create@", create).replace("@render@", lines.slice(2, 4).join("\n"))
+                template = template.replace("@write@", lines[5]).replace("@cleanup@", lines.slice(6, lines.count - 3).join("\n"))
+                template = template.replace("@drop@", lines[lines.count - 2])
+            } else {
+                template = template.replace("@{role}_BODY@", lines.slice(1, lines.count - 2).join("\n"))
+            }
+        }
+        tools.check_read(nodes[parts[3]].name, source, expanded)?
+        Ok(template)
+    }
+}

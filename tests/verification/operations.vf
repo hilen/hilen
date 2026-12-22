@@ -1,0 +1,620 @@
+@@declarations
+
+typedef struct Option_I64 {
+    Option_Case tag;
+    int64_t index;
+} Option_I64;
+
+typedef struct Option_I64_2 {
+INDEX_FIELDS
+} Option_I64_2;
+
+typedef struct SearchByte {
+MATCH_FIELDS
+} SearchByte;
+
+typedef int32_t match_item/*@(int w, void *context, predicate() state)@*/(const void *closure, const void *item);
+    //@ requires closure == context &*& state() &*& [?f]chars(item, w, ?xs);
+    //@ ensures state() &*& [f]chars(item, w, xs);
+
+typedef int32_t compare_items/*@(int w)@*/(const void *x, const void *y);
+    //@ requires [?f]chars(x, w, ?xs) &*& [?g]chars(y, w, ?ys);
+    //@ ensures [f]chars(x, w, xs) &*& [g]chars(y, w, ys);
+
+typedef match_item *hilen_predicate;
+typedef compare_items *hilen_key_same;
+typedef compare_items *hilen_key_less;
+
+@@HILEN_CALL Option Array_find(const Array *list, hilen_predicate wanted, const void *closure, const hilen_type *type)
+    /*@ requires [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*& [?t]type->size |-> ?w &*&
+            0 <= n &*& 0 < w &*& w <= SIZE_MAX &*& n * w <= SIZE_MAX &*& [?r]chars(p, n * w, ?xs) &*&
+            [_]is_match_item(wanted, w, closure, ?state) &*& state(); @*/
+    /*@ ensures [f]list->data |-> p &*& [g]list->count |-> n &*& [t]type->size |-> w &*&
+            [r]chars(p, n * w, xs) &*& state() &*&
+            (result.tag == OPTION_NONE ? result.value == 0 :
+                result.tag == OPTION_SOME &*& exists<int>(?i) &*& 0 <= i &*& i < n &*& result.value == p + i * w); @*/
+after at++) => invariant [f]list->data |-> p &*& [g]list->count |-> n &*& [t]type->size |-> w &*&
+after at++) => [r]chars(p, n * w, xs) &*& 0 <= at &*& at <= n &*& [_]is_match_item(wanted, w, closure, state) &*& state();
+before void *item => mul_mono_l(0, at, w);
+before void *item => mul_mono_l(at + 1, n, w);
+before void *item => chars_limits(p);
+before int32_t hit => chars_split(p, at * w);
+before int32_t hit => chars_split(item, w);
+before Option some => close exists<int>(at);
+before if (hit) => chars_join(item);
+before if (hit) => chars_join(p);
+
+@@static int64_t hilen_find(const Array *list, const void *value, hilen_key_same same, const hilen_type *type)
+    /*@ requires [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*& [?t]type->size |-> ?w &*&
+            0 <= n &*& 0 < w &*& w <= SIZE_MAX &*& n * w <= SIZE_MAX &*& [?r]chars(p, n * w, ?xs) &*&
+            [_]is_compare_items(same, w) &*& [?v]chars(value, w, ?ys); @*/
+    /*@ ensures [f]list->data |-> p &*& [g]list->count |-> n &*& [t]type->size |-> w &*&
+            [r]chars(p, n * w, xs) &*& [v]chars(value, w, ys) &*&
+            (result == -1 || (0 <= result && result < n)); @*/
+after at++) => invariant [f]list->data |-> p &*& [g]list->count |-> n &*& [t]type->size |-> w &*&
+after at++) => [r]chars(p, n * w, xs) &*& 0 <= at &*& at <= n &*& [_]is_compare_items(same, w) &*& [v]chars(value, w, ys);
+before void *item => mul_mono_l(0, at, w);
+before void *item => mul_mono_l(at + 1, n, w);
+before void *item => chars_limits(p);
+before int32_t hit => chars_split(p, at * w);
+before int32_t hit => chars_split(item, w);
+before if (hit => chars_join(item);
+before if (hit => chars_join(p);
+
+@@HILEN_CALL bool Array_contains(const Array *list, const void *value, hilen_key_same same, const hilen_type *type)
+    /*@ requires [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*& [?t]type->size |-> ?w &*&
+            0 <= n &*& 0 < w &*& w <= SIZE_MAX &*& n * w <= SIZE_MAX &*& [?r]chars(p, n * w, ?xs) &*&
+            [_]is_compare_items(same, w) &*& [?v]chars(value, w, ?ys); @*/
+    /*@ ensures [f]list->data |-> p &*& [g]list->count |-> n &*& [t]type->size |-> w &*&
+            [r]chars(p, n * w, xs) &*& [v]chars(value, w, ys) &*&
+            (true); @*/
+
+@@HILEN_CALL Option_I64 Array_index_of(const Array *list, const void *value, hilen_key_same same, const hilen_type *type)
+    /*@ requires [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*& [?t]type->size |-> ?w &*&
+            0 <= n &*& 0 < w &*& w <= SIZE_MAX &*& n * w <= SIZE_MAX &*& [?r]chars(p, n * w, ?xs) &*&
+            [_]is_compare_items(same, w) &*& [?v]chars(value, w, ?ys); @*/
+    /*@ ensures [f]list->data |-> p &*& [g]list->count |-> n &*& [t]type->size |-> w &*&
+            [r]chars(p, n * w, xs) &*& [v]chars(value, w, ys) &*&
+            (result.tag == OPTION_NONE || (result.tag == OPTION_SOME && 0 <= result.index && result.index < n)); @*/
+
+@@HILEN_CALL Option Array_first(const Array *list, const hilen_type *type)
+    /*@ requires [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*& [?t]type->size |-> ?w &*&
+            0 <= n &*& 0 < w &*& w <= SIZE_MAX &*& n * w <= SIZE_MAX &*& [?r]chars(p, n * w, ?xs); @*/
+    /*@ ensures [f]list->data |-> p &*& [g]list->count |-> n &*& [t]type->size |-> w &*&
+            [r]chars(p, n * w, xs) &*& (n == 0 ? result.tag == OPTION_NONE &*& result.value == 0 :
+            result.tag == OPTION_SOME &*& result.value == p + (0) * w); @*/
+before void *last => mul_mono_l(0, 0, w);
+before void *last => chars_limits(p);
+
+@@HILEN_CALL Option Array_last(const Array *list, const hilen_type *type)
+    /*@ requires [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*& [?t]type->size |-> ?w &*&
+            0 <= n &*& 0 < w &*& w <= SIZE_MAX &*& n * w <= SIZE_MAX &*& [?r]chars(p, n * w, ?xs); @*/
+    /*@ ensures [f]list->data |-> p &*& [g]list->count |-> n &*& [t]type->size |-> w &*&
+            [r]chars(p, n * w, xs) &*& (n == 0 ? result.tag == OPTION_NONE &*& result.value == 0 :
+            result.tag == OPTION_SOME &*& result.value == p + (n - 1) * w); @*/
+before void *last => mul_mono_l(0, n - 1, w);
+before void *last => chars_limits(p);
+
+@@declarations
+typedef int32_t less_items/*@(int w, void *context, predicate() state)@*/(const void *closure, const void *x, const void *y);
+    //@ requires closure == context &*& state() &*& [?f]chars(x, w, ?xs) &*& [?g]chars(y, w, ?ys);
+    //@ ensures state() &*& [f]chars(x, w, xs) &*& [g]chars(y, w, ys);
+
+typedef less_items *hilen_less;
+typedef struct hilen_order {
+ORDER_FIELDS
+} hilen_order;
+
+/*@
+predicate comparison(hilen_order *order, int w, predicate() state) =
+    order->less |-> ?less &*& order->key_less |-> ?key &*& order->closure |-> ?ctx &*&
+    (less != 0 ? [_]is_less_items(less, w, ctx, state) : [_]is_compare_items(key, w)) &*& state();
+
+predicate run_bytes(char *p, int n, int w, void *destroy, void *inner) =
+    chars(p, n * w, ?xs) &*& elements(destroy, inner, w, n, xs);
+
+lemma void split_run(char *p, int n, int w, void *destroy, void *inner, int k)
+    requires run_bytes(p, n, w, destroy, inner) &*& 0 <= k &*& k <= n;
+    ensures run_bytes(p, k, w, destroy, inner) &*& run_bytes(p + k * w, n - k, w, destroy, inner);
+{
+    open run_bytes(p, n, w, destroy, inner);
+    assert elements(destroy, inner, w, n, ?xs);
+    open elements(destroy, inner, w, n, xs);
+    mul_mono_l(0, k, w);
+    mul_mono_l(k, n, w);
+    chars_split(p, k * w);
+    if (destroy == 0) {
+        close elements(destroy, inner, w, k, take(k * w, xs));
+        close elements(destroy, inner, w, n - k, drop(k * w, xs));
+    } else {
+        close elements(destroy, inner, w, n, xs);
+        split_elements(destroy, inner, w, k, n - k, take(k * w, xs), drop(k * w, xs));
+    }
+    close run_bytes(p, k, w, destroy, inner);
+    close run_bytes(p + k * w, n - k, w, destroy, inner);
+}
+
+lemma void join_run(char *p, int n, int m, int w, void *destroy, void *inner)
+    requires run_bytes(p, n, w, destroy, inner) &*& run_bytes(p + n * w, m, w, destroy, inner);
+    ensures run_bytes(p, n + m, w, destroy, inner);
+{
+    open run_bytes(p, n, w, destroy, inner);
+    open run_bytes(p + n * w, m, w, destroy, inner);
+    assert chars(p, n * w, ?xs);
+    assert chars(p + n * w, m * w, ?ys);
+    chars_join(p);
+    if (destroy == 0) {
+        open elements(destroy, inner, w, n, xs);
+        open elements(destroy, inner, w, m, ys);
+        close elements(destroy, inner, w, n + m, append(xs, ys));
+    } else {
+        join_elements(destroy, inner, w, n, m, xs, ys);
+    }
+    close run_bytes(p, n + m, w, destroy, inner);
+}
+@*/
+
+@@static int hilen_before(const hilen_order *order, const void *first, const void *second)
+    /*@ requires order->size |-> ?w &*& comparison(order, w, ?state) &*&
+            [?f]chars(first, w, ?xs) &*& [?g]chars(second, w, ?ys); @*/
+    /*@ ensures order->size |-> w &*& comparison(order, w, state) &*&
+            [f]chars(first, w, xs) &*& [g]chars(second, w, ys); @*/
+before if (order->less => open comparison(order, w, state);
+before return hit => close comparison(order, w, state);
+before return other => close comparison(order, w, state);
+
+@@declarations
+/*@
+lemma void bounds(int n, int w, int i)
+    requires 0 <= i &*& i <= n &*& 0 < w;
+    ensures 0 <= i * w &*& i * w <= n * w;
+{
+    mul_mono_l(0, i, w);
+    mul_mono_l(i, n, w);
+}
+
+lemma void empty_run(char *p, int w, void *d, void *ctx)
+    requires 0 < w;
+    ensures run_bytes(p, 0, w, d, ctx);
+{
+    close chars(p, 0, nil);
+    close elements(d, ctx, w, 0, nil);
+    close run_bytes(p, 0, w, d, ctx);
+}
+
+lemma void end_run(char *p, int w, void *d, void *ctx)
+    requires run_bytes(p, 0, w, d, ctx);
+    ensures true;
+{
+    open run_bytes(p, 0, w, d, ctx);
+    open chars(p, 0, _);
+    open elements(d, ctx, w, 0, _);
+}
+@*/
+
+@@static void hilen_merge_sort(unsigned char *data, unsigned char *spare, int64_t count, const hilen_order *order)
+    /*@ requires order->size |-> ?w &*& comparison(order, w, ?state) &*&
+            0 < w &*& w <= SIZE_MAX &*& 0 <= count &*& count * w <= SIZE_MAX &*& count * w <= INT64_MAX &*&
+            pointer_within_limits(data + count * w) == true &*& pointer_within_limits(spare + count * w) == true &*&
+            run_bytes((char *)data, count, w, ?d, ?ctx) &*& chars_((char *)spare, count * w, _); @*/
+    /*@ ensures order->size |-> w &*& comparison(order, w, state) &*&
+            run_bytes((char *)data, count, w, d, ctx) &*& chars_((char *)spare, count * w, _); @*/
+before hilen_merge_sort(data, => div_rem_nonneg(count, 2);
+before hilen_merge_sort(data, => bounds(count, w, half);
+before hilen_merge_sort(data, => bounds(count, w, count - half);
+before hilen_merge_sort(data, => split_run((char *)data, count, w, d, ctx, half);
+before hilen_merge_sort(data, => chars__split((char *)spare, half * w);
+before hilen_merge_sort(data + => chars__join((char *)spare);
+before hilen_merge_sort(data + => chars__split((char *)spare, (count - half) * w);
+before size_t bytes => chars__join((char *)spare);
+before size_t bytes => chars__split((char *)spare, half * w);
+before size_t bytes => open run_bytes((char *)data, half, w, d, ctx);
+before memcpy(spare => mul_mono_l(1, w, half);
+before int64_t left => close run_bytes((char *)spare, half, w, d, ctx);
+before int64_t left => empty_run((char *)data, w, d, ctx);
+before int64_t left => close chars_((char *)spare, 0, nil);
+after while (left < half && right < count) => invariant 0 <= left &*& left <= half &*& half <= right &*& right <= count &*&
+after while (left < half && right < count) => to == left + right - half &*& order->size |-> w &*& comparison(order, w, state) &*&
+after while (left < half && right < count) => run_bytes((char *)data, to, w, d, ctx) &*& chars((char *)data + to*w, (right-to)*w, _) &*&
+after while (left < half && right < count) => run_bytes((char *)data + right*w, count-right, w, d, ctx) &*&
+after while (left < half && right < count) => chars_((char *)spare, left*w, _) &*& run_bytes((char *)spare + left*w, half-left, w, d, ctx);
+before int choose => bounds(count, w, right);
+before int choose => bounds(count, w, left);
+before int choose => bounds(count, w, right - to);
+before int choose => bounds(count, w, to);
+before int choose => mul_mono_l(1, right - to, w);
+before int choose => split_run((char *)data + right*w, count-right, w, d, ctx, 1);
+before int choose => open run_bytes((char *)data + right*w, 1, w, d, ctx);
+before int choose => split_run((char *)spare + left*w, half-left, w, d, ctx, 1);
+before int choose => open run_bytes((char *)spare + left*w, 1, w, d, ctx);
+before memmove => assert right - to == half - left;
+before memmove => assert chars((char *)data + to*w, right*w - to*w, _);
+before memmove => close run_bytes((char *)spare + left*w, 1, w, d, ctx);
+before memmove => join_run((char *)spare + left*w, 1, half-left-1, w, d, ctx);
+before right++ => close run_bytes((char *)data + to*w, 1, w, d, ctx);
+before right++ => join_run((char *)data, to, 1, w, d, ctx);
+before2 memcpy(data + to => mul_mono_l(1, right-to, w);
+before2 memcpy(data + to => chars_split((char *)data + to*w, w);
+before2 memcpy(data + to => chars_to_chars_((char *)data + to*w);
+before2 left++; => close run_bytes((char *)data + to*w, 1, w, d, ctx);
+before2 left++; => join_run((char *)data, to, 1, w, d, ctx);
+before2 left++; => chars_to_chars_((char *)spare + left*w);
+before2 left++; => chars__join((char *)spare);
+after while (left < half) => invariant 0 <= left &*& left <= half &*& to == left + right - half &*&
+after while (left < half) => run_bytes((char *)data, to, w, d, ctx) &*& chars((char *)data + to*w, (right-to)*w, _) &*&
+after while (left < half) => chars_((char *)spare, left*w, _) &*& run_bytes((char *)spare + left*w, half-left, w, d, ctx);
+finish end_run((char *)spare + left*w, w, d, ctx);
+finish open chars((char *)data + to*w, 0, _);
+finish join_run((char *)data, to, count-right, w, d, ctx);
+finish chars__join((char *)spare);
+before /* left */ => close run_bytes((char *)data + right*w, 1, w, d, ctx);
+before /* left */ => join_run((char *)data + right*w, 1, count-right-1, w, d, ctx);
+before /* tail */ => bounds(count, w, to);
+before /* tail */ => bounds(count, w, left);
+before /* tail */ => mul_mono_l(1, half-left, w);
+before /* tail */ => split_run((char *)spare + left*w, half-left, w, d, ctx, 1);
+before /* tail */ => open run_bytes((char *)spare + left*w, 1, w, d, ctx);
+
+@@declarations
+/*@
+predicate copier(hilen_type *type; int w, void *d, void *ctx) =
+    type->size |-> w &*& type->inner |-> ctx &*& type->release |-> d &*& type->clone |-> ?copy &*&
+    0 < w &*& w <= SIZE_MAX &*&
+    (copy == 0 ? d == 0 : d != 0 &*& [_]is_hilen_on_element(copy, w, ctx, d, true));
+
+predicate allocated(char *p, int size;) =
+    0 <= size &*& size <= SIZE_MAX &*&
+    (size == 0 ? p == 0 : p != 0 &*& malloc_block(p, size) &*& pointer_within_limits(p + size) == true);
+
+lemma void new_bytes(char *p, int size)
+    requires storage(p, 0, size, nil);
+    ensures allocated(p, size) &*& chars_(p, size, _) &*& 0 <= size &*& size <= SIZE_MAX &*& pointer_within_limits(p + size) == true;
+{
+    open storage(p, 0, size, nil);
+    if (size == 0) {
+        close chars_(p, 0, nil);
+    } else {
+        switch ((pointer)p) { case pointer_ctor(pr, addr): }
+        open chars(p, 0, nil);
+    }
+    close allocated(p, size);
+}
+
+lemma void seal_bytes(char *p, int size)
+    requires allocated(p, size) &*& chars(p, size, ?xs);
+    ensures storage(p, size, size, xs);
+{
+    open allocated(p, size);
+    if (size == 0) {
+        open chars(p, size, xs);
+    } else {
+        close chars_(p + size, 0, nil);
+    }
+    close storage(p, size, size, xs);
+}
+@*/
+
+// Both callers pass the entire view. The selected range has already been checked.
+@@static Array hilen_part(const Array *list, int64_t from, int64_t count, const hilen_type *type)
+    /*@ requires copier(type, ?w, ?d, ?ctx) &*& [?f]list->data |-> ?p &*& from == 0 &*&
+            0 <= count &*& count * w <= SIZE_MAX &*& [?r]chars(p, count*w, ?xs) &*&
+            elements(d, ctx, w, count, xs) &*& hilen_live |-> ?k &*& 0 < k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& copies >= 0; @*/
+    /*@ ensures copier(type, w, d, ctx) &*& [f]list->data |-> p &*& [r]chars(p, count*w, xs) &*&
+            elements(d, ctx, w, count, xs) &*& counters() &*&
+            result.count == count &*& result.capacity == count &*& result.owner == 0 &*& result.refs == 0 &*&
+            storage(result.data, count*w, count*w, ?ys) &*& elements(d, ctx, w, count, ys); @*/
+before Array init => open copier(type, w, d, ctx);
+before if (count > => assert part.data |-> ?dest;
+before if (count > => new_bytes(dest, count*w);
+before hilen_each_element => if (count == 0) { open chars_(dest, 0, _); switch (xs) { case nil: case cons(x, tail): } close chars(dest, 0, nil); }
+before hilen_each_element => close counters();
+before return part; => seal_bytes(dest, count*w);
+
+@@declarations
+unsigned char *malloc(size_t size);
+    //@ requires size > 0;
+    /*@ ensures result == 0 ? true : malloc_block(result, size) &*&
+            pointer_within_limits(result + size) == true &*& chars_((char *)result, size, _); @*/
+
+/*@
+predicate owned_result(Array a, int n, int w, void *d, void *ctx) =
+    a.count == n &*& a.capacity == n &*& a.owner == 0 &*& a.refs == 0 &*&
+    storage(a.data, n*w, n*w, ?ys) &*& elements(d, ctx, w, n, ys);
+predicate empty_state() = true;
+@*/
+
+@@static Array hilen_sort(const Array *list, const hilen_order *order, const hilen_type *type)
+    /*@ requires copier(type, ?w, ?d, ?ctx) &*& [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*&
+            order->size |-> w &*& comparison(order, w, ?state) &*&
+            0 <= n &*& n*w <= SIZE_MAX &*& n*w <= INT64_MAX &*& [?r]chars(p, n*w, ?xs) &*&
+            elements(d, ctx, w, n, xs) &*& hilen_live |-> ?k &*& 0 < k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& copies >= 0; @*/
+    /*@ ensures copier(type, w, d, ctx) &*& [f]list->data |-> p &*& [g]list->count |-> n &*&
+            order->size |-> w &*& comparison(order, w, state) &*& [r]chars(p, n*w, xs) &*&
+            elements(d, ctx, w, n, xs) &*& counters() &*& owned_result(result, n, w, d, ctx); @*/
+before if (list->count => if (n < 2) { close owned_result(sorted, n, w, d, ctx); }
+before unsigned char *spare => open copier(type, w, d, ctx);
+before unsigned char *spare => mul_mono_l(1, n, w);
+before hilen_merge_sort => open storage(sorted.data, n*w, n*w, ?ys);
+before hilen_merge_sort => close run_bytes(sorted.data, n, w, d, ctx);
+before free((void *)spare) => close chars((char *)spare, 0, nil);
+before free((void *)spare) => close storage(spare, 0, n*w, nil);
+after free((void *)spare); => {
+after free((void *)spare); =>     open run_bytes(sorted.data, n, w, d, ctx);
+after free((void *)spare); =>     close storage(sorted.data, n*w, n*w, _);
+after free((void *)spare); =>     close owned_result(sorted, n, w, d, ctx);
+after free((void *)spare); => }
+
+@@HILEN_CALL Array Array_sorted(const Array *list, hilen_key_less less, const hilen_type *type)
+    /*@ requires copier(type, ?w, ?d, ?ctx) &*& [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*&
+            less != 0 &*& [_]is_compare_items(less, w) &*&
+            0 <= n &*& n*w <= SIZE_MAX &*& n*w <= INT64_MAX &*& [?r]chars(p, n*w, ?xs) &*&
+            elements(d, ctx, w, n, xs) &*& hilen_live |-> ?k &*& 0 < k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& copies >= 0; @*/
+    /*@ ensures copier(type, w, d, ctx) &*& [f]list->data |-> p &*& [g]list->count |-> n &*&
+            [r]chars(p, n*w, xs) &*& elements(d, ctx, w, n, xs) &*& counters() &*&
+            owned_result(result, n, w, d, ctx); @*/
+before Array result => close empty_state();
+before Array result => close comparison(&order, w, empty_state);
+before return result => open comparison(&order, w, empty_state);
+before return result => open empty_state();
+
+@@HILEN_CALL Array Array_sorted_by(const Array *list, hilen_less less, const void *closure, const hilen_type *type)
+    /*@ requires copier(type, ?w, ?d, ?ctx) &*& [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*&
+            less != 0 &*& [_]is_less_items(less, w, closure, ?state) &*& state() &*&
+            0 <= n &*& n*w <= SIZE_MAX &*& n*w <= INT64_MAX &*& [?r]chars(p, n*w, ?xs) &*&
+            elements(d, ctx, w, n, xs) &*& hilen_live |-> ?k &*& 0 < k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& copies >= 0; @*/
+    /*@ ensures copier(type, w, d, ctx) &*& [f]list->data |-> p &*& [g]list->count |-> n &*&
+            [r]chars(p, n*w, xs) &*& elements(d, ctx, w, n, xs) &*& counters() &*&
+            state() &*& owned_result(result, n, w, d, ctx); @*/
+before Array result => close comparison(&order, w, state);
+before return result => open comparison(&order, w, state);
+
+@@HILEN_CALL Array Array_add(const Array *first, const Array *second, const hilen_type *type)
+    /*@ requires copier(type, ?w, ?d, ?ctx) &*&
+            [?a]first->data |-> ?p &*& [?b]first->count |-> ?n &*& 0 <= n &*& n <= INT64_MAX &*&
+            [?e]second->data |-> ?q &*& [?f]second->count |-> ?m &*& 0 <= m &*& m <= INT64_MAX &*&
+            [?r]chars(p, n*w, ?xs) &*& [?s]chars(q, m*w, ?ys) &*&
+            elements(d, ctx, w, n, xs) &*& elements(d, ctx, w, m, ys) &*&
+            hilen_live |-> ?k &*& 0 < k &*& k < INT64_MAX &*& hilen_clones |-> ?copies &*& copies >= 0; @*/
+    /*@ ensures copier(type, w, d, ctx) &*&
+            [a]first->data |-> p &*& [b]first->count |-> n &*& [e]second->data |-> q &*& [f]second->count |-> m &*&
+            [r]chars(p, n*w, xs) &*& [s]chars(q, m*w, ys) &*&
+            elements(d, ctx, w, n, xs) &*& elements(d, ctx, w, m, ys) &*&
+            counters() &*& owned_result(result, n + m, w, d, ctx); @*/
+before Array init => open copier(type, w, d, ctx);
+before size_t left => assert list.data |-> ?dest;
+before size_t left => new_bytes(dest, (n + m)*w);
+before size_t left => bounds(n + m, w, n);
+before size_t left => bounds(n + m, w, m);
+before size_t left => switch ((pointer)dest) { case pointer_ctor(pr, addr): }
+before size_t left => chars__split(dest, n*w);
+before if (left => if (n > 0) { mul_mono_l(1, n, w); } else { open chars_(dest, 0, _); switch (xs) { case nil: case cons(x, t): } }
+before if (second => if (m == 0) { open chars_((char *)dest + n*w, 0, _); close chars((char *)dest + n*w, 0, nil); switch (ys) { case nil: case cons(y, t): } }
+before hilen_each_element => if (n > 0) { chars_join(dest); }
+before hilen_each_element => if (d == 0) { open elements(d, ctx, w, n, xs); open elements(d, ctx, w, m, ys); close elements(d, ctx, w, n + m, append(xs, ys)); } else { join_elements(d, ctx, w, n, m, xs, ys); }
+before hilen_each_element => close counters();
+before return list; => seal_bytes(dest, (n + m)*w);
+before return list; => if (d == 0) { open elements(d, ctx, w, n + m, append(xs, ys)); close elements(d, ctx, w, n, xs); close elements(d, ctx, w, m, ys); } else { split_elements(d, ctx, w, n, m, xs, ys); }
+before return list; => close owned_result(list, n + m, w, d, ctx);
+
+@@declarations
+/*@
+predicate mirrored(int w, int n, list<char> src, list<char> dst) =
+    0 < w &*& 0 <= n &*& length(src) == n*w &*& length(dst) == n*w &*&
+    (n == 0 ? true :
+        take(w, src) == drop((n-1)*w, dst) &*&
+        mirrored(w, n-1, drop(w, src), take((n-1)*w, dst)));
+
+lemma void extend_mirror(int w, int n, list<char> src, list<char> dst, list<char> item)
+    requires mirrored(w, n, src, dst) &*& length(item) == w;
+    ensures mirrored(w, n+1, append(item, src), append(dst, item));
+{
+    open mirrored(w, n, src, dst);
+    close mirrored(w, n, src, dst);
+    take_append(w, item, src);
+    drop_append(w, item, src);
+    take_append(n*w, dst, item);
+    drop_append(n*w, dst, item);
+    close mirrored(w, n+1, append(item, src), append(dst, item));
+}
+
+// Move the same release obligations into reverse order, or restore them after cloning.
+lemma void reverse_tokens(int w, int n, list<char> src, list<char> dst, void *d, void *ctx, bool forward)
+    requires mirrored(w, n, src, dst) &*& elements(d, ctx, w, n, forward ? src : dst);
+    ensures mirrored(w, n, src, dst) &*& elements(d, ctx, w, n, forward ? dst : src);
+{
+    open mirrored(w, n, src, dst);
+    if (n == 0 || d == 0) {
+        open elements(d, ctx, w, n, _);
+        close elements(d, ctx, w, n, forward ? dst : src);
+    } else {
+        mul_mono_l(1, n, w);
+        bounds(n, w, n-1);
+        list<char> prefix = take((n-1)*w, dst);
+        list<char> item = take(w, src);
+        if (forward) {
+            open elements(d, ctx, w, n, src);
+        } else {
+            split_elements(d, ctx, w, n-1, 1, prefix, item);
+            open elements(d, ctx, w, 1, item);
+            open elements(d, ctx, w, 0, _);
+        }
+        reverse_tokens(w, n-1, drop(w, src), prefix, d, ctx, forward);
+        if (forward) {
+            add_element(d, ctx, w, n-1, prefix, item);
+        } else {
+            close elements(d, ctx, w, n, src);
+        }
+    }
+    close mirrored(w, n, src, dst);
+}
+
+lemma void forget_mirror(int w, int n, list<char> src, list<char> dst)
+    requires mirrored(w, n, src, dst);
+    ensures true;
+{
+    open mirrored(w, n, src, dst);
+    if (n != 0) forget_mirror(w, n-1, drop(w, src), take((n-1)*w, dst));
+}
+@*/
+
+@@HILEN_CALL Array Array_reversed(const Array *list, const hilen_type *type)
+    /*@ requires copier(type, ?w, ?d, ?ctx) &*& [?f]list->data |-> ?p &*& [?g]list->count |-> ?n &*&
+            0 <= n &*& n*w <= SIZE_MAX &*& chars(p, n*w, ?xs) &*&
+            elements(d, ctx, w, n, xs) &*& hilen_live |-> ?k &*& 0 < k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& copies >= 0; @*/
+    /*@ ensures copier(type, w, d, ctx) &*& [f]list->data |-> p &*& [g]list->count |-> n &*&
+            chars(p, n*w, xs) &*& elements(d, ctx, w, n, xs) &*& counters() &*&
+            owned_result(result, n, w, d, ctx); @*/
+before Array init => open copier(type, w, d, ctx);
+before for (int64_t => assert made.data |-> ?q;
+before for (int64_t => new_bytes(q, n*w);
+before for (int64_t => switch ((pointer)q) { case pointer_ctor(pr, addr): }
+before for (int64_t => chars_limits(p);
+before for (int64_t => close chars((char *)p + n*w, 0, nil);
+before for (int64_t => close chars(q, 0, nil);
+before for (int64_t => close mirrored(w, 0, nil, nil);
+after at++) => invariant 0 <= at &*& at <= n &*& [g]list->count |-> n &*& [f]list->data |-> p &*&
+after at++) => type->size |-> w &*& made.data |-> q &*&
+after at++) => chars(p, (n-at)*w, ?front) &*& chars((char *)p + (n-at)*w, at*w, ?back) &*&
+after at++) => append(front, back) == xs &*& chars(q, at*w, ?written) &*&
+after at++) => chars_((char *)q + at*w, (n-at)*w, _) &*& mirrored(w, at, back, written);
+before void *dest => bounds(n, w, at);
+before void *dest => bounds(n, w, n-1-at);
+before void *dest => mul_mono_l(1, n-at, w);
+before memcpy => chars_split(p, (n-1-at)*w);
+before memcpy => assert chars(src, w, ?piece);
+before memcpy => chars__split(dest, w);
+before memcpy => if (at == 0) { open chars(q, 0, written); }
+after memcpy(dest, src, (size_t)type->size); => {
+after memcpy(dest, src, (size_t)type->size); =>     extend_mirror(w, at, back, written, piece);
+after memcpy(dest, src, (size_t)type->size); =>     if (at > 0) { chars_join(q); }
+after memcpy(dest, src, (size_t)type->size); =>     chars_join(src);
+after memcpy(dest, src, (size_t)type->size); =>     append_assoc(take((n-1-at)*w, front), piece, back);
+after memcpy(dest, src, (size_t)type->size); => }
+before hilen_each_element => open chars(p, 0, _);
+before hilen_each_element => open chars_((char *)q + n*w, 0, _);
+before hilen_each_element => assert mirrored(w, n, xs, ?reversed);
+before hilen_each_element => reverse_tokens(w, n, xs, reversed, d, ctx, true);
+before hilen_each_element => close counters();
+before return made; => reverse_tokens(w, n, xs, reversed, d, ctx, false);
+before return made; => forget_mirror(w, n, xs, reversed);
+before return made; => seal_bytes(q, n*w);
+before return made; => close owned_result(made, n, w, d, ctx);
+
+@@declarations
+#define h_append Array_push
+/*@
+predicate input_bytes(Array *a; void *p, int n, list<unsigned char> xs) =
+    a == 0 ? p == 0 &*& n == 0 &*& xs == nil :
+        a->data |-> p &*& a->count |-> n &*& 0 <= n &*& n <= INT64_MAX &*& uchars(p, n, xs);
+@*/
+
+@@static int32_t includes(Array *items, unsigned char x)
+    /*@ requires [?f]items->data |-> ?p &*& [?g]items->count |-> ?n &*&
+            0 <= n &*& n <= INT64_MAX &*& [?r]uchars(p, n, ?xs); @*/
+    /*@ ensures [f]items->data |-> p &*& [g]items->count |-> n &*& [r]uchars(p, n, xs) &*&
+            (result == 0 || result == 1); @*/
+after h_i++) => invariant [f]items->data |-> p &*& [g]items->count |-> n &*& [r]uchars(p, n, xs) &*&
+after h_i++) => 0 <= h_i &*& h_i <= n &*& at6 == -1;
+
+@@static Option_I64_2 position(Array *items, unsigned char x)
+    /*@ requires [?f]items->data |-> ?p &*& [?g]items->count |-> ?n &*&
+            0 <= n &*& n <= INT64_MAX &*& [?r]uchars(p, n, ?xs); @*/
+    /*@ ensures [f]items->data |-> p &*& [g]items->count |-> n &*& [r]uchars(p, n, xs) &*&
+            (result.tag == OPTION_NONE || (result.tag == OPTION_SOME && 0 <= result.f10 &&
+                result.f10 < n && nth(result.f10, xs) == x)); @*/
+after h_i++) => invariant [f]items->data |-> p &*& [g]items->count |-> n &*& [r]uchars(p, n, xs) &*&
+after h_i++) => 0 <= h_i &*& h_i <= n &*& at9 == -1;
+
+@@static SearchByte above(Array *items, unsigned char x)
+    /*@ requires [?f]items->data |-> ?p &*& [?g]items->count |-> ?n &*&
+            0 <= n &*& n <= INT64_MAX &*& [?r]uchars(p, n, ?xs); @*/
+    /*@ ensures [f]items->data |-> p &*& [g]items->count |-> n &*& [r]uchars(p, n, xs) &*&
+            (result.tag == OPTION_NONE || (result.tag == OPTION_SOME && result.f12 > x)); @*/
+after h_i++) => invariant [f]items->data |-> p &*& [g]items->count |-> n &*& [r]uchars(p, n, xs) &*&
+after h_i++) => 0 <= h_i &*& h_i <= n &*& t14.tag == OPTION_NONE;
+
+@@static Array * copy_bytes(Array * value)
+    /*@ requires hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX - 2 &*&
+            hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX &*&
+            [?f]input_bytes(value, ?p, ?n, ?xs); @*/
+    /*@ ensures [f]input_bytes(value, p, n, xs) &*&
+            (value == 0 ? result == 0 &*& hilen_live |-> k &*& hilen_clones |-> c :
+            result != 0 &*&
+            hilen_clones |-> (p == 0 ? c : c + 1) &*& hilen_live |-> k + (n == 0 ? 1 : 2) &*&
+            malloc_block_Array(result) &*& result->owner |-> 0 &*& result->refs |-> 1 &*&
+            array(result, 1, n, ?cap, _)); @*/
+before if (!value) => open [f]input_bytes(value, p, n, xs);
+before for (int64_t => close storage(0, 0, 0, nil);
+after i++) => invariant [f]value->data |-> p &*& [f]value->count |-> n &*& [f]uchars(p, n, xs) &*&
+after i++) => 0 <= i &*& i <= n &*& array(out, 1, i, ?capacity, _) &*& (i == 0) == (capacity == 0) &*&
+after i++) => hilen_live |-> k + (i == 0 ? 1 : 2);
+before h_append => u_character_to_character(&next);
+before h_append => close chars((char *)&next + 1, 0, nil);
+before h_append => close chars((char *)&next, 1, _);
+after h_append(out, &next, sizeof next); => { open chars((char *)&next, 1, _); open chars((char *)&next + 1, 0, _); character_to_u_character(&next); }
+
+@@static Array *combined(Array *items, Array *more)
+    /*@ requires items != 0 &*& more != 0 &*& [?f]input_bytes(items, ?p, ?n, ?xs) &*&
+            [?g]input_bytes(more, ?q, ?m, ?ys) &*& n + m <= INT64_MAX &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX - 2; @*/
+    /*@ ensures [f]input_bytes(items, p, n, xs) &*& [g]input_bytes(more, q, m, ys) &*&
+            hilen_live |-> k + (n + m == 0 ? 1 : 2) &*& result != 0 &*& malloc_block_Array(result) &*&
+            result->owner |-> 0 &*& result->refs |-> 1 &*& array(result, 1, n + m, _, _); @*/
+before for (int64_t h_i = 0; h_i < items => close storage(0, 0, 0, nil);
+before for (int64_t h_i = 0; h_i < items => open [f]input_bytes(items, p, n, xs);
+before for (int64_t h_i = 0; h_i < items => open [g]input_bytes(more, q, m, ys);
+after items->count; h_i++) => invariant [f]items->data |-> p &*& [f]items->count |-> n &*& [f]uchars(p, n, xs) &*&
+after items->count; h_i++) => 0 <= h_i &*& h_i <= n &*& array(t17, 1, h_i, ?c, _) &*& (h_i == 0) == (c == 0) &*&
+after items->count; h_i++) => hilen_live |-> k + (h_i == 0 ? 1 : 2);
+after more->count; h_i++) => invariant [g]more->data |-> q &*& [g]more->count |-> m &*& [g]uchars(q, m, ys) &*&
+after more->count; h_i++) => 0 <= h_i &*& h_i <= m &*& array(t17, 1, n + h_i, ?c2, _) &*& (n + h_i == 0) == (c2 == 0) &*&
+after more->count; h_i++) => hilen_live |-> k + (n + h_i == 0 ? 1 : 2);
+before2 h_append => u_character_to_character(&h_next);
+before2 h_append => close chars((char *)&h_next + 1, 0, nil);
+before2 h_append => close chars((char *)&h_next, 1, _);
+after2 h_append(t17, &h_next, sizeof h_next); => { open chars((char *)&h_next, 1, _); open chars((char *)&h_next + 1, 0, _); character_to_u_character(&h_next); }
+
+@@static Array *ordered(Array *items)
+    /*@ requires items != 0 &*& [?f]input_bytes(items, ?p, ?n, ?xs) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX - 2 &*&
+            hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    /*@ ensures [f]input_bytes(items, p, n, xs) &*& hilen_clones |-> (p == 0 ? c : c + 1) &*&
+            hilen_live |-> k + (n == 0 ? 1 : 2) &*& result != 0 &*& malloc_block_Array(result) &*&
+            result->owner |-> 0 &*& result->refs |-> 1 &*& array(result, 1, n, _, _); @*/
+before for (int64_t => assert array(t1, 1, n, ?cap, ?original);
+before for (int64_t => open array(t1, 1, n, cap, original);
+before for (int64_t => open growable(t1, 1, n, cap, original);
+before for (int64_t => assert t1->data |-> ?q;
+before for (int64_t => open storage(q, n, cap, original);
+before for (int64_t => if (cap == 0) { close chars(q, 0, nil); }
+before for (int64_t => chars_to_uchars(q);
+after h_i++) => invariant t1->data |-> q &*& t1->count |-> n &*& 1 <= h_i &*& uchars(q, n, _);
+after h_items[h_j - 1]) => invariant 0 <= h_j &*& h_j <= h_i &*& uchars(q, n, _);
+before return t1 => uchars_to_chars(q);
+before return t1 => if (cap == 0) { open chars(q, 0, _); }
+before return t1 => close storage(q, n, cap, _);
+
+@@static Array *backwards(Array *items)
+    /*@ requires items != 0 &*& [?f]input_bytes(items, ?p, ?n, ?xs) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX - 2 &*&
+            hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    /*@ ensures [f]input_bytes(items, p, n, xs) &*& hilen_clones |-> (p == 0 ? c : c + 1) &*&
+            hilen_live |-> k + (n == 0 ? 1 : 2) &*& result != 0 &*& malloc_block_Array(result) &*&
+            result->owner |-> 0 &*& result->refs |-> 1 &*& array(result, 1, n, _, _); @*/
+before for (int64_t => assert array(t3, 1, n, ?cap, ?original);
+before for (int64_t => open array(t3, 1, n, cap, original);
+before for (int64_t => open growable(t3, 1, n, cap, original);
+before for (int64_t => assert t3->data |-> ?q;
+before for (int64_t => open storage(q, n, cap, original);
+before for (int64_t => if (cap == 0) { close chars(q, 0, nil); }
+before for (int64_t => chars_to_uchars(q);
+before unsigned char *h_data => div_rem_nonneg(n, 2);
+after h_i++) => invariant t3->data |-> q &*& t3->count |-> n &*& 0 <= h_i &*& uchars(q, n, _);
+before return t3 => uchars_to_chars(q);
+before return t3 => if (cap == 0) { open chars(q, 0, _); }
+before return t3 => close storage(q, n, cap, _);

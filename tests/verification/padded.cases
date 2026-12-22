@@ -1,0 +1,25 @@
+padded-grow Array_grow s/list->count++;/list->count += 0;/
+padded-shrink Array_resize s/capacity < list->count/capacity < 0/
+padded-width hilen_array_bytes s/return (size_t)capacity \* width;/return (size_t)capacity;/
+padded-offset Array_slot s/+ (size_t)index \* width;/+ (size_t)index;/
+padded-push Array_push s/list->count - 1, width), value, width/list->count, width), value, width/
+padded-copy Array_push s/width), value, width);/width), value, 0);/
+padded-pop Array_pop s/list->count--;/list->count -= 0;/
+padded-result Array_pop s/OPTION_SOME, last/OPTION_SOME, 0/
+padded-list h_list_of s/__builtin_memcpy(list->data, items, count \* width);/__builtin_memcpy(list->data, items, width);/
+padded-read borrow_text_length s/read_length(p + lenAt, value.view.length);/read_length(p + ownerAt, value.view.length);/
+padded-owner borrow_text_pointer s/read_pointer(p + offset, value);/read_pointer(p + offset, 0);/
+padded-retire finish_pop s/chars__join(p + (n - 1) \* w);/chars__join(p + n * w);/
+padded-missing-field decode_text s/read_pointer(p + ownerAt, value.owner);/read_pointer(p + ownerAt, value.view.bytes);/
+padded-length decode_text s/read_length(p + lenAt, value.view.length);/read_length(p + lenAt, 0);/
+padded-storage encode_text s/pointer_to_chars(p + ownerAt);/pointer_to_chars(p + lenAt);/
+padded-underflow take_text s/decode_text(p + cut, lenAt, ownerAt, value);/decode_text(p, lenAt, ownerAt, value);/
+padded-duplicate unpack_texts s/unpack_texts(p, prev, lenAt, ownerAt, tail(values));/unpack_texts(p, prev, lenAt, ownerAt, values);/
+padded-wrong-owner pack_texts s/pack_owned_text(p + cut, lenAt, ownerAt, head(values));/pack_owned_text(p + cut, lenAt, ownerAt, head(tail(values)));/
+padded-bound h_index s/index >= (uint64_t)count/index > (uint64_t)count/
+padded-slot h_slot s/return Array_slot(array, h_index(index, array->count, file, line), width);/return Array_slot(array, index, width);/
+padded-range Array_range s/last >= base->count/last > base->count/
+padded-view h_Array_slice_at s/view->owner->refs++;/view->owner->refs += 0;/
+padded-view-data h_Array_slice_at s/view->data = range.data;/view->data = base->data;/
+padded-slice-index slice_field s/field_bytes(p, n, first + i, w, offset, size);/field_bytes(p, n, i, w, offset, size);/
+padded-misaligned slot_alignment s/aligned_sum(base + i \* width, offset, alignment);/aligned_sum(base + i * width, offset + 1, alignment);/

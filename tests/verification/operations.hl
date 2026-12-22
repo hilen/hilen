@@ -1,0 +1,21 @@
+ordered(items: [U8]) = items.sorted
+
+backwards(items: [U8]) = items.reversed
+
+includes(items: [U8], x: U8) = items.contains(x)
+
+position(items: [U8], x: U8) = items.index_of(x)
+
+above(items: [U8], x: U8) = items.find(a > x)
+
+combined(items: [U8], more: [U8]) = items + more
+
+main {
+    xs = "cab".bytes
+    print(ordered(xs))
+    print(backwards(xs))
+    print(includes(xs, 97))
+    print(position(xs, 97))
+    print(above(xs, 97))
+    print(combined(xs, xs))
+}

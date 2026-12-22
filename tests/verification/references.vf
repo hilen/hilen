@@ -1,0 +1,219 @@
+
+@@declarations
+enum RefOp { ref_other, ref_drop_text, ref_retain_text, ref_drop_function, ref_retain_function };
+
+/*@
+inductive use_line = use_line(list<int> bytes, int op);
+predicate ref_input(int tidy, int name, int initial, bool temp, bool literal, bool invoke, list<use_line> ls);
+
+fixpoint bool reference_op(bool function, int op) {
+    return function ? op == ref_drop_function || op == ref_retain_function :
+                      op == ref_drop_text || op == ref_retain_text;
+}
+
+fixpoint bool preserves_value(int name, int id, bool function, list<use_line> ls, int at) {
+    return at == id || !text_changes(nth(at, ls).bytes, name) ||
+        (function ? reference_op(true, nth(at, ls).op) : nth(at, ls).op == ref_drop_text);
+}
+
+fixpoint list<int> references_to_remove(bool function, list<use_line> ls, list<int> ids) {
+    switch (ids) {
+        case nil: return nil;
+        case cons(at, rest): return reference_op(function, nth(at, ls).op) ?
+            cons(at, references_to_remove(function, ls, rest)) : references_to_remove(function, ls, rest);
+    }
+}
+
+fixpoint list<int> ref_plan(int name, bool candidate, bool function, int id, list<use_line> ls, list<int> ids) {
+    return candidate && forall(ids, (preserves_value)(name, id, function, ls)) ?
+        references_to_remove(function, ls, ids) : nil;
+}
+
+lemma void holder_in_range(list<int> ids, int index, int n)
+    requires 0 <= index &*& index < length(ids) &*& forall(ids, (valid_use_id)(n)) == true;
+    ensures 0 <= nth(index, ids) &*& nth(index, ids) < n;
+{
+    mem_nth(index, ids);
+    forall_mem(nth(index, ids), ids, (valid_use_id)(n));
+}
+@*/
+
+bool ref_temporary(int64_t name);
+    //@ requires ref_input(?s, name, ?v, ?tmp, ?lit, ?fn, ?ls);
+    //@ ensures ref_input(s, name, v, tmp, lit, fn, ls) &*& result == tmp;
+bool ref_literal(int64_t v);
+    //@ requires ref_input(?s, ?name, v, ?tmp, ?lit, ?fn, ?ls);
+    //@ ensures ref_input(s, name, v, tmp, lit, fn, ls) &*& result == lit;
+bool ref_invoke(int64_t v);
+    //@ requires ref_input(?s, ?name, v, ?tmp, ?lit, ?fn, ?ls);
+    //@ ensures ref_input(s, name, v, tmp, lit, fn, ls) &*& result == fn;
+int ref_text(int64_t at, int64_t name);
+    //@ requires ref_input(?s, name, ?v, ?tmp, ?lit, ?fn, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures ref_input(s, name, v, tmp, lit, fn, ls) &*& lex_text(result, nth(at, ls).bytes) &*& length(nth(at, ls).bytes) <= INT64_MAX - 2;
+static bool ref_changes(int64_t at, int64_t name)
+    //@ requires ref_input(?s, name, ?v, ?tmp, ?lit, ?fn, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures ref_input(s, name, v, tmp, lit, fn, ls) &*& result == text_changes(nth(at, ls).bytes, name);
+{
+    int text = ref_text(at, name);
+    return checked_change(text, name);
+}
+int64_t ref_pattern(int64_t name, int op);
+    //@ requires ref_input(?s, name, ?v, ?tmp, ?lit, ?fn, ?ls);
+    //@ ensures ref_input(s, name, v, tmp, lit, fn, ls) &*& result == op;
+int ref_compare(int64_t at, int64_t pattern);
+    //@ requires ref_input(?s, ?name, ?v, ?tmp, ?lit, ?fn, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures ref_input(s, name, v, tmp, lit, fn, ls) &*& (result == 0) == (nth(at, ls).op == pattern);
+
+@@void tidy_constant_text(int self_2, int64_t id_2, int64_t name, int64_t initial, bool is_function)
+    /*@ requires ref_input(self_2, name, initial, ?tmp, ?lit, ?fn, ?ls) &*& removed(self_2, nil) &*&
+        current_index(self_2, name, length(ls), ?history, ?ids); @*/
+    /*@ ensures ref_input(self_2, name, initial, tmp, lit, fn, ls) &*&
+        current_index(self_2, name, length(ls), history, ids) &*&
+        removed(self_2, ref_plan(name, tmp && lit, false, id_2, ls, ids)); @*/
+before Array *used_2 = current_holders => int n = length(ids);
+before for (int64_t i => assert used_2->data |-> ?p;
+after i++) => invariant ref_input(self_2, name, initial, tmp, lit, fn, ls) &*& 0 <= i &*& i <= n &*&
+after i++) => used_2->count |-> n &*& used_2->data |-> p &*& integers_(p, 8, true, n, ids) &*&
+after i++) => forall(ids, (preserves_value)(name, id_2, false, ls)) == forall(drop(i, ids), (preserves_value)(name, id_2, false, ls));
+before int64_t at_2 = => drop_n_plus_one(i, ids);
+before int64_t at_2 = => holder_in_range(ids, i, length(ls));
+after j++) => invariant ref_input(self_2, name, initial, tmp, lit, fn, ls) &*& 0 <= j &*& j <= n &*&
+after j++) => used_2->count |-> n &*& used_2->data |-> p &*& integers_(p, 8, true, n, ids) &*& removed(self_2, ?done) &*&
+after j++) => append(done, references_to_remove(false, ls, drop(j, ids))) == references_to_remove(false, ls, ids);
+before int64_t at_2_2 = => drop_n_plus_one(j, ids);
+before int64_t at_2_2 = => holder_in_range(ids, j, length(ls));
+before tidy_remove => append_assoc(done, cons(at_2_2, nil), references_to_remove(false, ls, drop(j + 1, ids)));
+
+@@void tidy_plain_function(int self_2, int64_t id_2, int64_t name, int64_t initial, bool is_function)
+    /*@ requires ref_input(self_2, name, initial, ?tmp, ?lit, ?fn, ?ls) &*& removed(self_2, nil) &*&
+        current_index(self_2, name, length(ls), ?history, ?ids); @*/
+    /*@ ensures ref_input(self_2, name, initial, tmp, lit, fn, ls) &*&
+        current_index(self_2, name, length(ls), history, ids) &*&
+        removed(self_2, ref_plan(name, is_function && fn, true, id_2, ls, ids)); @*/
+before Array *used_2 = current_holders => int n = length(ids);
+before for (int64_t i => assert used_2->data |-> ?p;
+after i++) => invariant ref_input(self_2, name, initial, tmp, lit, fn, ls) &*& 0 <= i &*& i <= n &*&
+after i++) => used_2->count |-> n &*& used_2->data |-> p &*& integers_(p, 8, true, n, ids) &*&
+after i++) => forall(ids, (preserves_value)(name, id_2, true, ls)) == forall(drop(i, ids), (preserves_value)(name, id_2, true, ls)) &*&
+after i++) => drops_2->count |-> ?k &*& log_items(drops_2, ?chosen) &*& 0 <= k &*& k <= i &*& k == length(chosen) &*&
+after i++) => append(chosen, references_to_remove(true, ls, drop(i, ids))) == references_to_remove(true, ls, ids);
+before int64_t at_2 = => drop_n_plus_one(i, ids);
+before int64_t at_2 = => holder_in_range(ids, i, length(ls));
+before record_push => append_assoc(chosen, cons(at_2, nil), references_to_remove(true, ls, drop(i + 1, ids)));
+before for (int64_t j => list<int> selected = references_to_remove(true, ls, ids);
+after j++) => invariant drops_2->count |-> length(selected) &*& log_items(drops_2, selected) &*&
+after j++) => 0 <= j &*& j <= length(selected) &*& removed(self_2, take(j, selected));
+before tidy_remove => take_plus_one(j, selected);
+
+@@declarations
+/*@
+lemma void only_reference_calls(bool function, list<use_line> ls, list<int> ids, int at)
+    requires mem(at, references_to_remove(function, ls, ids)) == true;
+    ensures mem(at, ids) == true &*& reference_op(function, nth(at, ls).op) == true;
+{
+    switch (ids) {
+        case nil:
+        case cons(first, rest):
+            if (first != at || !reference_op(function, nth(first, ls).op)) {
+                only_reference_calls(function, ls, rest, at);
+            }
+    }
+}
+
+lemma void assignment_keeps_all_references(int name, bool candidate, bool function, int id, list<use_line> ls, list<int> ids, int change)
+    requires mem(change, ids) == true &*& change != id &*& text_changes(nth(change, ls).bytes, name) == true &*&
+        !reference_op(function, nth(change, ls).op);
+    ensures ref_plan(name, candidate, function, id, ls, ids) == nil;
+{
+    if (forall(ids, (preserves_value)(name, id, function, ls))) {
+        forall_mem(change, ids, (preserves_value)(name, id, function, ls));
+    }
+}
+
+fixpoint list<int> observable_uses(list<int> trace, list<int> erased, bool function, list<use_line> ls) {
+    switch (trace) {
+        case nil: return nil;
+        case cons(at, rest): return mem(at, erased) || reference_op(function, nth(at, ls).op) ?
+            observable_uses(rest, erased, function, ls) :
+            cons(at, observable_uses(rest, erased, function, ls));
+    }
+}
+
+lemma void same_stateless_uses(int name, list<int> trace, bool candidate, bool function, int id, list<use_line> ls, list<int> ids)
+    requires true;
+    ensures observable_uses(trace, ref_plan(name, candidate, function, id, ls, ids), function, ls) ==
+        observable_uses(trace, nil, function, ls);
+{
+    switch (trace) {
+        case nil:
+        case cons(at, rest):
+            if (mem(at, ref_plan(name, candidate, function, id, ls, ids))) {
+                only_reference_calls(function, ls, ids, at);
+            }
+            same_stateless_uses(name, rest, candidate, function, id, ls, ids);
+    }
+}
+@*/
+
+@@declarations
+/*@
+lemma void live_assignment_keeps_references(list<index_edit> history, int name, bool candidate, bool function, int id, list<use_line> ls, int change)
+    requires legal_edits(0, history) == true &*& live_use(current_snapshot(name, history).lines, name, change) == true &*&
+        change != id &*& text_changes(nth(change, ls).bytes, name) == true &*& !reference_op(function, nth(change, ls).op);
+    ensures ref_plan(name, candidate, function, id, ls, current_ids(name, history)) == nil;
+{
+    holders_after_edits(name, change, history);
+    assignment_keeps_all_references(name, candidate, function, id, ls, current_ids(name, history), change);
+}
+
+lemma void only_live_references_removed(list<index_edit> history, int name, bool candidate, bool function, int id, list<use_line> ls, int at)
+    requires legal_edits(0, history) == true &*& mem(at, ref_plan(name, candidate, function, id, ls, current_ids(name, history))) == true;
+    ensures live_use(current_snapshot(name, history).lines, name, at) == true &*& reference_op(function, nth(at, ls).op) == true;
+{
+    only_reference_calls(function, ls, current_ids(name, history), at);
+    holders_after_edits(name, at, history);
+}
+
+lemma void live_change_blocks_borrow(list<index_edit> history, int name, list<line_info> lines, list<int> names, int id, int next, int reach, list<borrow_line> ls, int at)
+    requires legal_edits(0, history) == true &*& live_use(current_snapshot(name, history).lines, name, at) == true &*&
+        at != id &*& at != next &*& !selected_drop(id, next, ls, at) &*& (text_changes(nth(at, ls).bytes, name) || nth(at, ls).returns);
+    ensures borrow_plan(name, lines, names, id, next, reach, ls, current_ids(name, history)) == nil;
+{
+    holders_after_edits(name, at, history);
+    list<int> ids = current_ids(name, history);
+    if (forall(ids, (borrowable_use)(name, id, next, ls))) {
+        forall_mem(at, ids, (borrowable_use)(name, id, next, ls));
+    }
+}
+@*/
+
+@@declarations
+/*@
+lemma void write_is_counted(list<int> bs, list<lex_span> spans, int name)
+    requires !forall(spans, (read_only_token)(bs, name));
+    ensures count(map((word_from_span)(bs), spans), (matches_use)(name)) > 0;
+{
+    switch (spans) {
+        case nil:
+        case cons(w, rest):
+            if (read_only_token(bs, name, w)) {
+                write_is_counted(bs, rest, name);
+            } else {
+                count_nonnegative(map((word_from_span)(bs), rest), (matches_use)(name));
+            }
+    }
+}
+
+lemma void write_protects_owner(list<index_edit> history, int name, bool candidate, bool function, int id, list<use_line> ls, int change)
+    requires legal_edits(0, history) == true &*& 0 <= change &*& change < length(ls) &*&
+        change < length(current_snapshot(name, history).lines) &*& !nth(change, current_snapshot(name, history).lines).gone &*&
+        nth(change, current_snapshot(name, history).lines).words == line_words(nth(change, ls).bytes) &*&
+        !forall(scan_bytes(nth(change, ls).bytes, 0, outside), (read_only_token)(nth(change, ls).bytes, name)) &*&
+        change != id &*& !reference_op(function, nth(change, ls).op);
+    ensures ref_plan(name, candidate, function, id, ls, current_ids(name, history)) == nil;
+{
+    list<int> bs = nth(change, ls).bytes;
+    write_is_counted(bs, scan_bytes(bs, 0, outside), name);
+    live_assignment_keeps_references(history, name, candidate, function, id, ls, change);
+}
+@*/

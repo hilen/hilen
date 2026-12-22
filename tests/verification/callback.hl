@@ -1,0 +1,26 @@
+Item { name: Text }
+
+Item {
+    text = name.clone()
+
+    drop {
+        print(name.size)
+    }
+}
+
+show_word(word: Text) {
+    item = Item { name: word.clone() }
+    print(item)
+}
+
+matches(word: Text) -> Bool {
+    show_word(word)
+    word.size > 0 and word.byte(0) == 97
+}
+
+has_match(words: [Text]) = words.any(matches(a))
+
+main {
+    words = ["one" "two"]
+    print(has_match(words))
+}

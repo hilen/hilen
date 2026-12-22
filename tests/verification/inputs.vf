@@ -1,0 +1,61 @@
+
+@@declarations
+/*@
+predicate input_table(int s; list<int> exprs, list<int> stmts);
+predicate reading_row(int s, bool expr, int i, Array *row; list<int> exprs, list<int> stmts);
+fixpoint list<int> input_ids(bool expr, int i);
+
+fixpoint bool checked_rows(bool expr, int u, list<int> rows) {
+    switch (rows) {
+        case nil: return true;
+        case cons(x, rest): return checked_rows(expr, u, rest) &&
+            forall(input_ids(expr, length(rest)), (mode_index)(expr ? length(rest) : u));
+    }
+}
+
+lemma void checked_row(bool expr, int u, list<int> rows, int i)
+    requires checked_rows(expr, u, rows) == true &*& 0 <= i &*& i < length(rows);
+    ensures forall(input_ids(expr, i), (mode_index)(expr ? i : u)) == true;
+{
+    switch (rows) {
+        case nil:
+        case cons(x, rest): if (i < length(rest)) { checked_row(expr, u, rest, i); }
+    }
+}
+@*/
+
+Array *input_row(int s, bool expr, int64_t i);
+    //@ requires input_table(s, ?xs, ?ss) &*& 0 <= i &*& i < length(expr ? xs : ss);
+    /*@ ensures reading_row(s, expr, i, result, xs, ss) &*& result->data |-> ?p &*& result->count |-> ?n &*&
+        integers_(p, 8, true, n, input_ids(expr, i)) &*& (n == 0 || has_type(p, &typeid(int64_t))); @*/
+void end_row(int s, bool expr, int64_t i, Array *row);
+    /*@ requires reading_row(s, expr, i, row, ?xs, ?ss) &*& row->data |-> ?p &*& row->count |-> ?n &*&
+        integers_(p, 8, true, n, input_ids(expr, i)); @*/
+    //@ ensures input_table(s, xs, ss);
+
+@@int32_t hilen_fn_compiler_valid_inputs(Array *inputs_2, int64_t limit_2)
+    /*@ requires inputs_2->data |-> ?p &*& inputs_2->count |-> ?n &*&
+        integers_(p, 8, true, n, ?ids) &*& (n == 0 || has_type(p, &typeid(int64_t))); @*/
+    /*@ ensures inputs_2->data |-> p &*& inputs_2->count |-> n &*& integers_(p, 8, true, n, ids) &*&
+        (result != 0) == forall(ids, (mode_index)(limit_2)); @*/
+after i++) => invariant inputs_2->data |-> p &*& inputs_2->count |-> n &*& integers_(p, 8, true, n, ids) &*&
+after i++) => 0 <= i &*& i <= n &*& forall(take(i, ids), (mode_index)(limit_2)) == true;
+after i++) => @*/ /*@ decreases n - i;
+before if (input_2 => take_plus_one(i, ids);
+before if (input_2 => forall_append(take(i, ids), cons(input_2, nil), (mode_index)(limit_2));
+before return false; => mem_nth(i, ids);
+before return false; => if (forall(ids, (mode_index)(limit_2))) { forall_mem(input_2, ids, (mode_index)(limit_2)); }
+
+@@bool ordered_inputs(int s, int64_t u, int64_t m)
+    //@ requires input_table(s, ?xs, ?ss) &*& length(xs) == u &*& length(ss) == m;
+    //@ ensures input_table(s, xs, ss) &*& result == (checked_rows(true, u, xs) && checked_rows(false, u, ss));
+after i_2++) => invariant input_table(s, xs, ss) &*& 0 <= i_2 &*& i_2 <= u &*& checked_rows(true, u, drop(u - i_2, xs)) == true;
+after i_2++) => @*/ /*@ decreases u - i_2;
+before Array *expr_inputs => drop_n_plus_one(u - i_2 - 1, xs);
+before Array *expr_inputs => length_drop(u - i_2, xs);
+before Array *expr_inputs => if (checked_rows(true, u, xs)) { checked_row(true, u, xs, i_2); }
+after i_2_2++) => invariant input_table(s, xs, ss) &*& 0 <= i_2_2 &*& i_2_2 <= m &*& checked_rows(false, u, drop(m - i_2_2, ss)) == true;
+after i_2_2++) => @*/ /*@ decreases m - i_2_2;
+before Array *stmt_inputs => drop_n_plus_one(m - i_2_2 - 1, ss);
+before Array *stmt_inputs => length_drop(m - i_2_2, ss);
+before Array *stmt_inputs => if (checked_rows(false, u, ss)) { checked_row(false, u, ss, i_2_2); }

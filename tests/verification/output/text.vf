@@ -1,0 +1,71 @@
+/*@
+predicate retained(struct HStorage *s, int n) =
+    s == 0 ? n == 0 : s->refs |-> n &*& 0 < n &*& n <= SIZE_MAX;
+@*/
+
+Text h_copy_text(Text value);
+    /*@ requires sizeof(struct HStorage) < SIZE_MAX &*& 0 <= value.size &*& value.size <= SIZE_MAX &*&
+        [?f]chars(value.bytes, value.size, ?data) &*& (value.bytes == 0 ? value.size == 0 : true) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*& hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    /*@ ensures [f]chars(value.bytes, value.size, data) &*&
+        (value.bytes == 0 ? result.bytes == 0 &*& result.owner == 0 &*& result.size == 0 &*&
+            hilen_live |-> k &*& hilen_clones |-> c :
+            copied(result, data) &*& hilen_live |-> k + (value.size == 0 ? 0 : 1) &*& hilen_clones |-> c + 1); @*/
+
+@function@
+@head@
+    /*@ requires sizeof(struct HStorage) < SIZE_MAX &*& @word@.bytes != 0 &*& 0 <= @word@.size &*&
+        @word@.size <= SIZE_MAX &*& [?f]chars(@word@.bytes, @word@.size, ?xs) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*& hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    /*@ ensures [f]chars(@word@.bytes, @word@.size, xs) &*& copied(result, xs) &*&
+        hilen_live |-> k + (@word@.size == 0 ? 0 : 1) &*& hilen_clones |-> c + 1; @*/
+{
+@return@
+}
+
+@function@
+Text h_Text_part_view(Text value, int64_t start, int64_t end);
+    /*@ requires [?f]chars(value.bytes, value.size, ?xs) &*& 0 <= value.size &*& value.size <= INT64_MAX &*&
+        pointer_within_limits(value.bytes) == true &*& retained(value.owner, ?r) &*& r < SIZE_MAX; @*/
+    /*@ ensures [f]chars(value.bytes, value.size, xs) &*&
+        (end < start ? result.bytes == 0 &*& result.size == 0 &*& result.owner == 0 &*& retained(value.owner, r) :
+        0 <= start &*& end < value.size &*& result.bytes == value.bytes + start &*& result.size == end - start + 1 &*&
+        result.owner == value.owner &*& retained(value.owner, r == 0 ? 0 : r + 1)); @*/
+
+void h_drop_text(Text text);
+    //@ requires retained(text.owner, ?n) &*& n != 1;
+    //@ ensures retained(text.owner, n == 0 ? 0 : n - 1);
+
+@head@
+    /*@ requires sizeof(struct HStorage) < SIZE_MAX &*& @word@.bytes != 0 &*& pointer_within_limits(@word@.bytes) == true &*&
+        0 <= @word@.size &*& @word@.size <= SIZE_MAX &*& @word@.size <= INT64_MAX &*&
+        chars(@word@.bytes, @word@.size, ?xs) &*& retained(@word@.owner, ?r) &*& r < SIZE_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*& hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    /*@ ensures chars(@word@.bytes, @word@.size, xs) &*& retained(@word@.owner, r) &*&
+        (@last@ < @first@ ? result.owner == 0 &*& result.bytes == 0 &*& result.size == 0 &*&
+            hilen_live |-> k &*& hilen_clones |-> c :
+            0 <= @first@ &*& @last@ < @word@.size &*& copied(result, take(@last@ - @first@ + 1, drop(@first@, xs))) &*&
+            hilen_live |-> k + 1 &*& hilen_clones |-> c + 1); @*/
+{
+    //@ open retained(@word@.owner, r);
+    //@ close retained(@word@.owner, r);
+@view@
+    /*@ if (@last@ < @first@) {
+        close chars((char *)0, 0, nil);
+    } else {
+        chars_split((char *)@word@.bytes, @first@);
+        chars_split((char *)@part@.bytes, @last@ - @first@ + 1);
+        if (@part@.bytes == 0) { chars_zero(); }
+    } @*/
+@copy@
+    /*@ if (@last@ < @first@) {
+        open chars((char *)0, 0, nil);
+        close retained(0, 0);
+    } else {
+        chars_join((char *)@part@.bytes);
+        chars_join((char *)@word@.bytes);
+    } @*/
+@drop@
+    //@ if (@last@ < @first@) { open retained(0, 0); }
+@return@
+}

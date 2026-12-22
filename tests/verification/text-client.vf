@@ -1,0 +1,148 @@
+// The source keeps its bytes while a second array slot is cloned and released.
+void copy_then_drop_text(Text *slot)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(slot, ?p, ?len, ?owner) &*&
+            p != 0 &*& len >= 0 &*& [?f]chars(p, len, ?xs) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+            hilen_clones |-> ?copies &*& 0 <= copies &*& copies < INT64_MAX; @*/
+    /*@ ensures text_slot(slot, _, len, _) &*& [f]chars(p, len, xs) &*&
+            hilen_live |-> k &*& hilen_clones |-> copies + 1; @*/
+{
+    Text_clone_callback(slot, 0);
+    //@ assert text_slot(slot, ?q, len, ?fresh);
+    //@ if (len != 0) { retire_text(fresh, len); } else { close references(0, 0); }
+    Text_drop_callback(slot, 0);
+    //@ if (len == 0) { open references(0, 0); }
+}
+
+char read_after_drop(Text original, int64_t first, int64_t last, int64_t index)
+    /*@ requires owned(original, ?xs) &*& hilen_live |-> ?k &*& k > 0 &*&
+            0 <= first &*& first <= last &*& last < original.view.length &*&
+            original.view.length <= INT64_MAX &*& 0 <= index &*& index <= last - first; @*/
+    /*@ ensures hilen_live |-> k - 1 &*& result == nth(first + index, xs); @*/
+{
+    //@ open owned(original, xs);
+    //@ open block(original.owner, 1, original.view.length);
+    //@ close references(original.owner, 1);
+    Text part = h_Text_part_at(original, first, last, 0, 0);
+    Text_drop(original);
+    //@ chars_limits((char *)original.view.bytes);
+    //@ chars_split((char *)original.view.bytes, first);
+    //@ nth_drop(index, first, xs);
+    char c = part.view.bytes[index];
+    //@ chars_join((char *)original.view.bytes);
+    //@ close block(original.owner, 1, original.view.length);
+    //@ retire_text(original.owner, original.view.length);
+    //@ open last_owner(original.owner, _);
+    Text_drop(part);
+    return c;
+}
+
+// All views outlive the original handle and release the one common allocation.
+void release_split(Array parts, Text source)
+    /*@ requires source.owner != 0 &*& references(source.owner, 1) &*& last_owner(source.owner, ?cap) &*&
+            0 < parts.count &*& parts.count <= parts.capacity &*& parts.count <= INT64_MAX &*&
+            parts.count + 1 <= SIZE_MAX &*& parts.capacity * sizeof(Text) <= SIZE_MAX &*&
+            pointer_within_limits(parts.data) == true &*&
+            pointer_within_limits(parts.data + parts.capacity * sizeof(Text)) == true &*&
+            malloc_block(parts.data, parts.capacity * sizeof(Text)) &*&
+            chars_((char *)parts.data + parts.count * sizeof(Text), (parts.capacity - parts.count) * sizeof(Text), _) &*&
+            segments(parts.data, parts.count, 0, ?regions) &*& hilen_live |-> 2; @*/
+    //@ ensures hilen_live |-> 0;
+{
+    //@ mul_mono_l(0, parts.count, sizeof(Text));
+    //@ mul_mono_l(parts.count, parts.capacity, sizeof(Text));
+    Array *copy = h_share_texts(parts, source);
+    Text_drop(source);
+    //@ prepare_views(parts.data, parts.count, source.owner);
+    //@ close releasing(parts.data, parts.count, source.owner, 1);
+    //@ close pending(copy, copy, 1, 0);
+    h_drop_texts(copy);
+}
+
+// An outstanding view must still read the old bytes after self-append.
+void shared_self_append(Text *slot)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(slot, ?p, ?n, ?old) &*&
+            old != 0 &*& 0 < n &*& n <= SIZE_MAX &*& n <= INT64_MAX / 2 &*&
+            chars(p, n, ?xs) &*& old->refs |-> 2 &*& hilen_live |-> 1; @*/
+    /*@ ensures text_slot(slot, ?q, n + n, ?fresh) &*& fresh != old &*&
+            q == (char *)(fresh + 1) &*& block(fresh, 1, ?cap) &*& 2 * n <= cap &*&
+            chars(q, 2 * n, append(xs, xs)) &*& character((char *)q + 2 * n, 0) &*&
+            chars_((char *)q + 2 * n + 1, cap - 2 * n, _) &*&
+            chars(p, n, xs) &*& old->refs |-> 1 &*& hilen_live |-> 2; @*/
+{
+    //@ open text_slot(slot, p, n, old);
+    Text original = *slot;
+    //@ close text_slot(slot, p, n, old);
+    //@ close references(old, 2);
+    //@ close editable(p, n, old, 0, 2, 0, xs);
+    //@ close addition(p, n, xs, p, n, xs);
+    h_add(slot, original);
+    //@ open appended(slot, p, n, old, 0, 2, 0, xs, p, n, xs, 1);
+    //@ open references(old, 1);
+    //@ assert text_slot(slot, ?q, n + n, ?fresh);
+    //@ open block(fresh, 1, ?cap);
+    //@ close block(fresh, 1, cap);
+}
+
+/*@
+inductive source_word = source_word(char *start, list<char> bytes);
+
+predicate borrowed_slots(Text *p, int n, list<source_word> words) =
+    0 <= n &*& (n == 0 ? words == nil :
+        text_slot(p, ?bytes, ?len, _) &*& bytes != 0 &*& len > 0 &*&
+        chars(bytes, len, ?xs) &*& borrowed_slots(p + 1, n - 1, ?rest) &*&
+        words == cons(source_word(bytes, xs), rest));
+
+predicate original_bytes(list<source_word> words) =
+    switch (words) {
+        case nil: return true;
+        case cons(word, rest): return
+            chars(word.start, length(word.bytes), word.bytes) &*& original_bytes(rest);
+    };
+@*/
+
+void clone_slots(Text *p, int64_t n)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& borrowed_slots(p, n, ?words) &*&
+            pointer_within_limits(p) == true &*& pointer_within_limits(p + n) == true &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k + n <= INT64_MAX &*&
+            hilen_clones |-> ?c &*& 0 <= c &*& c + n <= INT64_MAX; @*/
+    /*@ ensures texts(p, n, 0, n) &*& original_bytes(words) &*&
+            hilen_live |-> k + n &*& hilen_clones |-> c + n; @*/
+{
+    //@ open borrowed_slots(p, n, words);
+    if (n == 0) {
+        //@ close texts(p, 0, 0, 0);
+        //@ close original_bytes(nil);
+        return;
+    }
+    //@ assert text_slot(p, ?bytes, ?len, ?owner);
+    //@ assert chars(bytes, len, ?xs);
+    Text_clone_callback(p, 0);
+    //@ assert text_slot(p, ?q, len, ?fresh);
+    //@ retire_text(fresh, len);
+    //@ open references(fresh, 1);
+    //@ mul_mono_l(1, n, sizeof(Text));
+    clone_slots(p + 1, n - 1);
+    //@ close texts(p, n, 0, n);
+    //@ close original_bytes(words);
+}
+
+void release_cloned_array(Array slots)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& 0 < slots.count &*& slots.count <= slots.capacity &*&
+            slots.capacity * sizeof(Text) <= SIZE_MAX &*& pointer_within_limits(slots.data) == true &*&
+            pointer_within_limits(slots.data + slots.capacity * sizeof(Text)) == true &*&
+            malloc_block(slots.data, slots.capacity * sizeof(Text)) &*&
+            chars_((char *)slots.data + slots.count * sizeof(Text), (slots.capacity - slots.count) * sizeof(Text), _) &*&
+            borrowed_slots(slots.data, slots.count, ?words) &*&
+            hilen_live |-> ?k &*& k > 0 &*& k + slots.count < INT64_MAX &*&
+            hilen_clones |-> ?c &*& c >= 0 &*& c + slots.count <= INT64_MAX; @*/
+    /*@ ensures original_bytes(words) &*& hilen_live |-> k - 1 &*& hilen_clones |-> c + slots.count; @*/
+{
+    //@ mul_mono_l(0, slots.count, sizeof(Text));
+    //@ mul_mono_l(slots.count, slots.capacity, sizeof(Text));
+    clone_slots(slots.data, slots.count);
+    Array *list = h_take_array(slots);
+    //@ close releasing(slots.data, slots.count, 0, slots.count);
+    //@ close pending(list, list, 1, k - 1);
+    h_drop_texts(list);
+}

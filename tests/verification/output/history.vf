@@ -1,0 +1,114 @@
+
+LAYOUT
+
+/*@
+inductive change = change(list<char>, list<char>);
+
+fixpoint list<char> subject(change e) {
+    switch (e) { case change(slot, op): return slot; }
+}
+
+fixpoint list<char> action_of(change e) {
+    switch (e) { case change(slot, op): return op; }
+}
+
+fixpoint list<char> history(list<change> events, list<char> name, list<char> prior) {
+    switch (events) {
+        case nil: return prior;
+        case cons(e, rest):
+            return history(rest, name, subject(e) == name ? append(prior, action_of(e)) : prior);
+    }
+}
+
+fixpoint bool ordered(list<change> events, list<list<char> > log, int at) {
+    switch (events) {
+        case nil: return at == length(log);
+        case cons(e, rest):
+            return at + 2 <= length(log) && nth(at, log) == subject(e) &&
+                nth(at + 1, log) == action_of(e) && ordered(rest, log, at + 2);
+    }
+}
+
+predicate effects(Array *a, list<change> events);
+@*/
+
+#define h_compare(a, b) compare_texts(a, b)
+#define int64_add(a, b) ((a) + (b))
+
+Effect_value read_Effect_value(Array *a, int64_t i);
+    //@ requires [_]effects(a, ?events) &*& 0 <= i &*& i < length(events);
+    //@ ensures nth(i, events) == change(name_bytes(result.@effect.slot@), name_bytes(result.@effect.action@));
+
+void h_retain_Effect_value(Effect_value e);
+    //@ requires true;
+    //@ ensures true;
+void h_drop_Effect_value(Effect_value e);
+    //@ requires true;
+    //@ ensures true;
+
+void h_add(Text *target, Text value);
+    //@ requires *target |-> ?old;
+    //@ ensures *target |-> ?now &*& name_bytes(now) == append(name_bytes(old), name_bytes(value));
+
+HISTORY_HEAD
+    //@ requires [_]effects(events_2, ?events) &*& [_]events_2->count |-> length(events);
+    //@ ensures (result != 0) == (history(events, name_bytes(name_2), name_bytes(prior_2)) == name_bytes(observed_2));
+{
+HISTORY_START
+        /*@ invariant [_]effects(events_2, events) &*& 0 <= i_2 &*& i_2 <= length(events) &*&
+            expected_2 |-> ?acc &*& history(events, name_bytes(name_2), name_bytes(prior_2)) ==
+                history(drop(i_2, events), name_bytes(name_2), name_bytes(acc)); @*/
+        //@ decreases length(events) - i_2;
+    {
+        //@ drop_n_plus_one(i_2, events);
+HISTORY_REST
+}
+
+ORDER_HEAD
+    /*@ requires [_]effects(events_2, ?events) &*& [_]events_2->count |-> length(events) &*&
+        [_]text_items(changes_2, ?log) &*& [_]changes_2->count |-> length(log); @*/
+    /*@ ensures (result != 0) == (0 <= start_2 && start_2 <= length(log) && ordered(events, log, start_2)); @*/
+{
+ORDER_START
+        /*@ invariant [_]effects(events_2, events) &*& [_]text_items(changes_2, log) &*& [_]changes_2->count |-> length(log) &*&
+            0 <= i_2 &*& i_2 <= length(events) &*& 0 <= at_2 &*& at_2 <= length(log) &*&
+            ordered(events, log, start_2) == ordered(drop(i_2, events), log, at_2); @*/
+        //@ decreases length(events) - i_2;
+    {
+        //@ drop_n_plus_one(i_2, events);
+ORDER_REST
+}
+#undef h_compare
+
+SLOT_FIELDS
+#undef h_push
+#define h_push(type, array, value) append_text(&(array), value)
+#undef h_text
+#define h_text(s) literal_text(s)
+#define h_compare(a, b) compare_texts(a, b)
+
+Text literal_text(char *s);
+    //@ requires [_]string(s, ?cs);
+    //@ ensures name_bytes(result) == cs;
+
+void append_text(Array **a, Text value);
+    /*@ requires *a |-> ?old &*& text_items(old, ?xs) &*& old->count |-> length(xs); @*/
+    /*@ ensures *a |-> ?now &*& text_items(now, append(xs, cons(name_bytes(value), nil))) &*&
+        now->count |-> length(xs) + 1; @*/
+
+RECORD_HEAD
+    /*@ requires *changes_2 |-> ?old &*& text_items(old, ?log) &*& old->count |-> length(log) &*&
+        slot_2->@slot.events@ |-> ?prior &*& slot_2->@slot.origin@ |-> ?owner &*& slot_2->@slot.building@ |-> ?building; @*/
+    /*@ ensures *changes_2 |-> ?now &*&
+        text_items(now, append(log, cons(name_bytes(name_2), cons(name_bytes(event_2), nil)))) &*&
+        now->count |-> length(log) + 2 &*& slot_2->@slot.events@ |-> ?recorded &*&
+        name_bytes(recorded) == append(name_bytes(prior), name_bytes(event_2)) &*&
+        slot_2->@slot.building@ |-> false &*& slot_2->@slot.origin@ |-> ?origin &*&
+        name_bytes(origin) == (name_bytes(event_2) == "r" ? nil : name_bytes(owner)); @*/
+{
+    //@ append_assoc(log, cons(name_bytes(name_2), nil), cons(name_bytes(event_2), nil));
+RECORD_BODY
+}
+#undef h_compare
+#undef h_text
+#define h_text(s) (s)

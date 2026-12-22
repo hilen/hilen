@@ -78,6 +78,13 @@ CEmitter {
             source += "        {item} h_tmp = h_data[h_i]; h_data[h_i] = h_data[h_j]; h_data[h_j] = h_tmp;\n    }\n"
         } else if name == "reserve" {
             source += "    h_reserve({base}, t{expr.args[1]}, sizeof({item}));\n"
+        } else if name == "pop" and element == BYTE_TYPE {
+            field = program.types[expr.ty].payloads[0][0]
+            source += "    {type_name(expr.ty)} t{id} = \{(Option_Case)OPTION_NONE, 0};\n"
+            source += "    if ({base}->count > 0) \{\n"
+            source += "        t{id}.tag = (Option_Case)OPTION_SOME;\n"
+            source += "        {base}->count--;\n"
+            source += "        t{id}.f{field} = {items}[{base}->count];\n    }\n"
         } else if name == "pop" {
             array_option(id, expr.ty, "{base}->count > 0", "{items}[--{base}->count]")
         } else if name == "first" or name == "last" {

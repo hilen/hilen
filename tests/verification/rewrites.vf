@@ -1,0 +1,84 @@
+
+@@static Text move_STAGE(Text word)
+    //@ requires owned(word, ?xs);
+    //@ ensures result == word &*& owned(result, xs);
+
+@@static uint8_t borrow_STAGE(Text word)
+    /*@ requires 0 < word.view.length &*& word.view.length <= INT64_MAX &*&
+        [?f]chars(word.view.bytes, word.view.length, ?xs) &*& references(word.owner, ?r) &*& r < SIZE_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k; @*/
+    /*@ ensures [f]chars(word.view.bytes, word.view.length, xs) &*& references(word.owner, r) &*&
+        hilen_live |-> k &*& result == truncating (uint8_t)nth(0, xs); @*/
+before READER => open references(word.owner, r);
+before READER => close references(word.owner, r);
+
+@@static uint8_t keep_STAGE(Text word)
+    /*@ requires owned(word, ?xs) &*& 0 < word.view.length &*& word.view.length <= INT64_MAX &*&
+        hilen_live |-> ?k &*& 0 < k; @*/
+    //@ ensures hilen_live |-> k - 1 &*& result == truncating (uint8_t)nth(0, xs);
+before Text t1 => open owned(word, xs);
+before Text t1 => open block(word.owner, 1, word.view.length);
+before Text t1 => close references(word.owner, 1);
+before h_drop_text(t1); => close block(word.owner, 1, word.view.length);
+before h_drop_text(t1); => retire_text(word.owner, word.view.length);
+before h_drop_text(t1); => open last_owner(word.owner, _);
+
+@@static Text rename_STAGE(Text word)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& owned(word, ?xs) &*& word.view.length > 0 &*&
+        hilen_live |-> ?k &*& k > 0 &*& k < INT64_MAX &*&
+        hilen_clones |-> ?copies &*& 0 <= copies &*& copies < INT64_MAX; @*/
+    /*@ ensures owned(result, xs) &*& hilen_live |-> k &*& hilen_clones |-> copies + 1; @*/
+before CAPTURE => open owned(word, xs);
+before h_drop_text(word); => retire_text(word.owner, word.view.length);
+before h_drop_text(word); => open last_owner(word.owner, _);
+
+@@static Text forward_STAGE(Text word)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& word.view.bytes != 0 &*& 0 <= word.view.length &*&
+        [?f]chars(word.view.bytes, word.view.length, ?xs) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+        hilen_clones |-> ?copies &*& 0 <= copies &*& copies < INT64_MAX; @*/
+    /*@ ensures [f]chars(word.view.bytes, word.view.length, xs) &*& owned(result, xs) &*&
+        hilen_live |-> (word.view.length == 0 ? k : k + 1) &*& hilen_clones |-> copies + 1; @*/
+
+@@static bool both_STAGE(int *trace, bool left, bool right)
+    //@ requires *trace |-> 0;
+    //@ ensures *trace |-> (left ? 12 : 1) &*& result == (left && right);
+
+@@static bool either_STAGE(int *trace, bool left, bool right)
+    //@ requires *trace |-> 0;
+    //@ ensures *trace |-> (left ? 1 : 12) &*& result == (left || right);
+
+@@static void loop_STAGE(Text word, int64_t *checks, int64_t limit, int64_t skip, int64_t stop)
+    /*@ requires *checks |-> 0 &*& 0 <= limit &*& limit < INT64_MAX &*&
+        references(word.owner, ?r) &*& r < SIZE_MAX &*& hilen_live |-> ?k &*& 0 <= k; @*/
+    /*@ ensures *checks |-> (0 < stop && stop <= limit && skip != stop ? stop : limit + 1) &*&
+        references(word.owner, r) &*& hilen_live |-> k; @*/
+after LOOP_HEAD => invariant *checks |-> ?n &*& 0 <= n &*& n <= limit &*& (stop <= 0 || stop == skip || n < stop) &*&
+after LOOP_HEAD => references(word.owner, r) &*& hilen_live |-> k;
+before h_retain_text => open references(word.owner, r);
+before h_retain_text => close references(word.owner, r);
+after h_drop_text(word); => close references(word.owner, r);
+
+@@static Text literal_STAGE(void)
+    //@ requires hilen_live |-> ?k &*& 0 <= k;
+    //@ ensures hilen_live |-> k &*& result.owner == 0 &*& result.view.length == 5 &*& result.view.bytes != 0 &*& [_]string(result.view.bytes, "stone");
+
+@@static HFunction plain_STAGE(void)
+    //@ requires true;
+    //@ ensures result.state == 0 &*& result.invoke == h_invoke6;
+
+@@static bool retry_STAGE(int *trace, bool left, bool right)
+    //@ requires *trace |-> 0;
+    //@ ensures *trace |-> (left ? 12 : 1) &*& result == (left && right);
+
+@@static void repeated_STAGE(Text word, int64_t *checks, int64_t limit)
+    /*@ requires *checks |-> 0 &*& 0 <= limit &*& limit < INT64_MAX &*&
+        0 < word.view.length &*& word.view.length <= INT64_MAX &*&
+        [?f]chars(word.view.bytes, word.view.length, ?xs) &*& references(word.owner, ?r) &*& r < SIZE_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k; @*/
+    /*@ ensures *checks |-> limit + 1 &*& [f]chars(word.view.bytes, word.view.length, xs) &*&
+        references(word.owner, r) &*& hilen_live |-> k; @*/
+after LOOP_HEAD => invariant *checks |-> ?n &*& 0 <= n &*& n <= limit &*& [f]chars(word.view.bytes, word.view.length, xs) &*&
+after LOOP_HEAD => references(word.owner, r) &*& hilen_live |-> k;
+before LOOP_READ => open references(word.owner, r);
+before LOOP_READ => close references(word.owner, r);

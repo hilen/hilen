@@ -1,0 +1,51 @@
+
+@@static inline void Array_push(Array *list, const void *value, size_t width)
+    /*@ requires array(list, width, ?n, ?cap, ?xs) &*& [?f]chars_(value, width, ?v) &*&
+        slot_rights(?element, width, n, xs) &*& element(v) &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures array(list, width, n + 1, ?c, append(xs, v)) &*& c > 0 &*&
+        c == (n == cap ? (cap == 0 ? 4 : 2 * cap) : cap) &*& [f]chars_(value, width, v) &*&
+        slot_rights(element, width, n + 1, append(xs, v)) &*& hilen_live |-> (cap == 0 ? k + 1 : k); @*/
+before __builtin_memcpy => assert list->data |-> ?p &*& list->capacity |-> ?c;
+before __builtin_memcpy => open storage(p, n * width, c * width, xs);
+before __builtin_memcpy => mul_mono_l(n + 1, c, width);
+before __builtin_memcpy => chars__split((char *)p + n * width, width);
+finish if (n > 0) { mul_mono_l(1, n, width); chars__join(p); } else { assert xs == nil; }
+finish close storage(p, (n + 1) * width, c * width, append(xs, v));
+finish transfer_element(element, width, n, xs, v);
+
+@@HILEN_CALL Option Array_pop(Array *list, const hilen_type *type)
+    /*@ requires [?t]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*& array(list, w, ?n, ?cap, ?xs) &*&
+        slot_rights(?element, w, n, xs); @*/
+    /*@ ensures [t]type->size |-> w &*&
+        (n == 0 ? result.tag == OPTION_NONE &*& result.value == 0 &*& array(list, w, n, cap, xs) &*& slot_rights(element, w, n, xs) :
+            result.tag == OPTION_SOME &*& list->data |-> ?p &*& list->capacity |-> cap &*&
+            list->count |-> n - 1 &*& storage(p, n * w, cap * w, xs) &*&
+            result.value == p + (n - 1) * w &*& length(xs) == n * w &*& n <= cap &*& n > 0 &*&
+            slot_rights(element, w, n - 1, take((n - 1) * w, xs)) &*& element(drop((n - 1) * w, xs))); @*/
+before if (list->count => open array(list, w, n, cap, xs);
+before if (list->count => open growable(list, w, n, cap, xs);
+before void *last => assert list->data |-> ?p;
+before void *last => mul_mono_l(0, n - 1, w);
+before void *last => mul_mono_l(n, cap, w);
+before void *last => open storage(p, n * w, cap * w, xs);
+before void *last => open slot_rights(element, w, n, xs);
+
+@@[[maybe_unused]] static Array *h_list_of(const void *items, size_t count, size_t width)
+    /*@ requires 0 < count &*& count <= INT64_MAX &*& width > 0 &*& count * width <= SIZE_MAX &*&
+        [?f]chars_(items, count * width, ?xs) &*& slot_rights(?element, width, count, xs) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 2 <= INT64_MAX; @*/
+    /*@ ensures result != 0 &*& malloc_block_Array(result) &*& result->owner |-> 0 &*& result->refs |-> 1 &*&
+        array(result, width, count, count, xs) &*& [f]chars_(items, count * width, xs) &*&
+        slot_rights(element, width, count, xs) &*& hilen_live |-> k + 2; @*/
+before h_reserve => close storage(0, 0, 0, nil);
+before h_reserve => close growable(list, width, 0, 0, nil);
+before h_reserve => close array(list, width, 0, 0, nil);
+before __builtin_memcpy => open array(list, width, 0, count, nil);
+before __builtin_memcpy => open growable(list, width, 0, count, nil);
+before __builtin_memcpy => assert list->data |-> ?p;
+before __builtin_memcpy => mul_mono_l(1, count, width);
+before __builtin_memcpy => open storage(p, 0, count * width, nil);
+before return list => close chars_((char *)p + count * width, 0, nil);
+before return list => close storage(p, count * width, count * width, xs);
+before return list => close growable(list, width, count, count, xs);
+before return list => close array(list, width, count, count, xs);

@@ -1,0 +1,246 @@
+
+@@declarations
+/*@
+fixpoint lex_mode step_mode(lex_mode state, int b, int pos) {
+    switch (state) {
+        case outside: return begin_token(b, pos);
+        case quoted(q): return b == q ? outside : b == 92 ? escaped(q) : state;
+        case escaped(q): return quoted(q);
+        case identifier(start): return ascii_word(b) ? state : begin_token(b, pos);
+        case numeric: return ascii_word(b) || b == 46 ? numeric : begin_token(b, pos);
+    }
+}
+
+fixpoint lex_mode end_mode(list<int> prefix, int pos, lex_mode state) {
+    switch (prefix) {
+        case nil: return state;
+        case cons(b, tail): return end_mode(tail, pos + 1, step_mode(state, b, pos));
+    }
+}
+
+lemma void suffix_token(list<int> prefix, list<int> rest, int pos, lex_mode state, lex_span w)
+    requires mem(w, scan_bytes(rest, pos + length(prefix), end_mode(prefix, pos, state))) == true;
+    ensures mem(w, scan_bytes(append(prefix, rest), pos, state)) == true;
+{
+    switch (prefix) {
+        case nil:
+        case cons(b, tail):
+            suffix_token(tail, rest, pos + 1, step_mode(state, b, pos), w);
+            switch (state) {
+                case outside:
+                case quoted(q):
+                case escaped(q):
+                case numeric:
+                case identifier(start):
+            }
+    }
+}
+
+fixpoint bool emitted_name(list<int> name) {
+    return name != nil && ascii_letter(head(name)) && forall(name, ascii_word);
+}
+
+lemma void name_tail(list<int> tail, list<int> rest, int pos, int start)
+    requires forall(tail, ascii_word) == true &*& (rest == nil || !ascii_word(head(rest)));
+    ensures mem(lex_span(start, pos + length(tail)), scan_bytes(append(tail, rest), pos, identifier(start))) == true;
+{
+    switch (tail) {
+        case nil: switch (rest) { case nil: case cons(c, more): }
+        case cons(b, more): name_tail(more, rest, pos + 1, start);
+    }
+}
+
+lemma void name_token(list<int> name, list<int> rest, int start)
+    requires emitted_name(name) == true &*& (rest == nil || !ascii_word(head(rest)));
+    ensures mem(lex_span(start, start + length(name)), scan_bytes(append(name, rest), start, outside)) == true;
+{
+    switch (name) {
+        case nil:
+        case cons(b, tail): name_tail(tail, rest, start + 1, start);
+    }
+}
+
+lemma void token_bytes(list<int> prefix, list<int> name, list<int> rest)
+    requires true;
+    ensures drop(length(prefix), take(length(prefix) + length(name), append(prefix, append(name, rest)))) == name;
+{
+    append_assoc(prefix, name, rest);
+    take_append(length(append(prefix, name)), append(prefix, name), rest);
+    drop_append(length(prefix), prefix, name);
+}
+
+lemma void filter_join(list<int> xs, list<int> ys, fixpoint(int, bool) p)
+    requires true;
+    ensures filter(p, append(xs, ys)) == append(filter(p, xs), filter(p, ys));
+{
+    switch (xs) {
+        case nil:
+        case cons(x, rest): filter_join(rest, ys, p);
+    }
+}
+
+lemma void strip_join(list<int> prefix, int sep, list<int> rest, bool pending)
+    requires sep != 38;
+    ensures strip_and(append(prefix, cons(sep, rest)), pending) ==
+        append(strip_and(append(prefix, cons(sep, nil)), pending), strip_and(rest, false));
+{
+    switch (prefix) {
+        case nil:
+        case cons(b, tail): strip_join(tail, sep, rest, b == 38 ? !pending : false);
+    }
+}
+
+lemma void clean_identifier(list<int> name, list<int> rest)
+    requires forall(name, ascii_word) == true;
+    ensures filter(nonspace, append(name, rest)) == append(name, filter(nonspace, rest)) &*&
+        strip_and(append(name, rest), false) == append(name, strip_and(rest, false)) &*&
+        filter(not_open, append(name, rest)) == append(name, filter(not_open, rest));
+{
+    switch (name) {
+        case nil:
+        case cons(b, tail): clean_identifier(tail, rest);
+    }
+}
+
+fixpoint list<int> normalized(list<int> bs) {
+    return filter(not_open, strip_and(filter(nonspace, bs), false));
+}
+
+lemma void amp_name(list<int> name, list<int> rest)
+    requires emitted_name(name) == true;
+    ensures normalized(cons(38, append(name, rest))) == cons(38, append(name, normalized(rest)));
+{
+    switch (name) {
+        case nil:
+        case cons(b, tail):
+            clean_identifier(tail, rest);
+            clean_identifier(tail, filter(nonspace, rest));
+            clean_identifier(tail, strip_and(filter(nonspace, rest), false));
+    }
+}
+
+fixpoint list<int> address_part(list<int> name, list<int> rest, bool grouped) {
+    return cons(38, grouped ? cons(40, append(name, rest)) : append(name, rest));
+}
+
+fixpoint int address_offset(list<int> front, int sep) {
+    return length(normalized(append(front, cons(sep, nil))));
+}
+
+lemma void address_suffix(list<int> front, int sep, list<int> name, list<int> rest, bool grouped)
+    requires sep != 38 &*& sep != 32 &*& emitted_name(name) == true;
+    ensures drop(address_offset(front, sep), normalized(append(front, cons(sep, address_part(name, rest, grouped))))) ==
+        cons(38, append(name, normalized(rest)));
+{
+    list<int> suffix = address_part(name, rest, grouped);
+    filter_join(front, cons(sep, suffix), nonspace);
+    filter_join(front, cons(sep, nil), nonspace);
+    strip_join(filter(nonspace, front), sep, filter(nonspace, suffix), false);
+    list<int> left = strip_and(filter(nonspace, append(front, cons(sep, nil))), false);
+    filter_join(left, strip_and(filter(nonspace, suffix), false), not_open);
+    drop_append(length(filter(not_open, left)), filter(not_open, left), normalized(suffix));
+    if (grouped) {
+        clean_identifier(name, rest);
+        clean_identifier(name, filter(nonspace, rest));
+        clean_identifier(name, strip_and(filter(nonspace, rest), false));
+    } else {
+        amp_name(name, rest);
+    }
+}
+
+fixpoint lex_span argument_span(list<int> before, list<int> name, bool grouped) {
+    return lex_span(length(before) + (grouped ? 2 : 1), length(before) + (grouped ? 2 : 1) + length(name));
+}
+
+lemma void argument_token(list<int> before, list<int> name, list<int> rest, bool grouped)
+    requires end_mode(before, 0, outside) == outside &*& emitted_name(name) == true &*& (rest == nil || !ascii_word(head(rest)));
+    ensures mem(argument_span(before, name, grouped), scan_bytes(append(before, address_part(name, rest, grouped)), 0, outside)) == true &*&
+        token_id(append(before, address_part(name, rest, grouped)), argument_span(before, name, grouped)) == spelling_id(name) &*&
+        !field_token(append(before, address_part(name, rest, grouped)), argument_span(before, name, grouped).start) &*&
+        nth(length(before), append(before, address_part(name, rest, grouped))) == 38;
+{
+    list<int> tail = append(name, rest);
+    list<int> part = address_part(name, rest, grouped);
+    list<int> mark = grouped ? cons(38, cons(40, nil)) : cons(38, nil);
+    if (grouped) {
+        name_token(name, rest, length(before) + 2);
+        nth_append_r(before, part, 1);
+    } else {
+        name_token(name, rest, length(before) + 1);
+    }
+    suffix_token(before, part, 0, outside, argument_span(before, name, grouped));
+    append_assoc(before, mark, tail);
+    token_bytes(append(before, mark), name, rest);
+    nth_append_r(before, part, 0);
+    prior_step(append(before, part), length(before) + length(mark) - 1);
+}
+
+lemma void argument_exposes_local(list<int> before, list<int> front, int sep, list<int> name, list<int> rest, bool grouped, list<int> bs)
+    requires bs == append(before, address_part(name, rest, grouped)) &*&
+        end_mode(before, 0, outside) == outside &*& emitted_name(name) == true &*& (rest == nil || !ascii_word(head(rest))) &*&
+        (sep == 40 || sep == 44 || sep == 123) &*& filter(nonspace, before) == append(filter(nonspace, front), cons(sep, nil)) &*&
+        filter(nonspace, trimmed_bytes(bs)) == filter(nonspace, bs) &*&
+        !starts_ascii(trimmed_bytes(bs), "h_add(&") &*& !exact_drop(bs, spelling_id(name)) &*&
+        map(byte_code, name_bytes(spelling_id(name))) == name;
+    ensures address_origin(bs, argument_span(before, name, grouped), length(before), address_offset(front, sep)) == true &*&
+        may_save(bs, spelling_id(name)) == true &*& count(line_words(bs), (matches_use)(spelling_id(name))) > 0;
+{
+    argument_token(before, name, rest, grouped);
+    list<int> part = address_part(name, rest, grouped);
+    filter_join(before, part, nonspace);
+    filter_join(front, cons(sep, part), nonspace);
+    append_assoc(filter(nonspace, front), cons(sep, nil), filter(nonspace, part));
+    address_suffix(front, sep, name, rest, grouped);
+    length_map(byte_code, name_bytes(spelling_id(name)));
+    take_append(length(name), name, normalized(rest));
+    local_alias_seen(bs, argument_span(before, name, grouped), length(before), address_offset(front, sep));
+}
+
+lemma void emitted_callback(list<int> before, list<int> method, list<int> args, line_info line)
+    requires line.bytes == append(before, cons(46, append(method, cons(40, args)))) &*&
+        step_mode(end_mode(before, 0, outside), 46, length(before)) == outside &*& emitted_name(method) == true &*& !line.gone;
+    ensures !safe_memory(line);
+{
+    list<int> rest = cons(40, args);
+    list<int> part = cons(46, append(method, rest));
+    lex_span w = lex_span(length(before) + 1, length(before) + 1 + length(method));
+    name_token(method, rest, length(before) + 1);
+    switch (end_mode(before, 0, outside)) {
+        case outside:
+        case identifier(start):
+        case numeric:
+        case quoted(q):
+        case escaped(q):
+    }
+    suffix_token(before, part, 0, outside, w);
+    nth_append_r(before, part, 0);
+    prior_step(line.bytes, length(before));
+    drop_append(w.end, before, part);
+    drop_append(length(method), method, rest);
+    indirect_barrier(line, through_call(w));
+}
+@*/
+
+@@declarations
+/*@
+lemma void lookup_may_call_user_code(int name, list<char> suffix)
+    requires name_bytes(name) == append("h_find_", suffix);
+    ensures !quiet_id(name) &*& !tame_id(name);
+{
+}
+
+lemma void dictionary_call_barrier(line_info line, lex_span callee, list<char> suffix)
+    requires !line.gone &*& mem(callee, scan_bytes(line.bytes, 0, outside)) == true &*&
+        next_byte(drop(callee.end, line.bytes)) == 40 &*&
+        name_bytes(token_id(line.bytes, callee)) == append("h_find_", suffix);
+    ensures !safe_memory(line) &*& text_effects(line.bytes) > 0;
+{
+    list<int> bs = line.bytes;
+    lookup_may_call_user_code(token_id(bs, callee), suffix);
+    indirect_barrier(line, through_call(callee));
+    count_nonnegative(scan_bytes(bs, 0, outside), (counted_call)(bs));
+    if (text_effects(bs) == 0) {
+        count_zero_mem(scan_bytes(bs, 0, outside), (counted_call)(bs), callee);
+    }
+}
+@*/

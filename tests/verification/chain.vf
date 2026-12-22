@@ -1,0 +1,18 @@
+
+@@static Text copy_STAGE(Text word)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& owned(word, ?xs) &*& word.view.length > 0 &*&
+        hilen_live |-> ?k &*& k > 0 &*& k < INT64_MAX &*&
+        hilen_clones |-> ?copies &*& 0 <= copies &*& copies < INT64_MAX; @*/
+    /*@ ensures owned(result, xs) &*& result.owner != word.owner &*&
+        hilen_live |-> k &*& hilen_clones |-> copies + 1; @*/
+before FIRST => open owned(word, xs);
+before FIRST => open block(word.owner, 1, word.view.length);
+RETAIN
+before h_drop_text(word); => open owned(named, xs);
+before h_drop_text(word); => open block(named.owner, 1, named.view.length);
+before h_drop_text(word); => assert named.owner != word.owner;
+before h_drop_text(word); => close block(named.owner, 1, named.view.length);
+before h_drop_text(word); => close owned(named, xs);
+before h_drop_text(word); => close block(word.owner, 1, word.view.length);
+before h_drop_text(word); => retire_text(word.owner, word.view.length);
+before h_drop_text(word); => open last_owner(word.owner, _);

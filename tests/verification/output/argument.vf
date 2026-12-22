@@ -1,0 +1,69 @@
+
+/*@
+fixpoint list<int> child_refs(forest f, int at) {
+    switch (f) {
+        case empty_nodes: return nil;
+        case branch(id, k, r, kids, siblings):
+            return at == 0 ? append(local_refs(id, k, r), references(kids)) : child_refs(siblings, at - 1);
+    }
+}
+
+lemma void discard_tree(Array *nodes, forest f)
+    requires trees(nodes, f);
+    ensures emp;
+{
+    open trees(nodes, f);
+    switch (f) {
+        case empty_nodes:
+        case branch(id, k, r, kids, siblings):
+            discard_tree(nodes, kids);
+            discard_tree(nodes, siblings);
+    }
+}
+
+lemma void select_child(Array *nodes, forest f, int at)
+    requires trees(nodes, f) &*& 0 <= at &*& at < length(roots(f));
+    ensures [_]entry(nodes, nth(at, roots(f)), ?k, ?r, ?ids) &*& trees(nodes, ?kids) &*&
+        ids == roots(kids) &*& child_refs(f, at) == append(local_refs(nth(at, roots(f)), k, r), references(kids));
+{
+    open trees(nodes, f);
+    switch (f) {
+        case empty_nodes:
+        case branch(id, k, r, kids, siblings):
+            if (at == 0) { discard_tree(nodes, siblings); }
+            else { discard_tree(nodes, kids); select_child(nodes, siblings, at - 1); }
+    }
+}
+
+fixpoint int passing_mode(bool direct, bool borrow, list<list<char> > types, int at) {
+    return !direct ? 0 : borrow || nth(at, types) == "int" ? 1 : 2;
+}
+
+predicate text_items(Array *a, list<list<char> > types);
+@*/
+
+#undef h_item
+#define h_item(type, a, i) read_##type(a, i)
+#define int64_sub(a, b) ((a) - (b))
+
+int64_t read_int64_t(Array *a, int64_t i);
+    //@ requires [_]child_ids(a, ?ids) &*& 0 <= i &*& i < length(ids);
+    //@ ensures result == nth(i, ids);
+
+Text read_Text(Array *a, int64_t i);
+    //@ requires [_]text_items(a, ?types) &*& 0 <= i &*& i < length(types);
+    //@ ensures name_bytes(result) == nth(i, types);
+
+SIGNATURE
+    /*@ requires trees(nodes_2, ?children) &*& [_]child_ids(parts_2, ?ids) &*& ids == roots(children) &*&
+        [_]parts_2->count |-> length(ids) &*& [_]text_items(inputs_2, ?types) &*&
+        [_]inputs_2->count |-> length(types) &*& output_ids(refs_2, ?prior); @*/
+    /*@ ensures child_2 < 1 || child_2 >= length(ids) || direct_2 && length(types) != length(ids) - 1 ?
+        trees(nodes_2, children) &*& result == 0 &*& output_ids(refs_2, prior) :
+        output_ids(refs_2, append(prior, child_refs(children, child_2))) &*&
+        result == argument_action(name_bytes(callee_2), child_2 - 1, passing_mode(direct_2, borrow_2, types, child_2 - 1)); @*/
+{
+GUARD
+    //@ select_child(nodes_2, children, child_2);
+BODY
+}

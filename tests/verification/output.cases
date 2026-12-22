@@ -1,0 +1,85 @@
+rights-leak check_rights_2 s/return state_2 != 2;/return true;/
+rights-stale check_rights_2 s/state_2 != 2 && state_2 != 1/state_2 == 0/
+rights-borrow check_rights_2 s/if (state_2 != 2) {/if (state_2 == 0) {/
+rights-clear check_rights_2 s/if (state_2 != 3) {/if (state_2 == 0) {/
+rights-overwrite check_rights_2 s/if (state_2 != 0) {/if (state_2 == 2) {/
+range-gap complete_ranges_2 s/point_2 != next_2/point_2 < next_2/
+range-overlap complete_ranges_2 s/point_2 != next_2/point_2 > next_2/
+range-empty complete_ranges_2 s/point_2 <= next_2/point_2 < next_2/
+range-short complete_ranges_2 s/return start_2 && next_2 == total_2;/return start_2;/
+range-unpaired complete_ranges_2 s/return start_2 && next_2 == total_2;/return next_2 == total_2;/
+action-retain call_action_2 /^static int64_t call_action_2(/,/^}/s/int64_from_int128(114)/int64_from_int128(100)/
+action-drop call_action_2 /^static int64_t call_action_2(/,/^}/s/int64_from_int128(100)/int64_from_int128(117)/
+action-push call_action_2 /h_text("Array_push")/,/return 0;/s/position_2 == 1/position_2 == 2/
+action-take call_action_2 /^static int64_t call_action_2(/,/^}/s/direct_2 == 2/direct_2 == 0/
+action-unknown call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_drop_texts")/h_text("h_wrong_drop")/
+action-clear node_action_2 /^static int64_t node_action_2(/,/^}/s/int64_from_int128(122)/int64_from_int128(116)/
+action-borrow node_action_2 /^static int64_t node_action_2(/,/^}/s/int64_from_int128(98)/int64_from_int128(111)/
+action-return node_action_2 /^static int64_t node_action_2(/,/^}/s/h_text("ReturnStmt")/h_text("BreakStmt")/
+refs-kind collect_refs_2 /^static void collect_refs_2(/,/^}/s/h_text("VarDecl")/h_text("FunctionDecl")/
+refs-param collect_refs_2 /^static void collect_refs_2(/,/^}/s/h_text("ParmVarDecl")/h_text("VarDecl")/
+refs-id collect_refs_2 /^static void collect_refs_2(/,/^}/s/refs_2), id_2);/refs_2), 0);/
+refs-child collect_refs_2 /^static void collect_refs_2(/,/^}/s/collect_refs_2(nodes_2, child_2,/collect_refs_2(nodes_2, id_2,/
+refs-order collect_refs_2 /^static void collect_refs_2(/,/^}/s/->data)\[i\]/->data)[0]/
+argument-index argument_effect_2 /^static int64_t argument_effect_2(/,/^}/s/parts_2, child_2)/parts_2, 0)/
+argument-offset argument_effect_2 /^static int64_t argument_effect_2(/,/^}/s/int64_sub(child_2, 1)/child_2/
+argument-borrow argument_effect_2 /^static int64_t argument_effect_2(/,/^}/s/borrow_2 ||/false ||/
+argument-move argument_effect_2 /^static int64_t argument_effect_2(/,/^}/s/mode_2 = 2;/mode_2 = 1;/
+argument-scalar argument_effect_2 /^static int64_t argument_effect_2(/,/^}/s/h_text("int")/h_text("text")/
+argument-arity argument_effect_2 /^static int64_t argument_effect_2(/,/^}/s/inputs_2->count !=/inputs_2->count >/
+binding-identity same_binding_2 / = h_compare(ref_2\./s/h_compare(ref_2\.f[0-9]*, decl_2\.f[0-9]*) == 0/true/
+binding-copy record_declaration_2 /^static void record_declaration_2(/,/h_copy_text(node_2\.f[0-9]*)/s/h_copy_text(node_2\.f[0-9]*)/0/
+guard-branch guard_action_2 /return node_action_2(/s/, taken_2);/, true);/
+guard-enum guard_action_2 /^static int64_t guard_action_2(/,/^}/s/h_text("RESULT_ERR")/h_text("RESULT_OK")/
+guard-loop guard_action_2 /^static int64_t guard_action_2(/,/^}/s/h_text("<")/h_text(">")/
+initial-parameter binding_action_2 /^static int64_t binding_action_2(/,/^}/s/read_2 = borrow_2;/read_2 = false;/
+initial-slot binding_action_2 /^static int64_t binding_action_2(/,/^}/s/h_text("h_slot")/h_text("h_array")/
+initial-view binding_action_2 /^static int64_t binding_action_2(/,/^}/s/view_2 = index_2 ||/view_2 = false ||/
+history-slot matches_history_2 /^static int32_t matches_history_2(/,/^}/s/, name_2) == 0/, name_2) != 0/
+history-prior matches_history_2 /^static int32_t matches_history_2(/,/^}/s/h_copy_text(prior_2)/h_copy_text(name_2)/
+history-event matches_history_2 /^static int32_t matches_history_2(/,/^}/s/h_add(\&expected_2, event_2\.f[0-9]*);/h_add(\&expected_2, name_2);/
+history-order matches_history_2 /^static int32_t matches_history_2(/,/^}/s/events_2, i_2)/events_2, 0)/
+order-start matches_order_2 /^static int32_t matches_order_2(/,/^}/s/at_2 = start_2;/at_2 = 0;/
+order-step matches_order_2 /^static int32_t matches_order_2(/,/^}/s/int64_add(at_2, 2)/int64_add(at_2, 1)/
+order-action matches_order_2 /^static int32_t matches_order_2(/,/^}/s/int64_add(at_2, 1)/at_2/
+order-tail matches_order_2 /^static int32_t matches_order_2(/,/^}/s/at_2 == changes_2->count/at_2 <= changes_2->count/
+record-slot record_change_2 /^static void record_change_2(/,/^}/s/h_copy_text(name_2)/h_copy_text(event_2)/
+record-event record_change_2 /^static void record_change_2(/,/^}/s/h_copy_text(event_2)/h_copy_text(name_2)/
+record-history record_change_2 /^static void record_change_2(/,/^}/s/, event_2);/, name_2);/
+record-origin record_change_2 /^static void record_change_2(/,/^}/s/h_text("r")/h_text("u")/
+owner-read predict_changes_2 /^static int32_t predict_changes_2(/,/^}/s/h_text("u")/h_text("t")/
+owner-parent predict_changes_2 /^static int32_t predict_changes_2(/,/^}/s/h_copy_text(pair[0-9]*->value\.f[0-9]*)/h_text("")/
+owner-depth predict_changes_2 /^static int32_t predict_changes_2(/,/^}/s/remaining_2 <= 0/remaining_2 <= 1/
+owner-absent predict_changes_2 /^static int32_t predict_changes_2(/,/^}/s/if (!(h_find_Text_Slot_value_map(values_2, read_2\.f[0-9]*) != NULL) ||/if (false ||/
+owner-omit predict_changes_2 /^static int32_t predict_changes_2(/,/^}/s/h_push(Effect_value, (\*events_2), t[0-9]*);//
+loop-prefix loop_reads_2 /^static int32_t loop_reads_2(/,/^}/s/h_item(uint8_t, prior_2, i_2)/h_item(uint8_t, current_2, i_2)/
+loop-shorten loop_reads_2 /^static int32_t loop_reads_2(/,/^}/s/prior_2->count <= current_2->count/true/
+loop-release loop_reads_2 /^static int32_t loop_reads_2(/,/^}/s/!= 117/!= 100/
+member-identity member_binding_2 /^static int32_t member_binding_2(/,/^}/s/h_compare(field_2\.f[0-9]*, decl_2\.f[0-9]*) == 0/true/
+member-access member_binding_2 /^static int32_t member_binding_2(/,/^}/s/field_2\.f[0-9]* == arrow_2;/true;/
+index-counter loop_binding_2 /^static int32_t loop_binding_2(/,/^}/s/h_compare(counter_2\.f[0-9]*, offset_2\.f[0-9]*) == 0/true/
+index-array loop_binding_2 /^static int32_t loop_binding_2(/,/^}/s/h_compare(bound_2\.f[0-9]*, base_2\.f[0-9]*) == 0/true/
+index-step loop_binding_2 /^static int32_t loop_binding_2(/,/^}/s/h_compare(counter_2\.f[0-9]*, step_2\.f[0-9]*) == 0/true/
+tree-cycle subtree_start_2 /^static int64_t subtree_start_2(/,/^}/s/child_2 >= parent_2/child_2 > parent_2/
+tree-gap subtree_start_2 /^static int64_t subtree_start_2(/,/^}/s/start_2 != next_2/start_2 < next_2/
+tree-duplicate subtree_start_2 /^static int64_t subtree_start_2(/,/^}/s/start_2 != next_2/start_2 > next_2/
+tree-last subtree_start_2 /^static int64_t subtree_start_2(/,/^}/s/next_2 != parent_2/next_2 > parent_2/
+tree-start subtree_start_2 /^static int64_t subtree_start_2(/,/^}/s/first_2 = start_2;/first_2 = child_2;/
+structure-root valid_structure_2 /^static int32_t valid_structure_2(/,/^}/s/int64_sub(nodes_2->count, 1)) == 0/int64_sub(nodes_2->count, 1)) != 0/
+structure-prefix valid_structure_2 /^static int32_t valid_structure_2(/,/^}/s/h_push(int64_t, (\*starts_2), start_2);/h_push(int64_t, (*starts_2), 0);/
+structure-node valid_structure_2 /^static int32_t valid_structure_2(/,/^}/s/h_item(Node_value, nodes_2, i_2)/h_item(Node_value, nodes_2, 0)/
+structure-reject valid_structure_2 /^static int32_t valid_structure_2(/,/^}/s/if (start_2 < 0)/if (start_2 < -1)/
+location-limit range_end_2 /^static int64_t range_end_2(/,/^}/s/last_2 > int64_sub(total_2, size_2)/last_2 > total_2/
+location-empty range_end_2 /^static int64_t range_end_2(/,/^}/s/width_2 <= 0/width_2 < 0/
+location-order range_end_2 /^static int64_t range_end_2(/,/^}/s/last_2 < first_2/last_2 < 0/
+implicit-slot implicit_child_2 /^static int32_t implicit_child_2(/,/^}/s/return position_2 == 1/return position_2 == 2/
+implicit-init implicit_child_2 /^static int32_t implicit_child_2(/,/^}/s/h_text("ImplicitValueInitExpr")/h_text("CallExpr")/
+whitespace-code whitespace_2 /^static int32_t whitespace_2(/,/^}/s/byte_2 != 32/byte_2 != 59/
+header-order include_kind_2 /^static int64_t include_kind_2(/,/^}/s/return 2;/return 1;/
+line-prefix line_directive_2 /^static int32_t line_directive_2(/,/^}/s/byte_2 != 35/byte_2 != 37/
+line-escape line_directive_2 /^static int32_t line_directive_2(/,/^}/s/byte_2 != 92/byte_2 != 1/
+line-number line_directive_2 /^static int32_t line_directive_2(/,/^}/s/ <= 57;/ <= 58;/
+line-quote line_directive_2 /^static int32_t line_directive_2(/,/^}/s/return state_2 == 10;/return state_2 >= 9;/
+action-item call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("drop_Item")/h_text("Item_drop")/
+action-items call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_drop_Item_list")/h_text("h_drop_Items")/
+action-item-retain call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_retain_Item")/h_text("h_drop_Item")/

@@ -1,0 +1,94 @@
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
+typedef struct Array {@array@} Array;
+struct HStorage {
+    size_t refs;
+    size_t capacity;
+};
+typedef struct Text {
+    const char *bytes;
+    int64_t size;
+    struct HStorage *owner;
+} Text;
+
+/*@
+inductive item = item(char *, int, struct HStorage *, list<char>, real);
+
+predicate readable(Text *p, int n, list<item> values) =
+    n >= 0 &*& (n == 0 ? values == nil :
+        struct_Text_padding(p) &*& p->bytes |-> ?b &*& p->size |-> ?len &*& p->owner |-> ?s &*&
+        b != 0 &*& 0 <= len &*& len <= SIZE_MAX &*& [?f]chars(b, len, ?data) &*&
+        readable(p + 1, n - 1, ?rest) &*& values == cons(item(b, len, s, data, f), rest));
+
+predicate visited(Text *p, int i, list<item> values, list<item> rest) =
+    i >= 0 &*& (i == 0 ? values == rest :
+        visited(p, i - 1, values, ?prev) &*& struct_Text_padding(p + i - 1) &*&
+        (p + i - 1)->bytes |-> ?b &*& (p + i - 1)->size |-> ?len &*& (p + i - 1)->owner |-> ?s &*&
+        b != 0 &*& 0 <= len &*& len <= SIZE_MAX &*& [?f]chars(b, len, ?data) &*&
+        prev == cons(item(b, len, s, data, f), rest));
+
+lemma void reunite(Text *p, int n, int i)
+    requires visited(p, i, ?values, ?rest) &*& readable(p + i, n - i, rest);
+    ensures readable(p, n, values);
+{
+    open visited(p, i, values, rest);
+    if (i > 0) {
+        assert visited(p, i - 1, values, ?prev);
+        open readable(p + i, n - i, rest);
+        close readable(p + i, n - i, rest);
+        close readable(p + (i - 1), n - (i - 1), prev);
+        reunite(p, n, i - 1);
+    }
+}
+
+predicate copied(Text value, list<char> xs) =
+    value.bytes != 0 &*& value.size == length(xs) &*&
+    (value.size == 0 ? value.owner == 0 :
+        value.owner != 0 &*& value.owner->refs |-> 1 &*& value.owner->capacity |-> value.size &*&
+        malloc_block(value.owner, sizeof(struct HStorage) + value.size + 1) &*&
+        value.bytes == (char *)(value.owner + 1) &*& chars(value.bytes, value.size, xs) &*&
+        character((char *)value.bytes + value.size, 0));
+@*/
+
+int64_t hilen_live;
+int64_t hilen_clones;
+void hilen_print_int64_line(int64_t value);
+    //@ requires true;
+    //@ ensures true;
+Text h_copy_text(Text value);
+    /*@ requires [?f]chars(value.bytes, value.size, ?data) &*& value.bytes != 0 &*& value.size <= SIZE_MAX &*&
+        sizeof(struct HStorage) < SIZE_MAX &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    /*@ ensures [f]chars(value.bytes, value.size, data) &*& copied(result, data) &*& result.size == value.size &*&
+        hilen_live |-> (value.size == 0 ? k : k + 1) &*& hilen_clones |-> c + 1; @*/
+void h_drop_text(Text value);
+    //@ requires copied(value, ?data) &*& hilen_live |-> ?k &*& k >= (value.size == 0 ? 0 : 1);
+    //@ ensures hilen_live |-> (value.size == 0 ? k : k - 1);
+
+@head@
+    /*@ requires @list@->count |-> ?n &*& @list@->data |-> ?p &*& readable(p, n, ?values) &*&
+        0 <= n &*& pointer_within_limits(p) == true &*& pointer_within_limits((Text *)p + n) == true &*&
+        sizeof(struct HStorage) < SIZE_MAX &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c + n * @copies@ <= INT64_MAX; @*/
+    /*@ ensures @list@->count |-> n &*& @list@->data |-> p &*& readable(p, n, values) &*&
+        hilen_live |-> k &*& hilen_clones |-> c + n * @copies@; @*/
+{
+    //@ close visited(p, 0, values, values);
+@loop@
+        /*@ invariant @list@->count |-> n &*& @list@->data |-> p &*& 0 <= @index@ &*& @index@ <= n &*&
+            visited(p, @index@, values, ?rest) &*& readable((Text *)p + @index@, n - @index@, rest) &*&
+            hilen_live |-> k &*& hilen_clones |-> c + @index@ * @copies@; @*/
+        //@ decreases n - @index@;
+    {
+        //@ mul_mono_l(0, @index@, sizeof(Text));
+        //@ mul_mono_l(@index@ + 1, n, sizeof(Text));
+        //@ open readable((Text *)p + @index@, n - @index@, rest);
+        //@ assert readable((Text *)p + @index@ + 1, n - @index@ - 1, ?tail);
+@read@
+@rest@
+        //@ close visited(p, @index@ + 1, values, tail);
+    }
+    //@ reunite(p, n, n);
+}

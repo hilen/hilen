@@ -1,0 +1,264 @@
+
+@@declarations
+typedef struct LexWord {
+    int64_t start;
+    int64_t width;
+} LexWord;
+
+/*@
+fixpoint int byte_code(char c) { return c; }
+
+fixpoint bool starts_ascii(list<int> bs, list<char> literal) {
+    return take(length(literal), bs) == map(byte_code, literal);
+}
+
+fixpoint bool includes_ascii(list<int> bs, list<char> literal) {
+    switch (bs) {
+        case nil: return false;
+        case cons(b, tail): return starts_ascii(bs, literal) || includes_ascii(tail, literal);
+    }
+}
+
+fixpoint list<char> assignment_op(int i) {
+    return i == 0 ? " = " : i == 1 ? " += " : i == 2 ? " -= " : i == 3 ? " *= " :
+        i == 4 ? " /= " : i == 5 ? " |= " : i == 6 ? " &= " : i == 7 ? "++" : "--";
+}
+@*/
+
+@@declarations
+/*@
+fixpoint int token_id(list<int> bs, lex_span w) {
+    return word_from_span(bs, w).spelling;
+}
+
+
+fixpoint bool counted_call(list<int> bs, lex_span w) {
+    return next_byte(drop(w.end, bs)) == 40 && (field_token(bs, w.start) || !quiet_id(token_id(bs, w)));
+}
+
+fixpoint bool no_user_call(list<int> bs, lex_span w) {
+    return next_byte(drop(w.end, bs)) != 40 || (!field_token(bs, w.start) && tame_id(token_id(bs, w)));
+}
+
+fixpoint bool nonspace(int b) { return b != 32; }
+
+fixpoint bool indirect_call(list<int> bs) {
+    return includes_ascii(filter(nonspace, bs), ")(") || includes_ascii(filter(nonspace, bs), "](");
+}
+
+fixpoint list<int> after_path(list<int> bs) {
+    switch (bs) {
+        case nil: return nil;
+        case cons(b, tail): return b == 46 || ascii_word(b) ? after_path(tail) : bs;
+    }
+}
+
+fixpoint bool not_operator(list<int> rest, int i) {
+    return !starts_ascii(rest, assignment_op(i));
+}
+
+fixpoint list<int> operator_indices() {
+    return cons(0, cons(1, cons(2, cons(3, cons(4, cons(5, cons(6, cons(7, cons(8, nil)))))))));
+}
+
+fixpoint bool consecutive_ops(list<int> ops, int start) {
+    switch (ops) {
+        case nil: return true;
+        case cons(x, rest): return x == start && consecutive_ops(rest, start + 1);
+    }
+}
+
+lemma void operator_index(list<int> ops, int start, int j)
+    requires consecutive_ops(ops, start) == true &*& 0 <= j &*& j < length(ops);
+    ensures nth(j, ops) == start + j;
+{
+    switch (ops) {
+        case nil:
+        case cons(x, rest): if (j > 0) { operator_index(rest, start + 1, j - 1); }
+    }
+}
+
+fixpoint bool address_mark(list<int> bs, int prior) {
+    return prior >= 0 && nth(prior, bs) == 38 && (prior == 0 || nth(prior - 1, bs) != 38);
+}
+
+fixpoint bool read_only_token(list<int> bs, int name, lex_span w) {
+    return token_id(bs, w) != name || field_token(bs, w.start) ||
+        (!address_mark(bs, prior_offset(bs, w.start)) &&
+         forall(operator_indices(), (not_operator)(after_path(drop(w.end, bs)))));
+}
+
+fixpoint list<int> trimmed_bytes(list<int> bs);
+
+fixpoint bool final_drop(list<int> bs, list<lex_span> spans, int name) {
+    return (starts_ascii(trimmed_bytes(bs), "h_drop_") || starts_ascii(trimmed_bytes(bs), "drop_")) &&
+        length(spans) != 0 && token_id(bs, nth(length(spans) - 1, spans)) == name;
+}
+
+fixpoint bool classified_change(list<int> bs, list<lex_span> spans, int name) {
+    return !forall(spans, (read_only_token)(bs, name)) || final_drop(bs, spans, name);
+}
+@*/
+
+LexWord lex_word(Array *a, int64_t i);
+    //@ requires lex_result(a, ?spans) &*& 0 <= i &*& i < length(spans);
+    //@ ensures lex_result(a, spans) &*& result.start == nth(i, spans).start &*& result.width == nth(i, spans).end - result.start;
+int compare_token(int s, Array *a, int64_t i, int64_t name);
+    //@ requires lex_text(s, ?bs) &*& lex_result(a, ?spans) &*& 0 <= i &*& i < length(spans);
+    //@ ensures lex_text(s, bs) &*& lex_result(a, spans) &*& (result == 0) == (token_id(bs, nth(i, spans)) == name);
+int64_t lex_symbol(int s, Array *a, int64_t i);
+    //@ requires lex_text(s, ?bs) &*& lex_result(a, ?spans) &*& 0 <= i &*& i < length(spans);
+    //@ ensures lex_text(s, bs) &*& lex_result(a, spans) &*& result == token_id(bs, nth(i, spans));
+static bool lex_quiet(int s, Array *a, int64_t i)
+    //@ requires lex_text(s, ?bs) &*& lex_result(a, ?spans) &*& 0 <= i &*& i < length(spans);
+    //@ ensures lex_text(s, bs) &*& lex_result(a, spans) &*& result == quiet_id(token_id(bs, nth(i, spans)));
+{
+    int64_t name = lex_symbol(s, a, i);
+    return policy_quiet(name) != 0;
+}
+static bool lex_tame(int s, Array *a, int64_t i)
+    //@ requires lex_text(s, ?bs) &*& lex_result(a, ?spans) &*& 0 <= i &*& i < length(spans);
+    //@ ensures lex_text(s, bs) &*& lex_result(a, spans) &*& result == tame_id(token_id(bs, nth(i, spans)));
+{
+    int64_t name = lex_symbol(s, a, i);
+    return policy_tame(name) != 0;
+}
+bool computed_call(int s, bool parens);
+    //@ requires lex_text(s, ?bs);
+    //@ ensures lex_text(s, bs) &*& result == includes_ascii(filter(nonspace, bs), parens ? ")(" : "](");
+bool operator_prefix(int s, int64_t at, int64_t op);
+    //@ requires lex_text(s, ?bs) &*& 0 <= at &*& at <= length(bs) &*& 0 <= op &*& op < 9;
+    //@ ensures lex_text(s, bs) &*& result == starts_ascii(drop(at, bs), assignment_op(op));
+bool drop_prefix(int s, bool internal);
+    //@ requires lex_text(s, ?bs);
+    //@ ensures lex_text(s, bs) &*& result == starts_ascii(trimmed_bytes(bs), internal ? "h_drop_" : "drop_");
+
+@@int64_t lex_effects(int s, Array *tokens, int64_t size, int64_t n)
+    //@ requires lex_text(s, ?bs) &*& lex_result(tokens, ?xs) &*& length(bs) == size &*& length(xs) == n &*& forall(xs, (bounded_span)(size)) == true;
+    //@ ensures lex_text(s, bs) &*& lex_result(tokens, xs) &*& result == count(xs, (counted_call)(bs));
+after i++) => invariant lex_text(s, bs) &*& lex_result(tokens, xs) &*& 0 <= i &*& i <= n &*& 0 <= found_2 &*& found_2 <= i &*&
+after i++) => found_2 + count(drop(i, xs), (counted_call)(bs)) == count(xs, (counted_call)(bs));
+before LexWord word_2 => drop_n_plus_one(i, xs);
+before LexWord word_2 => forall_mem(nth(i, xs), xs, (bounded_span)(size));
+
+@@int32_t lex_wild(int s, Array *tokens, int64_t size, int64_t n)
+    //@ requires lex_text(s, ?bs) &*& lex_result(tokens, ?xs) &*& length(bs) == size &*& length(xs) == n &*& forall(xs, (bounded_span)(size)) == true;
+    //@ ensures lex_text(s, bs) &*& lex_result(tokens, xs) &*& (result != 0) == (!forall(xs, (no_user_call)(bs)) || indirect_call(bs));
+after i++) => invariant lex_text(s, bs) &*& lex_result(tokens, xs) &*& 0 <= i &*& i <= n &*&
+after i++) => forall(drop(i, xs), (no_user_call)(bs)) == forall(xs, (no_user_call)(bs));
+before LexWord word_2 => drop_n_plus_one(i, xs);
+before LexWord word_2 => forall_mem(nth(i, xs), xs, (bounded_span)(size));
+
+@@int32_t lex_changes(int s, Array *tokens, int64_t size, int64_t n, int64_t name_2)
+    //@ requires lex_text(s, ?bs) &*& lex_result(tokens, ?xs) &*& length(bs) == size &*& length(xs) == n &*& forall(xs, (bounded_span)(size)) == true;
+    //@ ensures lex_text(s, bs) &*& lex_result(tokens, xs) &*& (result != 0) == classified_change(bs, xs, name_2);
+before for (int64_t i => fixpoint(lex_span, bool) safe = (read_only_token)(bs, name_2);
+after i++) => invariant lex_text(s, bs) &*& lex_result(tokens, xs) &*& 0 <= i &*& i <= n &*& forall(drop(i, xs), safe) == forall(xs, safe);
+before LexWord word_2 => drop_n_plus_one(i, xs);
+before LexWord word_2 => forall_mem(nth(i, xs), xs, (bounded_span)(size));
+before while (at_2 => list<int> rest = after_path(drop(nth(i, xs).end, bs));
+after while (at_2 < size) => invariant lex_text(s, bs) &*& 0 <= at_2 &*& at_2 <= size &*& after_path(drop(at_2, bs)) == rest;
+before if (!(hilen => drop_n_plus_one(at_2, bs);
+before for (int64_t j => list<int> ops = operator_indices();
+after j++) => invariant lex_text(s, bs) &*& 0 <= j &*& j <= 9 &*&
+after j++) => forall(drop(j, ops), (not_operator)(rest)) == forall(ops, (not_operator)(rest));
+before int64_t op_2 => drop_n_plus_one(j, ops);
+before int64_t op_2 => operator_index(ops, 0, j);
+
+@@declarations
+/*@
+fixpoint int assignment_position(list<int> bs, int at) {
+    switch (bs) {
+        case nil: return -1;
+        case cons(b, tail): return length(tail) < 2 || b == 34 ? -1 :
+            b == 32 && nth(0, tail) == 61 && nth(1, tail) == 32 ? at : assignment_position(tail, at + 1);
+    }
+}
+
+fixpoint list<char> marker(int k) {
+    return k == 0 ? "->" : k == 1 ? "*" : k == 2 ? "(" : "[";
+}
+
+fixpoint bool indirect_target(list<int> head_bytes) {
+    return includes_ascii(head_bytes, "->") || includes_ascii(head_bytes, "*") ||
+        includes_ascii(head_bytes, "(") || includes_ascii(head_bytes, "[");
+}
+
+fixpoint bool classified_store(list<int> bs, bool declares) {
+    return !declares && assignment_position(bs, 0) >= 0 &&
+        indirect_target(take(assignment_position(bs, 0) + 1, bs));
+}
+
+lemma void short_assignment(list<int> bs, int at)
+    requires true;
+    ensures length(bs) >= 3 || assignment_position(bs, at) == -1;
+{
+    switch (bs) { case nil: case cons(x, xs): }
+}
+@*/
+
+bool store_marker(int s, int64_t last, int k);
+    //@ requires lex_text(s, ?bs) &*& 0 <= last &*& last < length(bs) &*& 0 <= k &*& k < 4;
+    //@ ensures lex_text(s, bs) &*& result == includes_ascii(take(last + 1, bs), marker(k));
+
+@@int64_t lex_assigned_at(int text_2, int64_t size)
+    //@ requires lex_text(text_2, ?bs) &*& length(bs) == size;
+    //@ ensures lex_text(text_2, bs) &*& result == assignment_position(bs, 0) &*& -1 <= result &*& (result == -1 || result < size - 2);
+after i_2++) => invariant lex_text(text_2, bs) &*& 0 <= i_2 &*& i_2 <= size &*& assignment_position(drop(i_2, bs), i_2) == assignment_position(bs, 0);
+before if (lex_byte(text_2, i_2) == 32 => drop_n_plus_one(i_2, bs);
+before if (lex_byte(text_2, i_2) == 32 => drop_n_plus_one(i_2 + 1, bs);
+before if (lex_byte(text_2, i_2) == 32 => drop_n_plus_one(i_2 + 2, bs);
+before2 return -1; => short_assignment(drop(i_2, bs), i_2);
+
+@@int32_t lex_stores(int text_2, int64_t size, bool declares)
+    //@ requires lex_text(text_2, ?bs) &*& length(bs) == size;
+    //@ ensures lex_text(text_2, bs) &*& (result != 0) == classified_store(bs, declares);
+
+@@declarations
+/*@
+fixpoint bool text_changes(list<int> bs, int name) {
+    return classified_change(bs, scan_bytes(bs, 0, outside), name);
+}
+
+fixpoint int text_effects(list<int> bs) {
+    return count(scan_bytes(bs, 0, outside), (counted_call)(bs));
+}
+
+fixpoint bool text_wild(list<int> bs) {
+    return !forall(scan_bytes(bs, 0, outside), (no_user_call)(bs)) || indirect_call(bs);
+}
+
+fixpoint bool text_unchanged(list<int> bs, int name) {
+    return !text_changes(bs, name);
+}
+@*/
+
+void end_tokens(Array *tokens);
+    //@ requires lex_result(tokens, ?xs);
+    //@ ensures true;
+
+static bool checked_change(int s, int64_t name)
+    //@ requires lex_text(s, ?bs) &*& length(bs) <= INT64_MAX - 2;
+    //@ ensures result == text_changes(bs, name);
+{
+    int64_t size = lex_size(s);
+    Array *tokens = lex_words(s, size);
+    int64_t n = lex_count(tokens);
+    bool changed = lex_changes(s, tokens, size, n, name) != 0;
+    end_tokens(tokens);
+    end_view(s);
+    return changed;
+}
+
+static bool checked_wild(int s)
+    //@ requires lex_text(s, ?bs) &*& length(bs) <= INT64_MAX - 2;
+    //@ ensures result == text_wild(bs);
+{
+    int64_t size = lex_size(s);
+    Array *tokens = lex_words(s, size);
+    int64_t n = lex_count(tokens);
+    bool wild = lex_wild(s, tokens, size, n) != 0;
+    end_tokens(tokens);
+    end_view(s);
+    return wild;
+}

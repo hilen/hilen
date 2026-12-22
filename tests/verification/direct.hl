@@ -1,0 +1,11 @@
+Base { items: [Text] }
+Base {
+    keep -> [Base] = [self]
+}
+Child: Base { extra: [Text] }
+
+main {
+    child = Child { items: ["base"] extra: ["child"] }
+    kept = child.keep
+    print(kept[0].items)
+}

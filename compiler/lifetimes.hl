@@ -69,6 +69,8 @@ LifetimePlan {
     views: [I64] = []
     origins: [I64] = []
     live: [[I64]]
+    live_after: [I64: [I64]] = [:]
+    has_drops: Bool = false
 }
 
 LifetimePlan {
@@ -76,6 +78,9 @@ LifetimePlan {
         plan = LifetimePlan { owning: [] roles: [] modes: [] changed_locals: Set<I64>() uses: [] places: [] forwards: [] elements: [] live: [] }
         for ty = 0..p.types.count {
             item = p.types[ty]
+            if item.destructor >= 0 {
+                plan.has_drops = true
+            }
             plan.owning.append(item.c_options.contains("ownership") or ty == TEXT_TYPE or item.element >= 0 or item.mapped >= 0 or item.shared >= 0 or item.heap >= 0 or item.destructor >= 0 or item.family == "Function")
         }
         changed = true
@@ -205,6 +210,9 @@ LifetimePlan {
 
     // At a loop back edge the next iteration can still read an outer loan.
     reads(p: TypedProgram, block: I64, after: [I64], record: Bool) -> [I64] {
+        if record and has_drops and not after.is_empty {
+            live_after[block] = after.clone()
+        }
         needed = after.clone()
         i = p.blocks[block].statements.count
         while i > 0 {
@@ -541,6 +549,7 @@ LifetimeCheck {
     empty: [I64]
     effects: HeapEffects = HeapEffects {}
     heap_walks: [I64] = []
+    heap_checks: [HeapLoanCheck] = []
 }
 
 LifetimeCheck {
@@ -734,7 +743,7 @@ LifetimeCheck {
                 return Ok
             }
         }
-        heap_slice(p, id)?
+        heap_slice(p, id)
         floor = loans.count
         for arg in expr.args {
             if expr.kind == SyntaxKind.Call or expr.kind == SyntaxKind.MethodCall {
@@ -932,7 +941,9 @@ LifetimeCheck {
                 break
             }
             current = id
-            heap_step(p, id)?
+            if not heap_walks.is_empty or not effects.loans.is_empty and not plan.live[id].is_empty {
+                heap_checks.append(HeapLoanCheck.Statement(id heap_walks.clone()))
+            }
             inner = LoopLife { floor: active.count before: [] breaks: [] }
             if step.kind == SyntaxKind.WhileLoop {
                 inner.before = moved.clone()
@@ -988,11 +999,15 @@ LifetimeCheck {
                     }
                 }
                 info.exits[id] = cleanup(scope.floor)
+                heap_cleanup(p, info.exits[id], plan.live[id])
                 falls = false
             }
         }
         if falls {
             info.drops[index] = cleanup(floor)
+            if plan.has_drops {
+                heap_cleanup(p, info.drops[index], plan.live_after.get(index).value_or([]))
+            }
         }
         floors.remove(floors.count - 1)
         while active.count > floor {
@@ -1019,7 +1034,33 @@ LifetimeCheck {
     }
 }
 
+valid_inputs(inputs: [I64], limit: I64) -> Bool {
+    for input in inputs {
+        if input < 0 or input >= limit {
+            return false
+        }
+    }
+    true
+}
+
+ordered_inputs(program: TypedProgram) -> Bool {
+    for i = 0..program.expressions.count {
+        if not valid_inputs(program.expressions[i].args, i) {
+            return false
+        }
+    }
+    for i = 0..program.statements.count {
+        if not valid_inputs(program.statements[i].args, program.expressions.count) {
+            return false
+        }
+    }
+    true
+}
+
 check_ownership(program: TypedProgram) -> Result {
+    if not ordered_inputs(program) {
+        return Err("invalid expression order before lifetime analysis")
+    }
     plan = LifetimePlan.new(program)
     info = ProgramOwnership.new
     for i = 0..program.statements.count { info.exits.append([]) }
@@ -1029,5 +1070,6 @@ check_ownership(program: TypedProgram) -> Result {
     check.effects.collect(program, check.plan)
     for f in program.functions { check.function(program, f)? }
     program.ownership = check.info
-    Ok
+    loans = HeapLoanPass { plan: check.plan effects: check.effects }
+    loans.run(program, check.heap_checks)
 }

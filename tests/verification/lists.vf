@@ -1,0 +1,142 @@
+
+@@declarations
+/*@
+inductive push_info = push_info(bool gone, bool push, int parts, int target, int kind, int value, int mentions);
+inductive construction = untouched | grouped(int kind, list<int> values, list<int> taken);
+
+fixpoint int target_count(push_info line) { return line.mentions; }
+predicate push_input(int name, list<push_info> lines, list<int> effects);
+predicate log_items(Array *a, list<int> ids);
+predicate rendered(Array *a, int name, int kind, list<int> values);
+predicate waiting(int id, int name, int kind, list<int> values);
+predicate list_change(int id, int name, construction edit);
+
+fixpoint construction gathered(int kind, list<int> values, list<int> taken) {
+    return values == nil ? untouched : grouped(kind, values, taken);
+}
+
+fixpoint bool compatible(push_info l, int name, int kind, list<int> effects) {
+    return l.push && l.parts >= 3 && l.target == name && (kind == 0 || kind == l.kind) &&
+        !mem(l.value, effects) && l.mentions == 1;
+}
+
+fixpoint construction collect_pushes(list<push_info> ls, int at, int name, list<int> effects, int kind, list<int> values, list<int> taken) {
+    switch (ls) {
+        case nil: return gathered(kind, values, taken);
+        case cons(l, rest): return l.gone ? collect_pushes(rest, at + 1, name, effects, kind, values, taken) :
+            compatible(l, name, kind, effects) ?
+                collect_pushes(rest, at + 1, name, effects, l.kind, append(values, cons(l.value, nil)), append(taken, cons(at, nil))) :
+                gathered(kind, values, taken);
+    }
+}
+
+fixpoint bool ordered_batch(list<push_info> ls, int id, int limit, int name, int kind, list<int> effects, list<int> values, list<int> taken) {
+    switch (taken) {
+        case nil: return values == nil;
+        case cons(at, rest): return id < at && at < limit && !nth(at, ls).gone &&
+            nth(at, ls).kind == kind && compatible(nth(at, ls), name, kind, effects) &&
+            values != nil && head(values) == nth(at, ls).value &&
+            ordered_batch(ls, id, at, name, kind, effects, tail(values), rest);
+    }
+}
+
+lemma void extend_limit(list<push_info> ls, int id, int limit, int later, int name, int kind, list<int> effects, list<int> values, list<int> taken)
+    requires ordered_batch(ls, id, limit, name, kind, effects, values, taken) == true &*& limit <= later;
+    ensures ordered_batch(ls, id, later, name, kind, effects, values, taken) == true;
+{
+    switch (taken) { case nil: case cons(at, rest): }
+}
+
+fixpoint bool ordered_change(list<push_info> ls, int id, int name, list<int> effects, construction edit) {
+    switch (edit) {
+        case untouched: return true;
+        case grouped(kind, values, taken): return kind != 0 && values != nil &&
+            ordered_batch(ls, id, length(ls), name, kind, effects, reverse(values), reverse(taken));
+    }
+}
+@*/
+
+bool push_gone(int64_t at);
+    //@ requires push_input(?name, ?ls, ?eff) &*& 0 <= at &*& at < length(ls);
+    //@ ensures push_input(name, ls, eff) &*& result == nth(at, ls).gone;
+bool push_line(int64_t at);
+    //@ requires push_input(?name, ?ls, ?eff) &*& 0 <= at &*& at < length(ls);
+    //@ ensures push_input(name, ls, eff) &*& result == nth(at, ls).push;
+int64_t part_count(int64_t at);
+    //@ requires push_input(?name, ?ls, ?eff) &*& 0 <= at &*& at < length(ls) &*& nth(at, ls).push == true;
+    //@ ensures push_input(name, ls, eff) &*& result == nth(at, ls).parts;
+int compare_target(int64_t at, int64_t name);
+    //@ requires push_input(name, ?ls, ?eff) &*& 0 <= at &*& at < length(ls) &*& nth(at, ls).parts >= 3;
+    //@ ensures push_input(name, ls, eff) &*& (result == 0) == (nth(at, ls).target == name);
+int compare_kind(int64_t at, int64_t kind);
+    //@ requires push_input(?name, ?ls, ?eff) &*& 0 <= at &*& at < length(ls) &*& nth(at, ls).parts >= 3;
+    //@ ensures push_input(name, ls, eff) &*& (result == 0) == (nth(at, ls).kind == kind);
+int64_t push_kind(int64_t at);
+    //@ requires push_input(?name, ?ls, ?eff) &*& 0 <= at &*& at < length(ls) &*& nth(at, ls).parts >= 3;
+    //@ ensures push_input(name, ls, eff) &*& result == nth(at, ls).kind &*& result != 0;
+int64_t push_value(int64_t at, int64_t kind, int64_t name);
+    /*@ requires push_input(name, ?ls, ?eff) &*& 0 <= at &*& at < length(ls) &*& nth(at, ls).parts >= 3 &*&
+        nth(at, ls).target == name &*& nth(at, ls).kind == kind; @*/
+    //@ ensures push_input(name, ls, eff) &*& result == nth(at, ls).value;
+int push_reach(int64_t value);
+    //@ requires push_input(?name, ?ls, ?eff);
+    //@ ensures push_input(name, ls, eff) &*& (result == Reach_value_EFFECTS) == mem(value, eff);
+
+Array *new_log(void);
+    //@ requires true;
+    //@ ensures result->count |-> 0 &*& log_items(result, nil);
+void record_push(Array *a, int64_t id);
+    //@ requires a->count |-> ?n &*& log_items(a, ?ids) &*& n == length(ids) &*& n < INT64_MAX;
+    //@ ensures a->count |-> n + 1 &*& log_items(a, append(ids, cons(id, nil)));
+int64_t log_at(Array *a, int64_t i);
+    //@ requires log_items(a, ?ids) &*& 0 <= i &*& i < length(ids);
+    //@ ensures log_items(a, ids) &*& result == nth(i, ids);
+void finish_log(Array *a);
+    //@ requires a->count |-> ?n &*& log_items(a, ?ids) &*& n == length(ids);
+    //@ ensures true;
+Array *render_list(int64_t name, int64_t kind, Array *a);
+    //@ requires log_items(a, ?values) &*& values != nil &*& kind != 0;
+    //@ ensures log_items(a, values) &*& rendered(result, name, kind, values);
+void write_list(int64_t id, Array *a);
+    //@ requires rendered(a, ?name, ?kind, ?values) &*& list_change(id, name, untouched);
+    //@ ensures waiting(id, name, kind, values);
+void rescan_list(int64_t size, int64_t id);
+    //@ requires waiting(id, ?name, ?kind, ?values) &*& 0 <= id &*& id < size;
+    //@ ensures list_change(id, name, grouped(kind, values, nil));
+void mark_push(int64_t at);
+    //@ requires list_change(?id, ?name, grouped(?kind, ?values, ?marked));
+    //@ ensures list_change(id, name, grouped(kind, values, append(marked, cons(at, nil))));
+
+@@void tidy_lists(int64_t self_2, int64_t id_2, int64_t name_2)
+    /*@ requires push_input(name_2, ?ls, ?eff) &*& self_2 == length(ls) &*&
+        current_index(self_2, name_2, length(ls), ?history, ?ids) &*&
+        map(target_count, ls) == map((occurrences)(name_2), current_snapshot(name_2, history).lines) &*& 0 <= id_2 &*& id_2 < self_2 &*&
+        list_change(id_2, name_2, untouched); @*/
+    /*@ ensures current_index(self_2, name_2, length(ls), history, ids) &*&
+        push_input(name_2, ls, eff) &*&
+        list_change(id_2, name_2, ?edit) &*& edit == collect_pushes(drop(id_2 + 1, ls), id_2 + 1, name_2, eff, 0, nil, nil) &*&
+        ordered_change(ls, id_2, name_2, eff, edit) == true; @*/
+before if (push_gone => projected_at(ls, target_count, next_2);
+before if (push_gone => projected_at(current_snapshot(name_2, history).lines, (occurrences)(name_2), next_2);
+before while => open current_index(self_2, name_2, length(ls), history, ids);
+before while => close current_index(self_2, name_2, length(ls), history, ids);
+before while => construction goal = collect_pushes(drop(id_2 + 1, ls), id_2 + 1, name_2, eff, 0, nil, nil);
+after while (next_2 < self_2) => invariant push_input(name_2, ls, eff) &*& current_index(self_2, name_2, length(ls), history, ids) &*& id_2 < next_2 &*& next_2 <= self_2 &*&
+after while (next_2 < self_2) => values_2->count |-> ?n &*& taken_2->count |-> n &*& 0 <= n &*& n < next_2 &*&
+after while (next_2 < self_2) => log_items(values_2, ?values) &*& log_items(taken_2, ?taken) &*& n == length(values) &*& n == length(taken) &*&
+after while (next_2 < self_2) => (kind_2 == 0) == (n == 0) &*& (values == nil) == (n == 0) &*&
+after while (next_2 < self_2) => (taken == nil) == (n == 0) &*& ordered_batch(ls, id_2, next_2, name_2, kind_2, eff, reverse(values), reverse(taken)) == true &*&
+after while (next_2 < self_2) => goal == collect_pushes(drop(next_2, ls), next_2, name_2, eff, kind_2, values, taken);
+before if (push_gone => drop_n_plus_one(next_2, ls);
+before if (push_gone => int prior = kind_2;
+before if (push_gone => int current = next_2;
+before continue; => extend_limit(ls, id_2, current, next_2, name_2, prior, eff, reverse(values), reverse(taken));
+before kind_2 = t => if (prior == 0) { assert values == nil; assert taken == nil; }
+before record_push(values_2 => reverse_append(values, cons(nth(current, ls).value, nil));
+before record_push(taken_2 => reverse_append(taken, cons(next_2, nil));
+before if (values_2->count => assert log_items(values_2, ?items) &*& log_items(taken_2, ?indices);
+before if (values_2->count => assert goal == gathered(kind_2, items, indices);
+before rescan_list => extend_limit(ls, id_2, next_2, self_2, name_2, kind_2, eff, reverse(items), reverse(indices));
+after i++) => invariant taken_2->count |-> length(indices) &*& log_items(taken_2, indices) &*& 0 <= i &*& i <= length(indices) &*&
+after i++) => list_change(id_2, name_2, grouped(kind_2, items, take(i, indices)));
+before mark_push => take_plus_one(i, indices);

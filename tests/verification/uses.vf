@@ -1,0 +1,760 @@
+
+@@declarations
+/*@
+inductive use_word = use_word(int spelling, list<int> text, lex_span token);
+
+fixpoint int spelling_id(list<int> bytes);
+
+fixpoint use_word word_from_span(list<int> bs, lex_span span) {
+    return use_word(spelling_id(drop(span.start, take(span.end, bs))), bs, span);
+}
+
+fixpoint list<use_word> line_words(list<int> bs) {
+    return map((word_from_span)(bs), scan_bytes(bs, 0, outside));
+}
+
+fixpoint bool is_field(use_word w) {
+    return field_token(w.text, w.token.start);
+}
+inductive index_line = index_line(bool gone, list<use_word> words);
+
+fixpoint bool matches_use(int name, use_word w) {
+    return w.spelling == name && !is_field(w);
+}
+
+fixpoint bool live_use(list<index_line> ls, int name, int id) {
+    return 0 <= id && id < length(ls) && !nth(id, ls).gone &&
+        count(nth(id, ls).words, (matches_use)(name)) > 0;
+}
+
+fixpoint bool valid_use_id(int n, int id) { return 0 <= id && id < n; }
+
+predicate index_state(int s; fixpoint(int, list<int>) table);
+predicate indexed_lines(int s; list<index_line> ls);
+predicate use_input(int s, int name; list<index_line> ls, list<int> ids) =
+    index_state(s, ?table) &*& indexed_lines(s, ls) &*& ids == table(name);
+predicate use_output(Array *a; list<int> ids) =
+    a->count |-> ?n &*& a->data |-> ?p &*& integers_(p, 8, true, n, ids) &*&
+    length(ids) == n &*& (n == 0 || has_type(p, &typeid(int64_t)));
+
+lemma void selected_ids(list<int> ids, fixpoint(int, bool) p, int id)
+    requires distinct(ids) == true;
+    ensures distinct(filter(p, ids)) == true &*& mem(id, filter(p, ids)) == (mem(id, ids) && p(id));
+{
+    switch (ids) {
+        case nil:
+        case cons(x, xs):
+            selected_ids(xs, p, id);
+            selected_ids(xs, p, x);
+    }
+}
+@*/
+
+int64_t use_size(int64_t s, int64_t id);
+    //@ requires use_input(s, ?name, ?ls, ?ids) &*& 0 <= id &*& id < length(ls);
+    //@ ensures use_input(s, name, ls, ids) &*& result == length(nth(id, ls).words);
+int64_t use_name(int64_t s, int64_t id, int64_t i);
+    //@ requires use_input(s, ?name, ?ls, ?ids) &*& 0 <= id &*& id < length(ls) &*& 0 <= i &*& i < length(nth(id, ls).words);
+    //@ ensures use_input(s, name, ls, ids) &*& result == nth(i, nth(id, ls).words).spelling;
+int view_word(int64_t s, int64_t id, int64_t i);
+    //@ requires use_input(s, ?name, ?ls, ?ids) &*& 0 <= id &*& id < length(ls) &*& 0 <= i &*& i < length(nth(id, ls).words);
+    //@ ensures use_input(s, name, ls, ids) &*& lex_text(result, nth(i, nth(id, ls).words).text);
+int64_t word_start(int64_t s, int64_t id, int64_t i);
+    //@ requires use_input(s, ?name, ?ls, ?ids) &*& 0 <= id &*& id < length(ls) &*& 0 <= i &*& i < length(nth(id, ls).words);
+    /*@ ensures use_input(s, name, ls, ids) &*& result == nth(i, nth(id, ls).words).token.start &*&
+        0 <= result &*& result < length(nth(i, nth(id, ls).words).text); @*/
+void end_view(int text);
+    //@ requires lex_text(text, ?bs);
+    //@ ensures true;
+static bool use_member(int64_t s, int64_t id, int64_t i)
+    //@ requires use_input(s, ?name, ?ls, ?ids) &*& 0 <= id &*& id < length(ls) &*& 0 <= i &*& i < length(nth(id, ls).words);
+    //@ ensures use_input(s, name, ls, ids) &*& result == is_field(nth(i, nth(id, ls).words));
+{
+    int text = view_word(s, id, i);
+    int64_t start = word_start(s, id, i);
+    bool field = lex_member(text, start) != 0;
+    end_view(text);
+    return field;
+}
+bool use_gone(int s, int64_t id);
+    //@ requires use_input(s, ?name, ?ls, ?ids) &*& 0 <= id &*& id < length(ls);
+    //@ ensures use_input(s, name, ls, ids) &*& result == nth(id, ls).gone;
+int64_t use_candidates(int s, int64_t name);
+    //@ requires use_input(s, name, ?ls, ?ids);
+    //@ ensures use_input(s, name, ls, ids) &*& result == length(ids);
+int64_t use_candidate(int s, int64_t name, int64_t i);
+    //@ requires use_input(s, name, ?ls, ?ids) &*& 0 <= i &*& i < length(ids);
+    //@ ensures use_input(s, name, ls, ids) &*& result == nth(i, ids);
+Array *use_empty(void);
+    //@ requires true;
+    //@ ensures result != 0 &*& use_output(result, nil);
+void use_push(Array *a, int64_t id);
+    //@ requires use_output(a, ?ids) &*& length(ids) < INT64_MAX;
+    //@ ensures use_output(a, append(ids, cons(id, nil)));
+
+@@int64_t use_count(int64_t self_2, int64_t id_2, int64_t name_2)
+    //@ requires use_input(self_2, ?indexed, ?ls, ?ids) &*& 0 <= id_2 &*& id_2 < length(ls);
+    //@ ensures use_input(self_2, indexed, ls, ids) &*& result == count(nth(id_2, ls).words, (matches_use)(name_2));
+before for (int64_t i => list<use_word> ws = nth(id_2, ls).words;
+after i++) => invariant use_input(self_2, indexed, ls, ids) &*& 0 <= i &*& i <= size &*& 0 <= found_2 &*& found_2 <= i &*&
+after i++) => found_2 + count(drop(i, ws), (matches_use)(name_2)) == count(ws, (matches_use)(name_2));
+before int64_t word_2 => drop_n_plus_one(i, ws);
+
+@@declarations
+/*@
+fixpoint list<int> put_id(list<int> stack, int x) {
+    switch (stack) {
+        case nil: return cons(x, nil);
+        case cons(y, ys): return x < y ? cons(y, put_id(ys, x)) : cons(x, stack);
+    }
+}
+
+fixpoint list<int> order_ids(list<int> ids) {
+    return reverse(fold_left(nil, put_id, ids));
+}
+
+fixpoint bool descending_ids(list<int> xs) {
+    switch (xs) {
+        case nil: return true;
+        case cons(x, rest): return (rest == nil || head(rest) < x) && descending_ids(rest);
+    }
+}
+
+fixpoint bool separate_ids(list<int> xs, list<int> rest) {
+    switch (rest) {
+        case nil: return true;
+        case cons(x, tail): return !mem(x, xs) && separate_ids(xs, tail);
+    }
+}
+
+lemma void put_member(list<int> xs, int x, int id)
+    requires true;
+    ensures mem(id, put_id(xs, x)) == (id == x || mem(id, xs));
+{
+    switch (xs) {
+        case nil:
+        case cons(y, ys): put_member(ys, x, id);
+    }
+}
+
+lemma void put_separate(list<int> xs, int x, list<int> rest)
+    requires separate_ids(xs, rest) == true &*& !mem(x, rest);
+    ensures separate_ids(put_id(xs, x), rest) == true;
+{
+    switch (rest) {
+        case nil:
+        case cons(y, ys):
+            put_member(xs, x, y);
+            put_separate(xs, x, ys);
+    }
+}
+
+lemma void put_descending(list<int> xs, int x)
+    requires descending_ids(xs) == true &*& !mem(x, xs);
+    ensures descending_ids(put_id(xs, x)) == true &*& put_id(xs, x) != nil &*&
+        head(put_id(xs, x)) == (xs == nil || head(xs) < x ? x : head(xs));
+{
+    switch (xs) {
+        case nil:
+        case cons(y, ys): if (x < y) { put_descending(ys, x); }
+    }
+}
+
+lemma void ordered_members(list<int> xs, list<int> rest, int id)
+    requires descending_ids(xs) == true &*& distinct(rest) == true &*& separate_ids(xs, rest) == true;
+    ensures descending_ids(fold_left(xs, put_id, rest)) == true &*&
+        mem(id, fold_left(xs, put_id, rest)) == (mem(id, xs) || mem(id, rest));
+{
+    switch (rest) {
+        case nil:
+        case cons(x, tail):
+            put_descending(xs, x);
+            put_member(xs, x, id);
+            put_separate(xs, x, tail);
+            ordered_members(put_id(xs, x), tail, id);
+    }
+}
+
+lemma void empty_separate(list<int> xs)
+    requires true;
+    ensures separate_ids(nil, xs) == true;
+{
+    switch (xs) {
+        case nil:
+        case cons(x, tail): empty_separate(tail);
+    }
+}
+
+lemma void reversed_member(list<int> xs, int id)
+    requires true;
+    ensures mem(id, reverse(xs)) == mem(id, xs);
+{
+    switch (xs) {
+        case nil:
+        case cons(x, tail): reversed_member(tail, id);
+    }
+}
+
+fixpoint list<int> holder_ids(list<index_line> ls, int name, list<int> ids) {
+    return order_ids(filter((live_use)(ls, name), ids));
+}
+
+lemma void exact_holders(list<index_line> ls, int name, list<int> ids, int id)
+    requires distinct(ids) == true &*& (live_use(ls, name, id) ? mem(id, ids) == true : true);
+    ensures descending_ids(reverse(holder_ids(ls, name, ids))) == true &*&
+        mem(id, holder_ids(ls, name, ids)) == live_use(ls, name, id);
+{
+    selected_ids(ids, (live_use)(ls, name), id);
+    list<int> hits = filter((live_use)(ls, name), ids);
+    empty_separate(hits);
+    ordered_members(nil, hits, id);
+    reversed_member(fold_left(nil, put_id, hits), id);
+}
+
+lemma void write_slot(list<int> left, int hole, list<int> right, int x)
+    requires true;
+    ensures update(length(left), x, append(left, cons(hole, right))) == append(left, cons(x, right)) &*&
+        nth(length(left), append(left, cons(hole, right))) == hole;
+{
+    switch (left) {
+        case nil:
+        case cons(y, ys): write_slot(ys, hole, right, x);
+    }
+}
+
+lemma void stack_top(list<int> stack, list<int> right)
+    requires true;
+    ensures length(reverse(stack)) == length(stack) &*&
+        (stack == nil ? true : nth(length(stack) - 1, append(reverse(stack), right)) == head(stack) &&
+        append(reverse(stack), right) == append(reverse(tail(stack)), cons(head(stack), right)));
+{
+    switch (stack) {
+        case nil:
+        case cons(y, ys):
+            stack_top(ys, cons(y, right));
+            append_assoc(reverse(ys), cons(y, nil), right);
+            write_slot(reverse(ys), y, right, y);
+    }
+}
+@*/
+
+Array *use_copy(Array *a);
+    //@ requires use_output(a, ?ids);
+    //@ ensures use_output(result, ids);
+
+@@Array *use_sort(Array *found_2)
+    //@ requires use_output(found_2, ?ids);
+    //@ ensures use_output(result, order_ids(ids));
+before for (int64_t h_i => open use_output(ordered, ids);
+before for (int64_t h_i => assert ordered->count |-> ?n;
+before for (int64_t h_i => assert ordered->data |-> ?p;
+before for (int64_t h_i => if (n == 0) { switch (ids) { case nil: case cons(x, xs): } } else { drop_n_plus_one(0, ids); take_plus_one(0, ids); }
+after h_i++) => invariant ordered->count |-> n &*& ordered->data |-> p &*& 1 <= h_i &*& (n == 0 ? h_i == 1 &*& integers_(p, 8, true, n, ids) :
+after h_i++) => h_i <= n &*& integers_(p, 8, true, n, append(order_ids(take(h_i, ids)), drop(h_i, ids))) &*& length(order_ids(take(h_i, ids))) == h_i);
+before int64_t h_next => list<int> sorted = fold_left(nil, put_id, take(h_i, ids));
+before int64_t h_next => list<int> rest = drop(h_i + 1, ids);
+before int64_t h_next => drop_n_plus_one(h_i, ids);
+before int64_t h_next => stack_top(sorted, drop(h_i, ids));
+before int64_t h_next => write_slot(reverse(sorted), nth(h_i, ids), rest, 0);
+before while (h_j => take_plus_one(h_i, ids);
+before while (h_j => fold_left_append(nil, put_id, take(h_i, ids), cons(h_next, nil));
+after h_items[h_j - 1]) => invariant 0 <= h_j &*& h_j <= h_i &*& integers_(p, 8, true, n, ?data) &*&
+after h_items[h_j - 1]) => exists<list<int> >(?left) &*& exists<list<int> >(?right) &*& exists<int>(?hole) &*&
+after h_items[h_j - 1]) => length(left) == h_j &*& data == append(reverse(left), cons(hole, right)) &*&
+after h_items[h_j - 1]) => append(reverse(put_id(left, h_next)), right) == append(order_ids(take(h_i + 1, ids)), rest) &*&
+after h_items[h_j - 1]) => (left == nil || nth(h_j - 1, data) == head(left));
+before while (h_j => close exists(sorted);
+before while (h_j => close exists(rest);
+before while (h_j => close exists<int>(h_next);
+before2 h_items[h_j] = => open exists(left);
+before2 h_items[h_j] = => open exists(right);
+before2 h_items[h_j] = => open exists<int>(hole);
+before h_items[h_j] = h_items => switch (left) { case nil: case cons(y, ys): }
+before h_items[h_j] = h_items => stack_top(left, cons(head(left), right));
+before h_items[h_j] = h_items => write_slot(reverse(left), hole, right, head(left));
+before h_items[h_j] = h_items => append_assoc(reverse(put_id(tail(left), h_next)), cons(head(left), nil), right);
+before h_items[h_j] = h_items => stack_top(tail(left), cons(head(left), cons(head(left), right)));
+before h_items[h_j] = h_items => close exists(tail(left));
+before h_items[h_j] = h_items => close exists(cons(head(left), right));
+before h_items[h_j] = h_items => close exists(head(left));
+before h_items[h_j] = h_next => switch (left) { case nil: case cons(y, ys): }
+before h_items[h_j] = h_next => stack_top(left, right);
+before h_items[h_j] = h_next => write_slot(reverse(left), hole, right, h_next);
+before h_items[h_j] = h_next => append_assoc(reverse(left), cons(h_next, nil), right);
+before return ordered => close use_output(ordered, order_ids(ids));
+
+@@Array *use_holders(int self_2, int64_t name_2)
+    /*@ requires use_input(self_2, name_2, ?ls, ?ids) &*& distinct(ids) == true &*&
+        forall(ids, (valid_use_id)(length(ls))) == true; @*/
+    /*@ ensures use_input(self_2, name_2, ls, ids) &*& use_output(result, holder_ids(ls, name_2, ids)); @*/
+before for (int64_t i => fixpoint(int, bool) live = (live_use)(ls, name_2);
+after i++) => invariant use_input(self_2, name_2, ls, ids) &*& 0 <= i &*& i <= n &*& use_output(found_2, ?done) &*&
+after i++) => length(done) <= i &*& append(done, filter(live, drop(i, ids))) == filter(live, ids);
+before if (use_gone => drop_n_plus_one(i, ids);
+before if (use_gone => forall_mem(id_2, ids, (valid_use_id)(length(ls)));
+before for (int64_t j => list<use_word> ws = nth(id_2, ls).words;
+after j++) => invariant use_input(self_2, name_2, ls, ids) &*& use_output(found_2, done) &*& 0 <= j &*& j <= size &*&
+after j++) => count(drop(j, ws), (matches_use)(name_2)) == count(ws, (matches_use)(name_2));
+before int64_t word_2 => drop_n_plus_one(j, ws);
+before use_push => count_nonnegative(drop(j + 1, ws), (matches_use)(name_2));
+before use_push => append_assoc(done, cons(id_2, nil), filter(live, drop(i + 1, ids)));
+before return use_sort => selected_ids(ids, live, 0);
+
+@@declarations
+/*@
+fixpoint int use_spelling(use_word w) { return w.spelling; }
+
+fixpoint list<int> record_id(list<int> ids, int id, bool seen) {
+    return seen && !mem(id, ids) ? append(ids, cons(id, nil)) : ids;
+}
+
+fixpoint list<int> index_update(fixpoint(int, list<int>) table, int key, list<int> ids, int name) {
+    return key == name ? ids : table(name);
+}
+
+predicate new_words(int s, int name, list<use_word> ws) =
+    lex_text(s, ?bs) &*& length(bs) <= INT64_MAX - 2 &*& ws == line_words(bs);
+predicate scan_words(int s, int name, list<use_word> ws) =
+    lex_text(s, ?bs) &*& lex_result(?a, scan_bytes(bs, 0, outside)) &*& ws == line_words(bs);
+predicate pending_line(int s, int at, list<index_line> ls, bool added);
+fixpoint list<index_line> refreshed_lines(list<index_line> ls, int at, bool added, list<use_word> ws) {
+    return added ? append(ls, cons(index_line(false, ws), nil)) : update(at, index_line(nth(at, ls).gone, ws), ls);
+}
+
+lemma void record_step(list<int> ids, int id, bool now, bool later)
+    requires true;
+    ensures record_id(record_id(ids, id, now), id, later) == record_id(ids, id, now || later);
+{
+}
+@*/
+
+int64_t lex_size(int s);
+    //@ requires lex_text(s, ?bs);
+    //@ ensures lex_text(s, bs) &*& result == length(bs);
+int64_t lex_count(Array *a);
+    //@ requires lex_result(a, ?tokens);
+    //@ ensures lex_result(a, tokens) &*& result == length(tokens);
+static int64_t index_words(int s)
+    //@ requires new_words(s, ?name, ?ws);
+    //@ ensures scan_words(s, name, ws) &*& result == length(ws);
+{
+    //@ open new_words(s, name, ws);
+    int64_t size = lex_size(s);
+    Array *tokens = lex_words(s, size);
+    int64_t n = lex_count(tokens);
+    //@ close scan_words(s, name, ws);
+    return n;
+}
+int64_t index_key(int s, int64_t i);
+    //@ requires scan_words(s, ?name, ?ws) &*& 0 <= i &*& i < length(ws);
+    //@ ensures scan_words(s, name, ws) &*& result == nth(i, ws).spelling;
+bool index_find(int s, int64_t key);
+    //@ requires index_state(s, ?table);
+    //@ ensures index_state(s, table) &*& result == (table(key) != nil);
+int64_t index_size(int s, int64_t key);
+    //@ requires index_state(s, ?table) &*& table(key) != nil;
+    //@ ensures index_state(s, table) &*& result == length(table(key)) &*& result > 0;
+int64_t index_at(int s, int64_t key, int64_t i);
+    //@ requires index_state(s, ?table) &*& 0 <= i &*& i < length(table(key));
+    //@ ensures index_state(s, table) &*& result == nth(i, table(key));
+void index_create(int s, int64_t key, int64_t id);
+    //@ requires index_state(s, ?table) &*& table(key) == nil;
+    //@ ensures index_state(s, (index_update)(table, key, cons(id, nil)));
+void index_append(int s, int64_t key, int64_t id);
+    //@ requires index_state(s, ?table) &*& table(key) != nil;
+    //@ ensures index_state(s, (index_update)(table, key, append(table(key), cons(id, nil))));
+void index_store(int s, int64_t id);
+    //@ requires scan_words(s, ?name, ?ws) &*& pending_line(s, id, ?ls, ?added);
+    //@ ensures indexed_lines(s, refreshed_lines(ls, id, added, ws));
+
+@@void use_read(int self_2, int64_t id_2)
+    //@ requires index_state(self_2, ?initial) &*& new_words(self_2, ?name, ?ws) &*& pending_line(self_2, id_2, ?ls, ?added);
+    /*@ ensures index_state(self_2, ?final_map) &*& indexed_lines(self_2, refreshed_lines(ls, id_2, added, ws)) &*&
+        final_map(name) == record_id(initial(name), id_2, mem(name, map(use_spelling, ws))); @*/
+before for (int64_t i => list<int> goal = record_id(initial(name), id_2, mem(name, map(use_spelling, ws)));
+after size; i++) => invariant scan_words(self_2, name, ws) &*& index_state(self_2, ?table) &*& 0 <= i &*& i <= size &*&
+after size; i++) => record_id(table(name), id_2, mem(name, map(use_spelling, drop(i, ws)))) == goal;
+before if (!index_find => drop_n_plus_one(i, ws);
+before if (!index_find => record_step(table(name), id_2, key == name, mem(name, map(use_spelling, drop(i + 1, ws))));
+before bool missing => mem_nth(n - 1, table(key));
+after h_i++) => invariant index_state(self_2, table) &*& 0 <= h_i &*& h_i <= n &*& position == -1 &*&
+after h_i++) => mem(id_2, drop(h_i, table(key))) == mem(id_2, table(key));
+before if (index_at => drop_n_plus_one(h_i, table(key));
+
+@@declarations
+/*@
+inductive index_edit = add_line(list<use_word> ws) | reread(int at, list<use_word> ws) | hide_line(int at);
+inductive index_snapshot = index_snapshot(list<index_line> lines, list<int> ids);
+
+fixpoint list<int> record_words(list<int> ids, int name, int at, list<use_word> ws) {
+    return record_id(ids, at, mem(name, map(use_spelling, ws)));
+}
+
+fixpoint bool legal_index_edit(int n, index_edit edit) {
+    switch (edit) {
+        case add_line(ws): return true;
+        case reread(at, ws): return valid_use_id(n, at);
+        case hide_line(at): return valid_use_id(n, at);
+    }
+}
+
+fixpoint index_snapshot apply_index_edit(index_snapshot s, int name, index_edit edit) {
+    switch (edit) {
+        case add_line(ws): return index_snapshot(append(s.lines, cons(index_line(false, ws), nil)),
+            record_words(s.ids, name, length(s.lines), ws));
+        case reread(at, ws): return index_snapshot(update(at, index_line(nth(at, s.lines).gone, ws), s.lines),
+            record_words(s.ids, name, at, ws));
+        case hide_line(at): return index_snapshot(update(at, index_line(true, nth(at, s.lines).words), s.lines), s.ids);
+    }
+}
+
+fixpoint bool indexed_at(index_snapshot s, int name, int probe) {
+    return distinct(s.ids) && forall(s.ids, (valid_use_id)(length(s.lines))) &&
+        (!live_use(s.lines, name, probe) || mem(probe, s.ids));
+}
+
+lemma void extend_ids(list<int> ids, int n, int next, int id)
+    requires distinct(ids) == true &*& forall(ids, (valid_use_id)(n)) == true &*& n <= next &*&
+        valid_use_id(next, id) == true &*& !mem(id, ids);
+    ensures distinct(append(ids, cons(id, nil))) == true &*& forall(append(ids, cons(id, nil)), (valid_use_id)(next)) == true;
+{
+    switch (ids) {
+        case nil:
+        case cons(x, xs): extend_ids(xs, n, next, id);
+    }
+}
+
+lemma void widen_ids(list<int> ids, int n)
+    requires forall(ids, (valid_use_id)(n)) == true;
+    ensures forall(ids, (valid_use_id)(n + 1)) == true;
+{
+    switch (ids) {
+        case nil:
+        case cons(x, xs): widen_ids(xs, n);
+    }
+}
+
+lemma void record_coverage(list<int> ids, int name, int n, int at, list<use_word> ws, int probe)
+    requires distinct(ids) == true &*& forall(ids, (valid_use_id)(n)) == true &*& valid_use_id(n, at) == true;
+    ensures distinct(record_words(ids, name, at, ws)) == true &*&
+        forall(record_words(ids, name, at, ws), (valid_use_id)(n)) == true &*&
+        mem(probe, record_words(ids, name, at, ws)) == (mem(probe, ids) || (probe == at && mem(name, map(use_spelling, ws)))) &*&
+        (count(ws, (matches_use)(name)) > 0 ? mem(at, record_words(ids, name, at, ws)) == true : true);
+{
+    if (count(ws, (matches_use)(name)) > 0) {
+        use_word hit = count_non_zero(ws, (matches_use)(name));
+        mem_map(hit, ws, use_spelling);
+    }
+    if (mem(name, map(use_spelling, ws)) && !mem(at, ids)) {
+        extend_ids(ids, n, n, at);
+    }
+}
+
+lemma void preserve_index(index_snapshot s, int name, int probe, index_edit edit)
+    requires indexed_at(s, name, probe) == true &*& legal_index_edit(length(s.lines), edit) == true;
+    ensures indexed_at(apply_index_edit(s, name, edit), name, probe) == true;
+{
+    int n = length(s.lines);
+    switch (edit) {
+        case add_line(ws):
+            widen_ids(s.ids, n);
+            record_coverage(s.ids, name, n + 1, n, ws, probe);
+            if (0 <= probe && probe < n) { nth_append(s.lines, cons(index_line(false, ws), nil), probe); }
+            nth_append_r(s.lines, cons(index_line(false, ws), nil), 0);
+        case reread(at, ws):
+            record_coverage(s.ids, name, n, at, ws, probe);
+        case hide_line(at):
+    }
+}
+
+fixpoint bool legal_edits(int n, list<index_edit> edits) {
+    switch (edits) {
+        case nil: return true;
+        case cons(e, rest): return legal_index_edit(n, e) && legal_edits(n + (switch (e) {
+            case add_line(ws): return 1;
+            case reread(at, ws): return 0;
+            case hide_line(at): return 0;
+        }), rest);
+    }
+}
+
+fixpoint index_snapshot index_after(index_snapshot s, int name, list<index_edit> edits) {
+    switch (edits) {
+        case nil: return s;
+        case cons(e, rest): return index_after(apply_index_edit(s, name, e), name, rest);
+    }
+}
+
+lemma void index_history(index_snapshot s, int name, int probe, list<index_edit> edits)
+    requires indexed_at(s, name, probe) == true &*& legal_edits(length(s.lines), edits) == true;
+    ensures indexed_at(index_after(s, name, edits), name, probe) == true;
+{
+    switch (edits) {
+        case nil:
+        case cons(e, rest):
+            preserve_index(s, name, probe, e);
+            switch (e) {
+                case add_line(ws):
+                case reread(at, ws):
+                case hide_line(at):
+            }
+            index_history(apply_index_edit(s, name, e), name, probe, rest);
+    }
+}
+
+fixpoint bool correct_holders(index_snapshot s, int name, int probe) {
+    return indexed_at(s, name, probe) && descending_ids(reverse(holder_ids(s.lines, name, s.ids))) &&
+        mem(probe, holder_ids(s.lines, name, s.ids)) == live_use(s.lines, name, probe);
+}
+
+lemma void holders_after_edits(int name, int probe, list<index_edit> edits)
+    requires legal_edits(0, edits) == true;
+    ensures correct_holders(index_after(index_snapshot(nil, nil), name, edits), name, probe) == true;
+{
+    index_history(index_snapshot(nil, nil), name, probe, edits);
+    index_snapshot final_state = index_after(index_snapshot(nil, nil), name, edits);
+    exact_holders(final_state.lines, name, final_state.ids, probe);
+}
+@*/
+
+@@declarations
+/*@
+fixpoint index_snapshot current_snapshot(int name, list<index_edit> edits) {
+    return index_after(index_snapshot(nil, nil), name, edits);
+}
+
+fixpoint list<int> current_ids(int name, list<index_edit> edits) {
+    return holder_ids(current_snapshot(name, edits).lines, name, current_snapshot(name, edits).ids);
+}
+
+predicate current_index(int s, int name, int n, list<index_edit> edits, list<int> ids) =
+    legal_edits(0, edits) == true &*& length(current_snapshot(name, edits).lines) == n &*&
+    use_input(s, name, current_snapshot(name, edits).lines, current_snapshot(name, edits).ids) &*&
+    ids == current_ids(name, edits);
+
+lemma void current_bounds(int name, list<index_edit> edits, list<int> ids)
+    requires legal_edits(0, edits) == true &*& subset(ids, current_ids(name, edits)) == true;
+    ensures forall(ids, (valid_use_id)(length(current_snapshot(name, edits).lines))) == true;
+{
+    switch (ids) {
+        case nil:
+        case cons(x, xs):
+            holders_after_edits(name, x, edits);
+            current_bounds(name, edits, xs);
+    }
+}
+
+lemma void decreasing_lookup(list<int> xs, int i)
+    requires descending_ids(xs) == true &*& 0 < i &*& i < length(xs);
+    ensures nth(i, xs) < head(xs);
+{
+    switch (xs) {
+        case nil:
+        case cons(x, rest):
+            if (i > 1) { decreasing_lookup(rest, i - 1); }
+            switch (rest) { case nil: case cons(y, tail): }
+    }
+}
+
+lemma void reverse_lookup(list<int> xs, int i)
+    requires 0 <= i &*& i < length(xs);
+    ensures nth(length(xs) - i - 1, reverse(xs)) == nth(i, xs);
+{
+    switch (xs) {
+        case nil:
+        case cons(x, rest):
+            stack_top(rest, nil);
+            if (i == 0) {
+                nth_append_r(reverse(rest), cons(x, nil), 0);
+            } else {
+                reverse_lookup(rest, i - 1);
+                nth_append(reverse(rest), cons(x, nil), length(rest) - i);
+            }
+    }
+}
+
+lemma void holder_limits(list<int> ids, int n)
+    requires descending_ids(reverse(ids)) == true &*& forall(ids, (valid_use_id)(n)) == true;
+    ensures length(ids) < 2 || (0 <= nth(0, ids) && nth(0, ids) < nth(length(ids) - 1, ids) && nth(length(ids) - 1, ids) < n);
+{
+    if (length(ids) >= 2) {
+        stack_top(ids, nil);
+        reverse_lookup(ids, 0);
+        reverse_lookup(ids, length(ids) - 1);
+        decreasing_lookup(reverse(ids), length(ids) - 1);
+        forall_mem(nth(0, ids), ids, (valid_use_id)(n));
+        forall_mem(nth(length(ids) - 1, ids), ids, (valid_use_id)(n));
+        switch (reverse(ids)) { case nil: case cons(x, rest): }
+    }
+}
+@*/
+
+static Array *current_holders(int s, int64_t name)
+    //@ requires current_index(s, name, ?n, ?edits, ?ids);
+    /*@ ensures current_index(s, name, n, edits, ids) &*& result->count |-> length(ids) &*& result->data |-> ?p &*&
+        integers_(p, 8, true, length(ids), ids) &*& (length(ids) == 0 || has_type(p, &typeid(int64_t))) &*&
+        forall(ids, (valid_use_id)(n)) == true &*& descending_ids(reverse(ids)) == true &*&
+        (length(ids) < 2 || (0 <= nth(0, ids) && nth(0, ids) < nth(length(ids) - 1, ids) && nth(length(ids) - 1, ids) < n)); @*/
+{
+    //@ open current_index(s, name, n, edits, ids);
+    //@ holders_after_edits(name, 0, edits);
+    Array *a = use_holders(s, name);
+    //@ current_bounds(name, edits, ids);
+    //@ holder_limits(ids, n);
+    //@ open use_output(a, ids);
+    //@ close current_index(s, name, n, edits, ids);
+    return a;
+}
+
+void finish_holders(Array *a);
+    //@ requires a->count |-> ?n &*& a->data |-> ?p &*& integers_(p, 8, true, n, ?ids);
+    //@ ensures true;
+
+@@declarations
+/*@
+fixpoint bool no_use(int name, index_line line) {
+    return line.gone || count(line.words, (matches_use)(name)) == 0;
+}
+
+fixpoint bool first_use(int name, list<index_edit> edits, int id) {
+    return live_use(current_snapshot(name, edits).lines, name, id) &&
+        forall(take(id, current_snapshot(name, edits).lines), (no_use)(name));
+}
+
+lemma void decreasing_pair(list<int> xs, int i, int j)
+    requires descending_ids(xs) == true &*& 0 <= i &*& i < j &*& j < length(xs);
+    ensures nth(j, xs) < nth(i, xs);
+{
+    switch (xs) {
+        case nil:
+        case cons(x, rest):
+            if (i == 0) { decreasing_lookup(xs, j); }
+            else { decreasing_pair(rest, i - 1, j - 1); }
+    }
+}
+
+lemma void first_holder(int name, list<index_edit> edits, int id)
+    requires legal_edits(0, edits) == true &*& first_use(name, edits, id) == true;
+    ensures length(current_ids(name, edits)) > 0 &*& nth(0, current_ids(name, edits)) == id;
+{
+    list<int> ids = current_ids(name, edits);
+    list<index_line> ls = current_snapshot(name, edits).lines;
+    holders_after_edits(name, id, edits);
+    switch (ids) {
+        case nil:
+        case cons(x, xs):
+            holders_after_edits(name, x, edits);
+            if (x < id) {
+                nth_take(x, id, ls);
+                mem_nth(x, take(id, ls));
+                forall_mem(nth(x, ls), take(id, ls), (no_use)(name));
+            }
+            if (x != id) {
+                int i = index_of(id, ids);
+                mem_nth_index_of(id, ids);
+                stack_top(ids, nil);
+                reverse_lookup(ids, i);
+                reverse_lookup(ids, 0);
+                decreasing_pair(reverse(ids), length(ids) - i - 1, length(ids) - 1);
+            }
+    }
+}
+@*/
+
+@@declarations
+/*@
+fixpoint int occurrences(int name, index_line line) {
+    return count(line.words, (matches_use)(name));
+}
+
+lemma void projected_at<a, b>(list<a> xs, fixpoint(a, b) project, int at)
+    requires 0 <= at &*& at < length(xs);
+    ensures nth(at, map(project, xs)) == project(nth(at, xs));
+{
+    switch (xs) {
+        case nil:
+        case cons(x, rest): if (at > 0) { projected_at(rest, project, at - 1); }
+    }
+}
+@*/
+
+static int64_t current_count(int64_t s, int64_t at, int64_t name)
+    //@ requires current_index(s, ?key, ?n, ?edits, ?ids) &*& 0 <= at &*& at < n;
+    /*@ ensures current_index(s, key, n, edits, ids) &*&
+        result == occurrences(name, nth(at, current_snapshot(key, edits).lines)) &*& result >= 0; @*/
+{
+    //@ open current_index(s, key, n, edits, ids);
+    int64_t result = use_count(s, at, name);
+    //@ count_nonnegative(nth(at, current_snapshot(key, edits).lines).words, (matches_use)(name));
+    //@ close current_index(s, key, n, edits, ids);
+    return result;
+}
+
+@@declarations
+/*@
+lemma void extend_history(index_snapshot s, int name, list<index_edit> history, index_edit e)
+    requires legal_edits(length(s.lines), history) == true &*& legal_index_edit(length(index_after(s, name, history).lines), e) == true;
+    ensures legal_edits(length(s.lines), append(history, cons(e, nil))) == true &*&
+        index_after(s, name, append(history, cons(e, nil))) == apply_index_edit(index_after(s, name, history), name, e);
+{
+    switch (history) {
+        case nil:
+        case cons(first, rest):
+            switch (first) {
+                case add_line(ws):
+                case reread(at, ws):
+                case hide_line(at):
+            }
+            extend_history(apply_index_edit(s, name, first), name, rest, e);
+    }
+}
+
+fixpoint list<index_edit> with_edit(list<index_edit> history, index_edit e) {
+    return append(history, cons(e, nil));
+}
+
+
+
+lemma void finish_index_edit(int s, int name, int n, list<index_edit> history)
+    requires legal_edits(0, history) == true &*& length(current_snapshot(name, history).lines) == n &*&
+        indexed_lines(s, current_snapshot(name, history).lines) &*& index_state(s, ?table) &*& table(name) == current_snapshot(name, history).ids;
+    ensures current_index(s, name, n, history, current_ids(name, history));
+{
+    close use_input(s, name, current_snapshot(name, history).lines, current_snapshot(name, history).ids);
+    close current_index(s, name, n, history, current_ids(name, history));
+}
+@*/
+
+void change_text(int s, int64_t at);
+    /*@ requires indexed_lines(s, ?ls) &*& new_words(s, ?name, ?ws) &*& 0 <= at &*& at < length(ls); @*/
+    //@ ensures pending_line(s, at, ls, false) &*& new_words(s, name, ws);
+int64_t append_text(int s);
+    //@ requires indexed_lines(s, ?ls) &*& new_words(s, ?name, ?ws) &*& length(ls) < INT64_MAX;
+    //@ ensures pending_line(s, length(ls), ls, true) &*& new_words(s, name, ws) &*& result == length(ls) + 1;
+void mark_gone(int s, int64_t at);
+    //@ requires indexed_lines(s, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures indexed_lines(s, update(at, index_line(true, nth(at, ls).words), ls));
+
+@@void indexed_replace(int s, int64_t id_2)
+    /*@ requires current_index(s, ?name, ?n, ?history, ?ids) &*& new_words(s, name, ?ws) &*& 0 <= id_2 &*& id_2 < n; @*/
+    /*@ ensures current_index(s, name, n, with_edit(history, reread(id_2, ws)), current_ids(name, with_edit(history, reread(id_2, ws)))); @*/
+before int64_t slot => open current_index(s, name, n, history, ids);
+before int64_t slot => open use_input(s, name, _, _);
+before int64_t slot => extend_history(index_snapshot(nil, nil), name, history, reread(id_2, ws));
+after use_read(s, id_2); => finish_index_edit(s, name, n, with_edit(history, reread(id_2, ws)));
+
+@@void indexed_append(int s)
+    /*@ requires current_index(s, ?name, ?n, ?history, ?ids) &*& new_words(s, name, ?ws) &*& n < INT64_MAX; @*/
+    /*@ ensures current_index(s, name, n + 1, with_edit(history, add_line(ws)), current_ids(name, with_edit(history, add_line(ws)))); @*/
+before int64_t size => open current_index(s, name, n, history, ids);
+before int64_t size => open use_input(s, name, _, _);
+before int64_t size => extend_history(index_snapshot(nil, nil), name, history, add_line(ws));
+after use_read(s, size - 1); => finish_index_edit(s, name, n + 1, with_edit(history, add_line(ws)));
+
+@@void indexed_hide(int s, int64_t at)
+    //@ requires current_index(s, ?name, ?n, ?history, ?ids) &*& 0 <= at &*& at < n;
+    /*@ ensures current_index(s, name, n, with_edit(history, hide_line(at)), current_ids(name, with_edit(history, hide_line(at)))); @*/
+before mark_gone => open current_index(s, name, n, history, ids);
+before mark_gone => open use_input(s, name, _, _);
+before mark_gone => extend_history(index_snapshot(nil, nil), name, history, hide_line(at));
+after mark_gone(s, at); => finish_index_edit(s, name, n, with_edit(history, hide_line(at)));

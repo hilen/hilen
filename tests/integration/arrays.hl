@@ -334,3 +334,26 @@ test a_list_of_lists_takes_the_functions_of_the_standard_library {
     expect(not c.contains(`h_drop_I64_list(`))
     expect(not c.contains(`h_drop_Text(`))
 }
+
+test grouped_array_construction_keeps_values_and_call_order {
+    source = `make_word(n: I64) -> Text {
+        print(n)
+        "word {n}"
+    }
+    main {
+        words = ["a, b" "c" "a, b" make_word(1) make_word(2)]
+        print(words)
+        kept = words.pop!
+        print(kept)
+        print(words)
+    }
+    `
+    freed(source.clone(), `1
+    2
+    ["a, b" "c" "a, b" "word 1" "word 2"]
+    word 2
+    ["a, b" "c" "a, b" "word 1"]
+    `)
+    code = generated_c(source)
+    expect(code.contains(`h_list(Text, h_text("a, b"), h_text("c"), h_text("a, b"));`))
+}

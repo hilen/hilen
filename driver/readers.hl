@@ -226,6 +226,8 @@ Project {
         }
         if needed.contains("JsonReader") {
             json.append("JsonReader")
+            json.append("json_real")
+            json.append("json_whole")
             needed.insert("json_blank")
             needed.insert("json_plain");
         }
@@ -242,7 +244,7 @@ Project {
             json.append("json_blank")
         }
         if not json.is_empty {
-            methods = ["peek" "quoted" "escape" "hex" "found" "scan" "four" "skip" "space"]
+            methods = ["peek" "quoted" "escape" "hex" "found" "scan" "number" "four" "skip" "space"]
             files.append(reader_unit("std/json.hl", JSON_SOURCE, json, methods)?)
         }
         if not toml.is_empty {

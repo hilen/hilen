@@ -1,0 +1,157 @@
+
+@@declarations
+/*@
+inductive return_line = return_line(bool gone, bool starts, bool ends, int owner, list<int> bytes, bool opens, bool closes, bool returns_temp, bool reads_owner);
+inductive move_edit = erase(int line) | substitute(int line, int old_name, int new_name);
+
+predicate return_input(int temp, int origin, bool temporary, int reach, bool member, list<return_line> lines);
+predicate move_edits(int tidy, list<move_edit> edits);
+
+fixpoint bool clears(return_line line) {
+    return line.starts && line.ends;
+}
+
+fixpoint bool return_context(int origin, return_line line) {
+    return line.owner == origin && (!clears(line) || text_changes(line.bytes, origin));
+}
+
+fixpoint bool independent(return_line line) {
+    return line.gone || !(clears(line) || text_changes(line.bytes, line.owner) || line.opens || line.closes);
+}
+
+fixpoint int unique_clear(list<return_line> body, int at) {
+    switch (body) {
+        case nil: return -1;
+        case cons(line, rest): return independent(line) ? unique_clear(rest, at + 1) :
+            clears(line) && forall(rest, independent) ? at : -1;
+    }
+}
+
+fixpoint line_info return_source_line(return_line line) {
+    return line_info(line.gone, line.bytes, false, false);
+}
+
+fixpoint list<move_edit> moved_return(list<return_line> lines, list<int> uses, int id, int temp, int origin, bool temporary, int reach, bool member) {
+    return !temporary || length(uses) != 2 || reach != Reach_value_VARIABLES || member || !private_name(map(return_source_line, lines), origin) ||
+        !nth(nth(1, uses), lines).returns_temp ? nil :
+        unique_clear(drop(id + 1, take(nth(1, uses), lines)), id + 1) < 0 ? nil :
+        cons(erase(unique_clear(drop(id + 1, take(nth(1, uses), lines)), id + 1)),
+            cons(substitute(nth(1, uses), temp, origin), cons(erase(id), nil)));
+}
+@*/
+
+bool temporary_name(int64_t temp);
+    //@ requires return_input(temp, ?origin, ?tmp, ?reach, ?field, ?lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& result == tmp;
+int source_reach(int64_t origin);
+    //@ requires return_input(?temp, origin, ?tmp, ?reach, ?field, ?lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& result == reach;
+bool has_member(int64_t origin);
+    //@ requires return_input(?temp, origin, ?tmp, ?reach, ?field, ?lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& result == field;
+int compare_return(int64_t at, int64_t temp);
+    //@ requires return_input(temp, ?origin, ?tmp, ?reach, ?field, ?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& (result == 0) == nth(at, lines).returns_temp;
+bool gone_at(int64_t at);
+    //@ requires return_input(?temp, ?origin, ?tmp, ?reach, ?field, ?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& result == nth(at, lines).gone;
+bool starts_clear(int64_t at, int64_t origin);
+    //@ requires return_input(?temp, origin, ?tmp, ?reach, ?field, ?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& result == nth(at, lines).starts;
+bool ends_clear(int64_t at);
+    //@ requires return_input(?temp, ?origin, ?tmp, ?reach, ?field, ?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& result == nth(at, lines).ends;
+int return_text(int64_t at, int64_t origin);
+    //@ requires return_input(?temp, origin, ?tmp, ?reach, ?field, ?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& lex_text(result, nth(at, lines).bytes) &*& length(nth(at, lines).bytes) <= INT64_MAX - 2;
+static bool changes_at(int64_t at, int64_t origin)
+    //@ requires return_input(?temp, origin, ?tmp, ?reach, ?field, ?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& result == text_changes(nth(at, lines).bytes, origin);
+{
+    int text = return_text(at, origin);
+    return checked_change(text, origin);
+}
+bool opens_at(int64_t at);
+    //@ requires return_input(?temp, ?origin, ?tmp, ?reach, ?field, ?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& result == nth(at, lines).opens;
+bool closes_at(int64_t at);
+    //@ requires return_input(?temp, ?origin, ?tmp, ?reach, ?field, ?lines) &*& 0 <= at &*& at < length(lines);
+    //@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& result == nth(at, lines).closes;
+void remove_move(int tidy, int64_t line);
+    //@ requires move_edits(tidy, ?edits);
+    //@ ensures move_edits(tidy, append(edits, cons(erase(line), nil)));
+void replace_move(int tidy, int64_t line, int64_t temp, int64_t origin);
+    //@ requires move_edits(tidy, ?edits);
+    //@ ensures move_edits(tidy, append(edits, cons(substitute(line, temp, origin), nil)));
+
+@@void tidy_return_moved(int self_2, int64_t id_2, int64_t temp, int64_t origin)
+    /*@ requires return_input(temp, origin, ?tmp, ?reach, ?field, ?lines) &*& move_edits(self_2, nil) &*&
+        analysis(map(return_source_line, lines)) &*&
+        0 <= id_2 &*& id_2 < length(lines) &*& length(lines) <= INT64_MAX &*&
+        forall(lines, (return_context)(origin)) == true &*&
+        current_index(self_2, temp, length(lines), ?history, ?ids) &*& first_use(temp, history, id_2) == true; @*/
+    /*@ ensures return_input(temp, origin, tmp, reach, field, lines) &*& analysis(map(return_source_line, lines)) &*&
+        current_index(self_2, temp, length(lines), history, ids) &*&
+        move_edits(self_2, moved_return(lines, ids, id_2, temp, origin, tmp, reach, field)); @*/
+before Array *used_2 = current_holders => int n = length(ids);
+before Array *used_2 = current_holders => open current_index(self_2, temp, length(lines), history, ids);
+before Array *used_2 = current_holders => first_holder(temp, history, id_2);
+before Array *used_2 = current_holders => close current_index(self_2, temp, length(lines), history, ids);
+before for (int64_t at_2 => length_take(last_2, lines);
+before for (int64_t at_2 => list<return_line> prefix = take(last_2, lines);
+before for (int64_t at_2 => int goal = unique_clear(drop(id_2 + 1, prefix), id_2 + 1);
+after at_2++) => invariant return_input(temp, origin, tmp, reach, field, lines) &*& id_2 < at_2 &*& at_2 <= last_2 &*&
+after at_2++) => used_2->count |-> n &*& used_2->data |-> ?p &*& integers_(p, 8, true, n, ids) &*&
+after at_2++) => (cleared_2 == -1 || (id_2 < cleared_2 && cleared_2 < at_2)) &*&
+after at_2++) => goal == (cleared_2 < 0 ? unique_clear(drop(at_2, prefix), at_2) : forall(drop(at_2, prefix), independent) ? cleared_2 : -1);
+before if (gone_at => forall_mem(nth(at_2, lines), lines, (return_context)(origin));
+before if (gone_at => nth_take(at_2, last_2, lines);
+before if (gone_at => drop_n_plus_one(at_2, prefix);
+
+@@declarations
+/*@
+inductive outcome = invalid_move | returned(int owner, list<int> kept);
+
+// An active line number records an observable operation, including cleanup of other locals.
+fixpoint outcome execute_return(list<return_line> body, int at, int removed_at, int token, bool source_live, bool via_temp, list<int> kept) {
+    switch (body) {
+        case nil: return source_live == via_temp ? invalid_move : returned(token, reverse(kept));
+        case cons(line, rest): return
+            line.gone || at == removed_at ? execute_return(rest, at + 1, removed_at, token, source_live, via_temp, kept) :
+            clears(line) ? execute_return(rest, at + 1, removed_at, token, false, via_temp, kept) :
+            !independent(line) || (line.reads_owner && !source_live) ? invalid_move :
+            execute_return(rest, at + 1, removed_at, token, source_live, via_temp, cons(at, kept));
+    }
+}
+
+lemma void after_clear(list<return_line> body, int at, int cleared, int token, list<int> kept)
+    requires 0 <= cleared &*& cleared < at &*& forall(body, independent) == true &*&
+        execute_return(body, at, -1, token, false, true, kept) != invalid_move;
+    ensures execute_return(body, at, cleared, token, true, false, kept) ==
+        execute_return(body, at, -1, token, false, true, kept);
+{
+    switch (body) {
+        case nil:
+        case cons(line, rest):
+            after_clear(rest, at + 1, cleared, token, line.gone ? kept : cons(at, kept));
+    }
+}
+
+lemma void moved_return_preserves_owner(list<return_line> body, int at, int token, list<int> kept)
+    requires 0 <= at &*& unique_clear(body, at) >= 0 &*&
+        execute_return(body, at, -1, token, true, true, kept) != invalid_move;
+    ensures unique_clear(body, at) >= at &*& unique_clear(body, at) < at + length(body) &*&
+        execute_return(body, at, unique_clear(body, at), token, true, false, kept) ==
+        execute_return(body, at, -1, token, true, true, kept);
+{
+    switch (body) {
+        case nil:
+        case cons(line, rest):
+            if (independent(line)) {
+                moved_return_preserves_owner(rest, at + 1, token, line.gone ? kept : cons(at, kept));
+            } else {
+                after_clear(rest, at + 1, at, token, kept);
+            }
+    }
+}
+@*/

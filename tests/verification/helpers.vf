@@ -1,0 +1,82 @@
+
+@@declarations
+/*@
+fixpoint list<char> name_bytes(int name);
+
+fixpoint list<list<char> > helper_table(int table) {
+    return table == 0 ? HELPER_TABLE_0 :
+           table == 1 ? HELPER_TABLE_1 :
+           table == 2 ? HELPER_TABLE_2 : HELPER_TABLE_3;
+}
+
+fixpoint list<char> class_part(list<char> name) {
+    switch (name) {
+        case nil: return nil;
+        case cons(c, rest): return c == 95 ? nil : cons(c, class_part(rest));
+    }
+}
+
+fixpoint bool integer_name(list<char> name) {
+    return take(3, name) == "int" || take(4, name) == "uint";
+}
+
+fixpoint bool accepted_operation(list<char> kind, list<char> op) {
+    return op == "from_int128" ? kind != "int128" :
+        op == "from_uint128" ? kind != "uint128" : mem(op, helper_table(1));
+}
+
+fixpoint bool checked_number(list<char> name, list<char> kind) {
+    return mem(kind, helper_table(0)) && length(kind) + 1 < length(name) &&
+        accepted_operation(kind, drop(length(kind) + 1, name));
+}
+
+fixpoint bool quiet_id(int name) {
+    return integer_name(name_bytes(name)) ? checked_number(name_bytes(name), class_part(name_bytes(name))) :
+        mem(name_bytes(name), helper_table(2));
+}
+
+fixpoint bool tame_id(int name) {
+    return quiet_id(name) || mem(name_bytes(name), helper_table(3));
+}
+@*/
+
+int64_t helper_count(int table);
+    //@ requires 0 <= table &*& table <= 3;
+    //@ ensures result == length(helper_table(table));
+int helper_compare(int table, int64_t i, int64_t key);
+    //@ requires 0 <= table &*& table <= 3 &*& 0 <= i &*& i < length(helper_table(table));
+    //@ ensures (result == 0) == (nth(i, helper_table(table)) == name_bytes(key));
+bool integer_prefix(int64_t name, bool positive);
+    //@ requires true;
+    //@ ensures result == (positive ? take(4, name_bytes(name)) == "uint" : take(3, name_bytes(name)) == "int");
+int64_t helper_length(int64_t name);
+    //@ requires true;
+    //@ ensures result == length(name_bytes(name)) &*& 0 <= result &*& result <= INT64_MAX - 2;
+int64_t helper_class(int64_t name);
+    //@ requires integer_name(name_bytes(name)) == true;
+    //@ ensures name_bytes(result) == class_part(name_bytes(name));
+int64_t helper_slice(int64_t name, int64_t first, int64_t last);
+    //@ requires 0 <= first &*& first <= last &*& last == length(name_bytes(name)) - 1;
+    //@ ensures name_bytes(result) == drop(first, name_bytes(name));
+int conversion_op(int64_t op, int k);
+    //@ requires k == 0 || k == 1;
+    //@ ensures (result == 0) == (name_bytes(op) == (k == 0 ? "from_int128" : "from_uint128"));
+int wide_class(int64_t kind, int k);
+    //@ requires k == 0 || k == 1;
+    //@ ensures (result == 0) == (name_bytes(kind) == (k == 0 ? "int128" : "uint128"));
+
+@@int64_t helper_index(int table, int64_t key)
+    //@ requires 0 <= table &*& table <= 3;
+    //@ ensures (result >= 0) == mem(name_bytes(key), helper_table(table));
+before for (int64_t h_i => list<list<char> > names = helper_table(table);
+after h_i++) => invariant 0 <= h_i &*& h_i <= size &*& position == -1 &*&
+after h_i++) => mem(name_bytes(key), drop(h_i, names)) == mem(name_bytes(key), names);
+before if (helper_compare => drop_n_plus_one(h_i, names);
+
+@@int32_t policy_quiet(int64_t name_2)
+    //@ requires true;
+    //@ ensures (result != 0) == quiet_id(name_2);
+
+@@int32_t policy_tame(int64_t name_2)
+    //@ requires true;
+    //@ ensures (result != 0) == tame_id(name_2);

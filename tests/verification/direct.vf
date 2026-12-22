@@ -1,0 +1,596 @@
+
+@@declarations
+/*@
+fixpoint list<emission> abandoned(list<temporary> jobs, list<int> types) {
+    switch (jobs) {
+        case nil: return nil;
+        case cons(job, rest): return cons(release(nth(job.id, types), job.id), abandoned(rest, types));
+    }
+}
+
+fixpoint int call_target(int id);
+fixpoint int parent_heap(int id);
+
+fixpoint bool valid_argument(int id, list<int> types, list<int> owners) {
+    return 0 <= id && id < length(types) && (call_target(id) != -52 ||
+        (0 <= parent_heap(id) && parent_heap(id) < length(types) && mem(nth(parent_heap(id), types), owners) &&
+         mem(nth(id, types), owners)));
+}
+
+fixpoint list<temporary> argument_jobs(int id, bool transfer, list<int> types, list<int> owners, list<temporary> jobs) {
+    return !mem(nth(id, types), owners) ? jobs :
+        cons(transfer ? temporary(id, true) : temporary(id, false), call_target(id) == -52 ? cons(temporary(parent_heap(id), false), jobs) : jobs);
+}
+@*/
+
+@@void propagate_pending(CEmitter_value *self_2)
+    //@ requires emitter(self_2, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?jobs);
+    /*@ ensures emitter(self_2, q, types, owners, append(written, abandoned(jobs, types))) &*&
+        stack(q, types, owners, jobs); @*/
+before int64_t i_2 => open stack(q, types, owners, jobs);
+before int64_t i_2 => open emitter(self_2, q, types, owners, written);
+before int64_t i_2 => assert q->data |-> ?p &*& q->capacity |-> ?cap;
+before while => if (i_2 == 0) { open slots(p, i_2, types, owners, jobs); close slots(p, 0, types, owners, nil); }
+before while => close emitter(self_2, q, types, owners, written);
+after while (i_2 > 0) => requires 0 <= i_2 &*& i_2 <= cap &*& slots(p, i_2, types, owners, ?todo) &*&
+after while (i_2 > 0) => (i_2 == 0 ? todo == nil : true) &*& q->data |-> p &*& emitter(self_2, q, types, owners, ?prior);
+after while (i_2 > 0) => @*/ /*@ ensures q->data |-> p &*& slots(p, old_i_2, types, owners, todo) &*&
+after while (i_2 > 0) => emitter(self_2, q, types, owners, append(prior, abandoned(todo, types)));
+before i_2 = int64_sub => open emitter(self_2, q, types, owners, prior);
+before i_2 = int64_sub => open slots(p, i_2, types, owners, todo);
+before CTemporary_value *slot => mul_mono_l(0, i_2, sizeof(CTemporary_value));
+before CTemporary_value *slot => mul_mono_l(i_2 + 1, cap, sizeof(CTemporary_value));
+before emit_release => close emitter(self_2, q, types, owners, prior);
+before emit_release => assert slots(p, i_2, types, owners, ?rest);
+before emit_release => append_assoc(prior, cons(release(nth(head(todo).id, types), head(todo).id), nil), abandoned(rest, types));
+before emit_release => if (i_2 == 0) { open slots(p, i_2, types, owners, rest); close slots(p, 0, types, owners, nil); }
+finish close stack(q, types, owners, jobs);
+
+@@declarations
+int64_t argument_target(int64_t id);
+    //@ requires true;
+    //@ ensures result == call_target(id);
+int64_t weak_parent(int64_t id);
+    //@ requires call_target(id) == -52;
+    //@ ensures result == parent_heap(id);
+bool take_ready(CEmitter_value *e, int64_t id);
+    //@ requires emitter(e, ?q, ?types, ?owners, ?written) &*& 0 <= id &*& id < length(types);
+    //@ ensures emitter(e, q, types, owners, written);
+bool evaluate_value(CEmitter_value *e, int64_t id);
+    /*@ requires emitter(e, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?jobs) &*&
+        0 <= id &*& id < length(types); @*/
+    /*@ ensures emitter(e, q, types, owners, ?out) &*& stack(q, types, owners, ?after) &*&
+        (result ? length(jobs) <= length(after) &*& drop(length(after) - length(jobs), after) == jobs : true); @*/
+void weak_retain(CEmitter_value *e, int64_t id, int64_t parent);
+    /*@ requires emitter(e, ?q, ?types, ?owners, ?written) &*& valid_argument(id, types, owners) == true &*&
+        call_target(id) == -52 &*& parent == parent_heap(id); @*/
+    //@ ensures emitter(e, q, types, owners, append(written, cons(retain(nth(id, types), id), nil)));
+
+@@bool prepare_value(CEmitter_value *self_2, int64_t id_2)
+    /*@ requires emitter(self_2, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?jobs) &*&
+        0 <= id_2 &*& id_2 < length(types); @*/
+    /*@ ensures emitter(self_2, q, types, owners, ?out) &*& stack(q, types, owners, ?after) &*&
+        (result ? after == jobs : true); @*/
+before int64_t floor_2 => open stack(q, types, owners, jobs);
+before int64_t floor_2 => open emitter(self_2, q, types, owners, written);
+after int64_t floor_2 = self_2->pending->count; => { close stack(q, types, owners, jobs); close emitter(self_2, q, types, owners, written); }
+
+@@bool prepare_weak(CEmitter_value *self_2, int64_t id_2)
+    /*@ requires emitter(self_2, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?jobs) &*&
+        valid_argument(id_2, types, owners) == true &*& call_target(id_2) == -52 &*& length(jobs) < INT64_MAX; @*/
+    /*@ ensures emitter(self_2, q, types, owners, ?out) &*& stack(q, types, owners, ?after) &*&
+        (result ? after == cons(temporary(parent_heap(id_2), false), jobs) &*& mem(retain(nth(id_2, types), id_2), out) == true : true); @*/
+
+@@bool prepare_direct(CEmitter_value *self_2, int64_t id_2, bool transfer_2)
+    /*@ requires emitter(self_2, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?jobs) &*&
+        valid_argument(id_2, types, owners) == true &*& length(jobs) + 2 <= INT64_MAX; @*/
+    /*@ ensures emitter(self_2, q, types, owners, ?out) &*& stack(q, types, owners, ?after) &*&
+        (result ? after == argument_jobs(id_2, transfer_2, types, owners, jobs) : true); @*/
+
+@@declarations
+typedef struct DirectArg {
+    int64_t id;
+    int64_t param;
+    int64_t ty;
+    int64_t actual_type;
+    int64_t local;
+    bool receiver;
+    bool indirect;
+    bool variable;
+    bool incoming;
+    bool changed;
+    bool native_symbol;
+    bool atom;
+    bool literal;
+} DirectArg;
+
+typedef struct ParentSlot {
+    int64_t id;
+    int64_t ty;
+} ParentSlot;
+
+typedef struct DirectPlace {
+    bool failed;
+    int64_t id;
+} DirectPlace;
+
+/*@
+inductive direct_arg = direct_arg(int id, int param, int ty, int actual_type, int local,
+    bool receiver, bool projected, bool indirect, bool variable, bool incoming, bool changed,
+    bool native_symbol, bool atom, bool literal);
+
+inductive passing = temporary_address(int id) | forwarded_pointer(int local) | place_address(int id, bool projected, bool marked) |
+    literal_value(int id) | ordinary_value(int id, bool projected);
+
+predicate direct_input(int s; list<direct_arg> args, list<int> takes);
+predicate passed(int s; list<passing> args, int marked);
+
+fixpoint passing passing_mode(direct_arg a) {
+    return a.indirect ?
+        (a.ty <= 14 ? temporary_address(a.id) :
+         a.variable && a.incoming && !(a.receiver && a.projected) ? forwarded_pointer(a.local) :
+         place_address(a.id, a.receiver && a.projected, false)) :
+        a.changed ? place_address(a.id, a.receiver && a.projected, true) :
+        a.native_symbol && a.atom && a.literal ? literal_value(a.id) : ordinary_value(a.id, a.receiver && a.projected);
+}
+
+fixpoint list<temporary> place_jobs(int id);
+
+fixpoint list<temporary> queue_argument(list<int> types, list<int> owners, list<int> takes, list<temporary> jobs, direct_arg a) {
+    return switch (passing_mode(a)) {
+        case temporary_address(id): return argument_jobs(id, false, types, owners, jobs);
+        case forwarded_pointer(local): return jobs;
+        case place_address(id, projected, marked): return append(place_jobs(id), jobs);
+        case literal_value(id): return jobs;
+        case ordinary_value(id, projected): return !projected && mem(a.param, takes) ? argument_jobs(id, true, types, owners, jobs) :
+            argument_jobs(id, false, types, owners, jobs);
+    };
+}
+
+inductive parent_request = parent_request(int id, int ty);
+predicate parent_output(int s; parent_request request);
+
+fixpoint bool takes_parent(list<int> owners, list<int> takes, direct_arg a) {
+    return a.receiver && a.projected && !a.indirect && !a.changed && !(a.native_symbol && a.atom && a.literal) &&
+        mem(a.param, takes) && mem(a.ty, owners);
+}
+
+fixpoint parent_request defer_parent(list<int> owners, list<int> takes, parent_request prior, direct_arg a) {
+    return takes_parent(owners, takes, a) ? parent_request(a.id, a.ty) : prior;
+}
+
+fixpoint parent_request parent_plan(list<direct_arg> args, list<int> owners, list<int> takes) {
+    return fold_left(parent_request(-1, 0), (defer_parent)(owners, takes), args);
+}
+
+fixpoint bool argument_space(list<direct_arg> args, list<int> types, list<int> owners, list<int> takes, list<temporary> jobs) {
+    switch (args) {
+        case nil: return true;
+        case cons(a, rest): return valid_argument(a.id, types, owners) && length(jobs) + 2 <= INT64_MAX &&
+            argument_space(rest, types, owners, takes, queue_argument(types, owners, takes, jobs, a));
+    }
+}
+@*/
+
+DirectArg direct_at(int s, int64_t i);
+    //@ requires direct_input(s, ?args, ?takes) &*& 0 <= i &*& i < length(args);
+    /*@ ensures direct_input(s, args, takes) &*& result.id == nth(i, args).id &*& result.param == nth(i, args).param &*&
+        result.ty == nth(i, args).ty &*& result.actual_type == nth(i, args).actual_type &*& result.local == nth(i, args).local &*&
+        result.receiver == nth(i, args).receiver &*& result.indirect == nth(i, args).indirect &*& result.variable == nth(i, args).variable &*&
+        result.incoming == nth(i, args).incoming &*& result.changed == nth(i, args).changed &*&
+        result.native_symbol == nth(i, args).native_symbol &*& result.atom == nth(i, args).atom &*& result.literal == nth(i, args).literal; @*/
+bool direct_projection(int s, int64_t i, int64_t actual, int64_t ty);
+    /*@ requires direct_input(s, ?args, ?takes) &*& 0 <= i &*& i < length(args) &*& nth(i, args).receiver == true &*&
+        actual == nth(i, args).actual_type &*& ty == nth(i, args).ty; @*/
+    //@ ensures direct_input(s, args, takes) &*& result == nth(i, args).projected;
+int64_t take_count(int s);
+    //@ requires direct_input(s, ?args, ?takes);
+    //@ ensures direct_input(s, args, takes) &*& result == length(takes);
+int64_t take_param(int s, int64_t i);
+    //@ requires direct_input(s, ?args, ?takes) &*& 0 <= i &*& i < length(takes);
+    //@ ensures direct_input(s, args, takes) &*& result == nth(i, takes);
+void mark_argument(int s, int64_t id);
+    //@ requires passed(s, ?done, -1) &*& id >= 0;
+    //@ ensures passed(s, done, id);
+DirectPlace prepare_place(CEmitter_value *e, int s, int64_t id);
+    /*@ requires emitter(e, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?jobs) &*&
+        passed(s, ?done, ?marked) &*& (marked == -1 || marked == id) &*& valid_argument(id, types, owners) == true; @*/
+    /*@ ensures emitter(e, q, types, owners, ?out) &*& stack(q, types, owners, ?after) &*& passed(s, done, marked) &*&
+        (result.failed ? true : result.id == id &*& after == append(place_jobs(id), jobs)); @*/
+void pass_address(int s, int64_t id, bool projected);
+    //@ requires passed(s, ?done, ?marked) &*& (marked == -1 || marked == id);
+    //@ ensures passed(s, append(done, cons(marked == -1 ? place_address(id, projected, false) : place_address(id, projected, true), nil)), -1);
+void pass_temporary(int s, int64_t id);
+    //@ requires passed(s, ?done, -1);
+    //@ ensures passed(s, append(done, cons(temporary_address(id), nil)), -1);
+void pass_pointer(int s, int64_t local);
+    //@ requires passed(s, ?done, -1);
+    //@ ensures passed(s, append(done, cons(forwarded_pointer(local), nil)), -1);
+void pass_literal(int s, int64_t id, bool present);
+    //@ requires passed(s, ?done, -1) &*& present == true;
+    //@ ensures passed(s, append(done, cons(literal_value(id), nil)), -1);
+void pass_value(int s, int64_t id, bool projected);
+    //@ requires passed(s, ?done, -1);
+    //@ ensures passed(s, append(done, cons(ordinary_value(id, projected), nil)), -1);
+
+static bool direct_owns(CEmitter_value *e, int64_t ty)
+    //@ requires emitter(e, ?q, ?types, ?owners, ?written);
+    //@ ensures emitter(e, q, types, owners, written) &*& result == mem(ty, owners);
+{
+    //@ open emitter(e, q, types, owners, written);
+    bool owning = h_find_I64_Bool_map(e->owning, ty) != 0;
+    //@ close emitter(e, q, types, owners, written);
+    return owning;
+}
+
+ParentSlot retain_parent(int64_t id, int64_t ty, bool projected);
+    //@ requires projected == true &*& id >= 0;
+    //@ ensures result.id == id &*& result.ty == ty;
+void commit_parent(int s, ParentSlot slot);
+    //@ requires parent_output(s, parent_request(-1, 0)) &*& slot.id >= 0;
+    //@ ensures parent_output(s, parent_request(slot.id, slot.ty));
+
+@@bool render_direct(CEmitter_value *self_2, int s, int64_t n)
+    /*@ requires direct_input(s, ?args, ?takes) &*& n == length(args) &*& passed(s, nil, -1) &*& parent_output(s, parent_request(-1, 0)) &*&
+        emitter(self_2, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?jobs) &*&
+        argument_space(args, types, owners, takes, jobs) == true; @*/
+    /*@ ensures direct_input(s, args, takes) &*& emitter(self_2, q, types, owners, ?out) &*&
+        stack(q, types, owners, ?after) &*& passed(s, ?done, ?marked) &*&
+        parent_output(s, result ? parent_plan(args, owners, takes) : parent_request(-1, 0)) &*&
+        (result ? done == map(passing_mode, args) &*& marked == -1 &*&
+            after == fold_left(jobs, (queue_argument)(types, owners, takes), args) :
+            length(done) < n &*& done == map(passing_mode, take(length(done), args))); @*/
+before for (int64_t i_2 => fixpoint(list<temporary>, direct_arg, list<temporary>) step = (queue_argument)(types, owners, takes);
+after i_2++) => invariant 0 <= i_2 &*& i_2 <= n &*& direct_input(s, args, takes) &*& passed(s, map(passing_mode, take(i_2, args)), -1) &*&
+after i_2++) => parent_output(s, parent_request(-1, 0)) &*& parent_retain_2.id >= -1 &*& (parent_retain_2.id != -1 || parent_retain_2.ty == 0) &*&
+after i_2++) => parent_request(parent_retain_2.id, parent_retain_2.ty) == parent_plan(take(i_2, args), owners, takes) &*&
+after i_2++) => emitter(self_2, q, types, owners, ?prior) &*& stack(q, types, owners, ?pending) &*&
+after i_2++) => pending == fold_left(jobs, step, take(i_2, args)) &*& argument_space(drop(i_2, args), types, owners, takes, pending) == true;
+before DirectArg a => drop_n_plus_one(i_2, args);
+before DirectArg a => take_plus_one(i_2, args);
+before DirectArg a => length_take(i_2, args);
+before DirectArg a => length_map(passing_mode, take(i_2, args));
+before DirectArg a => map_append(passing_mode, take(i_2, args), cons(nth(i_2, args), nil));
+before DirectArg a => fold_left_append(jobs, step, take(i_2, args), cons(nth(i_2, args), nil));
+before DirectArg a => fold_left_append(parent_request(-1, 0), (defer_parent)(owners, takes), take(i_2, args), cons(nth(i_2, args), nil));
+after h_i++) => invariant direct_input(s, args, takes) &*& 0 <= h_i &*& h_i <= take_size &*& position == -1 &*&
+after h_i++) => mem(a.param, drop(h_i, takes)) == mem(a.param, takes);
+before if (take_param => drop_n_plus_one(h_i, takes);
+after bool transfer_2 = position >= 0; => { if (transfer_2) { assert mem(a.param, takes) == true; } else { assert mem(a.param, takes) == false; } }
+
+@@declarations
+/*@
+fixpoint list<temporary> direct_jobs(list<direct_arg> args, list<int> types, list<int> owners, list<int> takes) {
+    return fold_left(nil, (queue_argument)(types, owners, takes), args);
+}
+
+lemma void queue_suffix(list<direct_arg> args, list<int> types, list<int> owners, list<int> takes,
+                        list<temporary> prefix, list<temporary> outer)
+    requires true;
+    ensures fold_left(append(prefix, outer), (queue_argument)(types, owners, takes), args) ==
+        append(fold_left(prefix, (queue_argument)(types, owners, takes), args), outer);
+{
+    switch (args) {
+        case nil:
+        case cons(a, tail):
+            switch (passing_mode(a)) {
+                case temporary_address(id):
+                case ordinary_value(id, projected):
+                case forwarded_pointer(local):
+                case literal_value(id):
+                case place_address(id, projected, marked):
+                    append_assoc(place_jobs(id), prefix, outer);
+            }
+            queue_suffix(tail, types, owners, takes, queue_argument(types, owners, takes, prefix, a), outer);
+    }
+}
+
+fixpoint bool consistent_mode(direct_arg a, list<int> takes) {
+    return !mem(a.param, takes) || !(a.indirect || a.changed || (a.native_symbol && a.atom && a.literal));
+}
+
+lemma void taken_argument(direct_arg a, list<int> takes, list<int> types, list<int> owners, list<temporary> jobs)
+    requires consistent_mode(a, takes) == true &*& !(a.receiver && a.projected) &*& mem(a.param, takes) == true &*& mem(nth(a.id, types), owners) == true;
+    ensures passing_mode(a) == ordinary_value(a.id, a.receiver && a.projected) &*&
+        head(queue_argument(types, owners, takes, jobs, a)) == temporary(a.id, true) &*&
+        abandoned(queue_argument(types, owners, takes, jobs, a), types) ==
+        cons(release(nth(a.id, types), a.id), abandoned(tail(queue_argument(types, owners, takes, jobs, a)), types)) &*&
+        releases(queue_argument(types, owners, takes, jobs, a), types) ==
+        releases(tail(queue_argument(types, owners, takes, jobs, a)), types);
+{
+}
+
+lemma void projected_take(direct_arg a, list<int> takes, list<int> types, list<int> owners, list<temporary> jobs, parent_request prior)
+    requires consistent_mode(a, takes) == true &*& a.receiver == true &*& a.projected == true &*&
+        mem(a.param, takes) == true &*& mem(nth(a.id, types), owners) == true;
+    ensures passing_mode(a) == ordinary_value(a.id, true) &*&
+        head(queue_argument(types, owners, takes, jobs, a)) == temporary(a.id, false) &*&
+        defer_parent(owners, takes, prior, a) == (mem(a.ty, owners) ? parent_request(a.id, a.ty) : prior) &*&
+        releases(queue_argument(types, owners, takes, jobs, a), types) ==
+        cons(release(nth(a.id, types), a.id), releases(tail(queue_argument(types, owners, takes, jobs, a)), types));
+{
+}
+
+lemma void borrowed_argument(direct_arg a, list<int> takes, list<int> types, list<int> owners, list<temporary> jobs)
+    requires !mem(a.param, takes) &*& mem(nth(a.id, types), owners) == true &*&
+        (passing_mode(a) == ordinary_value(a.id, a.receiver && a.projected) || passing_mode(a) == temporary_address(a.id));
+    ensures head(queue_argument(types, owners, takes, jobs, a)) == temporary(a.id, false) &*&
+        releases(queue_argument(types, owners, takes, jobs, a), types) ==
+        cons(release(nth(a.id, types), a.id), releases(tail(queue_argument(types, owners, takes, jobs, a)), types));
+{
+}
+
+lemma void mutable_argument(direct_arg a, list<int> takes, list<int> types, list<int> owners, list<temporary> jobs)
+    requires a.changed == true &*& !a.indirect &*& consistent_mode(a, takes) == true;
+    ensures !mem(a.param, takes) &*& passing_mode(a) == place_address(a.id, a.receiver && a.projected, true) &*&
+        queue_argument(types, owners, takes, jobs, a) == append(place_jobs(a.id), jobs);
+{
+}
+
+lemma void indexed_capture(list<emission> prior, int id, int kind, int ty, list<int> owners, list<int> moves)
+    requires indexed_access(id) == true &*& mem(ty, owners) == true &*&
+        (kind == SyntaxKind_value_MEMBER || kind == SyntaxKind_value_INDEX);
+    ensures access_code(prior, kind, ty, id, owners, moves, indexed_access(id)) ==
+        append(append(prior, cons(capture_value(ty, id), nil)), cons(retain(ty, id), nil));
+{
+}
+@*/
+
+static bool checked_direct_exit(CEmitter_value *e, int s, int64_t n)
+    /*@ requires direct_input(s, ?args, ?takes) &*& n == length(args) &*& passed(s, nil, -1) &*& parent_output(s, parent_request(-1, 0)) &*&
+        emitter(e, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?outer) &*&
+        argument_space(args, types, owners, takes, outer) == true; @*/
+    /*@ ensures direct_input(s, args, takes) &*& emitter(e, q, types, owners, ?out) &*&
+        stack(q, types, owners, ?after) &*& passed(s, ?done, ?marked) &*&
+        parent_output(s, result ? parent_plan(args, owners, takes) : parent_request(-1, 0)) &*&
+        (result ? done == map(passing_mode, args) &*& marked == -1 &*& exists<list<emission> >(?prepared) &*&
+            after == outer &*& out == append(prepared, releases(direct_jobs(args, types, owners, takes), types)) :
+            length(done) < n &*& done == map(passing_mode, take(length(done), args))); @*/
+{
+    //@ open emitter(e, q, types, owners, written);
+    //@ open stack(q, types, owners, outer);
+    int64_t floor = e->pending->count;
+    //@ close stack(q, types, owners, outer);
+    //@ close emitter(e, q, types, owners, written);
+    if (!render_direct(e, s, n)) return false;
+    //@ assert emitter(e, q, types, owners, ?prepared);
+    //@ close exists(prepared);
+    //@ queue_suffix(args, types, owners, takes, nil, outer);
+    //@ list<temporary> local = direct_jobs(args, types, owners, takes);
+    //@ take_append(length(local), local, outer);
+    //@ drop_append(length(local), local, outer);
+    emit_finish(e, floor);
+    return true;
+}
+
+static void checked_argument_error(CEmitter_value *e, int s)
+    /*@ requires emitter(e, ?q, ?types, ?owners, ?written) &*& stack(q, types, owners, ?pending) &*&
+        parent_output(s, parent_request(-1, 0)); @*/
+    /*@ ensures emitter(e, q, types, owners, append(written, abandoned(pending, types))) &*&
+        stack(q, types, owners, pending) &*& parent_output(s, parent_request(-1, 0)); @*/
+{
+    propagate_pending(e);
+}
+
+@@declarations
+/*@
+fixpoint bool not_receiver(direct_arg a) { return !a.receiver; }
+
+lemma void preserve_parent(list<direct_arg> args, list<int> owners, list<int> takes, parent_request prior)
+    requires forall(args, not_receiver) == true;
+    ensures fold_left(prior, (defer_parent)(owners, takes), args) == prior;
+{
+    switch (args) {
+        case nil:
+        case cons(a, tail): preserve_parent(tail, owners, takes, prior);
+    }
+}
+
+lemma void single_parent(list<direct_arg> before, direct_arg receiver, list<direct_arg> rest, list<int> owners, list<int> takes)
+    requires forall(before, not_receiver) == true &*& forall(rest, not_receiver) == true &*&
+        receiver.receiver == true &*& receiver.projected == true &*& mem(receiver.param, takes) == true &*&
+        consistent_mode(receiver, takes) == true;
+    ensures parent_plan(append(before, cons(receiver, rest)), owners, takes) ==
+        (mem(receiver.ty, owners) ? parent_request(receiver.id, receiver.ty) : parent_request(-1, 0));
+{
+    parent_request none = parent_request(-1, 0);
+    fold_left_append(none, (defer_parent)(owners, takes), before, cons(receiver, rest));
+    preserve_parent(before, owners, takes, none);
+    preserve_parent(rest, owners, takes, defer_parent(owners, takes, none, receiver));
+}
+@*/
+
+@@declarations
+/*@
+predicate mode_input(int s; list<int> params, list<int> modes);
+predicate mode_output(int s; list<int> active, list<int> takes, list<int> changes);
+
+fixpoint bool mode_index(int n, int p) { return 0 <= p && p < n; }
+
+fixpoint list<int> add_matching(list<int> modes, int wanted, list<int> prior, int p) {
+    return nth(p, modes) == wanted ? append(prior, cons(p, nil)) : prior;
+}
+
+fixpoint list<int> recorded(list<int> modes, int wanted, list<int> prior, list<int> params) {
+    return fold_left(prior, (add_matching)(modes, wanted), params);
+}
+
+lemma void recorded_member(list<int> modes, int wanted, list<int> prior, list<int> params, int p)
+    requires true;
+    ensures mem(p, recorded(modes, wanted, prior, params)) ==
+        (mem(p, prior) || mem(p, params) && nth(p, modes) == wanted);
+{
+    switch (params) {
+        case nil:
+        case cons(x, xs):
+            recorded_member(modes, wanted, add_matching(modes, wanted, prior, x), xs, p);
+    }
+}
+@*/
+
+int64_t mode_param(int s, int64_t i);
+    //@ requires mode_input(s, ?ps, ?ms) &*& 0 <= i &*& i < length(ps);
+    //@ ensures mode_input(s, ps, ms) &*& result == nth(i, ps);
+AccessMode_value mode_at(int s, int64_t p);
+    //@ requires mode_input(s, ?ps, ?ms) &*& 0 <= p &*& p < length(ms);
+    //@ ensures mode_input(s, ps, ms) &*& result == nth(p, ms);
+void add_active(int s, int64_t p);
+    //@ requires mode_output(s, ?a, ?t, ?c);
+    //@ ensures mode_output(s, append(a, cons(p, nil)), t, c);
+void add_take(int s, int64_t p);
+    //@ requires mode_output(s, ?a, ?t, ?c);
+    //@ ensures mode_output(s, a, append(t, cons(p, nil)), c);
+void add_change(int s, int64_t p);
+    //@ requires mode_output(s, ?a, ?t, ?c);
+    //@ ensures mode_output(s, a, t, append(c, cons(p, nil)));
+
+@@void record_modes(int s, int64_t n)
+    /*@ requires mode_input(s, ?ps, ?ms) &*& mode_output(s, ?a, ?t, ?c) &*&
+        n == length(ps) &*& forall(ps, (mode_index)(length(ms))) == true; @*/
+    /*@ ensures mode_input(s, ps, ms) &*& mode_output(s,
+        recorded(ms, AccessMode_value_TAKE, a, ps), recorded(ms, AccessMode_value_TAKE, t, ps),
+        recorded(ms, AccessMode_value_CHANGE, c, ps)); @*/
+after i++) => invariant mode_input(s, ps, ms) &*& 0 <= i &*& i <= n &*& mode_output(s,
+after i++) => recorded(ms, AccessMode_value_TAKE, a, take(i, ps)), recorded(ms, AccessMode_value_TAKE, t, take(i, ps)),
+after i++) => recorded(ms, AccessMode_value_CHANGE, c, take(i, ps)));
+before AccessMode_value mode_2 => mem_nth(i, ps);
+before AccessMode_value mode_2 => forall_mem(param_2, ps, (mode_index)(length(ms)));
+before AccessMode_value mode_2 => take_plus_one(i, ps);
+before AccessMode_value mode_2 => fold_left_append(a, (add_matching)(ms, AccessMode_value_TAKE), take(i, ps), cons(param_2, nil));
+before AccessMode_value mode_2 => fold_left_append(t, (add_matching)(ms, AccessMode_value_TAKE), take(i, ps), cons(param_2, nil));
+before AccessMode_value mode_2 => fold_left_append(c, (add_matching)(ms, AccessMode_value_CHANGE), take(i, ps), cons(param_2, nil));
+
+@@int32_t lookup_change(Array *changes, int64_t local_2)
+    /*@ requires changes->count |-> ?n &*& changes->data |-> ?p &*& integers_(p, 8, true, n, ?ids) &*&
+        (n == 0 || has_type(p, &typeid(int64_t))); @*/
+    /*@ ensures changes->count |-> n &*& changes->data |-> p &*& integers_(p, 8, true, n, ids) &*&
+        (result != 0) == mem(local_2, ids); @*/
+after h_i++) => invariant changes->count |-> n &*& changes->data |-> p &*& integers_(p, 8, true, n, ids) &*&
+after h_i++) => 0 <= h_i &*& h_i <= n &*& found == -1 &*& !mem(local_2, take(h_i, ids));
+before found = h_i; => mem_nth(h_i, ids);
+after break; } => take_plus_one(h_i, ids);
+
+@@declarations
+/*@
+lemma void recorded_argument(direct_arg a, list<int> ps, list<int> ms, list<int> takes, list<int> changes)
+    requires mem(a.param, ps) == true &*& takes == recorded(ms, AccessMode_value_TAKE, nil, ps) &*&
+        changes == recorded(ms, AccessMode_value_CHANGE, nil, ps) &*& a.changed == mem(a.param, changes) &*&
+        (a.indirect ? a.ty <= 14 || a.receiver && !mem(a.param, takes) : true) &*&
+        (a.literal ? a.actual_type == 2 : true) &*&
+        (nth(a.param, ms) == AccessMode_value_TAKE ? a.ty > 14 && a.actual_type > 14 : true);
+    ensures consistent_mode(a, takes) == true &*&
+        mem(a.param, takes) == (nth(a.param, ms) == AccessMode_value_TAKE) &*&
+        a.changed == (nth(a.param, ms) == AccessMode_value_CHANGE);
+{
+    recorded_member(ms, AccessMode_value_TAKE, nil, ps, a.param);
+    recorded_member(ms, AccessMode_value_CHANGE, nil, ps, a.param);
+}
+
+fixpoint bool later_parameter(int self, direct_arg a) {
+    return a.param > self && a.receiver == (a.param == self);
+}
+
+lemma void later_parameters(int self, list<direct_arg> args)
+    requires forall(args, (later_parameter)(self)) == true;
+    ensures forall(args, not_receiver) == true;
+{
+    switch (args) {
+        case nil:
+        case cons(a, rest): later_parameters(self, rest);
+    }
+}
+
+lemma void receiver_parent(direct_arg self, list<direct_arg> args, list<int> owners, list<int> takes)
+    requires self.receiver == true &*& self.projected == true &*& mem(self.param, takes) == true &*&
+        consistent_mode(self, takes) == true &*& forall(args, (later_parameter)(self.param)) == true;
+    ensures parent_plan(cons(self, args), owners, takes) ==
+        (mem(self.ty, owners) ? parent_request(self.id, self.ty) : parent_request(-1, 0));
+{
+    later_parameters(self.param, args);
+    single_parent(nil, self, args, owners, takes);
+}
+@*/
+
+@@declarations
+/*@
+fixpoint int argument_mode(int mode, bool forward, int use) {
+    return forward && use == AccessMode_value_READ ? AccessMode_value_READ : mode;
+}
+
+fixpoint int effective_use(int use, bool owning) {
+    return owning || use != AccessMode_value_TAKE ? use : AccessMode_value_READ;
+}
+
+fixpoint bool legal_mode(int mode) {
+    return mode == AccessMode_value_READ || mode == AccessMode_value_CHANGE || mode == AccessMode_value_TAKE;
+}
+
+fixpoint int stronger_mode(int prior, int use) {
+    return prior > use ? prior : use;
+}
+@*/
+
+@@bool infer_local(unsigned char *modes, unsigned char *uses, int64_t i_2, int64_t local, bool owning, bool through_heap, bool changed_2)
+    /*@ requires uchars(modes, ?m, ?ms) &*& uchars(uses, ?n, ?us) &*&
+        0 <= i_2 &*& i_2 < n &*& local < m &*&
+        legal_mode(nth(i_2, us)) == true &*&
+        (local < 0 || legal_mode(nth(local, ms))); @*/
+    /*@ ensures uchars(uses, n, update(i_2, effective_use(nth(i_2, us), owning), us)) &*&
+        uchars(modes, m, ?after) &*& (local < 0 || through_heap ?
+            after == ms : after == update(local, stronger_mode(nth(local, ms), effective_use(nth(i_2, us), owning)), ms)) &*&
+        result == (changed_2 || after != ms); @*/
+before modes[local_2_3] = uses => if (nth(local, ms) != AccessMode_value_READ) { assert nth(local, ms) == AccessMode_value_CHANGE; assert nth(i_2, us) == AccessMode_value_TAKE; }
+before return changed_2; => if (0 <= local) { update_nth_equal(ms, local); nth_update(local, local, effective_use(nth(i_2, us), owning), ms); }
+
+@@declarations
+/*@
+lemma void earlier_argument(list<int> us, int arg, int call, int mode)
+    requires 0 <= arg &*& arg < call &*& call <= length(us);
+    ensures drop(call, update(arg, mode, us)) == drop(call, us);
+{
+    switch (us) {
+        case nil:
+        case cons(x, xs): if (arg > 0) { earlier_argument(xs, arg - 1, call - 1, mode); }
+    }
+}
+
+lemma void legal_argument(list<int> us, int arg, int mode)
+    requires 0 <= arg &*& arg < length(us) &*& forall(us, legal_mode) == true &*& legal_mode(mode) == true;
+    ensures forall(update(arg, mode, us), legal_mode) == true;
+{
+    switch (us) {
+        case nil:
+        case cons(x, xs): if (arg > 0) { legal_argument(xs, arg - 1, mode); }
+    }
+}
+@*/
+
+@@void infer_arguments(int64_t n, int64_t *params, int64_t *args, unsigned char *modes, unsigned char *uses, int64_t i_2, bool forward)
+    /*@ requires integers_(params, 8, true, n, ?ps) &*& integers_(args, 8, true, n, ?ids) &*&
+        (n == 0 || has_type(params, &typeid(int64_t)) && has_type(args, &typeid(int64_t))) &*&
+        uchars(modes, ?m, ?ms) &*& uchars(uses, ?u, ?us) &*& 0 <= i_2 &*& i_2 < u &*&
+        forall(ps, (mode_index)(m)) == true &*& forall(ids, (mode_index)(u)) == true &*&
+        distinct(ids) == true &*& !mem(i_2, ids) &*& exists<int>(?k) &*& exists<int>(?watch) &*&
+        0 <= watch &*& watch < u &*& (k == -1 ? !mem(watch, ids) : 0 <= k && k < n && watch == nth(k, ids)); @*/
+    /*@ ensures integers_(params, 8, true, n, ps) &*& integers_(args, 8, true, n, ids) &*&
+        uchars(modes, m, ms) &*& uchars(uses, u, ?out) &*& nth(i_2, out) == nth(i_2, us) &*&
+        (!forall(ids, (mode_index)(i_2)) || drop(i_2, out) == drop(i_2, us)) &*&
+        (!forall(ms, legal_mode) || !forall(us, legal_mode) || forall(out, legal_mode)) &*&
+        nth(watch, out) == (k == -1 ? nth(watch, us) : argument_mode(nth(nth(k, ps), ms), forward, nth(i_2, us))); @*/
+before for (int64_t at_2_2 => open exists(k);
+before for (int64_t at_2_2 => open exists(watch);
+after at_2_2++) => invariant integers_(params, 8, true, n, ps) &*& integers_(args, 8, true, n, ids) &*&
+after at_2_2++) => 0 <= at_2_2 &*& at_2_2 <= n &*& uchars(modes, m, ms) &*& uchars(uses, u, ?now) &*&
+after at_2_2++) => (!forall(ids, (mode_index)(i_2)) || drop(i_2, now) == drop(i_2, us)) &*&
+after at_2_2++) => (!forall(ms, legal_mode) || !forall(us, legal_mode) || forall(now, legal_mode)) &*&
+after at_2_2++) => nth(i_2, now) == nth(i_2, us) &*& (k == -1 ? nth(watch, now) == nth(watch, us) :
+after at_2_2++) => k < at_2_2 ? nth(watch, now) == argument_mode(nth(nth(k, ps), ms), forward, nth(i_2, us)) : true);
+before unsigned char mode_2 => mem_nth(at_2_2, ps);
+before unsigned char mode_2 => mem_nth(at_2_2, ids);
+before unsigned char mode_2 => forall_mem(nth(at_2_2, ps), ps, (mode_index)(m));
+before unsigned char mode_2 => forall_mem(nth(at_2_2, ids), ids, (mode_index)(u));
+before unsigned char mode_2 => distinct_mem_nth_take(ids, at_2_2);
+before unsigned char mode_2 => if (0 <= k && k < at_2_2) { length_take(at_2_2, ids); mem_nth(k, take(at_2_2, ids)); nth_take(k, at_2_2, ids); }
+before uses[args[at_2_2]] = => int arg = nth(at_2_2, ids);
+before uses[args[at_2_2]] = => if (forall(ids, (mode_index)(i_2))) { forall_mem(arg, ids, (mode_index)(i_2)); earlier_argument(now, arg, i_2, mode_2); }
+before uses[args[at_2_2]] = => if (forall(ms, legal_mode) && forall(us, legal_mode)) { mem_nth(nth(at_2_2, ps), ms); forall_mem(nth(nth(at_2_2, ps), ms), ms, legal_mode); legal_argument(now, arg, mode_2); }

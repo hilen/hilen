@@ -1,0 +1,138 @@
+import std.file
+import std.system
+
+Unit {
+    pop_node(id: I64) -> Result {
+        node = nodes[id]
+        if node.begin.expanded or node.end.expanded {
+            return Err("macro in pop")
+        }
+        if not ["CompoundStmt" "DeclStmt" "VarDecl" "InitListExpr" "ImplicitValueInitExpr"
+            "IfStmt" "BinaryOperator" "ImplicitCastExpr" "ParenExpr" "UnaryOperator" "MemberExpr"
+            "IntegerLiteral" "DeclRefExpr" "ArraySubscriptExpr" "CStyleCastExpr" "ReturnStmt"].contains(node.kind) {
+            return Err("unsupported pop node {node.kind}")
+        }
+        for child in node.children {
+            pop_node(child)?
+        }
+        Ok
+    }
+
+    pop_source(id: I64, directory: Text) -> Result<Text> {
+        func = nodes[id]
+        if not layouts.contains("Option_U8") or func.children.count != 2 {
+            return Err("unsupported pop signature")
+        }
+        param = nodes[func.children[0]]
+        body = func.children[1]
+        parts = nodes[body].children
+        if parts.count != 3 or nodes[parts[0]].kind != "DeclStmt" or nodes[parts[1]].kind != "IfStmt" or nodes[parts[2]].kind != "ReturnStmt" {
+            return Err("unsupported pop")
+        }
+        pop_node(body)?
+        signature = source.part(func.begin.offset, nodes[body].begin.offset - 1)
+        if signature != "static Option_U8 {func.name}(Array **{param.name}) " or not regex.compile("[a-zA-Z_][a-zA-Z_0-9]*")?.matches(param.name)? {
+            return Err("unsupported pop declaration")
+        }
+        code = raw(body).lines.filter(not a.starts_with("#line ")).join("\n")
+        if code.contains("#") {
+            return Err("directive in pop")
+        }
+        tags = between(read_file("{directory}/std/option.h")?, "typedef enum Option_Case : uint8_t \{", "} Option_Case;")?
+        contract = between(read_file("tests/verification/array.vf")?, "@@static Option_U8 pop_byte(Array **items)\n", "\n@@")?
+        if not contract.trim.starts_with("/*@ requires") or not contract.trim.ends_with("@*/") {
+            return Err("missing byte pop contract")
+        }
+        bound = contract.replace("items", param.name).replace("result.f1", "result.{fields["Option_U8"]}")
+        result = "#include <stdint.h>\n#include <stddef.h>\ntypedef uint8_t Option_Case;\nenum Option_Tags \{{tags}};\n"
+        result += "typedef struct Array \{{array_fields(directory)?}} Array;\n{raw(layouts["Option_U8"])};\n\n"
+        Ok(result + "{signature}\n{bound.trim}\n{code}\n")
+    }
+}
+
+Tools {
+    prove_function(name: Text, kind: Text, program: Text) -> Result<FunctionProof> {
+        key = digest(program)?
+        layouts = ["ILP32" "Linux64" "LLP64"]
+        if not verified.contains(key) {
+            path = "{OUTPUT}/{kind}-{key}.c"
+            write_file(path, program)?
+            for layout in layouts {
+                checked = capture(verifier, ["-c" "-enforce_annotations" "-target" layout.clone() path.clone()])?
+                log = checked.output + checked.errors
+                write_file("{path}.{layout}.log", log)?
+                if checked.code != 0 or not log.contains("0 errors found (") or log.contains("(0 statements verified)") {
+                    return Err("{kind} proof failed for {layout}: {log}")
+                }
+            }
+            verified.insert(key.clone());
+        }
+        Ok(FunctionProof { function: name digest: key layouts: layouts })
+    }
+}
+
+Tools {
+    instructions(path: Text, source: Text) -> Result<Text> {
+        write_file(path, source)?
+        execute(clang, ["-Qunused-arguments" "-std=c23" "-pthread" "-Werror" "-x" "c" "-O0" "-S" "-emit-llvm"
+                "-Xclang" "-femit-all-decls" "-I" directory.clone() "-o" "-" path.clone()])
+    }
+
+    check_read(name: Text, source: Text, expanded: Text) -> Result {
+        key = "read-{name}-{digest(source)?}-{digest(expanded)?}"
+        if verified.contains(key) {
+            return Ok
+        }
+        folder = temp_path(true)?
+        path = "{folder}/program.c"
+        original = instructions(path, source)
+        changed = instructions(path, expanded)
+        remove_tree(folder)?
+        code = original?
+        if not code.lines.any(a.starts_with("define internal ") and a.contains(" @{name}(")) or code != changed? {
+            return Err("different instructions for {name}")
+        }
+        if not verified.insert(key) {
+            return Err("duplicate read check")
+        }
+        Ok
+    }
+}
+
+Unit {
+    reader_source(id: I64, tools: Tools) -> Result<Text> {
+        func = nodes[id]
+        parameter = nodes[func.children[0]].name.clone()
+        body = nodes[func.children[1]]
+        if body.children.count != 1 or nodes[body.children[0]].kind != "ForStmt" {
+            return Err("unsupported borrowed text loop")
+        }
+        loop = nodes[body.children[0]]
+        counter = nodes[nodes[loop.children[0]].children[0]].name.clone()
+        original = raw(id)
+        lines = original.lines.filter(not a.starts_with("#line "))
+        if lines.count < 5 or not lines[0].ends_with(" \{") or not lines[1].ends_with(" \{") or
+            not lines[2].trim.starts_with("Text ") or lines[lines.count - 2].trim != "}" or lines.last! != "}" {
+            return Err("unexpected borrowed loop structure")
+        }
+        indexed = "((Text*){parameter}->data)[{counter}]"
+        pointer = "*((Text*){parameter}->data + {counter})"
+        if not lines[2].ends_with(" = {indexed};") or original.split(indexed).count != 2 or source.split(original).count != 2 {
+            return Err("ambiguous array read")
+        }
+        tools.check_read(func.name, source, source.replace(original, original.replace(indexed, pointer)))?
+        template = read_file("{ROOT}/reader.vf")?.replace("@array@", array_fields(tools.directory)?)
+        copies = lines.filter(a.contains(" = h_copy_text(")).count
+        template = template.replace("@copies@", "{copies}")
+        template = template.replace("@list@", parameter).replace("@index@", counter)
+        template = template.replace("@head@", lines[0].part(0, lines[0].size - 3))
+        template = template.replace("@loop@", lines[1].part(0, lines[1].size - 3))
+        template = template.replace("@read@", lines[2].replace(indexed, pointer))
+        tail = if lines.count == 5 {
+            ""
+        } else {
+            lines.slice(3, lines.count - 3).join("\n")
+        }
+        Ok(template.replace("@rest@", tail))
+    }
+}

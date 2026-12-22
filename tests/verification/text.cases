@@ -1,0 +1,37 @@
+bad-terminator Text_try_with_length s/payload(storage)\[length\] = 0;/payload(storage)[length] = 1;/
+unretained-text h_share s/Text_retain(text);/(void)text;/
+aliased-text Text_clone_callback s/\*value = copy;/(void)copy;/
+forgotten-text h_drop_texts /h_drop_text(\*slot);/d
+shared-write Text_add_assign_bytes s/storage->refs > 1/storage->refs > 2/
+forgotten-slice slice_word /h_drop_text(t5);/d
+missing-loop-cleanup walk /if (t24.tag == RESULT_ERR)/,/return err;/ { /h_drop_texts(v16);/d; }
+double-move-drop walk /^static Result_2 walk(/,/^}/s/h_drop_text(received);/h_drop_text(received); h_drop_text(t26);/
+missing-copy-drop clone_words_2 /h_drop_text(copy);/d
+missing-inner-drop walk_rows /if (t68.tag == RESULT_ERR)/,/return err;/ { /h_drop_texts(v26);/d; }
+missing-outer-drop walk_rows /if (t68.tag == RESULT_ERR)/,/return err;/ { /h_drop_Text_list_list(v24);/d; }
+missing-row-retain walk_rows /h_retain_list(words);/d
+double-row-drop h_drop_Text_list_list s/h_drop_texts(row);/h_drop_texts(row); h_drop_texts(row);/
+missing-destructor drop_Item s/Item_drop(\*self);//
+double-destructor drop_Item s/Item_drop(\*self);/Item_drop(*self); Item_drop(*self);/
+missing-field-drop drop_Item /h_drop_text(self->name);/d
+missing-item-retain walk_items /h_retain_Item(item);/d
+missing-item-drop walk_items /if (t32.tag == RESULT_ERR)/,/return err;/ { /drop_Item(\&item);/d; }
+borrowed-render Item_text s/return h_copy_text(self.name);/return self.name;/
+missing-render-drop show_word /h_drop_text(h_rendered);/d
+released-borrow matches s/show_word(word);/show_word(word); h_drop_text(word);/
+long-callback-loop has_match s/h_i < words->count/h_i <= words->count/
+lost-retain keep_after /^static uint8_t keep_after(/,/^}/ { /h_retain_text(t1);/d; }
+unbalanced-borrow borrow_before /^static uint8_t borrow_before(/,/^}/ { /h_drop_text(t1);/d; }
+rename-leak rename_after /^static Text rename_after(/,/^}/ { /h_drop_text(word);/d; }
+lost-forward-copy forward_after /^static Text forward_after(/,/^}/s/return h_copy_text(word);/return word;/
+repeated-left both_after /^static bool both_after(/,/^}/s/second_test(trace, right)/first_test(trace, right)/
+wrong-short-circuit either_after /^static bool either_after(/,/^}/ { /^    return first_test(/s/ || / \&\& /; }
+early-loop-stop loop_after /^static void loop_after(/,/^}/s/if (\*checks == skip) continue;/if (*checks == skip) break;/
+unreleased-iteration loop_after /^static void loop_after(/,/^}/ { /h_drop_text(word);/d; }
+missed-capture-retain h_retain_function /^static inline void h_retain_function(/,/^}/s/function.state->refs++;/function.state->refs += 0;/
+missed-capture-release h_drop_function /^static inline void h_drop_function(/,/^}/s/dispose(function.state);/(void)dispose;/
+changed-literal literal_after /Text literal =/s/"stone"/"other"/
+lost-invoke plain_after /^static HFunction plain_after(/,/^}/s/{0, h_invoke6}/{0, 0}/
+chain-leak copy_named /^static Text copy_named(/,/^}/ { /h_drop_text(word);/d; }
+wrong-retry-result retry_after /^static bool retry_after(/,/^}/ { /^    return first_test(/s/ \&\& / || /; }
+lost-loop-limit repeated_after /^static void repeated_after(/,/^}/s/while (more_steps(checks, limit))/while (more_steps(checks, 0))/

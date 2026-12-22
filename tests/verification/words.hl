@@ -1,0 +1,9 @@
+clone_word(word: Text) = word.clone()
+
+slice_word(word: Text, first: I64, last: I64) = word.part(first, last).clone()
+
+main {
+    word = "abcd"
+    print(clone_word(word))
+    print(slice_word(word, 1, 2))
+}

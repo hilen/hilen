@@ -1,0 +1,697 @@
+verified_body(function: Text) -> Text {
+    lines = function.lines
+    lines.remove(0)
+    lines.pop!
+    lines.join("\n") + "\n"
+}
+
+test ownership_rewrites_match_the_verified_bodies {
+    pairs = embed_text("../tests/verification/rewrites.c").trim.split("\n\n")
+    expect(pairs.count == 24)
+    for i = 0..12 {
+        before = verified_body(pairs[2 * i])
+        after = verified_body(pairs[2 * i + 1])
+        actual = tidy_body(before)
+        if actual != after {
+            print(actual)
+        }
+        expect(actual == after)
+    }
+}
+
+test ownership_rewrites_check_the_source_until_the_last_drop {
+    for source in ["word" "box.word" "h_item(Text, words, index)"] {
+        memory = source.starts_with("h_item")
+        for changed in ["word" "box" "words" "index" "other"] {
+            for action in ["{changed} = fresh;" "update(&{changed});" "h_drop_text({changed});"] {
+                body = "Text t1 = {source};\nh_retain_text(t1);\n{action}\nh_byte(t1, 0);\nh_drop_text(t1);\n"
+                tidy = CTidy.new(body)
+                tidy.borrow(0)
+                blocked = if memory {
+                    changed == "words" or changed == "index" or action.starts_with("update(")
+                } else {
+                    source == changed or source.starts_with("{changed}.")
+                }
+                expect(tidy.lines[1].gone != blocked)
+                expect(tidy.lines[4].gone != blocked)
+                expect(tidy.lines[0].gone == (not memory and not blocked))
+            }
+        }
+    }
+}
+
+test ownership_rewrites_keep_memory_reads_across_calls_and_stores {
+    for action in ["invoke();" "slot->name = fresh;" "*slot = fresh;" "**slot = fresh;" "slot[j] = fresh;" "Text *slot = fresh;"] {
+        body = "Text t2 = h_item(Text, words, i);\nh_retain_text(t2);\n{action}\nh_byte(t2, 0);\nh_drop_text(t2);\n"
+        tidy = CTidy.new(body)
+        tidy.borrow(0)
+        declaration = action.starts_with("Text ")
+        expect(tidy.lines[1].gone == declaration)
+        expect(tidy.lines[4].gone == declaration)
+    }
+}
+
+test ownership_rewrites_remove_both_branch_drops_or_neither {
+    for action in ["h_byte(t3, 0);" "h_drop_text(word);"] {
+        body = "Text t3 = word;\nh_retain_text(t3);\nif (test) \{\nh_drop_text(t3);\n} else \{\n{action}\nh_drop_text(t3);\n}\n"
+        tidy = CTidy.new(body)
+        tidy.borrow(0)
+        allowed = action.starts_with("h_byte(")
+        expect(tidy.lines[1].gone == allowed)
+        expect(tidy.lines[3].gone == allowed)
+        expect(tidy.lines[6].gone == allowed)
+        if allowed {
+            expect(tidy.lines[5].text == "h_byte(word, 0);")
+        }
+    }
+}
+
+test ownership_rewrites_return_the_owner_across_other_cleanup {
+    for count in [0 1 4 17] {
+        body = "Text t7 = word;\nh_byte(word, 0);\nword = (Text)\{0};\n"
+        for i = 0..count {
+            body += "h_drop_text(other{i});\n"
+        }
+        body += "return t7;\n"
+        tidy = CTidy.new(body)
+        tidy.return_moved(0)
+        expect(tidy.lines[0].gone and tidy.lines[2].gone)
+        expect(not tidy.lines[1].gone and tidy.lines[1].text == "h_byte(word, 0);")
+        for i = 0..count {
+            expect(not tidy.lines[i + 3].gone)
+            expect(tidy.lines[i + 3].text == "h_drop_text(other{i});")
+        }
+        expect(tidy.lines[count + 3].text == "return word;")
+    }
+}
+
+test ownership_rewrites_keep_returns_with_conflicting_uses {
+    for action in [
+        "word = other;"
+        "word = (Text)\{0};"
+        "h_drop_text(word);"
+        "change(&word);"
+        "if (ready) \{"
+        "}"
+        "h_retain_text(t7);"
+    ] {
+        for first in [true false] {
+            clear = "word = (Text)\{0};"
+            middle = if first {
+                "{action}\n{clear}"
+            } else {
+                "{clear}\n{action}"
+            }
+            body = "Text t7 = word;\n{middle}\nreturn t7;\n"
+            tidy = CTidy.new(body)
+            tidy.return_moved(0)
+            for i = 0..4 {
+                expect(not tidy.lines[i].gone and tidy.lines[i].text == body.lines[i])
+            }
+        }
+    }
+}
+
+test ownership_rewrites_require_a_returned_temporary_and_a_local_clear {
+    for body in [
+        "Text t7 = word;\nreturn t7;"
+        "Text t7 = word;\nword = (Text)\{0};\nreturn clone(t7);"
+        "Text t7 = box.word;\nbox.word = (Text)\{0};\nreturn t7;"
+        "Text t7 = box->word;\nbox->word = (Text)\{0};\nreturn t7;"
+        "Text copy = word;\nword = (Text)\{0};\nreturn copy;"
+    ] {
+        tidy = CTidy.new(body)
+        tidy.return_moved(0)
+        expect(not tidy.lines[0].gone)
+        expect(tidy.lines.last!.text == body.lines.last!)
+    }
+}
+
+test ownership_rewrites_rename_uses_in_nested_blocks {
+    for depth in [0 1 4 17] {
+        body = "Text t7 = h_copy_text(word);\n"
+        for i = 0..depth {
+            body += "if (flag{i}) \{\n"
+        }
+        body += "h_retain_text(t7);\nh_drop_text(t7);\nh_drop_text(box.t7);\nh_drop_text(t70);\n"
+        for i = 0..depth {
+            body += "}\n"
+        }
+        body += "Text named = t7;\nh_drop_text(named);\n"
+        tidy = CTidy.new(body)
+        last = 2 * depth + 5
+        tidy.name_value(last)
+        expect(tidy.lines[0].text == "Text named = h_copy_text(word);")
+        expect(tidy.lines[depth + 1].text == "h_retain_text(named);")
+        expect(tidy.lines[depth + 2].text == "h_drop_text(named);")
+        expect(tidy.lines[depth + 3].text == "h_drop_text(box.t7);")
+        expect(tidy.lines[depth + 4].text == "h_drop_text(t70);")
+        expect(tidy.lines[last].gone)
+        expect(tidy.lines[last + 1].text == "h_drop_text(named);")
+    }
+}
+
+test ownership_rewrites_reject_renames_that_change_bindings {
+    for body in [
+        "Text t7 = word;\nh_drop_text(named);\nText named = t7;"
+        "Text t7 = word;\n} else \{\nText named = t7;"
+        "Text t7 = word;\nif (ready) \{\nText named = t7;"
+        "Text t7 = word;\nh_byte(t7, 0);\nOther named = t7;"
+        "Text t7 = word;\nh_byte(t7, 0);\nText named = t7;\nh_drop_text(t7);"
+        "Text t7 = word;\nh_byte(t7, 0);\nText t8 = t7;"
+        "Text local = word;\nh_byte(local, 0);\nText named = local;"
+    ] {
+        tidy = CTidy.new(body)
+        tidy.name_value(2)
+        for i = 0..tidy.lines.count {
+            expect(not tidy.lines[i].gone and tidy.lines[i].text == body.lines[i])
+        }
+    }
+}
+
+test ownership_rewrites_forward_one_call_only_to_an_adjacent_use {
+    for gap in [0 1 4 17] {
+        body = "Text t9 = h_copy_text(word);\n"
+        for i = 0..gap {
+            body += "h_drop_text(other{i});\n"
+        }
+        body += "return t9;\n"
+        tidy = CTidy.new(body)
+        tidy.forward(0)
+        expect(tidy.lines[0].gone == (gap == 0))
+        if gap == 0 {
+            expect(tidy.lines[1].text == "return h_copy_text(word);")
+        } else {
+            expect(tidy.lines[gap + 1].text == "return t9;")
+            for i = 0..gap {
+                tidy.remove(i + 1)
+            }
+            tidy.forward(0)
+            expect(tidy.lines[0].gone)
+            expect(tidy.lines[gap + 1].text == "return h_copy_text(word);")
+        }
+    }
+}
+
+test ownership_rewrites_keep_effects_in_order {
+    for tail in [
+        "return pair(t9, t9);"
+        "h_byte(t9, 0);\nreturn t9;"
+        "return pair(t9, other->name);"
+        "return pair(t9, change());"
+        "return WRAP(t9);"
+        "h_drop_text(t9);"
+        "while (ready(t9)) \{"
+        "#line 3 \"unit.hl\"\nreturn t9;"
+        "return word;"
+    ] {
+        tidy = CTidy.new("#line 2 \"unit.hl\"\nText t9 = h_copy_text(word);\n{tail}\n")
+        tidy.forward(0)
+        expect(not tidy.lines[0].gone)
+    }
+}
+
+test ownership_rewrites_distinguish_constants_locals_and_memory {
+    constant = CTidy.new("int64_t t5 = 3;\nuse(t5);\nreturn t5;\n")
+    constant.forward(0)
+    expect(constant.lines[0].gone)
+    expect(constant.lines[1].text == "use(3);")
+    expect(constant.lines[2].text == "return 3;")
+    for expression in ["word" "box->word"] {
+        for middle in ["h_drop_text(word);" "word = other;" "update();" "while (ready) \{"] {
+            tidy = CTidy.new("Text t5 = {expression};\n{middle}\nreturn t5;\n")
+            tidy.forward(0)
+            allowed = expression == "word" and middle == "update();" or expression == "box->word" and middle == "word = other;"
+            expect(tidy.lines[0].gone == allowed)
+        }
+    }
+}
+
+test ownership_rewrites_join_only_matching_conditions {
+    for body in [
+        "bool t1 = a;\nif (t2) \{\nt1 = b;\n}"
+        "bool t1 = a;\nif (t1) \{\nt2 = b;\n}"
+        "bool t1 = a;\nif (t1) \{\nt1 = use(t1);\n}"
+        "bool t1 = a;\nif (t1) \{\nt1 = b;\nh_drop_text(word);\n}"
+        "bool t1 = a;\nif (t1) \{\nt1 = b;"
+        "bool flag = a;\nif (flag) \{\nflag = b;\n}"
+        "int t1 = a;\nif (t1) \{\nt1 = b;\n}"
+        "#line 3 \"unit.hl\"\nbool t1 = a;\nif (t1) \{\n#line 7 \"unit.hl\"\nt1 = h_byte(word, 0);\n}"
+    ] {
+        tidy = CTidy.new(body)
+        original = tidy.lines.clone()
+        expect(not tidy.join_tests(0))
+        for i = 0..original.count {
+            expect(not tidy.lines[i].gone and tidy.lines[i].text == original[i].text)
+        }
+    }
+}
+
+test ownership_rewrites_join_across_removed_lines {
+    for gap in [0 1 4 17] {
+        body = "bool t1 = left();\n"
+        for line in ["if (!t1) \{" "t1 = right();" "}"] {
+            for i = 0..gap {
+                body += "ignored();\n"
+            }
+            body += "{line}\n"
+        }
+        tidy = CTidy.new(body)
+        for i = 1..tidy.lines.count {
+            if tidy.lines[i].text == "ignored();" {
+                tidy.remove(i)
+            }
+        }
+        expect(tidy.join_tests(0))
+        expect(tidy.lines[0].text.trim == "bool t1 = left() || right();")
+        for i = 1..tidy.lines.count {
+            expect(tidy.lines[i].gone)
+        }
+    }
+}
+
+test ownership_rewrites_group_both_sides_of_a_condition {
+    for negated in [true false] {
+        test = if negated {
+            "!t1"
+        } else {
+            "t1"
+        }
+        op = if negated {
+            "||"
+        } else {
+            "&&"
+        }
+        other = if negated {
+            "&&"
+        } else {
+            "||"
+        }
+        for side in ["x {other} y" "x ? y : z" "x & y" "x | y" "x ^ y"] {
+            tidy = CTidy.new("bool t1 = {side};\nif ({test}) \{\nt1 = {side};\n}")
+            expect(tidy.join_tests(0))
+            expect(tidy.lines[0].text.trim == "bool t1 = ({side}) {op} ({side});")
+        }
+    }
+}
+
+test ownership_rewrites_collect_array_values_in_order {
+    for count in [0 1 4 5 17 65] {
+        body = "Array *xs = h_array();\n"
+        values: [Text] = []
+        for i = 0..count {
+            body += "ignored();\nh_push(int64_t, xs, v{i});\n"
+            values.append("v{i}")
+        }
+        tidy = CTidy.new(body)
+        for i = 0..count {
+            tidy.remove(2 * i + 1)
+        }
+        tidy.lists()
+        if count == 0 {
+            expect(tidy.lines[0].text == "Array *xs = h_array();")
+        } else {
+            expect(tidy.lines[0].text.trim == "Array *xs = h_list(int64_t, {values.join(", ")});")
+        }
+        for i = 0..count {
+            expect(tidy.lines[2 * i + 2].gone)
+        }
+    }
+}
+
+test ownership_rewrites_stop_at_the_first_unrelated_push {
+    for stop in [
+        "h_push(int64_t, ys, b);"
+        "h_push(Text, xs, b);"
+        "h_push(int64_t, xs, next_value());"
+        "h_push(int64_t, xs, xs->count);"
+        "h_drop_text(word);"
+    ] {
+        tidy = CTidy.new("Array *xs = h_array();\nh_push(int64_t, xs, a);\n{stop}\nh_push(int64_t, xs, c);")
+        tidy.lists()
+        expect(tidy.lines[0].text.trim == "Array *xs = h_list(int64_t, a);")
+        expect(tidy.lines[1].gone)
+        expect(not tidy.lines[2].gone and tidy.lines[2].text == stop)
+        expect(not tidy.lines[3].gone)
+    }
+}
+
+test ownership_rewrites_loop_refreshes_guard_words {
+    tidy = CTidy.new("#line 7 \"unit.hl\"\nstart();\nfor (;;) \{\nif (!check(__LINE__, x)) break;\n}\n")
+    tidy.loops()
+    check_live_uses(tidy)
+    expect(tidy.text.contains("#line 7 \"unit.hl\"\n    while (check(__LINE__, x))"))
+    expect(json(tidy.holders("x")) == "[1]")
+    expect(tidy.holders("for").is_empty)
+    check_live_uses(tidy)
+}
+
+test ownership_rewrites_distinguish_repeated_names_and_stale_places {
+    tidy = CTidy.new("use(a, a, obj.a, ptr->a, \"a\");\nuse(b);\nuse(a);\nuse(b);\n")
+    expect(tidy.count(0, "a") == 2)
+    expect(json(tidy.holders("a")) == "[0,2]")
+    tidy.replace(3, "b", "a")
+    tidy.replace(1, "b", "a")
+    tidy.replace(0, "a", "b")
+    tidy.remove(2)
+    expect(json(tidy.holders("a")) == "[1,3]")
+    expect(json(tidy.holders("b")) == "[0]")
+    expect(tidy.count(0, "a") == 0)
+    expect(tidy.count(0, "b") == 2)
+    tidy.replace(0, "b", "a")
+    tidy.read(0)
+    expect(json(tidy.holders("a")) == "[0,1,3]")
+    expect(tidy.holders("b").is_empty)
+}
+
+test ownership_rewrites_loops_preserve_cleanup_and_source_lines {
+    for gap in [0 1 4 17] {
+        body = "#line 3 \"unit.hl\"\nfor (;;) \{\n"
+        for i = 0..gap {
+            body += "ignored();\n"
+        }
+        body += "#line 5 \"unit.hl\"\nif (!(x && y)) break;\nh_drop_text(word);\n}\n"
+        body += "for (;;) \{\n#line 9 \"unit.hl\"\nif (!next()) break;\ncontinue;\n}\n"
+        tidy = CTidy.new(body)
+        for i = 0..gap {
+            tidy.remove(i + 1)
+        }
+        tidy.loops()
+        expect(tidy.lines[0].text.trim == "while (x && y) \{")
+        expect(tidy.lines[0].source == `#line 3 "unit.hl"`)
+        expect(tidy.lines[gap + 1].gone)
+        expect(not tidy.lines[gap + 2].gone and tidy.lines[gap + 2].text == "h_drop_text(word);")
+        expect(tidy.lines[gap + 4].text.trim == "while (next()) \{")
+        expect(tidy.lines[gap + 4].source == `#line 9 "unit.hl"`)
+        expect(tidy.lines[gap + 5].gone)
+        expect(not tidy.lines[gap + 6].gone and tidy.lines[gap + 6].text == "continue;")
+    }
+}
+
+test ownership_rewrites_loops_keep_nonmatching_guards {
+    for body in [
+        "for (;;) \{"
+        "for (;;) \{\nh_drop_text(word);\nif (!ready) break;\n}"
+        "for (;;) \{\nif (ready) break;\n}"
+        "for (;;) \{\nif (!ready) continue;\n}"
+        "for (int i = 0; i < n; i++) \{\nif (!ready) break;\n}"
+    ] {
+        tidy = CTidy.new(body)
+        tidy.loops()
+        for i = 0..tidy.lines.count {
+            expect(not tidy.lines[i].gone and tidy.lines[i].text == body.lines[i])
+        }
+    }
+}
+
+test ownership_rewrites_loops_keep_grouped_conditions {
+    for condition in ["(x) && (y)" "(x) || (y)" "((x) && (y))" "!(x || y)" "ready(x, y)"] {
+        tidy = CTidy.new("for (;;) \{\nif (!({condition})) break;\nh_drop_text(word);\n}")
+        tidy.loops()
+        expect(tidy.lines[0].text.trim == "while ({condition}) \{")
+        expect(tidy.lines[1].gone)
+    }
+}
+
+test ownership_rewrites_remove_only_an_unchanged_literals_own_operations {
+    for count in [0 1 4 17] {
+        body = "Text t7 = h_text(\"abc\");\n"
+        for i = 0..count {
+            body += "h_retain_text(t7);\nh_drop_text(t70);\nuse(t7);\nh_drop_text(t7);\n"
+        }
+        tidy = CTidy.new(body)
+        tidy.constant_text(0)
+        expect(not tidy.lines[0].gone)
+        for i = 0..count {
+            expect(tidy.lines[4 * i + 1].gone)
+            expect(not tidy.lines[4 * i + 2].gone)
+            expect(not tidy.lines[4 * i + 3].gone)
+            expect(tidy.lines[4 * i + 4].gone)
+        }
+    }
+}
+
+test ownership_rewrites_keep_references_when_the_value_changes {
+    for change in ["t7 = word;" "change(&t7);" "t7.owner = storage;"] {
+        tidy = CTidy.new("Text t7 = h_text(\"abc\");\nh_retain_text(t7);\n{change}\nh_drop_text(t7);")
+        tidy.constant_text(0)
+        expect(not tidy.lines[1].gone and not tidy.lines[3].gone)
+    }
+    for source in ["t7 = h_copy_text(word);" "word = h_text(\"abc\");"] {
+        name = source.words[0]
+        tidy = CTidy.new("Text {source}\nh_retain_text({name});\nh_drop_text({name});")
+        tidy.constant_text(0)
+        expect(not tidy.lines[1].gone and not tidy.lines[2].gone)
+    }
+}
+
+test ownership_rewrites_keep_captured_function_references {
+    for change in ["fn.state = &env->header;" "fn = other;" "update(&fn);" "use(fn);"] {
+        tidy = CTidy.new("HFunction fn = \{.invoke = h_invoke6};\nh_retain_function(fn);\n{change}\nh_drop_function(fn);")
+        tidy.plain_function(0)
+        removable = change == "use(fn);"
+        expect(tidy.lines[1].gone == removable and tidy.lines[3].gone == removable)
+        expect(not tidy.lines[2].gone)
+    }
+}
+
+test ownership_rewrites_agree_at_each_copy_stage {
+    stages = embed_text("../tests/verification/chain.c").trim.split("\n\n")
+    expect(stages.count == 4)
+    input = verified_body(stages[0])
+    tidy = CTidy.new(input)
+    for id = 0..tidy.lines.count {
+        tidy.borrow(id)
+    }
+    expect(tidy.text == verified_body(stages[1]))
+    for id = 0..tidy.lines.count {
+        tidy.return_moved(id)
+    }
+    expect(tidy.text == verified_body(stages[2]))
+    for id = 0..tidy.lines.count {
+        tidy.name_value(id)
+    }
+    expect(tidy.text == verified_body(stages[3]))
+    expect(tidy_body(input) == tidy.text)
+}
+
+check_live_uses(tidy: CTidy) {
+    rebuilt = CTidy.new(tidy.text)
+    positions: [I64] = []
+    for i = 0..tidy.lines.count {
+        if not tidy.lines[i].gone and not tidy.lines[i].text.trim.is_empty {
+            positions.append(i)
+        }
+    }
+    expect(positions.count == rebuilt.lines.count)
+    names = Set<Text>()
+    for name in tidy.places.keys {
+        names.insert(name.clone());
+    }
+    for name in rebuilt.places.keys {
+        names.insert(name.clone());
+    }
+    for name in names.values {
+        expected: [I64] = []
+        for i in rebuilt.holders(name) {
+            expected.append(positions[i])
+        }
+        expect(json(tidy.holders(name)) == json(expected))
+    }
+}
+
+checked_passes(body: Text) {
+    tidy = CTidy.new(body)
+    n = tidy.lines.count
+    for id = 0..n {
+        tidy.borrow(id)
+        check_live_uses(tidy)
+    }
+    for id = 0..n {
+        tidy.return_moved(id)
+        check_live_uses(tidy)
+    }
+    for id = 0..n {
+        tidy.name_value(id)
+        check_live_uses(tidy)
+    }
+    for id = 0..n {
+        if not tidy.lines[id].gone {
+            tidy.borrow(id)
+            check_live_uses(tidy)
+            tidy.constant_text(id)
+            check_live_uses(tidy)
+            tidy.plain_function(id)
+            check_live_uses(tidy)
+        }
+    }
+    first = true
+    repeat = true
+    while repeat {
+        repeat = false
+        for id = 0..n {
+            if tidy.lines[id].gone {
+                continue
+            }
+            before = tidy.lines.filter(not a.gone).count
+            joined = tidy.join_tests(id)
+            if joined {
+                expect(tidy.lines.filter(not a.gone).count == before - 3)
+                check_live_uses(tidy)
+            }
+            if first or joined {
+                tidy.forward(id)
+                check_live_uses(tidy)
+            }
+            if not first and joined {
+                repeat = true
+            }
+        }
+        if first {
+            repeat = true
+            first = false
+        }
+    }
+    tidy.lists()
+    check_live_uses(tidy)
+    tidy.loops()
+    check_live_uses(tidy)
+    expect(tidy.lines.count == n)
+    output = tidy.text
+    for i = 0..n {
+        if not tidy.lines[i].gone {
+            tidy.read(i)
+        }
+    }
+    expect(output == tidy.text)
+    expect(output == tidy_body(body))
+}
+
+test ownership_rewrites_use_current_lines_after_each_pass {
+    for source in [embed_text("../tests/verification/chain.c") embed_text("../tests/verification/rewrites.c")] {
+        for function in source.trim.split("\n\n") {
+            checked_passes(verified_body(function))
+        }
+    }
+    checked_passes(`Array *t1 = h_array();
+    h_push(Text, t1, h_text("a"));
+    h_push(Text, t1, h_text("b"));
+    Array *words = t1;
+    h_drop_texts(words);
+    `)
+}
+
+test ownership_rewrites_classify_names_with_spaces {
+    for gap in ["" " " "   "] {
+        tidy = CTidy.new("use(node->{gap}x, obj.{gap}x, x);\nif (ok &&{gap}x) act();\nupdate(&{gap}x);")
+        expect(tidy.count(0, "x") == 1)
+        expect(not tidy.lines[1].changes("x"))
+        expect(tidy.lines[2].changes("x"))
+        calls = CTidy.new("node->{gap}run();\nrun{gap}();")
+        expect(calls.count(0, "run") == 0)
+        expect(calls.lines[0].effects == 1)
+        expect(calls.lines[1].effects == 1)
+    }
+}
+
+test ownership_rewrites_skip_literals_and_whole_numbers {
+    tidy = CTidy.new(`use("x \" x", 'x', '\'', "x\\", x, x0, _x, 0xA, 1.0f);`)
+    expect(tidy.count(0, "x") == 1)
+    expect(tidy.count(0, "x0") == 1)
+    expect(tidy.count(0, "_x") == 1)
+    expect(tidy.count(0, "xA") == 0)
+    expect(tidy.count(0, "f") == 0)
+}
+
+test ownership_rewrites_saved_address_keeps_owner {
+    for gap in ["" "   "] {
+        for action in ["*slot = fresh;" "mutate(slot);" "cb.invoke(cb.state, args, slot);"] {
+            tidy = CTidy.new("Text *slot = &{gap}word;\nText t1 = word;\nh_retain_text(t1);\n{action}\nuse(t1);\nh_drop_text(t1);")
+            tidy.borrow(1)
+            expect(not tidy.lines[2].gone and not tidy.lines[5].gone)
+            expect(tidy.lines[4].text == "use(t1);")
+        }
+    }
+}
+
+test ownership_rewrites_indirect_actions_keep_memory_owner {
+    for action in ["cb.run();" "ptr->drop(state);" "(*callback) (arg);" "table[i] (arg);" "cb.invoke (args);" "(*callback)(arg);" "table[i](arg);" "h_push(Text, alias, word);"] {
+        tidy = CTidy.new("Text t2 = h_item(Text, words, i);\nh_retain_text(t2);\n{action}\nh_byte(t2, 0);\nh_drop_text(t2);")
+        tidy.borrow(0)
+        expect(not tidy.lines[1].gone and not tidy.lines[4].gone)
+    }
+}
+
+test ownership_rewrites_alias_in_loop_and_nested_field {
+    for address in ["&box.word" "&(box.word)" "& (box.word)"] {
+        tidy = CTidy.new("for (;;) \{\nText t1 = box.word;\nh_retain_text(t1);\n*slot = fresh;\nh_byte(t1, 0);\nh_drop_text(t1);\nslot = {address};\n}")
+        tidy.borrow(1)
+        expect(not tidy.lines[2].gone and not tidy.lines[5].gone)
+        tidy.remove(6)
+        tidy.borrow(1)
+        expect(tidy.lines[2].gone and tidy.lines[5].gone)
+    }
+}
+
+test ownership_rewrites_address_must_belong_to_the_source {
+    for action in ["call(&other, word);" "h_add(&word, tail);" "drop_Item(&word);" "if (ok && word) run();"] {
+        tidy = CTidy.new("{action}\nText t1 = word;\nh_retain_text(t1);\nh_byte(t1, 0);\nh_drop_text(t1);")
+        expect(not tidy.exposed("word"))
+    }
+    for action in ["call(&word);" "h_add(&other, read(&word));" "drop_Item(&word); save(&word);" "slot = & ((word));"] {
+        tidy = CTidy.new(action)
+        expect(tidy.exposed("word"))
+    }
+}
+
+test ownership_rewrites_saved_pointer_preserves_return_and_read {
+    tidy = CTidy.new("Text *slot = &word;\nText t7 = word;\nword = (Text)\{0};\nmutate(slot);\nreturn t7;")
+    tidy.return_moved(1)
+    expect(not tidy.lines[1].gone and not tidy.lines[2].gone)
+    expect(tidy.lines[4].text == "return t7;")
+}
+
+test ownership_rewrites_forward_keeps_aliased_reads_in_place {
+    for action in ["*slot = fresh;" "slot[i] = fresh;" "cb.run();" "table[j](arg);"] {
+        tidy = CTidy.new("Text t2 = h_item(Text, words, i);\n{action}\nuse(t2);")
+        tidy.forward(0)
+        expect(not tidy.lines[0].gone)
+    }
+}
+
+test ownership_rewrites_unknown_helper_names_keep_calls {
+    for name in ["h_find_Key_Text_map" "internal_change_2" "int64_add_2" "uint8_hash" "hilen_print_user_2"] {
+        tidy = CTidy.new("Text t1 = h_item(Text, words, i);\nh_retain_text(t1);\n{name}(a, b);\nh_byte(t1, 0);\nh_drop_text(t1);")
+        tidy.borrow(0)
+        expect(not tidy.lines[1].gone and not tidy.lines[4].gone)
+        expect(tidy.lines[2].wild)
+    }
+}
+
+test ownership_rewrites_checked_integer_names_match_runtime {
+    count = 0
+    for line in embed_text("../std/number.h").lines {
+        if line.starts_with("#define int") or line.starts_with("#define uint") {
+            name = line.words[1].split("(")[0].clone()
+            expect(quiet_function(name))
+            expect(not quiet_function("{name}_2"))
+            count++
+        }
+    }
+    expect(count == 108)
+}
+
+test ownership_rewrites_text_writer_can_replace_a_borrowed_buffer {
+    for call in [
+        "h_bytes(bytes, n, writer);"
+        "h_char('x', writer);"
+        "h_string(\"x\", writer);"
+        "h_quote(writer, value);"
+        "h_whole(writer, 1, false);"
+        "h_real(writer, 1.0, false);"
+    ] {
+        tidy = CTidy.new("Text t1 = h_item(Text, words, i);\nh_retain_text(t1);\n{call}\nh_byte(t1, 0);\nh_drop_text(t1);")
+        tidy.borrow(0)
+        expect(not tidy.lines[1].gone and not tidy.lines[4].gone)
+    }
+}

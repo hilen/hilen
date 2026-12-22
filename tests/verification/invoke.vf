@@ -1,0 +1,124 @@
+
+@@declarations
+/*@
+inductive call_output = call_location(int line) | call_slot(int ty, int id) | call_dispatch(int base, list<int> args, int dest);
+predicate callback_state(int s, list<int> attempted, bool failed, list<call_output> output);
+
+fixpoint list<call_output> callback_code(int line, int ty, int id, int base, list<int> args) {
+    return cons(call_location(line), ty == 0 ? cons(call_dispatch(base, args, -1), nil) :
+        cons(call_slot(ty, id), cons(call_dispatch(base, args, id), nil)));
+}
+
+lemma void prepared_prefix(list<int> ids, int i)
+    requires 0 <= i &*& i < length(ids);
+    ensures drop(1, take(i + 1, ids)) == (i == 0 ? nil : append(drop(1, take(i, ids)), cons(nth(i, ids), nil)));
+{
+    switch (ids) {
+        case nil:
+        case cons(x, xs):
+            if (i > 0) { take_plus_one(i - 1, xs); }
+    }
+}
+@*/
+
+bool prepare_callback(int s, int64_t id, bool transfer);
+    //@ requires callback_state(s, ?seen, false, nil) &*& !transfer;
+    //@ ensures callback_state(s, append(seen, cons(id, nil)), !result, nil);
+void callback_location(int s, int64_t line);
+    //@ requires callback_state(s, ?seen, false, nil);
+    //@ ensures callback_state(s, seen, false, cons(call_location(line), nil));
+void callback_slot(int s, int64_t ty, int64_t id);
+    //@ requires callback_state(s, ?seen, false, ?out) &*& ty != 0;
+    //@ ensures callback_state(s, seen, false, append(out, cons(call_slot(ty, id), nil)));
+void callback_dispatch(int s, int64_t base, Array *args, int64_t dest);
+    //@ requires callback_state(s, ?seen, false, ?out) &*& use_output(args, ?ids);
+    //@ ensures callback_state(s, seen, false, append(out, cons(call_dispatch(base, ids, dest), nil))) &*& use_output(args, ids);
+
+@@bool render_invoke(int self_2, Array *inputs, int64_t id_2, int64_t result_type, int64_t line_2)
+    /*@ requires use_output(inputs, ?ids) &*& length(ids) > 0 &*& id_2 >= 0 &*&
+        callback_state(self_2, nil, false, nil); @*/
+    /*@ ensures use_output(inputs, ids) &*&
+        (result ? callback_state(self_2, ids, false, callback_code(line_2, result_type, id_2, nth(0, ids), drop(1, ids))) :
+            callback_state(self_2, ?attempted, true, nil) &*& 0 < length(attempted) &*& length(attempted) <= length(ids) &*&
+            attempted == take(length(attempted), ids)); @*/
+before Array *args_2 => open use_output(inputs, ids);
+before for (int64_t i_2 => assert inputs->data |-> ?p;
+after i_2++) => invariant 0 <= i_2 &*& i_2 <= length(ids) &*& inputs->data |-> p &*& integers_(p, 8, true, length(ids), ids) &*&
+after i_2++) => callback_state(self_2, take(i_2, ids), false, nil) &*& use_output(args_2, drop(1, take(i_2, ids)));
+before int64_t arg_2 => take_plus_one(i_2, ids);
+before int64_t arg_2 => prepared_prefix(ids, i_2);
+before if (!prepared) => length_take(i_2 + 1, ids);
+before if (i_2 != 0) => if (i_2 > 0) { length_take(i_2, ids); length_drop(1, take(i_2, ids)); }
+
+@@declarations
+typedef struct ResolvedArg {
+    bool failed;
+    int64_t id;
+} ResolvedArg;
+
+/*@
+predicate resolution(int s, list<int> values, int first_error, int first_mismatch);
+@*/
+
+ResolvedArg resolve_value(int s, int64_t part, int64_t parameter);
+    /*@ requires resolution(s, ?ids, ?bad, ?mismatch) &*& 0 <= part &*& part < length(ids) &*& parameter == part; @*/
+    /*@ ensures resolution(s, ids, bad, mismatch) &*& result.failed == (part == bad) &*&
+        (result.failed || result.id == nth(part, ids)); @*/
+ResolvedArg resolve_type(int s, int64_t part, int64_t parameter, int64_t arg);
+    /*@ requires resolution(s, ?ids, ?bad, ?mismatch) &*& 0 <= part &*& part < length(ids) &*& parameter == part &*&
+        part != bad &*& arg == nth(part, ids); @*/
+    //@ ensures resolution(s, ids, bad, mismatch) &*& result.failed == (part == mismatch);
+
+static Array *callback_base(int64_t id)
+    //@ requires true;
+    //@ ensures use_output(result, cons(id, nil)) &*& result != 0;
+{
+    Array *args = use_empty();
+    use_push(args, id);
+    return args;
+}
+
+@@Array *resolve_dynamic(int s, int64_t base_2, int64_t n, int64_t expected)
+    /*@ requires resolution(s, ?ids, ?bad, ?mismatch) &*& n == length(ids) &*& n < INT64_MAX &*&
+        0 <= bad &*& bad <= n &*& 0 <= mismatch &*& mismatch <= n; @*/
+    /*@ ensures resolution(s, ids, bad, mismatch) &*&
+        (n == expected && bad == n && mismatch == n ? result != 0 &*& use_output(result, cons(base_2, ids)) : result == 0); @*/
+after i_2++) => invariant resolution(s, ids, bad, mismatch) &*& 0 <= i_2 &*& i_2 <= n &*& i_2 <= bad &*& i_2 <= mismatch &*&
+after i_2++) => use_output(args_2, cons(base_2, take(i_2, ids)));
+before use_push => take_plus_one(i_2, ids);
+before use_push => length_take(i_2, ids);
+
+@@Array *resolve_element(int64_t callable_2, int64_t item_2)
+    //@ requires true;
+    //@ ensures result != 0 &*& use_output(result, cons(callable_2, cons(item_2, nil)));
+
+@@declarations
+static bool checked_callback(int s, int64_t base, int64_t n, int64_t arity, int64_t id, int64_t ty, int64_t line)
+    /*@ requires resolution(s, ?ids, ?bad, ?mismatch) &*& length(ids) == n &*& n < INT64_MAX &*&
+        0 <= bad &*& bad <= n &*& 0 <= mismatch &*& mismatch <= n &*& id >= 0 &*& callback_state(s, nil, false, nil); @*/
+    /*@ ensures resolution(s, ids, bad, mismatch) &*&
+        (n != arity || bad < n || mismatch < n ?
+            result == false &*& callback_state(s, nil, false, nil) :
+            result ? callback_state(s, cons(base, ids), false, callback_code(line, ty, id, base, ids)) :
+                callback_state(s, ?seen, true, nil) &*& 0 < length(seen) &*& length(seen) <= n + 1 &*&
+                seen == take(length(seen), cons(base, ids))); @*/
+{
+    Array *args = resolve_dynamic(s, base, n, arity);
+    if (!args) return false;
+    bool ok = render_invoke(s, args, id, ty, line);
+    finish_holders(args);
+    return ok;
+}
+
+static bool checked_element_callback(int s, int64_t base, int64_t item, int64_t id, int64_t ty, int64_t line)
+    //@ requires id >= 0 &*& callback_state(s, nil, false, nil);
+    /*@ ensures result ?
+            callback_state(s, cons(base, cons(item, nil)), false, callback_code(line, ty, id, base, cons(item, nil))) :
+            callback_state(s, ?seen, true, nil) &*& (seen == cons(base, nil) || seen == cons(base, cons(item, nil))); @*/
+{
+    Array *args = resolve_element(base, item);
+    bool ok = render_invoke(s, args, id, ty, line);
+    //@ if (!ok) { assert callback_state(s, ?seen, true, nil); if (length(seen) == 1) {} }
+    finish_holders(args);
+    return ok;
+}

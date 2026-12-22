@@ -1,0 +1,79 @@
+
+@@declarations
+#define h_reserve(a, n, w) h_reserve_at(a, n, w, 0, 0)
+
+/*@
+predicate constructed(Array *a, int width, int n, list<char> bytes, void *destroy, void *inner) =
+    a != 0 &*& malloc_block_Array(a) &*& a->owner |-> 0 &*& a->refs |-> 1 &*&
+    array(a, width, n, ?cap, bytes) &*& elements(destroy, inner, width, n, bytes);
+@*/
+
+@@[[maybe_unused]] static void h_reserve_at(Array *array, int64_t count, size_t width, const char *file, int line)
+    /*@ requires array(array, width, ?n, ?cap, ?xs) &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures array(array, width, n, count > cap ? count : cap, xs) &*&
+        hilen_live |-> (count > cap && cap == 0 ? k + 1 : k); @*/
+before if (count > => open array(array, width, n, cap, xs);
+before if (count > => open growable(array, width, n, cap, xs);
+
+@@[[maybe_unused]] static Array *h_list_of(const void *items, size_t count, size_t width)
+    /*@ requires 0 < count &*& count <= INT64_MAX &*& width > 0 &*& count * width <= SIZE_MAX &*&
+        [?f]chars(items, count * width, ?xs) &*& hilen_live |-> ?k &*& 0 <= k &*& k + 2 <= INT64_MAX; @*/
+    /*@ ensures result != 0 &*& malloc_block_Array(result) &*& result->owner |-> 0 &*& result->refs |-> 1 &*&
+        array(result, width, count, count, xs) &*& [f]chars(items, count * width, xs) &*& hilen_live |-> k + 2; @*/
+before h_reserve => close storage(0, 0, 0, nil);
+before h_reserve => close growable(list, width, 0, 0, nil);
+before h_reserve => close array(list, width, 0, 0, nil);
+before __builtin_memcpy => open array(list, width, 0, count, nil);
+before __builtin_memcpy => open growable(list, width, 0, count, nil);
+before __builtin_memcpy => assert list->data |-> ?p;
+before __builtin_memcpy => mul_mono_l(1, count, width);
+before __builtin_memcpy => open storage(p, 0, count * width, nil);
+before __builtin_memcpy => open chars(p, 0, nil);
+before return list => close chars_((char *)p + count * width, 0, nil);
+before return list => close storage(p, count * width, count * width, xs);
+before return list => close growable(list, width, count, count, xs);
+before return list => close array(list, width, count, count, xs);
+
+@@declarations
+Array *construct_list(char *items, int64_t n, size_t width)
+    /*@ requires 0 < n &*& width > 0 &*& n * width <= SIZE_MAX &*& chars(items, n * width, ?xs) &*&
+        elements(?destroy, ?inner, width, n, xs) &*& hilen_live |-> ?k &*& 0 <= k &*& k + 2 < INT64_MAX; @*/
+    /*@ ensures constructed(result, width, n, xs, destroy, inner) &*& chars(items, n * width, xs) &*&
+        hilen_live |-> k + 2; @*/
+{
+    //@ mul_mono_l(1, width, n);
+    Array *a = h_list_of(items, (size_t)n, width);
+    //@ close constructed(a, width, n, xs, destroy, inner);
+    return a;
+}
+
+Array *construct_pushes(char *items, int64_t n, size_t width)
+    /*@ requires 0 < n &*& width > 0 &*& n * width <= SIZE_MAX &*& chars(items, n * width, ?xs) &*&
+        elements(?destroy, ?inner, width, n, xs) &*& hilen_live |-> ?k &*& 0 <= k &*& k + 2 < INT64_MAX; @*/
+    /*@ ensures constructed(result, width, n, xs, destroy, inner) &*& chars(items, n * width, xs) &*&
+        hilen_live |-> k + 2; @*/
+{
+    //@ mul_mono_l(1, width, n);
+    Array *a = h_array();
+    //@ close storage(0, 0, 0, nil);
+    //@ close growable(a, width, 0, 0, nil);
+    //@ close array(a, width, 0, 0, nil);
+    for (int64_t i = 0; i < n; i++)
+        /*@ invariant 0 <= i &*& i <= n &*& chars(items, n * width, xs) &*&
+            array(a, width, i, ?c, take(i * width, xs)) &*& (i == 0) == (c == 0) &*&
+            hilen_live |-> (i == 0 ? k + 1 : k + 2); @*/
+    {
+        //@ mul_mono_l(0, i, width);
+        //@ mul_mono_l(i + 1, n, width);
+        //@ chars_limits(items);
+        //@ chars_split(items, i * width);
+        //@ chars_split(items + i * width, width);
+        Array_push(a, items + (size_t)i * width, width);
+        //@ chars_join(items);
+        //@ append_assoc(take(i * width, xs), take(width, drop(i * width, xs)), drop(width, drop(i * width, xs)));
+        //@ take_append((i + 1) * width, append(take(i * width, xs), take(width, drop(i * width, xs))), drop(width, drop(i * width, xs)));
+        //@ chars_join(items);
+    }
+    //@ close constructed(a, width, n, xs, destroy, inner);
+    return a;
+}

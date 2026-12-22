@@ -1,0 +1,654 @@
+call_action(callee: Text, position: I64, direct: I64) -> I64 {
+    if callee == "Text_drop" or callee == "h_drop_texts" or callee == "h_drop_list" or
+        callee == "h_drop_Result_2" or callee == "h_drop_Text_list_list" or
+        callee == "h_drop_Base_value_list" or callee == "h_drop_Child_value" or callee == "drop_Item" or callee == "h_drop_Item_list" {
+        if position == 0 {
+            return I64('d')
+        }
+        return 0
+    }
+    if callee == "Text_retain" or callee == "h_retain_list" or callee == "h_retain_Base_value" or callee == "h_retain_Item" {
+        if position == 0 {
+            return I64('r')
+        }
+        return 0
+    }
+    if callee == "Array_push" {
+        if position == 0 {
+            return I64('u')
+        }
+        if position == 1 {
+            return I64('t')
+        }
+        return 0
+    }
+    if callee == "h_Text_part_at" {
+        if position >= 0 and position <= 2 {
+            return I64('u')
+        }
+        return 0
+    }
+    if callee == "h_copy_text" or callee == "h_slot" or callee == "hilen_print_int64_line" or callee == "h_view" {
+        if position == 0 {
+            return I64('u')
+        }
+        return 0
+    }
+    if callee == "h_print_Text_list" or callee == "h_print_Result_2" or callee == "h_print_Option_U8" {
+        if position == 1 {
+            return I64('u')
+        }
+        return 0
+    }
+    if direct == 1 {
+        return I64('u')
+    }
+    if direct == 2 {
+        return I64('t')
+    }
+    0
+}
+
+node_action(kind: Text, read: Bool) -> I64 {
+    if kind == "VarDecl" or kind == "ParmVarDecl" {
+        if read {
+            return I64('b')
+        }
+        return I64('o')
+    }
+    if kind == "DeclStmt" or kind == "IfStmt" {
+        if read {
+            return I64('u')
+        }
+        return I64('t')
+    }
+    if kind == "BinaryOperator" {
+        return I64('z')
+    }
+    if kind == "ReturnStmt" {
+        return I64('t')
+    }
+    if kind == "ForStmt" {
+        return I64('u')
+    }
+    0
+}
+
+guard_action(statement: Node, test: Node, left: Node, right: Node, taken: Bool) -> I64 {
+    if test.kind != "BinaryOperator" {
+        return 0
+    }
+    if statement.kind == "ForStmt" {
+        if test.operator != "<" or left.ty != "int64_t" or right.ty != "int64_t" {
+            return 0
+        }
+        return node_action(statement.kind, true)
+    }
+    if statement.kind != "IfStmt" or test.operator != "==" {
+        return 0
+    }
+    if left.ty == "int64_t" and right.ty == "int64_t" {
+        return node_action(statement.kind, true)
+    }
+    if left.kind == "MemberExpr" and left.ty == "Result_Case" and left.name == "tag" and
+        right.kind == "DeclRefExpr" and right.reference_kind == "EnumConstantDecl" and right.reference == "RESULT_ERR" {
+        return node_action(statement.kind, taken)
+    }
+    0
+}
+
+binding_action(node: Node, borrow: Bool, index: Bool, callee: Text, output: Text) -> I64 {
+    if node.kind == "ParmVarDecl" {
+        read = borrow or node.ty == "int64_t"
+        return node_action(node.kind, read)
+    }
+    if node.kind == "VarDecl" {
+        view = index or callee == "h_slot" or output == "option"
+        return node_action(node.kind, view)
+    }
+    0
+}
+
+Effect {
+    statement: I64
+    operand: I64
+    slot: Text
+    action: Text
+    path: Text
+}
+
+Operands {
+    refs: [I64] = []
+    calls: [I64] = []
+    indexed: Bool = false
+}
+
+collect_refs(nodes: [Node], id: I64, refs: [I64]) -> Void {
+    node = nodes[id]
+    if node.kind == "DeclRefExpr" and (node.reference_kind == "VarDecl" or node.reference_kind == "ParmVarDecl") {
+        refs.append(id)
+    }
+    for child in node.children {
+        collect_refs(nodes, child, refs)
+    }
+}
+
+argument_effect(nodes: [Node], parts: [I64], child: I64, callee: Text, direct: Bool, inputs: [Text], borrow: Bool, refs: [I64]) -> I64 {
+    if child < 1 or child >= parts.count or direct and inputs.count != parts.count - 1 {
+        return 0
+    }
+    collect_refs(nodes, parts[child], refs)
+    position = child - 1
+    mode = 0
+    if direct {
+        mode = 2
+        if borrow or inputs[position] == "int" {
+            mode = 1
+        }
+    }
+    call_action(callee, position, mode)
+}
+
+member_binding(field: Node, decl: Declaration, arrow: Bool) -> Bool {
+    field.reference_id == decl.identity and field.name == decl.name and
+        field.ty == decl.ty and field.arrow == arrow
+}
+
+loop_binding(counter: Node, guard: Node, step: Node, bound: Node, base: Node, offset: Node) -> Bool {
+    counter.identity == guard.reference_id and counter.identity == step.reference_id and
+        counter.identity == offset.reference_id and bound.reference_id == base.reference_id
+}
+
+Unit {
+    operands(id: I64, before: State) -> Result<Operands> {
+        found = Operands {}
+        collect(id, found)?
+        cursor = nodes[id].begin.offset
+        stop = nodes[id].end.offset + nodes[id].end.size
+        if nodes[id].kind == "CallExpr" and nodes[id].begin.expanded and line(id).starts_with("h_push(") {
+            stop = cursor + line(id).size
+        }
+        for ref in found.refs {
+            operand = nodes[ref]
+            key = operand.reference
+            if not before.values.contains(key) or operand.reference_id.is_empty or not same_binding(operand, before.values[key].declaration) {
+                return Err("wrong variable binding for {key}")
+            }
+            if operand.begin.offset < 0 or operand.end.offset != operand.begin.offset or operand.end.size <= 0 or
+                operand.end.offset > source.size - operand.end.size or operand.begin.expanded != operand.end.expanded {
+                return Err("invalid reference location for {key}")
+            }
+            start = operand.begin.offset
+            width = operand.begin.size
+            if operand.begin.expanded {
+                if not ["h_push" "h_item" "h_Text_part_view"].contains(raw(ref)) or operand.begin.spelling != operand.end.spelling or
+                    operand.begin.width != operand.end.width {
+                    return Err("unsupported macro reference")
+                }
+                start = operand.begin.spelling
+                width = operand.begin.width
+            }
+            if start < cursor or start < 0 or width <= 0 or start > source.size - width or start + width > stop {
+                return Err("misplaced reference {key}")
+            }
+            if source.part(start, start + width - 1) != key {
+                return Err("wrong reference spelling for {key}")
+            }
+            cursor = start + width
+        }
+        Ok(found)
+    }
+
+    collect(id: I64, operands: Operands) -> Result {
+        collect_refs(nodes, id, operands.refs)
+        shapes(id, operands)
+    }
+
+    shapes(id: I64, operands: Operands) -> Result {
+        node = nodes[id]
+        if node.kind == "DeclRefExpr" {
+            if not node.children.is_empty {
+                return Err("nonleaf reference")
+            }
+            if node.reference_kind != "VarDecl" and node.reference_kind != "ParmVarDecl" and
+                node.reference_kind != "FunctionDecl" and node.reference_kind != "EnumConstantDecl" {
+                return Err("unsupported reference {node.reference_kind}")
+            }
+        } else if node.kind == "ArraySubscriptExpr" {
+            operands.indexed = true
+        } else if node.kind == "CallExpr" {
+            operands.calls.append(id)
+        } else if node.kind == "UnaryExprOrTypeTraitExpr" {
+            hidden = Operands {}
+            for child in node.children {
+                collect(child, hidden)?
+            }
+            if not hidden.refs.is_empty or not hidden.calls.is_empty {
+                return Err("unsupported unevaluated operand")
+            }
+            return Ok
+        }
+        for child in node.children {
+            shapes(child, operands)?
+        }
+        Ok
+    }
+
+    descend(id: I64, path: [Text]) -> Result<I64> {
+        at = id
+        for step in path {
+            node = nodes[at]
+            label = node.kind.clone()
+            if node.kind == "ImplicitCastExpr" or node.kind == "CStyleCastExpr" {
+                label += " " + node.cast
+            } else if node.kind == "MemberExpr" {
+                label += if node.name.is_empty {
+                    " <anonymous>"
+                } else {
+                    " " + node.name
+                }
+            } else if node.kind == "UnaryOperator" {
+                label += " " + node.operator
+            }
+            if label != step or node.children.count != 1 {
+                return Err("expected operand {step}, got {label}")
+            }
+            if node.kind == "MemberExpr" and not node.name.is_empty and node.name != "size" {
+                ty = nodes[node.children[0]].ty
+                arrow = ty == "Array *"
+                record = if arrow {
+                    "Array"
+                } else {
+                    ty.clone()
+                }
+                key = "{record}.{node.name}"
+                if not declarations.members.contains(key) or not member_binding(node, declarations.members[key], arrow) {
+                    return Err("wrong member binding for {key}")
+                }
+            }
+            at = node.children[0]
+        }
+        Ok(at)
+    }
+
+    index_operands(id: I64, refs: [I64], frame: Frame) -> Result {
+        index = descend(id, ["DeclStmt" "VarDecl" "ImplicitCastExpr LValueToRValue"])?
+        node = nodes[index]
+        if node.kind != "ArraySubscriptExpr" or node.children.count != 2 or refs.count != 2 {
+            return Err("unexpected indexed operands")
+        }
+        base = descend(node.children[0], ["ParenExpr" "CStyleCastExpr BitCast" "ImplicitCastExpr LValueToRValue"
+                "MemberExpr data" "ImplicitCastExpr LValueToRValue"])?
+        offset = descend(node.children[1], ["ImplicitCastExpr LValueToRValue"])?
+        if base != refs[0] or offset != refs[1] {
+            return Err("wrong indexed references")
+        }
+        if frame.counter < 0 or frame.guard < 0 or frame.bound < 0 or frame.step < 0 {
+            return Err("indexed read outside checked loop")
+        }
+        step = nodes[frame.step].children[0]
+        if not loop_binding(nodes[frame.counter], nodes[frame.guard], nodes[step], nodes[frame.bound], nodes[base], nodes[offset]) {
+            return Err("indexed read differs from loop bound")
+        }
+        element = nodes[nodes[id].children[0]].ty
+        pointer = if element == "Text" {
+            "Text *"
+        } else if element == "Item" {
+            "Item *"
+        } else {
+            "Array **"
+        }
+        cast = nodes[node.children[0]].children[0]
+        if node.ty != element or nodes[cast].ty != pointer or nodes[node.children[0]].ty != pointer or
+            nodes[base].ty != "Array *" or nodes[offset].ty != "int64_t" or nodes[node.children[1]].ty != "int64_t" {
+            return Err("wrong indexed element type")
+        }
+        Ok
+    }
+
+    argument(id: I64, ref: I64, callee: Text, pos: I64) -> Result<Bool> {
+        at = id
+        if callee == "Array_push" and pos == 1 {
+            at = descend(at, ["ImplicitCastExpr BitCast" "ImplicitCastExpr ArrayToPointerDecay" "CompoundLiteralExpr" "InitListExpr"])?
+        }
+        parent = false
+        if nodes[at].kind == "UnaryOperator" {
+            at = descend(at, ["UnaryOperator &"])?
+        } else if nodes[at].kind == "CStyleCastExpr" {
+            at = descend(at, ["CStyleCastExpr NoOp" "ImplicitCastExpr LValueToRValue" "MemberExpr size" "MemberExpr <anonymous>" "MemberExpr <anonymous>"])?
+            if nodes[ref].ty == "Item" {
+                at = descend(at, ["MemberExpr name"])?
+            }
+        } else {
+            at = descend(at, ["ImplicitCastExpr LValueToRValue"])?
+            if nodes[at].kind == "MemberExpr" {
+                if nodes[at].name == "count" {
+                    at = descend(at, ["MemberExpr count" "ImplicitCastExpr LValueToRValue"])?
+                } else {
+                    at = descend(at, ["MemberExpr parent"])?
+                    parent = true
+                }
+            }
+        }
+        if at != ref {
+            return Err("wrong argument reference")
+        }
+        Ok(parent)
+    }
+
+    constructed_item(id: I64, arg: Operands) -> Result<I64> {
+        if arg.calls.count != 2 or not arg.refs.is_empty or arg.indexed {
+            return Err("unsupported item construction")
+        }
+        item = descend(id, ["ImplicitCastExpr BitCast" "ImplicitCastExpr ArrayToPointerDecay" "CompoundLiteralExpr"
+                "InitListExpr" "ImplicitCastExpr LValueToRValue" "CompoundLiteralExpr"])?
+        initializer = nodes[item]
+        if initializer.kind != "InitListExpr" or initializer.ty != "Item" or initializer.children.count != 2 or
+            initializer.children[0] != arg.calls[0] or initializer.children[1] != arg.calls[1] or
+            callee(arg.calls[0])? != "h_drop_counter" or callee(arg.calls[1])? != "h_copy_text" {
+            return Err("invalid item initializer")
+        }
+        Ok(item)
+    }
+}
+
+Effects {
+    statement: I64
+    path: Text
+    events: [Effect] = []
+}
+
+matches_history(name: Text, prior: Text, events: [Effect], observed: Text) -> Bool {
+    expected = prior.clone()
+    for i = 0..events.count {
+        event = events[i]
+        if event.slot == name {
+            expected += event.action
+        }
+    }
+    expected == observed
+}
+
+matches_order(events: [Effect], changes: [Text], start: I64) -> Bool {
+    if start < 0 or start > changes.count {
+        return false
+    }
+    at = start
+    for i = 0..events.count {
+        if changes.count - at < 2 {
+            return false
+        }
+        event = events[i]
+        if changes[at] != event.slot or changes[at + 1] != event.action {
+            return false
+        }
+        at += 2
+    }
+    at == changes.count
+}
+
+predict_changes(values: [Text: Slot], event: Effect, remaining: I64, events: [Effect]) -> Bool {
+    if values.contains(event.slot) and values[event.slot].origin != "" {
+        if remaining <= 0 {
+            return false
+        }
+        read = event.clone()
+        read.slot = values[event.slot].origin.clone()
+        read.action = "u"
+        if not values.contains(read.slot) or not predict_changes(values, read, remaining - 1, events) {
+            return false
+        }
+    }
+    events.append(event.clone())
+    true
+}
+
+Effects {
+    add(before: State, id: I64, name: Text, action: Text) -> Result {
+        event = Effect { statement: statement operand: id slot: name action: action path: path.clone() }
+        if not predict_changes(before.values, event, before.values.count, events) {
+            return Err("invalid owner chain at node {statement}")
+        }
+        Ok
+    }
+
+    check(before: State, after: State, inventory: Inventory) -> Result {
+        expected = Set<Text>()
+        for name in before.values.keys {
+            expected.insert(name.clone());
+        }
+        for event in events {
+            expected.insert(event.slot.clone());
+        }
+        if after.values.count != expected.count {
+            return Err("ownership slot count mismatch at node {statement}")
+        }
+        for name in expected {
+            prior = if before.values.contains(name) {
+                before.values[name].events.clone()
+            } else {
+                ""
+            }
+            if not after.values.contains(name) or not matches_history(name, prior, events, after.values[name].events) {
+                return Err("ownership event mismatch for {name} at node {statement}")
+            }
+        }
+        if not matches_order(events, after.changes, before.changes.count) {
+            return Err("ownership order mismatch at node {statement}")
+        }
+        for event in events {
+            inventory.effects.append(event.clone())
+        }
+        Ok
+    }
+}
+
+Analysis {
+    bind(id: I64, state: State, plan: Effects, action: I64) -> Result {
+        node = unit.nodes[id]
+        if action == 0 or node.identity.is_empty or not state.values.contains(node.name) or not state.values[node.name].declaration.identity.is_empty {
+            return Err("invalid declaration {node.name}")
+        }
+        record_declaration(node, state.values[node.name].declaration)
+        plan.add(State {}, id, node.name.clone(), letter(action))?
+        Ok
+    }
+
+    guard_effects(id: I64, before: State, after: State, taken: Bool) -> Result {
+        node = unit.nodes[id]
+        condition = if node.kind == "ForStmt" {
+            node.children[2]
+        } else {
+            node.children[0]
+        }
+        guard = unit.operands(condition, before)?
+        test = unit.nodes[condition]
+        if test.children.count != 2 or not guard.calls.is_empty or guard.indexed {
+            return Err("unsupported guard operands")
+        }
+        left = test.children[0]
+        right = test.children[1]
+        if unit.nodes[left].cast == "IntegralCast" and unit.nodes[right].cast == "IntegralCast" {
+            left = unit.descend(left, ["ImplicitCastExpr IntegralCast" "ImplicitCastExpr LValueToRValue"])?
+            right = unit.descend(right, ["ImplicitCastExpr IntegralCast"])?
+            if guard.refs.count != 1 or unit.descend(left, ["MemberExpr tag"])? != guard.refs[0] or
+                not unit.nodes[right].children.is_empty or unit.nodes[guard.refs[0]].ty != "Result_2" {
+                return Err("unsupported result guard")
+            }
+        } else {
+            if guard.refs.count != 2 {
+                return Err("unsupported scalar guard")
+            }
+            if node.kind == "ForStmt" {
+                if unit.descend(left, ["ImplicitCastExpr LValueToRValue"])? != guard.refs[0] or
+                    unit.descend(right, ["ImplicitCastExpr LValueToRValue" "MemberExpr count" "ImplicitCastExpr LValueToRValue"])? != guard.refs[1] {
+                    return Err("unexpected loop operands")
+                }
+            } else {
+                for i = 0..2 {
+                    at = test.children[i]
+                    if unit.nodes[at].kind == "ParenExpr" {
+                        at = unit.descend(at, ["ParenExpr"])?
+                    }
+                    if unit.nodes[at].kind == "UnaryOperator" or unit.argument(at, guard.refs[i], "", i)? {
+                        return Err("unexpected scalar operand")
+                    }
+                }
+            }
+        }
+        op = guard_action(node, test, unit.nodes[left], unit.nodes[right], taken)
+        if op == 0 {
+            return Err("unsupported guard operation")
+        }
+        path = if taken {
+            "taken"
+        } else {
+            "fallthrough"
+        }
+        plan = Effects { statement: id path: path }
+        for ref in guard.refs {
+            key = unit.nodes[ref].reference.clone()
+            plan.add(before, ref, key, letter(op))?
+        }
+        plan.check(before, after, scan.inventory)
+    }
+
+    call_effects(id: I64, before: State, plan: Effects) -> Result {
+        name = unit.callee(id)?
+        parts = unit.nodes[id].children
+        direct = signatures.contains(name)
+        sig = signatures.get(name).value_or(Signature {})
+        if direct and sig.inputs.count != parts.count - 1 {
+            return Err("wrong number of call operands")
+        }
+        for pos = 1..parts.count {
+            arg = Operands {}
+            op = argument_effect(unit.nodes, parts, pos, name, direct, sig.inputs, sig.borrow, arg.refs)
+            unit.shapes(parts[pos], arg)?
+            if name == "Array_push" and pos == 2 and not arg.calls.is_empty {
+                item = unit.constructed_item(parts[pos], arg)?
+                plan.add(before, item, "item@{id}", "o")?
+                plan.add(before, item, "item@{id}", letter(op))?
+                continue
+            }
+            if not arg.calls.is_empty or arg.indexed {
+                return Err("unsupported compound call argument")
+            }
+            if arg.refs.is_empty {
+                if direct and sig.inputs[pos - 1] == "int" or name == "hilen_print_int64_line" and pos == 1 {
+                    literal = unit.descend(parts[pos], ["ImplicitCastExpr IntegralCast"])?
+                    if unit.nodes[literal].kind != "IntegerLiteral" or not unit.nodes[literal].children.is_empty {
+                        return Err("expected integer literal")
+                    }
+                    continue
+                }
+                if name == "h_list_of" or name == "h_char" or name == "h_slot" and pos > 1 or name == "h_Text_part_at" and pos > 3 or
+                    name == "Array_push" and pos == 3 or pos == 1 and
+                    ["h_print_Text_list" "h_print_Option_U8" "h_print_Result_2"].contains(name) {
+                    continue
+                }
+                return Err("missing variable argument of {name}")
+            }
+            if arg.refs.count != 1 {
+                return Err("unsupported compound call argument")
+            }
+            ref = arg.refs[0]
+            key = unit.nodes[ref].reference.clone()
+            if op == 0 {
+                return Err("unknown argument effect of {name}")
+            }
+            if unit.argument(parts[pos], ref, name, pos - 1)? {
+                plan.add(before, ref, key.clone(), "u")?
+                key += ".parent"
+                if op == I64('r') {
+                    plan.add(before, ref, key.clone(), "b")?
+                }
+            }
+            plan.add(before, ref, key, letter(op))?
+        }
+        Ok
+    }
+
+    statement_effects(id: I64, before: State, after: State, frame: Frame) -> Result {
+        node = unit.nodes[id]
+        plan = Effects { statement: id path: "statement" }
+        operands = unit.operands(id, before)?
+        call = ""
+        output = ""
+        if not operands.calls.is_empty {
+            call_id = operands.calls[0]
+            call = unit.callee(call_id)?
+            root = id
+            if node.kind == "DeclStmt" {
+                root = unit.descend(id, ["DeclStmt" "VarDecl"])?
+            } else if node.kind == "ReturnStmt" and call == "h_copy_text" {
+                root = unit.descend(id, ["ReturnStmt"])?
+            }
+            if call == "h_slot" {
+                root = unit.descend(root, ["ImplicitCastExpr LValueToRValue" "MemberExpr " + unit.fields["Base_value"]
+                        "ParenExpr" "UnaryOperator *" "CStyleCastExpr BitCast"])?
+            }
+            if root != call_id {
+                return Err("unexpected call position")
+            }
+            if call == "hilen_print_text_line" {
+                parts = unit.nodes[call_id].children
+                if operands.calls.count != 2 or parts.count != 2 or parts[1] != operands.calls[1] or unit.callee(parts[1])? != "h_view" {
+                    return Err("unexpected text print")
+                }
+                call_effects(parts[1], before, plan)?
+            } else if call == "hilen_print_bool_line" {
+                parts = unit.nodes[call_id].children
+                if operands.calls.count != 2 or parts.count != 2 or parts[1] != operands.calls[1] {
+                    return Err("unexpected predicate call")
+                }
+                predicate = unit.callee(parts[1])?
+                if not signatures.contains(predicate) or signatures[predicate].output != "bool" {
+                    return Err("unverified predicate")
+                }
+                call_effects(parts[1], before, plan)?
+            } else if call == "h_take_array" {
+                if not operands.refs.is_empty or operands.calls.count != 3 {
+                    return Err("unexpected byte array operands")
+                }
+                for pos = 0..2 {
+                    parts = unit.nodes[operands.calls[pos]].children
+                    if parts.count != 2 or parts[1] != operands.calls[pos + 1] {
+                        return Err("unexpected byte array call chain")
+                    }
+                }
+            } else {
+                if operands.calls.count != 1 and call != "Array_push" or operands.indexed {
+                    return Err("unexpected nested call")
+                }
+                call_effects(call_id, before, plan)?
+            }
+            if signatures.contains(call) {
+                output = signatures[call].output.clone()
+            }
+        } else if node.kind == "DeclStmt" and operands.indexed {
+            unit.index_operands(id, operands.refs, frame)?
+            for at in [1 0] {
+                ref = operands.refs[at]
+                plan.add(before, ref, unit.nodes[ref].reference.clone(), letter(node_action(node.kind, true)))?
+            }
+        } else if node.kind == "BinaryOperator" {
+            if node.operator != "=" or operands.refs.count != 1 {
+                return Err("unexpected clear operation")
+            }
+            ref = operands.refs[0]
+            plan.add(before, ref, unit.nodes[ref].reference.clone(), letter(node_action(node.kind, false)))?
+        } else if node.kind == "DeclStmt" or node.kind == "ReturnStmt" {
+            for ref in operands.refs {
+                plan.add(before, ref, unit.nodes[ref].reference.clone(), letter(node_action(node.kind, false)))?
+            }
+        } else if not operands.refs.is_empty {
+            return Err("unexpected statement operands")
+        }
+        if node.kind == "DeclStmt" {
+            target = node.children[0]
+            bind(target, after, plan, binding_action(unit.nodes[target], false, operands.indexed, call, output))?
+        }
+        plan.check(before, after, scan.inventory)
+    }
+}

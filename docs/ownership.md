@@ -13,6 +13,11 @@ for two writes. Separate fields and distinct constant array indexes can
 change together. A function that needs a mutable borrow must be called
 directly. It cannot be passed as a function value or scheduled.
 
+When a method takes ownership of a parent value, the caller keeps the
+child's other fields for cleanup. It retains the parent only after the
+remaining arguments succeed. An error in a later argument must leave
+the caller able to release the whole child.
+
 ## Branches and loops
 
 A read of an `if` or `match` result borrows the selected value when it can.
@@ -55,8 +60,17 @@ change the array it runs over. Write `h.items.clone().map(..)` when it has to.
 A `for` loop over an array in a heap stops the program with an error when
 its body changes that heap.
 
+The [heap checks](../compiler/heap_loans.hl) follow implicit calls too.
+Printing a value can call its `text` method. Leaving a block can call its
+`drop` method. If either call can change an array while a slice is still
+in use or a callback is reading it, the compiler rejects the program.
+See the [examples in the heap tests](../tests/integration/heaps.hl).
+
 ## Threads
 
 A closure that holds a `Weak` stays on its thread. The build refuses to send
 it to a channel or to another thread, also when a function in between takes
 it as a parameter.
+
+The [verification guide](verification.md) explains which of these rules
+have separate proofs and which still rely on the compiler.

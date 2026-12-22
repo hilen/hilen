@@ -86,7 +86,7 @@ CEmitter {
         source += "    h_string(\"{title} \{\", stream);\n"
         source += "    {name} item = *({name}*)value->data;\n"
         fields = program.types[inner].fields.clone()
-        if text_method(inner) >= 0 {
+        if program.text_method(inner) >= 0 {
             source += "    h_char(' ', stream);\n"
             print_value(inner, "item", false, "stream")
         } else if not fields.is_empty and program.types[inner].variants.is_empty {

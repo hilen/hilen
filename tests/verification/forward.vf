@@ -1,0 +1,299 @@
+
+@@declarations
+enum ExtraReach { Reach_value_CONSTANT = 2, Reach_value_EFFECTS = 3 };
+
+/*@
+inductive expression_info = expression_info(bool temporary, int reach, int typed, bool parens, bool standalone, bool brace, bool atomic, list<int> inputs);
+inductive use_info = use_info(bool gone, bool macro_arg, list<int> bytes, bool size_query, int occurrences,
+    bool label, bool field, bool loop, bool initializer, bool declares, bool barrier,
+    bool reads_memory, list<int> addresses, int place);
+
+fixpoint int forward_count(use_info line) { return line.occurrences; }
+
+predicate forwarding(int tidy, int id, int temp, int raw, Array *words, expression_info expr, list<use_info> lines);
+
+fixpoint bool inactive(use_info l) { return l.gone; }
+fixpoint bool outside_loop(use_info l) { return l.gone || !l.loop; }
+fixpoint line_info forward_line(use_info line) {
+    return line_info(line.gone, line.bytes, line.declares, line.barrier);
+}
+
+fixpoint bool steady_inputs(list<use_info> ls, list<int> inputs, int id, int last, bool read) {
+    return forall(inputs, (private_name)(map(forward_line, ls))) &&
+        forall(drop(id + 1, take(last, map(forward_line, ls))), (stable)(inputs, read));
+}
+
+fixpoint bool ordinary_use(int id, list<use_info> ls, int at) {
+    return at == id || !nth(at, ls).macro_arg;
+}
+fixpoint bool constant_use(int temp, int id, list<use_info> ls, int at) {
+    return at == id || (!text_changes(nth(at, ls).bytes, temp) && !nth(at, ls).size_query);
+}
+fixpoint list<use_info> between(list<use_info> ls, int id, int last) {
+    return drop(id + 1, take(last, ls));
+}
+
+fixpoint bool timing(list<use_info> ls, int id, int last, int reach, list<int> words, list<int> inputs) {
+    return reach == Reach_value_CONSTANT ||
+        ((forall(drop(id + 1, take(last + 1, ls)), outside_loop) ||
+            (nth(last, ls).initializer && forall(between(ls, id, last), outside_loop))) &&
+        steady_inputs(ls, inputs, id, last, reach != Reach_value_VARIABLES) &&
+        (reach == Reach_value_VARIABLES ?
+            text_effects(nth(last, ls).bytes) <= 1 || forall(words, (unchanged)(nth(last, ls).addresses)) :
+            text_effects(nth(last, ls).bytes) <= 1 && nth(id, ls).place == nth(last, ls).place &&
+            (reach != Reach_value_EFFECTS || (!nth(last, ls).reads_memory && forall(between(ls, id, last), inactive)))));
+}
+
+fixpoint bool forwardable(int temp, expression_info f, list<use_info> ls, int id, int last, list<int> ids, list<int> words) {
+    return forall(ids, (ordinary_use)(id, ls)) &&
+        (f.reach == Reach_value_CONSTANT && f.standalone ?
+            forall(ids, (constant_use)(temp, id, ls)) && (!f.brace || length(ids) <= 2) :
+            length(ids) == 2 && nth(last, ls).occurrences == 1) &&
+        !text_changes(nth(last, ls).bytes, temp) && !nth(last, ls).size_query && !nth(last, ls).label &&
+        !(f.atomic && nth(last, ls).field) && timing(ls, id, last, f.reach, words, f.inputs);
+}
+
+fixpoint list<move_edit> forward_plan(expression_info f, list<use_info> ls, int id, int temp, list<int> ids, list<int> words) {
+    return !f.temporary ? nil :
+        length(ids) == 1 ? (f.reach == Reach_value_EFFECTS || f.parens ? nil : cons(erase(id), nil)) :
+        forwardable(temp, f, ls, id, nth(length(ids) - 1, ids), ids, words) ? rename_uses(ids, id, temp, f.typed) : nil;
+}
+@*/
+
+bool fwd_temporary(int64_t temp);
+    //@ requires forwarding(?s, ?id, temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == f.temporary;
+
+
+int fwd_reach(int64_t raw);
+    //@ requires forwarding(?s, ?id, ?temp, raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == f.reach;
+
+bool fwd_parens(int64_t raw);
+    //@ requires forwarding(?s, ?id, ?temp, raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == f.parens;
+
+int64_t fwd_typed(int64_t raw);
+    //@ requires forwarding(?s, ?id, ?temp, raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == f.typed;
+
+bool fwd_stands_alone(int64_t value);
+    //@ requires forwarding(?s, ?id, ?temp, ?raw, ?w, ?f, ?ls) &*& value == f.typed;
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == f.standalone;
+
+bool fwd_brace(int64_t value);
+    //@ requires forwarding(?s, ?id, ?temp, ?raw, ?w, ?f, ?ls) &*& value == f.typed;
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == f.brace;
+
+bool fwd_atomic(int64_t value);
+    //@ requires forwarding(?s, ?id, ?temp, ?raw, ?w, ?f, ?ls) &*& value == f.typed;
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == f.atomic;
+
+Array * fwd_c_words(int64_t value);
+    //@ requires forwarding(?s, ?id, ?temp, ?raw, ?w, ?f, ?ls) &*& value == f.typed;
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == w;
+
+bool fwd_macro_argument(int s, int64_t at, int64_t temp);
+    //@ requires forwarding(s, ?id, temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == nth(at, ls).macro_arg;
+
+int forward_text(int64_t at);
+    //@ requires forwarding(?s, ?id, ?temp, ?raw, ?w, ?f, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& lex_text(result, nth(at, ls).bytes) &*& length(nth(at, ls).bytes) <= INT64_MAX - 2;
+static bool fwd_changes(int64_t at, int64_t temp)
+    //@ requires forwarding(?s, ?id, temp, ?raw, ?w, ?f, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == text_changes(nth(at, ls).bytes, temp);
+{
+    int text = forward_text(at);
+    return checked_change(text, temp);
+}
+
+bool fwd_sizeof(int64_t at, int64_t temp);
+    //@ requires forwarding(?s, ?id, temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == nth(at, ls).size_query;
+
+
+bool fwd_case(int64_t at);
+    //@ requires forwarding(?s, ?id, ?temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == nth(at, ls).label;
+
+bool fwd_field_read(int s, int64_t at, int64_t temp);
+    //@ requires forwarding(s, ?id, temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == nth(at, ls).field;
+
+static int64_t fwd_effects(int64_t at)
+    //@ requires forwarding(?s, ?id, ?temp, ?raw, ?w, ?f, ?ls) &*& 0 <= at &*& at < length(ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == text_effects(nth(at, ls).bytes);
+{
+    int text = forward_text(at);
+    int64_t size = lex_size(text);
+    Array *tokens = lex_words(text, size);
+    int64_t n = lex_count(tokens);
+    int64_t effects = lex_effects(text, tokens, size, n);
+    end_tokens(tokens);
+    end_view(text);
+    return effects;
+}
+
+bool fwd_reads_memory(int s, int64_t at);
+    //@ requires forwarding(s, ?id, ?temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == nth(at, ls).reads_memory;
+
+int64_t fwd_place(int s, int64_t at);
+    //@ requires forwarding(s, ?id, ?temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == nth(at, ls).place;
+
+bool fwd_address(int64_t at, int64_t word);
+    //@ requires forwarding(?s, ?id, ?temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == mem(word, nth(at, ls).addresses);
+
+bool fwd_gone(int64_t at);
+    //@ requires forwarding(?s, ?id, ?temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == nth(at, ls).gone;
+
+bool fwd_looped(int s, int64_t id, int64_t last);
+    //@ requires forwarding(s, id, ?temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == !forall(drop(id + 1, take(last + 1, ls)), outside_loop);
+
+bool fwd_starts_loop(int s, int64_t id, int64_t last, int64_t temp);
+    //@ requires forwarding(s, id, temp, ?raw, ?w, ?f, ?ls);
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == (nth(last, ls).initializer && forall(between(ls, id, last), outside_loop));
+
+Array *forward_inputs(int s, int64_t value);
+    //@ requires forwarding(s, ?id, ?temp, ?raw, ?w, ?f, ?ls) &*& value == f.typed;
+    /*@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& analysis(map(forward_line, ls)) &*&
+        result->count |-> ?m &*& result->data |-> ?p &*& integers_(p, 8, true, m, f.inputs) &*&
+        (m == 0 || has_type(p, &typeid(int64_t))); @*/
+void end_forward_inputs(Array *names);
+    //@ requires analysis(?ls) &*& names->count |-> ?m &*& names->data |-> ?p &*& integers_(p, 8, true, m, ?inputs);
+    //@ ensures true;
+static bool fwd_steady(int s, int64_t value, int64_t id, int64_t last, bool read)
+    /*@ requires forwarding(s, id, ?temp, ?raw, ?w, ?f, ?ls) &*& value == f.typed &*&
+        0 <= id &*& id < last &*& last < length(ls); @*/
+    //@ ensures forwarding(s, id, temp, raw, w, f, ls) &*& result == steady_inputs(ls, f.inputs, id, last, read);
+{
+    Array *names = forward_inputs(s, value);
+    bool result = tidy_steady(s, names, id, last, read);
+    end_forward_inputs(names);
+    return result;
+}
+
+int compare_places(int64_t first, int64_t second);
+    //@ requires true;
+    //@ ensures (result == 0) == (first == second);
+
+@@bool fwd_next_to(int self_2, int64_t id_2, int64_t last_2)
+    /*@ requires forwarding(self_2, id_2, ?t, ?r, ?w, ?f, ?ls) &*&
+        0 <= id_2 &*& id_2 < last_2 &*& last_2 < length(ls) &*& length(ls) <= INT64_MAX; @*/
+    /*@ ensures forwarding(self_2, id_2, t, r, w, f, ls) &*&
+        result == forall(between(ls, id_2, last_2), inactive); @*/
+before for (int64_t at_2 => length_take(last_2, ls);
+after at_2++) => invariant forwarding(self_2, id_2, t, r, w, f, ls) &*& id_2 < at_2 &*& at_2 <= last_2 &*&
+after at_2++) => forall(between(ls, id_2, last_2), inactive) == forall(drop(at_2, take(last_2, ls)), inactive);
+before if (!fwd_gone => nth_take(at_2, last_2, ls);
+before if (!fwd_gone => drop_n_plus_one(at_2, take(last_2, ls));
+
+@@void tidy_forward(int self_2, int64_t id_2, int64_t temp, int64_t raw)
+    /*@ requires forwarding(self_2, id_2, temp, raw, ?w, ?f, ?ls) &*& move_edits(self_2, nil) &*&
+        (f.reach == Reach_value_CONSTANT || f.reach == Reach_value_VARIABLES || f.reach == Reach_value_MEMORY || f.reach == Reach_value_EFFECTS) &*&
+        w->count |-> ?count &*& w->data |-> ?q &*& integers_(q, 8, true, count, ?words) &*& (count == 0 || has_type(q, &typeid(int64_t))) &*&
+        0 <= id_2 &*& id_2 < length(ls) &*& length(ls) <= INT64_MAX &*&
+        current_index(self_2, temp, length(ls), ?history, ?ids) &*&
+        map(forward_count, ls) == map((occurrences)(temp), current_snapshot(temp, history).lines) &*& first_use(temp, history, id_2) == true; @*/
+    /*@ ensures forwarding(self_2, id_2, temp, raw, w, f, ls) &*&
+        current_index(self_2, temp, length(ls), history, ids) &*&
+        w->count |-> count &*& w->data |-> q &*& integers_(q, 8, true, count, words) &*&
+        move_edits(self_2, forward_plan(f, ls, id_2, temp, ids, words)); @*/
+before Array *used_2 = current_holders => int m = length(ids);
+before Array *used_2 = current_holders => open current_index(self_2, temp, length(ls), history, ids);
+before Array *used_2 = current_holders => first_holder(temp, history, id_2);
+before Array *used_2 = current_holders => close current_index(self_2, temp, length(ls), history, ids);
+before if (used_2->count == 1 => if (m == 2) { projected_at(ls, forward_count, nth(1, ids)); projected_at(current_snapshot(temp, history).lines, (occurrences)(temp), nth(1, ids)); }
+before if (used_2->count == 1 => assert used_2->data |-> ?p;
+after i++) => invariant 0 <= i &*& i <= m &*& forwarding(self_2, id_2, temp, raw, w, f, ls) &*&
+after i++) => used_2->count |-> m &*& used_2->data |-> p &*& integers_(p, 8, true, m, ids) &*&
+after i++) => forall(ids, (ordinary_use)(id_2, ls)) == forall(drop(i, ids), (ordinary_use)(id_2, ls));
+before int64_t at_2 = => drop_n_plus_one(i, ids);
+after j++) => invariant 0 <= j &*& j <= m &*& forwarding(self_2, id_2, temp, raw, w, f, ls) &*&
+after j++) => used_2->count |-> m &*& used_2->data |-> p &*& integers_(p, 8, true, m, ids) &*&
+after j++) => forall(ids, (constant_use)(temp, id_2, ls)) == forall(drop(j, ids), (constant_use)(temp, id_2, ls));
+before int64_t at_2_2 = => drop_n_plus_one(j, ids);
+before int64_t at_2_2 = => forall_mem(nth(j, ids), ids, (valid_use_id)(length(ls)));
+after k++) => invariant 0 <= k &*& k <= count &*& forwarding(self_2, id_2, temp, raw, w, f, ls) &*&
+after k++) => used_2->count |-> m &*& used_2->data |-> p &*& integers_(p, 8, true, m, ids) &*&
+after k++) => w->count |-> count &*& w->data |-> q &*& integers_(q, 8, true, count, words) &*&
+after k++) => forall(words, (unchanged)(nth(last_2, ls).addresses)) == forall(drop(k, words), (unchanged)(nth(last_2, ls).addresses));
+before int64_t word_2 = => drop_n_plus_one(k, words);
+before for (int64_t n => assert forward_plan(f, ls, id_2, temp, ids, words) == rename_uses(ids, id_2, temp, value_2);
+after n++) => invariant 0 <= n &*& n <= m &*& used_2->count |-> m &*& used_2->data |-> p &*& integers_(p, 8, true, m, ids) &*&
+after n++) => move_edits(self_2, ?done) &*& append(done, rename_uses(drop(n, ids), id_2, temp, value_2)) == rename_uses(ids, id_2, temp, value_2);
+before int64_t at_2_3 = => drop_n_plus_one(n, ids);
+before replace_move => append_assoc(done, cons(substitute(at_2_3, temp, value_2), nil), rename_uses(drop(n + 1, ids), id_2, temp, value_2));
+
+
+@@declarations
+/*@
+fixpoint list<int> active_lines(list<use_info> middle, int index) {
+    switch (middle) {
+        case nil: return nil;
+        case cons(l, rest): return l.gone ? active_lines(rest, index + 1) : cons(index, active_lines(rest, index + 1));
+    }
+}
+
+lemma void no_intervening_actions(list<use_info> middle, int index)
+    requires forall(middle, inactive) == true;
+    ensures active_lines(middle, index) == nil;
+{
+    switch (middle) {
+        case nil:
+        case cons(l, rest): no_intervening_actions(rest, index + 1);
+    }
+}
+
+lemma void effect_order(expression_info f, list<use_info> ls, list<int> ids, int id, int temp, list<int> words)
+    requires f.reach == Reach_value_EFFECTS &*& length(ids) >= 1 &*& nth(0, ids) == id &*&
+        (length(ids) == 1 || id < nth(length(ids) - 1, ids)) &*& forward_plan(f, ls, id, temp, ids, words) != nil;
+    ensures length(ids) == 2 &*& nth(nth(1, ids), ls).occurrences == 1 &*&
+        forward_plan(f, ls, id, temp, ids, words) == cons(substitute(nth(1, ids), temp, f.typed), cons(erase(id), nil)) &*&
+        active_lines(between(ls, id, nth(1, ids)), id + 1) == nil &*&
+        !nth(nth(1, ids), ls).reads_memory &*& text_effects(nth(nth(1, ids), ls).bytes) <= 1;
+{
+    assert length(ids) == 2;
+    no_intervening_actions(between(ls, id, nth(1, ids)), id + 1);
+    switch (ids) {
+        case nil:
+        case cons(first, rest):
+            switch (rest) {
+                case nil:
+                case cons(second, tail):
+                    switch (tail) { case nil: case cons(x, xs): }
+            }
+    }
+}
+
+lemma void stable_at(list<use_info> ls, int id, int last, int reach, list<int> words, list<int> inputs, int at)
+    requires 0 <= id &*& id < at &*& at < last &*& last < length(ls) &*& reach != Reach_value_CONSTANT &*&
+        timing(ls, id, last, reach, words, inputs) == true &*& nth(at, ls).gone == false;
+    ensures forall(inputs, (text_unchanged)(nth(at, ls).bytes)) == true &*&
+        (reach == Reach_value_VARIABLES || (!nth(at, ls).barrier && safe_memory(forward_line(nth(at, ls))))) &*&
+        !nth(at, ls).loop;
+{
+    nth_take(at, last, ls);
+    nth_drop(at - id - 1, id + 1, take(last, ls));
+    mem_nth(at - id - 1, between(ls, id, last));
+    list<line_info> lines = map(forward_line, ls);
+    projected_at(ls, forward_line, at);
+    nth_take(at, last, lines);
+    nth_drop(at - id - 1, id + 1, take(last, lines));
+    mem_nth(at - id - 1, drop(id + 1, take(last, lines)));
+    forall_mem(nth(at, lines), drop(id + 1, take(last, lines)), (stable)(inputs, reach != Reach_value_VARIABLES));
+    if (forall(between(ls, id, last), outside_loop)) {
+        forall_mem(nth(at, ls), between(ls, id, last), outside_loop);
+    } else {
+        nth_take(at, last + 1, ls);
+        nth_drop(at - id - 1, id + 1, take(last + 1, ls));
+        mem_nth(at - id - 1, drop(id + 1, take(last + 1, ls)));
+        forall_mem(nth(at, ls), drop(id + 1, take(last + 1, ls)), outside_loop);
+    }
+}
+@*/

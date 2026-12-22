@@ -1,0 +1,204 @@
+
+/*@
+fixpoint int joined(list<int> starts, list<int> children) {
+    switch (children) {
+        case nil: return length(starts);
+        case cons(id, rest):
+            return 0 <= id && id < length(starts) && 0 <= nth(id, starts) && nth(id, starts) <= id &&
+                id + 1 == joined(starts, rest) ? nth(id, starts) : -1;
+    }
+}
+
+fixpoint int covering_children(int position, list<int> starts, list<int> children) {
+    switch (children) {
+        case nil: return 0;
+        case cons(id, rest): return (nth(id, starts) <= position && position <= id ? 1 : 0) +
+            covering_children(position, starts, rest);
+    }
+}
+
+lemma void child_partition(int position, list<int> starts, list<int> children)
+    requires 0 <= joined(starts, children);
+    ensures joined(starts, children) <= length(starts) &*& covering_children(position, starts, children) ==
+        (joined(starts, children) <= position && position < length(starts) ? 1 : 0);
+{
+    switch (children) {
+        case nil:
+        case cons(id, rest): child_partition(position, starts, rest);
+    }
+}
+@*/
+
+#undef h_item
+#define h_item(type, a, i) at_##type(a, i)
+#define at_Node_value(a, i) read_entry(a, i)
+int64_t at_int64_t(Array *a, int64_t i);
+    //@ requires [?f]child_ids(a, ?ids) &*& 0 <= i &*& i < length(ids);
+    //@ ensures [f]child_ids(a, ids) &*& result == nth(i, ids);
+
+TREE_HEAD
+    /*@ requires [_]child_ids(children_2, ?children) &*& [_]children_2->count |-> length(children) &*&
+        child_ids(starts_2, ?starts) &*& starts_2->count |-> length(starts); @*/
+    //@ ensures child_ids(starts_2, starts) &*& starts_2->count |-> length(starts) &*& result == joined(starts, children);
+{
+TREE_START
+        /*@ invariant [_]child_ids(children_2, children) &*& child_ids(starts_2, starts) &*&
+            0 <= i_2 &*& i_2 <= length(children) &*& 0 <= first_2 &*& first_2 <= next_2 &*& next_2 <= parent_2 &*&
+            joined(starts, children) == (first_2 == parent_2 ? joined(starts, drop(i_2, children)) :
+                joined(starts, drop(i_2, children)) == next_2 ? first_2 : -1); @*/
+        //@ decreases length(children) - i_2;
+    {
+        //@ drop_n_plus_one(i_2, children);
+TREE_REST
+}
+
+/*@
+predicate rows(Array *nodes, int i, int n) =
+    i == n ? emp : [_]entry(nodes, i, ?k, ?r, ?ids) &*& rows(nodes, i + 1, n);
+
+fixpoint bool postorder(forest f, int first, int end) {
+    switch (f) {
+        case empty_nodes: return first == end;
+        case branch(id, k, r, kids, siblings):
+            return first <= id && id < end && postorder(kids, first, id) && postorder(siblings, id + 1, end);
+    }
+}
+
+fixpoint int occurrences(forest f, int position) {
+    switch (f) {
+        case empty_nodes: return 0;
+        case branch(id, k, r, kids, siblings):
+            return occurrences(kids, position) + (id == position ? 1 : 0) + occurrences(siblings, position);
+    }
+}
+
+lemma void exact_visit(forest f, int first, int end, int position)
+    requires postorder(f, first, end) == true;
+    ensures occurrences(f, position) == (first <= position && position < end ? 1 : 0);
+{
+    switch (f) {
+        case empty_nodes:
+        case branch(id, k, r, kids, siblings):
+            exact_visit(kids, first, id, position);
+            exact_visit(siblings, id + 1, end, position);
+    }
+}
+
+predicate checked_nodes(Array *nodes, nat count, list<int> starts) =
+    switch (count) {
+        case zero: return starts == nil;
+        case succ(prev): return [_]checked_nodes(nodes, prev, ?old) &*& length(old) == int_of_nat(prev) &*&
+            [_]entry(nodes, int_of_nat(prev), ?k, ?r, ?ids) &*& trees(nodes, ?kids) &*& roots(kids) == ids &*&
+            starts == append(old, cons(joined(old, ids), nil)) &*& postorder(kids, joined(old, ids), length(old)) == true;
+    };
+
+lemma void copy_forest(Array *nodes, forest f)
+    requires [_]trees(nodes, f);
+    ensures trees(nodes, f);
+{
+    open [_]trees(nodes, f);
+    switch (f) {
+        case empty_nodes:
+        case branch(id, k, r, kids, siblings):
+            copy_forest(nodes, kids);
+            copy_forest(nodes, siblings);
+    }
+    close trees(nodes, f);
+}
+
+lemma void checked_entry(Array *nodes, nat count, int id)
+    requires [_]checked_nodes(nodes, count, ?starts) &*& 0 <= id &*& id < int_of_nat(count);
+    ensures [_]entry(nodes, id, ?k, ?r, ?ids) &*& trees(nodes, ?kids) &*& roots(kids) == ids &*&
+        postorder(kids, nth(id, starts), id) == true;
+{
+    open [_]checked_nodes(nodes, count, starts);
+    switch (count) {
+        case zero:
+        case succ(prev):
+            assert [_]checked_nodes(nodes, prev, ?old);
+            assert [_]entry(nodes, int_of_nat(prev), ?key, ?ref, ?children);
+            if (id == int_of_nat(prev)) {
+                nth_append_r(old, cons(joined(old, children), nil), 0);
+                assert [_]trees(nodes, ?kids);
+                copy_forest(nodes, kids);
+            } else {
+                nth_append(old, cons(joined(old, children), nil), id);
+                checked_entry(nodes, prev, id);
+            }
+    }
+}
+
+lemma void checked_root(Array *nodes, int n, int position)
+    requires [_]checked_nodes(nodes, nat_of_int(n), ?starts) &*& 0 < n &*& nth(n - 1, starts) == 0;
+    ensures trees(nodes, ?root) &*& roots(root) == cons(n - 1, nil) &*& postorder(root, 0, n) == true &*&
+        occurrences(root, position) == (0 <= position && position < n ? 1 : 0);
+{
+    checked_entry(nodes, nat_of_int(n), n - 1);
+    assert [_]entry(nodes, n - 1, ?k, ?r, ?ids);
+    assert trees(nodes, ?kids);
+    close trees(nodes, empty_nodes);
+    close trees(nodes, branch(n - 1, k, r, kids, empty_nodes));
+    exact_visit(branch(n - 1, k, r, kids, empty_nodes), 0, n, position);
+}
+
+lemma void assemble(Array *nodes, list<int> starts, list<int> ids)
+    requires [_]checked_nodes(nodes, nat_of_int(length(starts)), starts) &*& 0 <= joined(starts, ids);
+    ensures trees(nodes, ?built) &*& roots(built) == ids &*& postorder(built, joined(starts, ids), length(starts)) == true;
+{
+    switch (ids) {
+        case nil: close trees(nodes, empty_nodes);
+        case cons(id, rest):
+            checked_entry(nodes, nat_of_int(length(starts)), id);
+            assert [_]entry(nodes, id, ?k, ?r, ?cs);
+            assert trees(nodes, ?kids);
+            assemble(nodes, starts, rest);
+            assert trees(nodes, ?siblings);
+            close trees(nodes, branch(id, k, r, kids, siblings));
+    }
+}
+
+lemma void certify_node(Array *nodes, int i, list<int> starts, list<int> ids)
+    requires [_]checked_nodes(nodes, nat_of_int(i), starts) &*& i == length(starts) &*&
+        [_]entry(nodes, i, ?k, ?r, ids) &*& 0 <= joined(starts, ids);
+    ensures [_]checked_nodes(nodes, nat_of_int(i + 1), append(starts, cons(joined(starts, ids), nil)));
+{
+    assemble(nodes, starts, ids);
+    succ_int(i);
+    close checked_nodes(nodes, succ(nat_of_int(i)), append(starts, cons(joined(starts, ids), nil)));
+    leak checked_nodes(nodes, succ(nat_of_int(i)), append(starts, cons(joined(starts, ids), nil)));
+}
+@*/
+
+void h_retain_list(Array *a);
+    //@ requires true;
+    //@ ensures true;
+void h_drop_list(Array *a);
+    //@ requires true;
+    //@ ensures true;
+
+#undef h_push
+#define h_push(type, a, value) push_index(&(a), value)
+void push_index(Array **a, int64_t value);
+    //@ requires *a |-> ?old &*& child_ids(old, ?xs) &*& old->count |-> length(xs);
+    //@ ensures *a |-> ?now &*& child_ids(now, append(xs, cons(value, nil))) &*& now->count |-> length(xs) + 1;
+
+VALID_HEAD
+    /*@ requires [_]nodes_2->count |-> ?n &*& 0 <= n &*& [_]rows(nodes_2, 0, n) &*&
+        *starts_2 |-> ?p &*& child_ids(p, ?initial) &*& p->count |-> length(initial); @*/
+    /*@ ensures *starts_2 |-> ?out &*& child_ids(out, ?ids) &*& out->count |-> length(ids) &*&
+        (result == 0 ? true : n > 0 &*& length(ids) == n &*& nth(n - 1, ids) == 0 &*&
+            [_]checked_nodes(nodes_2, nat_of_int(n), ids)); @*/
+{
+    //@ close checked_nodes(nodes_2, zero, nil);
+    //@ leak checked_nodes(nodes_2, zero, nil);
+    //@ if (length(initial) == 0) { switch (initial) { case nil: case cons(x, xs): } }
+VALID_START
+        /*@ invariant [_]nodes_2->count |-> n &*& 0 <= i_2 &*& i_2 <= n &*& [_]rows(nodes_2, i_2, n) &*&
+            *starts_2 |-> ?a &*& child_ids(a, ?starts) &*& a->count |-> i_2 &*& length(starts) == i_2 &*&
+            [_]checked_nodes(nodes_2, nat_of_int(i_2), starts); @*/
+        //@ decreases n - i_2;
+    {
+        //@ open [_]rows(nodes_2, i_2, n);
+        //@ assert [_]entry(nodes_2, i_2, ?kind, ?ref, ?links);
+VALID_REST
+}
