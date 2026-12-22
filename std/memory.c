@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "memory.h"
+#include "stack.h"
 
 _Atomic int64_t hilen_live = 0;
 
@@ -40,6 +41,7 @@ static void hilen_tell_clones() {
 }
 
 __attribute__((constructor)) static void hilen_watch() {
+    hilen_stack_watch();
     if (getenv("HILEN_LISTS") != nullptr) {
         atexit(hilen_tell_live);
     }

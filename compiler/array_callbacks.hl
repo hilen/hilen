@@ -2,16 +2,40 @@ ARRAY_MAP = -61
 ARRAY_FIND = -62
 
 Resolver {
+    called_element(index: I64, callable: I64, local: I64) -> Result<I64> {
+        ty = program.locals[local].ty
+        signature = program.types[program.expressions[callable].ty].clone()
+        if signature.inputs.count != 1 or signature.inputs[0] != ty {
+            return Err(error_at(index, "a function that takes {describe_number(ty)} is needed here, but this is a `{signature.name}`"))
+        }
+        site = site_at(index)
+        item = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Variable site: site ty: ty target: local args: [] fields: [] })
+        id = program.expressions.count
+        named = program.expressions[callable].clone()
+        if named.kind == SyntaxKind.Lambda and named.target >= 0 and named.args.is_empty {
+            program.expressions.append(ProgramExpr { kind: Call site: site ty: signature.output target: named.target args: [item] fields: [] })
+        } else {
+            program.expressions.append(ProgramExpr { kind: Call site: site ty: signature.output target: DYNAMIC_CALL args: [callable item] fields: [] })
+        }
+        Ok(id)
+    }
+
     array_callback(index: I64, base: I64, inputs: [I64], name: Text) -> Result<I64> {
         if inputs.count != 1 {
             return Err(error_at(index, "expected one array expression"))
         }
         ty = program.types[program.expressions[base].ty].element
         site = site_at(index)
+        callable = named_callback(inputs[0])?
         local_id = program.locals.count
         program.locals.append(ProgramLocal { name: "a" ty: ty site: site })
         active.append(local_id)
-        expression_id = value(inputs[0])?
+        expression_id = if callable >= 0 {
+            called_element(inputs[0], callable, local_id)?
+        } else {
+            value(inputs[0])?
+        }
         if program.expressions[expression_id].kind == SyntaxKind.Variable and program.expressions[expression_id].target != local_id {
             actual = program.expressions[expression_id].ty
             return Err(error_at(inputs[0], "a function that takes {describe_number(ty)} is needed here, but this is {describe_number(actual)}"))
@@ -63,19 +87,19 @@ CEmitter {
             none = case_name(expr.ty, 1)
             source += "{line}    {ty} t{id} = \{.tag = {none}};\n"
         } else {
-            source += "{line}    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n"
+            source += "{line}    HArray *t{id} = h_array();\n"
             hold(id, true)
         }
-        source += "    for (int64_t i = 0; i < {base}->count; i++) \{\n"
-        source += "        {item} v{local} = (({item}*){base}->data)[i];\n"
+        source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"
+        source += "        {item} {local_symbol(local)} = (({item}*){base}->data)[h_i];\n"
         arg = expr.args[1]
         value(arg)?
         if find {
             some = case_name(expr.ty, 0)
             field = program.types[expr.ty].fields[0]
-            source += "        if (t{arg}) \{\n            t{id}.tag = {some};\n            t{id}.f{field} = v{local};\n"
+            source += "        if (t{arg}) \{\n            t{id}.tag = {some};\n            t{id}.f{field} = {local_symbol(local)};\n"
             if owning.contains(element) {
-                source += "            h_retain{element}(v{local});\n"
+                source += "            {helper("retain", element)}({local_symbol(local)});\n"
             }
             source += "            break;\n        }\n"
         } else {
@@ -84,9 +108,9 @@ CEmitter {
             } else if name == "filter" {
                 source += "        if (t{arg}) \{\n"
                 if owning.contains(element) {
-                    source += "            h_retain{element}(v{local});\n"
+                    source += "            {helper("retain", element)}({local_symbol(local)});\n"
                 }
-                source += "            h_append(t{id}, &v{local}, sizeof v{local}, __builtin_FILE(), __builtin_LINE());\n        }\n"
+                source += "            h_append(t{id}, &{local_symbol(local)}, sizeof {local_symbol(local)});\n        }\n"
             } else {
                 push_item("t{id}", arg)
             }

@@ -539,6 +539,8 @@ LifetimeCheck {
     walked: [I64]
     current: I64
     empty: [I64]
+    effects: HeapEffects = HeapEffects {}
+    heap_walks: [I64] = []
 }
 
 LifetimeCheck {
@@ -659,6 +661,7 @@ LifetimeCheck {
     expression(p: TypedProgram, id: I64) -> Result {
         task_use(p, id)?
         special_use(p, id)?
+        heap_callback(p, id)?
         if p.types[p.expressions[id].ty].c_options.contains("ownership") and p.types[p.expressions[id].ty].c_options["ownership"] == "borrowed" and (plan.uses[id] != AccessMode.Read or plan.origins[id] == TEMPORARY_VIEW) {
             return Err(p.problem(p.expressions[id].site, "a borrowed native handle cannot escape its owner"))
         }
@@ -731,6 +734,7 @@ LifetimeCheck {
                 return Ok
             }
         }
+        heap_slice(p, id)?
         floor = loans.count
         for arg in expr.args {
             if expr.kind == SyntaxKind.Call or expr.kind == SyntaxKind.MethodCall {
@@ -897,9 +901,14 @@ LifetimeCheck {
             }
         }
         base = inner.floor
+        prior_walks = heap_walks.count
+        if step.kind == SyntaxKind.EachLoop and held_array(p, step.args[0]) {
+            heap_walks.append(step.args[0])
+        }
         if block(p, step.blocks[0], inner, base)? {
             repeat(p, inner)?
         }
+        while heap_walks.count > prior_walks { heap_walks.pop!; }
         while walked.count > held { walked.pop!; }
         if step.kind == SyntaxKind.EachLoop {
             active.pop!;
@@ -923,6 +932,7 @@ LifetimeCheck {
                 break
             }
             current = id
+            heap_step(p, id)?
             inner = LoopLife { floor: active.count before: [] breaks: [] }
             if step.kind == SyntaxKind.WhileLoop {
                 inner.before = moved.clone()
@@ -1016,6 +1026,7 @@ check_ownership(program: TypedProgram) -> Result {
     for i = 0..program.expressions.count { info.early.append([]) }
     for i = 0..program.blocks.count { info.drops.append([]) }
     check = LifetimeCheck { plan: plan info: info active: [] moved: [] loans: [] walked: [] current: NO_INDEX empty: [] }
+    check.effects.collect(program, check.plan)
     for f in program.functions { check.function(program, f)? }
     program.ownership = check.info
     Ok

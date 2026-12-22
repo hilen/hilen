@@ -8,45 +8,45 @@ CEmitter {
         if expr.target == -17 {
             hold(arg, false)
             key = program.types[ty].key
-            source += "{line}    HPair{ty} *found{id} = h_find{ty}({base}, t{arg});\n"
+            source += "{line}    {pair_name(ty)} *found{id} = {helper("find", ty)}({base}, t{arg});\n"
             source += "    bool t{id} = found{id} != NULL;\n    if (t{id}) \{\n"
             if owning.contains(key) {
-                source += "        h_drop{key}(found{id}->key);\n"
+                source += "        {helper("drop", key)}(found{id}->key);\n"
             }
             mapped = program.types[ty].mapped
             if owning.contains(mapped) {
-                source += "        h_drop{mapped}(found{id}->value);\n"
+                source += "        {helper("drop", mapped)}(found{id}->value);\n"
             }
-            source += "        HPair{ty} *end = (HPair{ty}*){base}->data + --{base}->count;\n"
-            source += "        __builtin_memmove(found{id}, found{id} + 1, (size_t)(end - found{id}) * sizeof *end);\n    }\n"
+            source += "        {pair_name(ty)} *h_end = ({pair_name(ty)}*){base}->data + --{base}->count;\n"
+            source += "        __builtin_memmove(found{id}, found{id} + 1, (size_t)(h_end - found{id}) * sizeof *h_end);\n    }\n"
         } else if expr.target == -4 {
-            source += "{line}    bool t{id} = !h_find{ty}({base}, t{arg});\n"
-            source += "    h_put{ty}({base}, (HPair{ty})\{.key = t{arg}, .value = true}, __builtin_FILE(), __builtin_LINE());\n"
+            source += "{line}    bool t{id} = !{helper("find", ty)}({base}, t{arg});\n"
+            source += "    {helper("put", ty)}({base}, ({pair_name(ty)})\{.key = t{arg}, .value = true});\n"
         } else {
             hold(arg, false)
             key = program.types[ty].key
-            source += "{line}    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n"
-            source += "    for (int64_t i = 0; i < {base}->count; i++) \{\n"
-            source += "        HPair{ty} pair = ((HPair{ty}*){base}->data)[i];\n"
+            source += "{line}    HArray *t{id} = h_array();\n"
+            source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"
+            source += "        {pair_name(ty)} h_pair = (({pair_name(ty)}*){base}->data)[h_i];\n"
             method = program.token(expr.site).value
             if method == "difference" {
-                source += "        if (h_find{ty}(t{arg}, pair.key)) continue;\n"
+                source += "        if ({helper("find", ty)}(t{arg}, h_pair.key)) continue;\n"
             }
             if method == "intersection" {
-                source += "        if (!h_find{ty}(t{arg}, pair.key)) continue;\n"
+                source += "        if (!{helper("find", ty)}(t{arg}, h_pair.key)) continue;\n"
             }
             if owning.contains(key) {
-                source += "        h_retain{key}(pair.key);\n"
+                source += "        {helper("retain", key)}(h_pair.key);\n"
             }
-            source += "        h_append(t{id}, &pair, sizeof pair, __builtin_FILE(), __builtin_LINE());\n    }\n"
+            source += "        h_append(t{id}, &h_pair, sizeof h_pair);\n    }\n"
             if method == "union" {
-                source += "    for (int64_t i = 0; i < t{arg}->count; i++) \{\n"
-                source += "        HPair{ty} pair = ((HPair{ty}*)t{arg}->data)[i];\n"
-                source += "        if (h_find{ty}(t{id}, pair.key)) continue;\n"
+                source += "    for (int64_t h_i = 0; h_i < t{arg}->count; h_i++) \{\n"
+                source += "        {pair_name(ty)} h_pair = (({pair_name(ty)}*)t{arg}->data)[h_i];\n"
+                source += "        if ({helper("find", ty)}(t{id}, h_pair.key)) continue;\n"
                 if owning.contains(key) {
-                    source += "        h_retain{key}(pair.key);\n"
+                    source += "        {helper("retain", key)}(h_pair.key);\n"
                 }
-                source += "        h_append(t{id}, &pair, sizeof pair, __builtin_FILE(), __builtin_LINE());\n    }\n"
+                source += "        h_append(t{id}, &h_pair, sizeof h_pair);\n    }\n"
             }
         }
         Ok

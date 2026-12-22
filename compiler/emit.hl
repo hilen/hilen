@@ -1,3 +1,6 @@
+STANDARD_HEADER = "#include \"std/std.h\"\n"
+PROGRAM_HEADER = "#include \"program.h\"\n\n"
+
 GeneratedC {
     portable_arguments: Bool = false
     specializations: Text = ""
@@ -6,7 +9,6 @@ GeneratedC {
     objects: [Text: [U8]] = [:]
     libraries: [Text] = []
     external_headers: Bool = false
-    needs_runtime: Bool = false
     header: Text
     source: Text
 }
@@ -23,20 +25,32 @@ CEmitter {
     project: Text = ""
     split_units: [Text: Text] = [:]
     named: [I64: Text] = [:]
+    spellings: [I64: Text] = [:]
+    function_names: [I64: Text] = [:]
+    fixed_numbers: [I64: FixedNumber] = [:]
+    // The C is 1 file that includes only the header of std.
+    whole: Bool = false
+    // The templates of a compiled library go into an object of their own.
+    apart: Bool = false
+    type_names: Set<Text> = Set<Text>()
+    quoted_paths: [Text] = []
     symbols: [I64: Text] = [:]
     linked: [I64: Text] = [:]
     local_names: [I64: Text] = [:]
+    loop_names: [I64: Text] = [:]
     indirect: Set<I64> = Set<I64>()
     places: [I64: Text] = [:]
     ready: Set<I64> = Set<I64>()
     ordered: I64 = 0
     hashes: Set<I64> = Set<I64>()
+    hashed_keys: Set<I64> = Set<I64>()
     orders: Set<I64> = Set<I64>()
     equalities: Set<I64> = Set<I64>()
     unused: Set<I64> = Set<I64>()
     remaining: Text = ""
     member_names: [I64: Text] = [:]
     loops: [I64] = []
+    switches: [I64] = []
     breaks: Set<I64> = Set<I64>()
     program: TypedProgram
     header: Text
@@ -50,7 +64,6 @@ CEmitter {
     native_callbacks: Set<I64> = Set<I64>()
     native: Set<I64> = Set<I64>()
     compact: Set<I64> = Set<I64>()
-    native_code: StandardCode = StandardCode {}
 }
 
 CEmitter {
@@ -121,7 +134,7 @@ CEmitter {
         if program.types[ty].element >= 0 or program.types[ty].key >= 0 {
             return "HArray *"
         }
-        "H{ty}"
+        spelled(ty)
     }
 
     function_order -> [I64] {
@@ -149,8 +162,7 @@ CEmitter {
     }
 
     location(site: SourceSite) -> Text {
-        path = c_quoted(program.files[site.file].path)
-        "#line {site.pos.line} {path}\n"
+        "#line {site.pos.line} {quoted_paths[site.file]}\n"
     }
 
     case_name(ty: I64, index: I64) -> Text {
@@ -160,23 +172,15 @@ CEmitter {
         if program.types[ty].family == "Flags" {
             return "UINT64_C({program.types[ty].masks[index]})"
         }
-        name = program.types[ty].variants[index]
-        family = program.types[ty].family
+        name = program.types[ty].variants[index].clone()
+        family = program.types[ty].family.clone()
         if family == "Result" or family == "Option" {
             return "{c_label(family)}_{c_label(name)}"
         }
         if named.contains(ty) {
             return "{c_label(named[ty])}_{c_label(name)}"
         }
-        result = "H{ty}_CASE{index}_"
-        for i = 0..name.size {
-            byte = name.byte(i)
-            if byte >= 'a' and byte <= 'z' {
-                byte = byte - 'a' + 'A'
-            }
-            result += letter(I64(byte))
-        }
-        result
+        "{spelled(ty)}_{c_label(name)}"
     }
 
     compact_option(ty: I64) -> Bool {
@@ -224,7 +228,7 @@ CEmitter {
         true
     }
 
-    payload_layout(ty: I64, native: Bool) -> Text {
+    payload_layout(ty: I64) -> Text {
         cases = program.types[ty].payloads.clone()
         count = 0
         for fields in cases {
@@ -245,11 +249,7 @@ CEmitter {
             }
             for field in fields {
                 inner = program.locals[field].ty
-                label = if native {
-                    standard_name(inner)
-                } else {
-                    type_name(inner)
-                }
+                label = type_name(inner)
                 if grouped {
                     layout += "    "
                 }
@@ -360,6 +360,9 @@ CEmitter {
             }
         }
         begin = header.size
+        if not payload and not fields.is_empty and member_names.contains(fields[0]) {
+            header += location(program.locals[fields[0]].site)
+        }
         header += "typedef struct {name} \{\n"
         if parent >= 0 {
             header += "    {type_name(parent)} parent;\n"
@@ -374,7 +377,7 @@ CEmitter {
                 name.clone()
             }
             header += "    {label}_Case tag;\n"
-            header += payload_layout(ty, false)
+            header += payload_layout(ty)
             fields = []
         } else if fields.is_empty {
             header += "    char empty;\n"
@@ -416,6 +419,11 @@ CEmitter {
         name
     }
 
+    stands_apart(id: I64) -> Bool {
+        f = program.functions[id]
+        apart and program.files[f.site.file].prebuilt and specialized_function(program, f)
+    }
+
     signature(id: I64) -> Text {
         func = program.functions[id]
         params: [Text] = []
@@ -430,18 +438,15 @@ CEmitter {
             } else {
                 ""
             }
-            params.append("{qualifier}{type_name(program.locals[param].ty)} {pointer}{local_symbol(param)}")
-        }
-        if params.is_empty and not symbols.contains(id) {
-            params.append("void")
+            params.append("{qualifier}{typed(type_name(program.locals[param].ty), pointer + local_symbol(param))}")
         }
         args = params.join(", ")
-        storage = if symbols.contains(id) {
+        storage = if (symbols.contains(id) or function_names.contains(id)) and not stands_apart(id) {
             "static "
         } else {
             ""
         }
-        "{storage}{result_type(id)} {symbol_name(id)}({args})"
+        "{storage}{typed(result_type(id), symbol_name(id))}({args})"
     }
 
     // Code built for an Apple system expects a result narrower than 32 bits to
@@ -529,7 +534,9 @@ CEmitter {
         Ok
     }
 
-    generate(runtime: Bool) -> Result {
+    generate -> Result {
+        for unit in program.files { quoted_paths.append(c_quoted(unit.path)) }
+        spell_types()
         for id = 0..program.functions.count {
             symbol = library_symbol(program, id)
             if not symbol.is_empty {
@@ -548,54 +555,14 @@ CEmitter {
                 }
             }
         }
-        if runtime {
-            source += SYSTEM_SOURCE
-            for id = 0..program.expressions.count {
-                expr = program.expressions[id].clone()
-                if expr.kind != SyntaxKind.Call or expr.target != SYSTEM_CALL {
-                    continue
-                }
-                key = program.token(expr.site).value
-                if key == "run" or key == "run_with" or key == "capture" or key == "capture_with" {
-                    source += PROCESS_SOURCE
-                    break
-                }
-            }
-        }
-        complex_needed = false
-        for item in program.types {
-            if item.family == "Complex" {
-                complex_needed = true
-                break
-            }
-        }
-        if complex_needed {
-            source += COMPLEX_RUNTIME
-        }
-        if runtime {
-            header += "#include \"std/result.h\"\n"
-        }
-        if not program.headers.is_empty {
-            header += "#ifndef HILEN_IMPORTED_HEADERS\n#define HILEN_IMPORTED_HEADERS\n"
-            header += c_imports()
-            header += "#endif\n"
-        }
-        for item in program.types {
-            if item.c_options.contains("drop") {
-                header += NATIVE_OWNER
-                source += NATIVE_HELPERS
-                break
-            }
-        }
+        header += c_imports()
         concurrent = false
         for item in program.types {
             if item.shared >= 0 {
                 concurrent = true
             }
         }
-        if concurrent {
-            source += ASYNC_SOURCE
-        }
+        apart = split_templates and not concurrent
         if not project.is_empty {
             start_headers()
         }
@@ -603,9 +570,13 @@ CEmitter {
         if not project.is_empty {
             project_heads()
         }
+        direct_names()
+        spell_functions()
+        if whole {
+            fix_numbers()
+        }
         collection_methods()
         resources()
-        direct_names()
         json_helpers?
         copy_helpers()
         function_helpers()
@@ -616,16 +587,22 @@ CEmitter {
         if not project.is_empty {
             start_pieces()
         }
-        helpers = if split_templates and not concurrent {
+        helpers = if apart {
             source.clone()
         } else {
             ""
         }
+        // Each body is written alone, so the long text in front of it is never copied.
+        finished = source.clone()
         for id in function_order {
             if program.functions[id].foreign or program.functions[id].deferred {
                 continue
             }
             line = location(program.functions[id].site)
+            if fixed_numbers.contains(id) {
+                finished += "{line}static constexpr double {symbol_name(id)} = {fixed_numbers[id].text};\n\n"
+                continue
+            }
             head = signature(id)
             if project.is_empty {
                 header += "{line}{head};\n"
@@ -644,29 +621,24 @@ CEmitter {
             if node.kind == SyntaxKind.Function and unit.tree.nodes[node.parts[5]].kind == SyntaxKind.HiddenBody {
                 continue
             }
-            separate = not helpers.is_empty and unit.prebuilt and specialized and not head.starts_with("static ")
-            begin = source.size
-            source += "{line}{head} \{\n"
-            body = program.functions[id].body
-            block(body)?
-            source += "}\n\n"
+            separate = stands_apart(id)
+            source = ""
+            block(program.functions[id].body)?
+            text = "{line}{head} \{\n" + tidy_body(source) + "}\n\n"
             if separate {
                 if specializations.is_empty {
                     specializations = helpers.clone()
                 }
-                specializations += source.part(begin, source.size - 1)
-                source = source.part(0, begin - 1).clone()
+                specializations += text
             } else if not project.is_empty {
-                path = part_file(program.functions[id].site.file)
-                definition = source.part(begin, source.size - 1).clone()
-                source = source.part(0, begin - 1).clone()
-                add_part(path, definition)
+                add_part(part_file(program.functions[id].site.file), text)
+            } else {
+                finished += text
             }
         }
-        source += remaining
-        header += "#endif\n"
+        source = finished + remaining
         if not program.tests.is_empty {
-            test_entry(runtime)
+            test_entry()
             return Ok
         }
         if program.entry < 0 {
@@ -687,12 +659,10 @@ CEmitter {
         }
         if arguments {
             source += "int main(int argc, char **argv) \{\n    hilen_keep_args(argc, argv, 0);\n"
-        } else if runtime {
-            source += "int main() \{\n"
         } else {
-            source += "int main() \{\n    hl_at_exit(h_report_memory);\n"
+            source += "int main() \{\n"
         }
-        call = "h_fn{program.entry}_{entry}()"
+        call = "{symbol_name(program.entry)}()"
         if result == UNIT_TYPE {
             source += "    {call};\n"
         } else if entry == "main" {
@@ -701,14 +671,32 @@ CEmitter {
         } else {
             ty = type_name(result)
             source += "    {ty} value = {call};\n"
-            print_value(result, "value", false, "(HWriter)\{.stream = HILEN_STREAM_OUTPUT}")
-            source += "    h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_OUTPUT});\n"
+            print_value(result, "value", false, "H_OUT")
+            source += "    h_char('\\n', H_OUT);\n"
             if owning.contains(result) {
-                source += "    h_drop{result}(value);\n"
+                source += "    {helper("drop", result)}(value);\n"
             }
         }
         source += "    return 0;\n}\n"
         Ok
+    }
+}
+
+// `HArray *` and a name have no space between them.
+typed(kind: Text, name: Text) -> Text {
+    if kind.ends_with("*") {
+        kind + name
+    } else {
+        "{kind} {name}"
+    }
+}
+
+// The headers of C stand right behind the header of std.
+with_standard(rest: Text) -> Text {
+    if rest.starts_with("#include ") {
+        STANDARD_HEADER + rest
+    } else {
+        STANDARD_HEADER + "\n" + rest
     }
 }
 
@@ -717,80 +705,35 @@ generate_c(program: TypedProgram) -> Result<GeneratedC> = generate_project(progr
 generate_project(program: TypedProgram, name: Text) -> Result<GeneratedC> = generate_build(program, name, false)
 
 generate_build(program: TypedProgram, name: Text, split_templates: Bool) -> Result<GeneratedC> {
-    runtime = not program.headers.is_empty or not program.module.is_empty
-    for file in program.files {
-        if file.prebuilt {
-            runtime = true
-        }
-    }
-    for item in program.types {
-        if item.family == "Result" or item.family == "Option" or item.shared >= 0 or real_type(item.element) or item.key == TEXT_TYPE or real_type(item.key) or real_type(item.mapped) {
-            runtime = true
-        }
-        for slot in item.fields {
-            if real_type(program.locals[slot].ty) {
-                runtime = true
-            }
-        }
-    }
-    for expr in program.expressions {
-        if expr.kind == SyntaxKind.Call and expr.target == NO_INDEX and not expr.args.is_empty and program.expressions[expr.args[0]].ty == INT_TYPE {
-            runtime = true
-        }
-        if expr.kind == SyntaxKind.Binary and expr.ty == TEXT_TYPE {
-            runtime = true
-        }
-        if real_type(expr.ty) or expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL {
-            runtime = true
-        }
-        if expr.kind != SyntaxKind.Call or expr.target != SYSTEM_CALL {
-            continue
-        }
-        builtin = program.token(expr.site).value
-        if builtin != "exit" and builtin != "eprint" {
-            runtime = true
-        }
-    }
-    emitter = CEmitter { program: program header: C_HEADER source: C_SOURCE defined: Set<I64>() owning: Set<I64>() pending: [] }
-    if runtime {
-        emitter.source = "#define HILEN_RUNTIME\n" + emitter.source
-    }
-    single = emitter.program.module.is_empty and emitter.program.headers.is_empty
+    emitter = CEmitter { program: program header: "" source: "" defined: Set<I64>() owning: Set<I64>() pending: [] }
+    single = emitter.program.module.is_empty
     for i = 1..emitter.program.files.count {
         if emitter.program.files[i].package != "std" {
             single = false
         }
     }
-    if single {
+    if single and emitter.program.headers.is_empty {
         emitter.private_names()
-    }
-    if single {
-        emitter.standard_program {
-            Some(code) { return Ok(GeneratedC { header: "" source: code needs_runtime: true }) }
-            None {}
-        }
     }
     emitter.split_templates = split_templates and emitter.program.headers.is_empty and not single
     emitter.prepare_project(name)
-    emitter.generate(runtime)?
+    emitter.whole = single
+    emitter.generate?
     for path in emitter.program.headers {
         if emitter.program.bundled_headers.contains(path) {
             emitter.split_units[".headers/{path}"] = emitter.program.bundled_headers[path].clone()
         }
     }
-    if single and not emitter.named.is_empty {
-        emitter.source = emitter.header + emitter.source
+    emitter.drop_unused(single)
+    if single {
+        emitter.source = with_standard(emitter.header + emitter.source)
         emitter.header = ""
-    }
-    if runtime {
-        prefix = "#include \"std/std.h\"\n"
-        if not emitter.program.headers.is_empty {
-            prefix += emitter.c_imports() + "#define HILEN_IMPORTED_HEADERS\n"
-        }
+    } else {
+        emitter.source = PROGRAM_HEADER + emitter.source
+        emitter.header = "#ifndef HILEN_PROGRAM_H\n#define HILEN_PROGRAM_H\n" + with_standard(emitter.header) + "#endif\n"
         if not emitter.specializations.is_empty {
-            emitter.specializations = prefix.clone() + emitter.specializations
+            emitter.specializations = PROGRAM_HEADER + emitter.specializations
         }
-        emitter.source = prefix + emitter.source
     }
-    Ok(GeneratedC { portable_arguments: emitter.portable_arguments specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries needs_runtime: runtime header: emitter.header source: emitter.source })
+    Ok(GeneratedC { portable_arguments: emitter.portable_arguments specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries header: emitter.header source: emitter.source })
 }

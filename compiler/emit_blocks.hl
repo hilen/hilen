@@ -36,7 +36,7 @@ CEmitter {
         cleanup(exits)
         source += line
         if owning.contains(dest_type) {
-            source += "    h_drop{dest_type}({dest});\n"
+            source += "    {helper("drop", dest_type)}({dest});\n"
         }
         source += "    {dest} = t{result};\n"
         Ok
@@ -58,6 +58,7 @@ CEmitter {
         loop = stmt.kind == SyntaxKind.WhileLoop or stmt.kind == SyntaxKind.EachLoop or stmt.kind == SyntaxKind.ForLoop
         if loop {
             loops.append(index)
+            switches.append(0)
         }
         if stmt.kind == SyntaxKind.Declare and native.contains(stmt.local) {
             return atomic_declaration(stmt, line)
@@ -143,7 +144,7 @@ CEmitter {
                 }
                 source += "    if ({arg}.tag == {ok}) \{\n"
                 if not stmt.guard_new and owning.contains(dest_type) {
-                    source += "    h_drop{dest_type}({dest});\n"
+                    source += "    {helper("drop", dest_type)}({dest});\n"
                 }
                 source += "    {dest} = {arg}.f{field};\n    } else \{\n"
                 release(stmt.args[0])
@@ -159,7 +160,7 @@ CEmitter {
             }
             Assign {
                 if owning.contains(dest_type) {
-                    source += "    h_drop{dest_type}({dest});\n"
+                    source += "    {helper("drop", dest_type)}({dest});\n"
                 }
                 source += "    {dest} = {arg};\n"
             }
@@ -175,18 +176,18 @@ CEmitter {
                 } else if program.types[dest_type].element >= 0 {
                     inner = program.types[dest_type].element
                     item = type_name(inner)
-                    source += "    for (int64_t i = 0, end = {arg}->count; i < end; i++) \{\n"
-                    source += "        {item} next = (({item}*){arg}->data)[i];\n"
+                    source += "    for (int64_t h_i = 0, h_end = {arg}->count; h_i < h_end; h_i++) \{\n"
+                    source += "        {item} h_next = (({item}*){arg}->data)[h_i];\n"
                     if owning.contains(inner) {
-                        source += "        h_retain{inner}(next);\n"
+                        source += "        {helper("retain", inner)}(h_next);\n"
                     }
-                    source += "        h_append({dest}, &next, sizeof next, __builtin_FILE(), __builtin_LINE());\n    }\n"
+                    source += "        h_append({dest}, &h_next, sizeof h_next);\n    }\n"
                     release(stmt.args[0])
                 } else if dest_type == TEXT_TYPE {
-                    source += "    h_extend(&{dest}, {arg}.bytes, {arg}.size);\n"
+                    source += "    h_add(&{dest}, {arg});\n"
                     release(stmt.args[0])
                 } else if integer_type(dest_type) {
-                    integer(dest_type, dest, op, dest, arg)
+                    source += "    {dest} = {checked(dest_type, op, dest, arg)};\n"
                 } else {
                     source += "    {dest} {op}= {arg};\n"
                 }
@@ -207,8 +208,7 @@ CEmitter {
                 i = pending.count
                 while i > 0 {
                     i = i - 1
-                    held = pending[i].id
-                    release(held)
+                    release(pending[i].id)
                 }
                 if stmt.args.is_empty or program.expressions[stmt.args[0]].ty == UNIT_TYPE {
                     source += "    return;\n"
@@ -234,6 +234,7 @@ CEmitter {
                         arg.clone()
                     }
                     source += "    switch ({selector}) \{\n"
+                    enter_switch(1)
                 }
                 for i = 0..stmt.blocks.count {
                     if simple {
@@ -252,7 +253,7 @@ CEmitter {
                         if program.ownership.matched.contains(stmt.blocks[i]) and owning.contains(owner) {
                             local = program.ownership.matched[stmt.blocks[i]]
                             name = variable(local)
-                            source += "    h_drop{owner}({name});\n    {name} = ({type_name(owner)})\{0};\n"
+                            source += "    {helper("drop", owner)}({name});\n    {name} = ({type_name(owner)})\{0};\n"
                         }
                         if not direct_match {
                             release(stmt.args[0])
@@ -267,6 +268,7 @@ CEmitter {
                 }
                 if simple {
                     source += "    }"
+                    enter_switch(-1)
                 }
                 source += "\n"
             }
@@ -291,20 +293,20 @@ CEmitter {
                     source += "    heap{heap}->readers++;\n"
                 }
                 base = "v{stmt.iterator}"
-                offset = "i{stmt.iterator}"
-                item = "v{stmt.local}"
+                offset = loop_name(stmt.iterator)
+                item = local_symbol(stmt.local)
                 ty = program.locals[stmt.local].ty
                 name = type_name(ty)
                 source += "    HArray *{base} = {arg};\n"
                 source += "    for (int64_t {offset} = 0; {offset} < {base}->count; {offset}++) \{\n"
                 owner = program.locals[stmt.iterator].ty
                 if program.types[owner].family == "Set" {
-                    source += "    {name} {item} = ((HPair{owner}*){base}->data)[{offset}].key;\n"
+                    source += "    {name} {item} = (({pair_name(owner)}*){base}->data)[{offset}].key;\n"
                 } else {
                     source += "    {name} {item} = (({name}*){base}->data)[{offset}];\n"
                 }
                 if owning.contains(ty) {
-                    source += "    h_retain{ty}({item});\n"
+                    source += "    {helper("retain", ty)}({item});\n"
                 }
                 block(stmt.blocks[0])?
                 source += "    }\n"
@@ -313,11 +315,11 @@ CEmitter {
                 return Ok
             }
             ForLoop {
-                name = "v{stmt.local}"
+                name = local_symbol(stmt.local)
                 counter = type_name(program.locals[stmt.local].ty)
                 first = "t{stmt.args[0]}"
                 if stmt.inclusive {
-                    if real_type(program.locals[stmt.local].ty) {
+                    if real_type(program.locals[stmt.local].ty) or below_last(stmt.args[1], program.locals[stmt.local].ty) {
                         source += "    for ({counter} {name} = {first}; {name} <= {arg}; {name}++) \{\n"
                         block(stmt.blocks[0])?
                         source += "    }\n"
@@ -335,8 +337,12 @@ CEmitter {
             }
             BreakLoop {
                 target = loops.last!
-                breaks.insert(target)
-                source += "    goto done{target};\n"
+                if switches.last! == 0 {
+                    source += "    break;\n"
+                } else {
+                    breaks.insert(target)
+                    source += "    goto done{target};\n"
+                }
             }
             ContinueLoop { source += "    continue;\n" }
             _ { return Err(program.problem(stmt.site, "cannot emit {stmt.kind}")) }
@@ -347,10 +353,27 @@ CEmitter {
         Ok
     }
 
+    // The count can go 1 past a known end and still fit its type.
+    below_last(id: I64, ty: I64) -> Bool {
+        expr = program.expressions[id]
+        if expr.kind != SyntaxKind.Atom or not integer_type(ty) {
+            return false
+        }
+        token = program.token(expr.site)
+        token.kind == LexKind.Whole and token.whole < 255 and integer_spec(ty).bits > 8
+    }
+
+    enter_switch(step: I64) {
+        if not switches.is_empty {
+            switches[switches.count - 1] += step
+        }
+    }
+
     finish_loop(index: I64) {
         if breaks.contains(index) {
             source += "done{index}: ;\n"
         }
+        switches.pop!
         loops.pop!;
     }
 }

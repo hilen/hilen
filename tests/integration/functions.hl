@@ -378,7 +378,7 @@ test a_wrong_function_value_is_refused {
         f: () -> F64 = 1
         print(1)
     }
-    `, #`main.hl:2:8: a function value takes a value, like `F64 -> F64`
+    `, #`main.hl:2:20: `f` is declared as a `() -> F64`, but this is an `I64`
     `#)
 }
 
@@ -410,5 +410,70 @@ test a_library_accepts_plain_functions_and_captured_values {
     expect(runs[0].code == 0)
     expect(runs[0].output == `16
     10
+    `)
+}
+
+test a_stored_function_is_passed_as_it_is {
+    prints(`double(x: I64) -> I64 = x * 2
+
+    big(x: I64) -> Bool = x > 1
+
+    falls(x: I64, y: I64) -> Bool = x > y
+
+    sum(x: I64, y: I64) -> I64 = x + y
+
+    times_ten {
+        f: I64 -> I64 = a * 10
+        f
+    }
+
+    apply(f: I64 -> I64, x: I64) -> I64 = f(x)
+
+    Tool {
+        f: I64 -> I64
+        test: I64 -> Bool
+        order: (I64, I64) -> Bool
+        add: (I64, I64) -> I64
+        n: I64
+    }
+
+    Tool {
+        run(xs: [I64]) -> [I64] = xs.map(f)
+    }
+
+    Box {
+        tool: Tool
+    }
+
+    main {
+        t = Tool { f: double test: big order: falls add: sum n: 7 }
+        box = Box { tool: t.clone() }
+        xs = [1 2 3]
+        print(xs.map(t.f))
+        print(xs.map(box.tool.f))
+        print(t.run(xs))
+        print(xs.filter(t.test))
+        print(xs.any(t.test))
+        print(xs.sorted_by(t.order))
+        print(xs.fold(0, t.add))
+        print(xs.map(times_ten()))
+        fs = [t.f.clone() times_ten()]
+        print(xs.map(fs[1]))
+        print(apply(t.f, 5))
+        print(xs.map(t.f(a) + 1))
+        print(xs.map(t.n))
+    }
+    `, `[2 4 6]
+    [2 4 6]
+    [2 4 6]
+    [2 3]
+    true
+    [3 2 1]
+    6
+    [10 20 30]
+    [10 20 30]
+    10
+    [3 5 7]
+    [7 7 7]
     `)
 }

@@ -20,17 +20,17 @@ CEmitter {
         if method >= 0 {
             local = program.functions[method].receiver
             argument = if changed(local) {
-                "&written"
+                "&h_written"
             } else {
-                "written"
+                "h_written"
             }
             name = type_name(ty)
-            source += "    \{\n        {name} written = {value};\n"
+            source += "    \{\n        {name} h_written = {value};\n"
             if owning.contains(ty) and program.ownership.takes.contains(local) {
-                source += "        h_retain{ty}(written);\n"
+                source += "        {helper("retain", ty)}(h_written);\n"
             }
-            source += "        HText rendered = h_fn{method}_text({argument});\n"
-            source += "        h_bytes(rendered.bytes, rendered.size, {stream});\n        h_drop{TEXT_TYPE}(rendered);\n    }\n"
+            source += "        HText h_rendered = {symbol_name(method)}({argument});\n"
+            source += "        h_bytes(h_rendered.bytes, h_rendered.size, {stream});\n        {helper("drop", TEXT_TYPE)}(h_rendered);\n    }\n"
             return
         }
         if ty == TEXT_TYPE {
@@ -54,59 +54,14 @@ CEmitter {
         } else if ty == BOOL_TYPE {
             source += "    h_string({value} ? \"true\" : \"false\", {stream});\n"
         } else {
-            source += "    h_print{ty}({stream}, {value});\n"
+            source += "    {helper("print", ty)}({stream}, {value});\n"
         }
     }
 
-    integer(ty: I64, dest: Text, op: Text, left: Text, right: Text) {
-        limits = integer_limits(ty, program.types[ty].name)
-        message = c_quoted("the result of `{op}` does not fit {limits}")
-        overflow = "h_error({message})"
-        if op == "/" or op == "%" {
-            source += "    if ({right} == 0) h_error(\"division by 0\");\n"
-            if integer_spec(ty).bits == 128 {
-                signed = integer_spec(ty).signed
-                source += "    \{\n        unsigned __int128 a = {left}, b = {right}, result;\n"
-                if signed {
-                    if op == "/" {
-                        source += "        if ({left} == {integer_min(ty)} && {right} == -1) {overflow};\n"
-                    }
-                    source += "        if ({left} < 0) a = -a;\n        if ({right} < 0) b = -b;\n"
-                }
-                rest = if op == "%" {
-                    1
-                } else {
-                    0
-                }
-                source += "        hl_wide_divide(&a, &b, &result, {rest});\n"
-                if signed {
-                    negative = if op == "%" {
-                        "{left} < 0"
-                    } else {
-                        "({left} < 0) != ({right} < 0)"
-                    }
-                    source += "        if ({negative}) result = -result;\n"
-                }
-                source += "        {dest} = ({type_name(ty)})result;\n    }\n"
-            } else if not integer_spec(ty).signed {
-                source += "    {dest} = {left} {op} {right};\n"
-            } else if op == "/" {
-                minimum = integer_min(ty)
-                source += "    if ({left} == {minimum} && {right} == -1) {overflow};\n"
-                source += "    {dest} = {left} / {right};\n"
-            } else {
-                source += "    {dest} = {left} % ({right} == -1 ? 1 : {right});\n"
-            }
-        } else {
-            name = if op == "+" {
-                "add"
-            } else if op == "-" {
-                "sub"
-            } else {
-                "mul"
-            }
-            source += "    if (__builtin_{name}_overflow({left}, {right}, &{dest})) {overflow};\n"
-        }
+    checked(ty: I64, op: Text, left: Text, right: Text) -> Text {
+        names = ["+": "add" "-": "sub" "*": "mul" "/": "div" "%": "rem" "<<": "shl" ">>": "shr" "^": "pow"]
+        name = names[op]
+        "{integer_class(ty)}_{name}({left}, {right})"
     }
 
     place(id: I64) -> Result<Text> {
@@ -119,8 +74,8 @@ CEmitter {
             name = c_quoted(program.types[expr.ty].name)
             ty = type_name(expr.ty)
             writing = heap_writes.contains(id)
-            source += "    HHeap *heap{id} = {base};\n"
-            source += "    {ty} *inside{id} = h_heap_access(heap{id}, {name}, {writing});\n"
+            source += "{location(expr.site)}    HHeap *heap{id} = {base};\n"
+            source += "    {ty} *inside{id} = h_inside({ty}, heap{id}, {name}, {writing});\n"
             return Ok("(*inside{id})")
         }
         if expr.kind == SyntaxKind.Member and expr.target >= 0 {
@@ -138,12 +93,16 @@ CEmitter {
                 path = file_name(program.files[location.file].path.clone())
                 problem = "{path}:{location.pos.line}:{location.pos.column}: `get` reads the field `{position}` of `{name}.{label}`, but the value is another case\n"
                 message = c_quoted(problem)
-                source += "    if ({text}.tag != {tag}) \{ h_string({message}, (HWriter)\{.stream = HILEN_STREAM_ERRORS}); hl_exit(1); }\n"
+                source += "    if ({text}.tag != {tag}) \{ h_string({message}, H_ERR); hl_exit(1); }\n"
             }
             if program.expressions[base].kind == SyntaxKind.Variable and indirect.contains(program.expressions[base].target) {
                 return Ok("{local_symbol(program.expressions[base].target)}->{field_path(program.expressions[base].ty, field)}")
             }
-            return Ok("{text}.{field_path(program.expressions[base].ty, field)}")
+            path = field_path(program.expressions[base].ty, field)
+            if text.starts_with("(*") and stands_alone(text) {
+                return Ok("{text.part(2, text.size - 2)}->{path}")
+            }
+            return Ok("{text}.{path}")
         }
         if expr.kind == SyntaxKind.Index {
             owner = expr.args[0]
@@ -155,17 +114,14 @@ CEmitter {
             container = program.expressions[owner].ty
             if program.types[container].fixed > 0 {
                 size = program.types[container].fixed
-                source += "{line}    if (t{index} < 0 || t{index} >= {size}) h_bad_index(t{index}, {size});\n"
-                return Ok("({base}).data[t{index}]")
+                return Ok("({base}).data[h_check_index(t{index}, {size})]")
             }
             if program.types[container].key >= 0 {
                 hold(index, false)
-                source += "{line}    HPair{container} *pair{id} = h_find{container}({base}, t{index});\n"
-                source += "    if (!pair{id}) \{ h_string(\"error: the dictionary has no such key\\n\", (HWriter)\{.stream = HILEN_STREAM_ERRORS}); hl_exit(1); }\n"
+                source += "{line}    {pair_name(container)} *pair{id} = h_found({helper("find", container)}({base}, t{index}));\n"
                 return Ok("pair{id}->value")
             }
-            source += "{line}    if (t{index} < 0 || t{index} >= {base}->count) h_bad_index(t{index}, {base}->count);\n"
-            return Ok("(({ty}*){base}->data)[t{index}]")
+            return Ok("h_item({ty}, {base}, t{index})")
         }
         value(id)?
         hold(id, false)
@@ -186,11 +142,30 @@ CEmitter {
                 value(id)?
                 return Ok("hilen_print_int64_line(t{id})")
             }
+            if program.expressions[id].kind == SyntaxKind.Interpolated {
+                parts = format_parts(program.expressions[id].clone(), "\n")?
+                if not parts.is_empty {
+                    return Ok("hilen_print_parts({parts})")
+                }
+            }
             value(id)?
             source += line
-            print_value(ty, "t{id}", false, "(HWriter)\{.stream = HILEN_STREAM_OUTPUT}")
+            if ty == TEXT_TYPE and not program.expressions[id].kind == SyntaxKind.Interpolated {
+                hold(id, false)
+                return Ok("hilen_print_text_line(h_view(t{id}))")
+            }
+            if ty == BOOL_TYPE {
+                return Ok("hilen_print_bool_line(t{id})")
+            }
+            if ty == REAL_TYPE {
+                return Ok("hilen_print_double_line(t{id})")
+            }
+            print_value(ty, "t{id}", false, "H_OUT")
             hold(id, false)
-            return Ok("h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_OUTPUT})")
+            return Ok("h_char('\\n', H_OUT)")
+        }
+        if fixed_numbers.contains(expr.target) {
+            return Ok(symbol_name(expr.target))
         }
         params = program.functions[expr.target].params.clone()
         args: [Text] = []
@@ -236,8 +211,7 @@ CEmitter {
 
     atom(token: Lexeme) -> Text {
         if token.kind == LexKind.Text {
-            text = c_quoted(token.value)
-            return "(HText)\{{text}, {token.value.size}}"
+            return "h_text({c_quoted(token.value)})"
         }
         if token.kind == LexKind.True {
             return "true"
@@ -251,6 +225,9 @@ CEmitter {
         if token.kind == LexKind.Whole {
             high = token.whole shr 64
             low = token.whole and 18446744073709551615
+            if high == 0 and low <= 9223372036854775807 {
+                return "{low}"
+            }
             if high == 0 {
                 return "UINT64_C({low})"
             }
@@ -304,10 +281,38 @@ CEmitter {
         program.expressions[base].kind == SyntaxKind.Index
     }
 
+    // A text that is known while the program is built.
+    known_text(id: I64) -> Text? {
+        expr = program.expressions[id].clone()
+        token = program.token(expr.site)
+        if expr.ty != TEXT_TYPE {
+            return None
+        }
+        if expr.kind == SyntaxKind.Atom and token.kind == LexKind.Text {
+            return Some(token.value.clone())
+        }
+        if expr.kind == SyntaxKind.Constant and expr.target >= 0 and program.constants[expr.target].kind == FoldKind.StringValue {
+            return Some(program.constants[expr.target].text.clone())
+        }
+        if expr.kind != SyntaxKind.Binary or token.kind != LexKind.Plus {
+            return None
+        }
+        Some(known_text(expr.args[0])? + known_text(expr.args[1])?)
+    }
+
     emit_value(id: I64) -> Result {
         expr = program.expressions[id].clone()
         token = program.token(expr.site)
         line = location(expr.site)
+        if expr.ty == TEXT_TYPE and expr.kind == SyntaxKind.Binary {
+            known_text(id) {
+                Some(known) {
+                    source += "{line}    HText t{id} = h_text({c_quoted(known)});\n"
+                    return Ok
+                }
+                None {}
+            }
+        }
         if expr.kind == SyntaxKind.Call and (expr.target == COMPLEX_OP or expr.target == COMPLEX_VALUE) {
             return complex_operation(id, expr, line)
         }
@@ -371,7 +376,7 @@ CEmitter {
         if expr.target == PLACE_READ {
             source += "{line}    {type_name(expr.ty)} t{id} = {places[id]};\n"
             if owning.contains(expr.ty) {
-                source += "    h_retain{expr.ty}(t{id});\n"
+                source += "    {helper("retain", expr.ty)}(t{id});\n"
             }
             return Ok
         }
@@ -431,7 +436,7 @@ CEmitter {
             hold(fallback, false)
             source += "{line}    {ty} t{id} = t{subject}.tag == {tag} ? t{subject}.f{field} : t{fallback};\n"
             if owning.contains(expr.ty) {
-                source += "    h_retain{expr.ty}(t{id});\n"
+                source += "    {helper("retain", expr.ty)}(t{id});\n"
             }
             return Ok
         }
@@ -517,17 +522,14 @@ CEmitter {
                     Whole { text = if item.number == -9223372036854775808 {
                             "INT64_MIN"
                         } else {
-                            "INT64_C({item.number})"
+                            "{item.number}"
                     } }
                     Boolean { text = if item.number == 0 {
                             "false"
                         } else {
                             "true"
                     } }
-                    StringValue {
-                        escaped = c_quoted(item.text)
-                        text = "(HText)\{{escaped}, {item.text.size}}"
-                    }
+                    StringValue { text = "h_text({c_quoted(item.text)})" }
                     _ { return Err(program.problem(expr.site, "cannot emit constant")) }
                 }
             }
@@ -538,7 +540,7 @@ CEmitter {
                 } else if expr.target == -2 {
                     base = place(expr.args[0])?
                     owner = program.expressions[expr.args[0]].ty
-                    source += "{line}    HArray *t{id} = h_keys{owner}({base}, __builtin_FILE(), __builtin_LINE());\n"
+                    source += "{line}    HArray *t{id} = {helper("keys", owner)}({base});\n"
                     return Ok
                 } else {
                     base = place(expr.args[0])?
@@ -551,7 +553,7 @@ CEmitter {
             }
             Index { text = place(id)? }
             DictionaryValue {
-                source += "{line}    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n"
+                source += "{line}    HArray *t{id} = h_array();\n"
                 hold(id, true)
                 i = 0
                 while i < expr.args.count {
@@ -568,7 +570,7 @@ CEmitter {
                 return Ok
             }
             ArrayValue {
-                source += "{line}    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n"
+                source += "{line}    HArray *t{id} = h_array();\n"
                 hold(id, true)
                 if program.embedded_files.contains(id) {
                     bytes = program.embedded_files[id].clone()
@@ -638,13 +640,12 @@ CEmitter {
                     source += "{line}    {ty} t{id} = ({ty})~t{arg};\n"
                     return Ok
                 }
-                if integer_type(expr.ty) {
-                    source += "{line}    {ty} t{id} = \{0};\n"
-                    integer(expr.ty, "t{id}", "-", "0", "t{arg}")
-                    return Ok
-                }
                 text = if token.kind == LexKind.Not {
                     "!t{arg}"
+                } else if integer_type(expr.ty) and program.expressions[arg].kind == SyntaxKind.Atom and program.token(program.expressions[arg].site).whole < 2147483648 {
+                    "-{program.token(program.expressions[arg].site).whole}"
+                } else if integer_type(expr.ty) {
+                    checked(expr.ty, "-", "0", "t{arg}")
                 } else {
                     "-t{arg}"
                 }
@@ -688,14 +689,14 @@ CEmitter {
                     hold(second, false)
                     inner = program.types[expr.ty].element
                     item = type_name(inner)
-                    source += "{line}    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n"
+                    source += "{line}    HArray *t{id} = h_array();\n"
                     for input in expr.args {
-                        source += "    for (int64_t i = 0; i < t{input}->count; i++) \{\n"
-                        source += "        {item} next = (({item}*)t{input}->data)[i];\n"
+                        source += "    for (int64_t h_i = 0; h_i < t{input}->count; h_i++) \{\n"
+                        source += "        {item} h_next = (({item}*)t{input}->data)[h_i];\n"
                         if owning.contains(inner) {
-                            source += "        h_retain{inner}(next);\n"
+                            source += "        {helper("retain", inner)}(h_next);\n"
                         }
-                        source += "        h_append(t{id}, &next, sizeof next, __builtin_FILE(), __builtin_LINE());\n    }\n"
+                        source += "        h_append(t{id}, &h_next, sizeof h_next);\n    }\n"
                     }
                     return Ok
                 }
@@ -711,14 +712,11 @@ CEmitter {
                 value(second)?
                 hold(second, false)
                 if integer_type(expr.ty) {
-                    source += "{line}    {ty} t{id} = \{0};\n"
-                    integer(expr.ty, "t{id}", op, "t{first}", "t{second}")
-                    return Ok
-                }
-                if binary_kind(token.kind) == LexKind.Percent and real_type(expr.ty) {
+                    text = checked(expr.ty, op, "t{first}", "t{second}")
+                } else if binary_kind(token.kind) == LexKind.Percent and real_type(expr.ty) {
                     text = "__builtin_fmod(t{first}, t{second})"
                 } else if expr.ty == TEXT_TYPE {
-                    text = "h_import_text(Text_add(h_view(t{first}), h_view(t{second})))"
+                    text = "h_join(t{first}, t{second})"
                 } else if not program.types[program.expressions[first].ty].payloads.is_empty and expr.kind == SyntaxKind.Comparison {
                     equal = same_key(program.expressions[first].ty, "t{first}", "t{second}")
                     text = if token.kind == LexKind.NotEqual {
@@ -741,7 +739,7 @@ CEmitter {
                 if program.ownership.moves.contains(id) and not indexed(id) {
                     source += "    {text} = ({ty})\{0};\n"
                 } else {
-                    source += "    h_retain{expr.ty}(t{id});\n"
+                    source += "    {helper("retain", expr.ty)}(t{id});\n"
                 }
             }
         }

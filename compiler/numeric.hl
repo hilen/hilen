@@ -32,6 +32,15 @@ integer_spec(ty: I64) -> NumberSpec {
     NumberSpec { bits: bits signed: signed real: false }
 }
 
+integer_class(ty: I64) -> Text {
+    spec = integer_spec(ty)
+    if spec.signed {
+        "int{spec.bits}"
+    } else {
+        "uint{spec.bits}"
+    }
+}
+
 integer_min(ty: I64) -> Text {
     if ty == WIDE_TYPE {
         return "((__int128)INT64_MIN * ((__int128)1 << 64))"
@@ -45,36 +54,20 @@ CEmitter {
         value(arg)?
         ty = type_name(expr.ty)
         from = program.expressions[arg].ty
-        name = program.types[expr.ty].name.clone()
-        fail = ""
-        if integer_type(expr.ty) {
-            message = c_quoted("a number does not fit {integer_limits(expr.ty, name)}")
-            fail = "h_error({message})"
-        }
         source += line
-        if integer_type(expr.ty) and integer_type(from) {
-            source += "    {ty} t{id} = \{0};\n    if (__builtin_add_overflow(t{arg}, 0, &t{id})) {fail};\n"
-        } else if integer_type(expr.ty) {
-            spec = integer_spec(expr.ty)
-            bits = if spec.signed {
-                spec.bits - 1
+        if integer_type(expr.ty) {
+            input = if not integer_type(from) {
+                "double"
+            } else if from == WIDE_UNSIGNED_TYPE or expr.ty == WIDE_TYPE {
+                "uint128"
             } else {
-                spec.bits
+                "int128"
             }
-            lower = if spec.signed {
-                "-0x1p{bits}"
-            } else {
-                "0.0"
+            text = "{integer_class(expr.ty)}_from_{input}(t{arg})"
+            if expr.ty == from or expr.ty == WIDE_TYPE and integer_type(from) and from != WIDE_UNSIGNED_TYPE {
+                text = "t{arg}"
             }
-            source += "    double truncated{id} = __builtin_trunc(t{arg});\n"
-            source += "    if (!(truncated{id} >= {lower} && truncated{id} < 0x1p{bits})) {fail};\n"
-            if spec.bits == 128 {
-                source += "    unsigned __int128 magnitude{id};\n"
-                source += "    hl_wide_from_real(__builtin_fabs(truncated{id}), &magnitude{id});\n"
-                source += "    {ty} t{id} = ({ty})(truncated{id} < 0 ? -magnitude{id} : magnitude{id});\n"
-            } else {
-                source += "    {ty} t{id} = ({ty})truncated{id};\n"
-            }
+            source += "    {ty} t{id} = {text};\n"
         } else {
             source += "    {ty} t{id} = ({ty})t{arg};\n"
         }
@@ -125,18 +118,8 @@ CEmitter {
         }
         source += line
         if op == LexKind.Shl or op == LexKind.Shr {
-            bits = integer_spec(expr.ty).bits
-            name = program.types[expr.ty].name
-            message = c_quoted("a shift moves {type_article(name)} `{name}` by 0 to {bits - 1} bits")
-            source += "    if ({right} < 0 || {right} >= {bits}) h_error({message});\n"
-            if op == LexKind.Shl {
-                unsigned = if bits == 128 {
-                    "unsigned __int128"
-                } else {
-                    "uint64_t"
-                }
-                left = "(({unsigned}){left})"
-            }
+            source += "    {ty} t{id} = {checked(expr.ty, symbol, left, right)};\n"
+            return
         }
         source += "    {ty} t{id} = ({ty})({left} {symbol} {right});\n"
     }
@@ -157,14 +140,6 @@ CEmitter {
             source += "    {ty} t{id} = {fn_name}(t{left}, t{right});\n"
             return
         }
-        source += "    {ty} t{id} = 1;\n    \{\n        {ty} base = t{left}, power = t{right};\n"
-        if integer_spec(expr.ty).signed {
-            source += "        if (power < 0) h_error(\"a whole number has no power below 0\");\n"
-        }
-        source += "        while (power) \{\n            if (power & 1) \{\n"
-        integer(expr.ty, "t{id}", "^", "t{id}", "base")
-        source += "            }\n            power >>= 1;\n            if (!power) break;\n"
-        integer(expr.ty, "base", "^", "base", "base")
-        source += "        }\n    }\n"
+        source += "    {ty} t{id} = {checked(expr.ty, "^", "t{left}", "t{right}")};\n"
     }
 }

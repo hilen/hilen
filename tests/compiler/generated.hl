@@ -18,17 +18,17 @@ mapped_line(code: Text, part: Text) -> I64 {
 
 test a_function_of_1_value_joins_its_c {
     code = generated_sample(embed_text("../sources/match.hl")).source
-    expect(mapped_line(code.clone(), "switch (v3.tag)") == 7)
-    expect(mapped_line(code.clone(), " = v3.f0;") == 8)
-    expect(mapped_line(code.clone(), " = v3.f1;") == 9)
-    expect(mapped_line(code, " = v3.f2;") == 9)
+    expect(mapped_line(code.clone(), "switch (self.tag)") == 7)
+    expect(mapped_line(code.clone(), " = self.f0;") == 8)
+    expect(mapped_line(code.clone(), " = self.f1;") == 9)
+    expect(mapped_line(code, " = self.f2;") == 9)
 }
 
 test each_line_of_the_c_joins_the_line_it_stands_for {
     code = generated_sample(embed_text("../sources/loops.hl")).source
-    expect(mapped_line(code.clone(), "    for (;;) \{") == 4)
-    expect(mapped_line(code.clone(), "for (int64_t v4 = ") == 15)
-    expect(mapped_line(code, "for (int64_t v5 = ") == 22)
+    expect(mapped_line(code.clone(), "while (int64_mul(d, d) <= a && prime) \{") == 4)
+    expect(mapped_line(code.clone(), "for (int64_t i = 1; ") == 15)
+    expect(mapped_line(code, "for (int64_t i_2 = 90; ") == 22)
     explicit = generated_sample(embed_text("../sources/explicit_match.hl")).source
     expect(mapped_line(explicit.clone(), ".f0;") == 9)
     expect(mapped_line(explicit, ".f1;") == 10)
@@ -38,8 +38,13 @@ test a_range_uses_a_c_for_loop {
     code = generated_sample(`main {
         for i = 1..3 { print(i) }
         for j in 1..=3 { print(j) }
+        last = 3
+        for k in 1..=last { print(k) }
     }`).source
-    expect(code.split("for (int64_t v").count == 3)
+    expect(code.contains("for (int64_t i = 1; i < 3; i++) \{"))
+    expect(code.contains("for (int64_t j = 1; j <= 3; j++) \{"))
+    // The last value can be the biggest of its type, so the count stops in front of it.
+    expect(code.contains(", k += more"))
 }
 
 test each_line_of_the_explicit_code_joins_the_line_it_came_from {
@@ -126,8 +131,8 @@ test method_instances_keep_their_own_result_types {
         print(cell.other(true))
         print(cell.get)
     }`)
-    expect(code.source.contains("int64_t h_fn1_get("))
-    expect(code.source.contains("void h_fn2_set("))
-    expect(code.source.contains("int64_t h_fn3_other("))
-    expect(code.source.contains("int32_t h_fn4_other("))
+    expect(code.source.contains("int64_t Cell_I64_get("))
+    expect(code.source.contains("void Cell_I64_set("))
+    expect(code.source.contains("int64_t Cell_I64_other_I64("))
+    expect(code.source.contains("int32_t Cell_I64_other_Bool("))
 }

@@ -35,6 +35,19 @@ Call `watch_shutdown` to catch interrupt and termination signals. Check
 after cleanup. Use `on_failure` for a process-wide unhandled error callback.
 The callback runs once. Remove it with `clear_failure_handler`.
 
+## Errors that stop a program
+
+An error of the program itself names its file and line, like
+`main.hl:4: the index 7 is out of range of an array of 3 elements`.
+
+Too deep recursion ends with `error: the recursion is too deep, the stack is
+full` and exit code 1 on macOS and Linux, in `main`, in a thread and in a task.
+It names no line, and the callback of `on_failure` does not run. On Windows,
+on a phone and in a browser it is a crash of the system.
+
+A `Result` that nothing reads does not build. Write `_ =` in front of the call
+to drop it on purpose.
+
 ## Scripts
 
 Use `Child.launch` with `ProcessOptions` for separate input, output and error

@@ -212,6 +212,7 @@ static Fiber *take_ready(Fiber **parked, double *delay) {
 
 static void *worker(void *unused) {
     Fiber *parked = nullptr;
+    hilen_stack_watch();
     check(pthread_mutex_lock(&lock));
     while (!stopping || active) {
         double delay = -1;
@@ -256,6 +257,7 @@ static void *worker(void *unused) {
     }
     check(pthread_mutex_unlock(&lock));
     hilen_print_worker_end();
+    hilen_stack_unwatch();
     return nullptr;
 }
 
@@ -397,7 +399,7 @@ static void wait_job(Job *job, bool interruptible) {
     }
 }
 
-HILEN_CALL void hilen_task_wait(int64_t id, void *output, int32_t interruptible) {
+HILEN_CALL bool hilen_task_finish(int64_t id, void *output, int32_t interruptible) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     if (!job->started) {
@@ -413,10 +415,15 @@ HILEN_CALL void hilen_task_wait(int64_t id, void *output, int32_t interruptible)
     wait_job(job, interruptible);
     bool done = job->done;
     check(pthread_mutex_unlock(&lock));
-    if (done && output && job->cancel) hilen_stop("cancelled task has no result");
+    if (done && output && job->cancel) return false;
     if (done && output) {
         copy(job->output, output, job->result);
     }
+    return true;
+}
+
+HILEN_CALL void hilen_task_wait(int64_t id, void *output, int32_t interruptible) {
+    if (!hilen_task_finish(id, output, interruptible)) hilen_stop("cancelled task has no result");
 }
 
 HILEN_CALL void hilen_task_drop(int64_t id) {

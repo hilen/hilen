@@ -73,7 +73,7 @@ check_file(file: Text, text: Text, kind: Check) -> Result {
         Names { issues = broken_names(code_only(text)?) }
         Values { issues = without_value(code_only(text)?) }
         Numbers {
-            lines = text.lines
+            lines = code_only(text)?.lines
             for i = 0..lines.count {
                 if lines[i].contains("ckd_") or lines[i].contains("hilen_fail(") {
                     issues.append("{i + 1}: {lines[i].trim}")

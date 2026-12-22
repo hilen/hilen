@@ -148,7 +148,11 @@ SyntaxParser {
         if kind(dots) == LexKind.DotDot {
             at = dots + 1
             while not take(RightBrace) {
-                if take(Mut) {
+                if take(Ampersand) {
+                    if peek != LexKind.RightBrace {
+                        need(Ident)?
+                    }
+                } else if take(Mut) {
                     need(Ident)?
                 } else if not take(SelfValue) {
                     need(Ident)?

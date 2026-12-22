@@ -1,0 +1,89 @@
+// A number that C works out itself, with the value it has.
+FixedNumber {
+    text: Text
+    value: F64
+}
+
+CEmitter {
+    constant_function(id: I64) -> Bool {
+        f = program.functions[id]
+        program.files[f.site.file].tree.nodes[f.site.node].kind == SyntaxKind.Constant
+    }
+
+    // A constant is a line of the C when its value needs no function.
+    fix_numbers {
+        for id = 0..program.functions.count {
+            if constant_function(id) {
+                _ = fixed_constant(id)
+            }
+        }
+    }
+
+    fixed_constant(id: I64) -> FixedNumber? {
+        if fixed_numbers.contains(id) {
+            return Some(fixed_numbers[id].clone())
+        }
+        f = program.functions[id].clone()
+        if f.result != REAL_TYPE or f.foreign or f.body < 0 or symbols.contains(id) or linked.contains(id) {
+            return None
+        }
+        steps = program.blocks[f.body].statements.clone()
+        if steps.count != 1 {
+            return None
+        }
+        step = program.statements[steps[0]].clone()
+        if step.kind != SyntaxKind.Leave or step.args.count != 1 {
+            return None
+        }
+        found = fixed_number(step.args[0], false)?
+        fixed_numbers[id] = found.clone()
+        Some(found)
+    }
+
+    fixed_number(id: I64, nested: Bool) -> FixedNumber? {
+        expr = program.expressions[id].clone()
+        token = program.token(expr.site)
+        if expr.ty != REAL_TYPE {
+            return None
+        }
+        if expr.kind == SyntaxKind.Constant and expr.target == MATH_PI {
+            return Some(FixedNumber { text: "{PI}" value: PI })
+        }
+        if expr.kind == SyntaxKind.Atom {
+            text = simple_real(id, false)
+            return Some(FixedNumber { value: text.number? text: text })
+        }
+        if expr.kind == SyntaxKind.Call and expr.target >= 0 and constant_function(expr.target) {
+            found = fixed_constant(expr.target)?
+            return Some(FixedNumber { text: symbol_name(expr.target) value: found.value })
+        }
+        text = ""
+        value = 0.0
+        if expr.kind == SyntaxKind.Unary and token.kind == LexKind.Minus {
+            inner = fixed_number(expr.args[0], true)?
+            text = "-{inner.text}"
+            value = -inner.value
+        } else if expr.kind == SyntaxKind.Binary {
+            left = fixed_number(expr.args[0], true)?
+            right = fixed_number(expr.args[1], true)?
+            token.kind {
+                Plus { value = left.value + right.value }
+                Minus { value = left.value - right.value }
+                Star { value = left.value * right.value }
+                Slash { value = left.value / right.value }
+                _ { return None }
+            }
+            text = "{left.text} {c_operator(token.kind)} {right.text}"
+        } else {
+            return None
+        }
+        // C refuses a constant that is no plain number.
+        if not (value - value == 0) {
+            return None
+        }
+        if nested {
+            text = "({text})"
+        }
+        Some(FixedNumber { text: text value: value })
+    }
+}

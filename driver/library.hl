@@ -93,6 +93,14 @@ LibraryView {
                 }
             }
         }
+        for param in program.functions[id].params {
+            if program.sent_params.contains(param) {
+                moves += " &{program.locals[param].name}"
+            }
+        }
+        if program.weak_results.contains(id) {
+            moves += " &"
+        }
         " \{ {change}..{moves} }"
     }
 

@@ -1,0 +1,371 @@
+FIELD_SPACE = 4294967296
+ANY_FIELD = 4294967295
+
+HeapSummary {
+    keys: Set<I64> = Set<I64>()
+    calls: Set<I64> = Set<I64>()
+    signatures: Set<I64> = Set<I64>()
+}
+
+// What each function can change or free in a heap. A key is the type that
+// the heap holds and 1 of its fields, or the whole value.
+HeapEffects {
+    ready: Bool = false
+    loans: [I64: I64] = [:]
+    functions: [HeapSummary] = []
+    values: [I64: [I64]] = [:]
+}
+
+heap_key(ty: I64, field: I64) -> I64 = ty * FIELD_SPACE + field + 1
+
+nested_heaps(p: TypedProgram, ty: I64, weak: Bool) -> [I64] {
+    found: [I64] = []
+    pending = [ty]
+    seen = Set<I64>()
+    while not pending.is_empty {
+        id = pending.pop!
+        if not seen.insert(id) {
+            continue
+        }
+        item = p.types[id]
+        if item.heap >= 0 and (weak or item.family == "Heap") {
+            if not found.contains(item.heap) {
+                found.append(item.heap)
+            }
+            pending.append(item.heap)
+        }
+        for field in item.fields { pending.append(p.locals[field].ty) }
+        if item.element >= 0 {
+            pending.append(item.element)
+        }
+        if item.key >= 0 {
+            pending.append(item.key)
+            pending.append(item.mapped)
+        }
+    }
+    found
+}
+
+HeapSummary {
+    free(p: TypedProgram, ty: I64) {
+        for inner in nested_heaps(p, ty, false) { keys.insert(heap_key(inner, NO_INDEX)); }
+    }
+
+    change(p: TypedProgram, key: I64) {
+        keys.insert(key)
+        keys.insert((key / FIELD_SPACE) * FIELD_SPACE + ANY_FIELD);
+    }
+
+    include(other: HeapSummary) -> Bool {
+        before = keys.count
+        for key in other.keys.values { keys.insert(key); }
+        keys.count > before
+    }
+
+    reaches(key: I64) -> Bool {
+        whole = (key / FIELD_SPACE) * FIELD_SPACE
+        keys.contains(whole) or keys.contains(key) or key == whole and keys.contains(whole + ANY_FIELD)
+    }
+}
+
+LifetimePlan {
+    // The heap value that an expression is a part of. A slice or a name of a
+    // part leads on to the place it was made from.
+    heap_part(p: TypedProgram, id: I64, loans: [I64: I64]) -> I64 {
+        field = NO_INDEX
+        at = id
+        while true {
+            expr = p.expressions[at]
+            if expr.target == HEAP_DEREF {
+                return heap_key(p.types[p.expressions[expr.args[0]].ty].heap, field)
+            }
+            if expr.kind == SyntaxKind.Variable {
+                at = loans.get(expr.target).value_or(NO_INDEX)
+                if at < 0 {
+                    return NO_INDEX
+                }
+                continue
+            }
+            if expr.kind == SyntaxKind.Member and expr.target >= 0 {
+                field = expr.target
+            } else if expr.kind == SyntaxKind.Index or slice_call(p, expr) or array_edge(p, expr) or expr.target == ARRAY_FIND {
+                field = NO_INDEX
+            } else if expr.kind != SyntaxKind.Unary or not array_edge(p, p.expressions[expr.args[0]]) {
+                return NO_INDEX
+            }
+            at = expr.args[0]
+        }
+        NO_INDEX
+    }
+
+    heap_expression(p: TypedProgram, id: I64, adding: Bool, summary: HeapSummary) {
+        expr = p.expressions[id]
+        if uses[id] != AccessMode.Read and places[id].through_heap {
+            none: [I64: I64] = [:]
+            key = heap_part(p, id, none)
+            if key >= 0 {
+                summary.change(p, key)
+            }
+            if not adding {
+                summary.free(p, expr.ty)
+            }
+        }
+        if expr.target == HEAP_TAKE or expr.target == EXPLICIT_DROP {
+            summary.free(p, p.expressions[expr.args[0]].ty)
+        }
+        if expr.kind == SyntaxKind.Lambda {
+            return
+        }
+        if expr.kind == SyntaxKind.Block {
+            heap_block(p, expr.target, summary)
+            return
+        }
+        if expr.kind == SyntaxKind.Call and expr.target >= 0 {
+            summary.calls.insert(expr.target);
+        } else if expr.target == DYNAMIC_CALL {
+            summary.signatures.insert(p.expressions[expr.args[0]].ty);
+        } else {
+            for arg in expr.args {
+                value = p.expressions[arg]
+                if p.types[value.ty].family != "Function" {
+                    continue
+                }
+                if value.kind == SyntaxKind.Lambda {
+                    if value.target >= 0 {
+                        summary.calls.insert(value.target);
+                    }
+                } else {
+                    summary.signatures.insert(value.ty);
+                }
+            }
+        }
+        append = expr.kind == SyntaxKind.MethodCall and expr.target == NO_INDEX
+        for i = 0..expr.args.count { heap_expression(p, expr.args[i], append and i == 0, summary) }
+    }
+
+    heap_statement(p: TypedProgram, id: I64, summary: HeapSummary) {
+        step = p.statements[id]
+        if step.destination >= 0 {
+            heap_expression(p, step.destination, false, summary)
+        }
+        for arg in step.args { heap_expression(p, arg, false, summary) }
+    }
+
+    heap_block(p: TypedProgram, block: I64, summary: HeapSummary) {
+        for id in p.blocks[block].statements {
+            heap_statement(p, id, summary)
+            for child in p.statements[id].blocks { heap_block(p, child, summary) }
+        }
+    }
+
+    heap_function(p: TypedProgram, id: I64) -> HeapSummary {
+        summary = HeapSummary {}
+        f = p.functions[id]
+        for param in f.params {
+            if modes[param] != AccessMode.Read {
+                summary.free(p, p.locals[param].ty)
+            }
+        }
+        if f.foreign {
+            return summary
+        }
+        if p.files[f.site.file].prebuilt and not specialized_function(p, f) {
+            for param in f.params {
+                ty = p.locals[param].ty
+                for inner in nested_heaps(p, ty, true) { summary.change(p, heap_key(inner, NO_INDEX)) }
+                if p.types[ty].family == "Function" {
+                    summary.signatures.insert(ty);
+                }
+            }
+            return summary
+        }
+        heap_block(p, f.body, summary)
+        summary
+    }
+}
+
+HeapEffects {
+    prepare(p: TypedProgram, plan: LifetimePlan) {
+        ready = true
+        for expr in p.expressions {
+            if expr.kind != SyntaxKind.Lambda or expr.target < 0 {
+                continue
+            }
+            if not values.contains(expr.ty) {
+                values[expr.ty] = [expr.target]
+            } else if not values[expr.ty].contains(expr.target) {
+                values[expr.ty].append(expr.target)
+            }
+        }
+        for id = 0..p.functions.count { functions.append(plan.heap_function(p, id)) }
+        changed = true
+        while changed {
+            changed = false
+            for id = 0..functions.count {
+                summary = functions[id].clone()
+                if join(summary) {
+                    functions[id] = summary
+                    changed = true
+                }
+            }
+        }
+    }
+
+    join(summary: HeapSummary) -> Bool {
+        grown = false
+        for call in summary.calls.values {
+            if summary.include(functions[call]) {
+                grown = true
+            }
+        }
+        for signature in summary.signatures.values {
+            for call in values.get(signature).value_or([]) {
+                if summary.include(functions[call]) {
+                    grown = true
+                }
+            }
+        }
+        grown
+    }
+}
+
+HeapEffects {
+    collect(p: TypedProgram, plan: LifetimePlan) {
+        for step in p.statements {
+            if step.kind == SyntaxKind.Declare or step.kind == SyntaxKind.Guard and step.guard_new {
+                add_loan(p, plan, step.local, step.args[0])
+            } else if step.kind == SyntaxKind.MatchValue {
+                for bindings in step.bindings {
+                    for local in bindings {
+                        if local >= 0 {
+                            add_loan(p, plan, local, step.args[0])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    add_loan(p: TypedProgram, plan: LifetimePlan, local: I64, from: I64) {
+        if plan.views[local] == NO_INDEX {
+            if plan.elements[local] < 0 or not nested_heaps(p, p.locals[local].ty, false).is_empty {
+                return
+            }
+        }
+        loans[local] = from
+        if plan.heap_part(p, from, loans) < 0 {
+            loans.remove(local)
+        }
+    }
+
+    reached(p: TypedProgram, plan: LifetimePlan, key: I64, summary: HeapSummary) -> Bool {
+        if not ready {
+            prepare(p, plan)
+        }
+        total = summary.clone()
+        _ = join(total)
+        total.reaches(key)
+    }
+}
+
+heap_change(p: TypedProgram, key: I64, name: Text, line: I64) -> Text {
+    held = p.types[key / FIELD_SPACE].name
+    "this can change {type_article(held)} `{held}` while {name} is still a part of it, use `.clone()` in line {line}"
+}
+
+LifetimeCheck {
+    heap_step(p: TypedProgram, id: I64) -> Result {
+        if effects.loans.is_empty and heap_walks.is_empty {
+            return Ok
+        }
+        summary = HeapSummary {}
+        plan.heap_statement(p, id, summary)
+        step = p.statements[id]
+        site = if step.args.is_empty or step.kind == SyntaxKind.Assign {
+            step.site
+        } else {
+            p.expressions[step.args[0]].site
+        }
+        if step.destination < 0 and (step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Guard and not step.guard_new) {
+            summary.free(p, p.locals[step.local].ty)
+        } else if step.destination >= 0 {
+            summary.free(p, p.expressions[step.destination].ty)
+        }
+        for local in plan.live[id] {
+            from = effects.loans.get(local).value_or(NO_INDEX)
+            if from < 0 {
+                continue
+            }
+            key = plan.heap_part(p, from, effects.loans)
+            if effects.reached(p, plan, key, summary) {
+                return Err(p.problem(site, heap_change(p, key, "`{p.locals[local].name}`", p.expressions[from].site.pos.line)))
+            }
+        }
+        for from in heap_walks {
+            key = plan.heap_part(p, from, effects.loans)
+            if effects.reached(p, plan, key, summary) {
+                return Err(p.problem(site, heap_change(p, key, "the array of this loop", p.expressions[from].site.pos.line)))
+            }
+        }
+        Ok
+    }
+
+    heap_slice(p: TypedProgram, id: I64) -> Result {
+        for arg in p.expressions[id].args {
+            if not slice_call(p, p.expressions[arg]) {
+                continue
+            }
+            key = plan.heap_part(p, arg, effects.loans)
+            if key < 0 {
+                continue
+            }
+            summary = HeapSummary {}
+            plan.heap_expression(p, id, false, summary)
+            if effects.reached(p, plan, key, summary) {
+                site = p.expressions[arg].site
+                return Err(p.problem(site, heap_change(p, key, "this slice", site.pos.line)))
+            }
+        }
+        Ok
+    }
+
+    // The function of `map` or `fold` runs while the array is read.
+    heap_callback(p: TypedProgram, id: I64) -> Result {
+        expr = p.expressions[id].clone()
+        // `find` gives a part of its array, and the check of a part does not look at what it is made of.
+        if plan.places[id].local >= 0 and not expr.args.is_empty {
+            heap_callback(p, expr.args[0])?
+        }
+        if not [ARRAY_MAP ARRAY_FIND ARRAY_APPLY ARRAY_PREDICATE ARRAY_REDUCE].contains(expr.target) {
+            return Ok
+        }
+        key = plan.heap_part(p, expr.args[0], effects.loans)
+        if key < 0 {
+            return Ok
+        }
+        summary = HeapSummary {}
+        code = expr.args.last!
+        called = p.expressions[code]
+        if p.types[called.ty].family != "Function" or expr.target == ARRAY_MAP or expr.target == ARRAY_FIND {
+            plan.heap_expression(p, code, false, summary)
+        } else if called.kind != SyntaxKind.Lambda {
+            summary.signatures.insert(called.ty);
+        } else if called.target >= 0 {
+            summary.calls.insert(called.target);
+        }
+        if effects.reached(p, plan, key, summary) {
+            held = p.types[key / FIELD_SPACE].name
+            name = p.token(expr.site).value
+            return Err(p.problem(expr.site, "the function of `{name}` can change the array it runs over, which is a part of {type_article(held)} `{held}`. Write `.clone()` in front of `.{name}`"))
+        }
+        Ok
+    }
+
+    held_array(p: TypedProgram, arg: I64) -> Bool {
+        at = arg
+        while p.expressions[at].kind == SyntaxKind.Member or p.expressions[at].kind == SyntaxKind.Index {
+            at = p.expressions[at].args[0]
+        }
+        p.expressions[at].target != HEAP_DEREF and plan.heap_part(p, arg, effects.loans) >= 0
+    }
+}

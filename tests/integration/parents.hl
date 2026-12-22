@@ -595,16 +595,13 @@ test a_collection_uses_adapters_for_typed_clone_and_drop {
     `)
     c = generated_c(source)
     expect(c.contains(`clone_Dog(Dog *self) {`))
-    expect(c.contains(`.clone = clone_Dog_callback,`))
-    expect(c.contains(`clone_Dog_callback(void *ptr, const hilen_type *) {
-    ` + `    clone_Dog(ptr);`))
-    expect(not c.contains(`clone_Animal_callback`))
+    expect(c.contains(`h_copy_Dog(Dog value) {
+    ` + `    clone_Dog(&value);`))
+    expect(not c.contains(`h_drop_Animal(`))
     expect(c.contains(`drop_Dog(Dog *self) {`))
     expect(c.contains(`drop_Dog(&dog);`))
-    expect(c.contains(`.release = drop_Dog_callback,`))
-    expect(c.contains(`drop_Dog_callback(void *ptr, const hilen_type *) {
-    ` + `    drop_Dog(ptr);`))
-    expect(not c.contains(`drop_Animal_callback`))
+    expect(c.contains(`h_drop_Dog(Dog value) {
+    ` + `    drop_Dog(&value);`))
 }
 
 test a_parent_with_one_field_receives_the_struct_for_reads_and_writes {
@@ -639,7 +636,7 @@ test a_parent_with_one_field_receives_the_struct_for_reads_and_writes {
     c = generated_c(source)
     expect(c.contains(`typedef struct Dog {
         Animal parent;
-        Text breed;
+        HText breed;
     } Dog;`))
     expect(c.contains(`Animal_walk(const Animal *self)`))
     expect(c.contains(`Animal_walk(&dog.parent)`))
@@ -687,6 +684,8 @@ test each_type_keeps_its_methods_before_the_next_type {
         print(puppy.walk)
         print(puppy.bark)
         print(puppy.play)
+        puppy.rename("Max")
+        print(puppy.walk)
     }
     `
     c = generated_c(source.clone())
@@ -694,28 +693,29 @@ test each_type_keeps_its_methods_before_the_next_type {
     for part in [
         `} Animal;`
         `drop_Animal(Animal *self) {`
-        `Text_drop(self->name);`
+        `h_drop_text(self->name);`
         `Animal_walk(const Animal *self) {`
         `Animal_rename(Animal *self,`
         `} Dog;`
         `drop_Dog(Dog *self) {`
         `drop_Animal(&self->parent);`
-        `Text_drop(self->breed);`
+        `h_drop_text(self->breed);`
         `Dog_bark(const Dog *self) {`
         `} Puppy;`
         `drop_Puppy(Puppy *self) {`
         `drop_Dog(&self->parent);`
-        `Text_drop(self->toy);`
+        `h_drop_text(self->toy);`
         `Puppy_play(const Puppy *self) {`
         `static void hilen_main() {`
         `drop_Puppy(&puppy);`
     ] {
         rest = after(rest, part.clone())
     }
-    expect(not c.contains("Text_drop(self->parent."))
+    expect(not c.contains("h_drop_text(self->parent."))
     expect(not c.contains("void *ptr"))
     freed(source, `Rex walks
     Rex barks
     Rex plays
+    Max walks
     `)
 }

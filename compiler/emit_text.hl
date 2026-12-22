@@ -1,5 +1,75 @@
 CEmitter {
+    // The code of a value in a format, or nothing for a type that writes itself.
+    format_code(ty: I64) -> Text {
+        if ty == TEXT_TYPE {
+            return "t"
+        }
+        if ty == REAL_TYPE {
+            return "f"
+        }
+        if ty == F32_TYPE {
+            return "F"
+        }
+        if ty == BOOL_TYPE {
+            return "b"
+        }
+        if not integer_type(ty) {
+            return ""
+        }
+        spec = integer_spec(ty)
+        if spec.bits == 128 {
+            if spec.signed {
+                return "D"
+            }
+            return "U"
+        }
+        if spec.signed {
+            "d"
+        } else {
+            "u"
+        }
+    }
+
+    // The format, the values and their count of a text with values in braces.
+    format_parts(expr: ProgramExpr, end: Text) -> Result<Text> {
+        for arg in expr.args {
+            if format_code(program.expressions[arg].ty).is_empty {
+                return Ok("")
+            }
+        }
+        parts = program.files[expr.site.file].tree.nodes[expr.site.node].parts.clone()
+        format = ""
+        values: [Text] = []
+        for i = 0..=expr.args.count {
+            piece = program.files[expr.site.file].tree.tokens[parts[2 * i]].value.clone()
+            format += piece.split("%").join("%%")
+            if i == expr.args.count {
+                continue
+            }
+            arg = expr.args[i]
+            code = format_code(program.expressions[arg].ty)
+            format += "%{code}"
+            value(arg)?
+            hold(arg, false)
+            field = ["t": "text" "f": "real" "F": "real" "b": "truth" "d": "whole" "u": "natural" "D": "wide" "U": "wide_natural"]
+            item = if code == "t" {
+                "h_view(t{arg})"
+            } else {
+                "t{arg}"
+            }
+            values.append("\{.{field[code]} = {item}}")
+        }
+        Ok("{c_quoted(format + end)}, (HilenPart[])\{{values.join(", ")}}, {values.count}")
+    }
+
     interpolation(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        format = format_parts(expr, "")?
+        if not format.is_empty and not expr.args.is_empty {
+            at = format.size
+            while format.byte(at - 1) != ',' { at = at - 1 }
+            source += "{line}    HText t{id} = h_format({format.part(0, at - 2)});\n"
+            return Ok
+        }
         source += "{line}    HText t{id} = \{0};\n"
         hold(id, true)
         parts = program.files[expr.site.file].tree.nodes[expr.site.node].parts.clone()
@@ -32,9 +102,6 @@ CEmitter {
         }
         if name == "is_empty" {
             return Ok("{args[0]}.size == 0")
-        }
-        if name == "part" or name == "byte" {
-            args.append("__builtin_FILE(), __builtin_LINE()")
         }
         list = args.join(", ")
         if name == "part" {

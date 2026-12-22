@@ -6,7 +6,10 @@
 /libraries/sqlite/native/engine.c
 /libraries/crypto/native/engine.c
 /libraries/tls/native/engine.c
+/driver/target
+/tests/*/target
 /tests/sources/**/target
+/tests/sources/**/hilen.lock
 /tools/wayland/target
 /examples/libraries/geo/geo.hllib
 /benchmarks/**/target

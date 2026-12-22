@@ -44,6 +44,7 @@ test a_constant_is_a_line_of_the_c_and_the_head_of_the_c_has_no_source {
 
     main {
         print(TAU + HALF)
+        print(Point { x: 1 })
     }
     `
     view = editor.c_view(source.clone())!
@@ -71,16 +72,12 @@ test a_function_value_with_no_copies_has_no_struct_of_them {
         print(add(1))
     }
     `)!.at("text").string
-    expect(c.contains("double half(double a)"))
-    expect(c.contains("hilen_closure_type add_type"))
-    expect(not c.contains("half_type"))
-    expect(c.contains(".function = (void (*)(void))half"))
-    expect(c.contains("(*fn_F64_to_F64)(double)"))
-    expect(c.contains("(*closure_fn_F64_to_F64)(hilen_closure *, double)"))
-    expect(c.split("hilen_closure_new(").count == 2)
-    expect(c.split("_copies;").count == 2)
-    expect(c.contains(`    double step;
-    }`))
+    expect(c.contains("static double half(double a)"))
+    expect(c.contains("static double add(double a, double step)"))
+    expect(c.split("typedef struct HCapture").count == 2)
+    expect(c.split("static void h_free_capture").count == 2)
+    expect(c.contains("h_drop_function(add_2);"))
+    expect(not c.contains("h_drop_function(half_2);"))
     editor.end!
 }
 
@@ -95,13 +92,12 @@ test a_function_value_is_named_by_its_name_or_its_line {
     }
     `)!.at("text").string
     expect(c.contains("static double half(double a)"))
-    expect(c.contains("main_line_5(double a)"))
-    expect(c.contains("return f(f(x));"))
-    expect(not c.contains("hilen_closure"))
+    expect(c.contains("static double main_line_5(double a)"))
+    expect(not c.contains("HCapture"))
     editor.end!
 }
 
-test a_named_function_passes_its_address_without_a_wrapper {
+test a_named_function_is_passed_with_nothing_to_free {
     editor = start_editor!
     c = editor.c_view(`triple F64 = a * 3
 
@@ -111,9 +107,10 @@ test a_named_function_passes_its_address_without_a_wrapper {
         print(apply(triple, 4))
     }
     `)!.at("text").string
-    expect(c.contains("typedef double (*fn_F64_to_F64)(double);"))
-    expect(c.contains("apply(triple, 4.0)"))
-    expect(not c.contains("hilen_closure"))
+    expect(c.contains("*(double*)out = triple("))
+    expect(c.contains("hilen_print_double_line(apply((HFunction)\{"))
+    expect(not c.contains("HCapture"))
+    expect(not c.contains("h_drop_function"))
     editor.end!
 }
 
@@ -121,13 +118,12 @@ test an_open_file_has_its_c_as_a_file_with_the_lines_it_became {
     editor = start_editor!
     view = editor.c_view(C_SAMPLE)!
     c = view.at("text").string
-    expect(c.contains(`word = (Text){{"hello", 5}, 0};`))
-    expect(c.contains("Text_drop(word);"))
+    expect(c.contains("h_drop_text(word);"))
     expect(view.at("problem").raw == "null")
     declarations = view.mapped(1)
     expect(declarations.count == 1)
-    expect(declarations[0].contains(`Text word = (Text){{"hello", 5}, 0};`))
-    expect(view.mapped(4)[0].contains("Text_drop(word);"))
+    expect(declarations[0].contains(`HText word = h_text("hello");`))
+    expect(view.mapped(4)[0].contains("h_drop_text(word);"))
     path = view.file_path
     expect(file_name(path) == "main.c")
     expect(read_file(path)! == c)

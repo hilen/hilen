@@ -433,14 +433,14 @@ test a_program_takes_the_standard_library_from_its_headers {
     `)
     c = checked_headers(source)!
     expect(c.contains("hilen_op_C_add_C("))
-    expect(c.contains("Text_add("))
+    expect(c.contains("h_join("))
     expect(not c.contains("C hilen_op_C_add_C(C, C);"))
-    expect(not c.contains("Text Text_add(TextView, TextView);"))
-    expect(not c.contains(`typedef struct C {`))
+    expect(not c.contains("HText h_join(HText"))
+    expect(not c.contains(`typedef struct HText {`))
 }
 
 test native_bindings_references_and_symbols {
-    freed(`import C <math.h> <sys/wait.h> {
+    source = `import C <math.h> <sys/wait.h> {
         split(value: F64, exponent: &mut I32) -> F64 {
             symbol: frexp
         }
@@ -451,7 +451,10 @@ test native_bindings_references_and_symbols {
         print(split(8, n))
         print(n)
         print(WIFEXITED(0))
-    }`, "0.5\n4\ntrue\n")
+    }`
+    freed(source.clone(), "0.5\n4\ntrue\n")
+    // On macOS this macro takes the address of its argument.
+    expect(not generated_c(source).contains("WIFEXITED(0)"))
 }
 
 test native_bindings_owned_and_borrowed_text {

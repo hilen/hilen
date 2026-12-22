@@ -1,99 +1,3 @@
-NATIVE_OWNER = `
-typedef struct HNativeLink {
-    struct HNativeLink *next;
-    HFunction callback;
-    void (*release)(void *);
-    void *buffer;
-} HNativeLink;
-
-typedef struct HNativeOwner {
-    _Atomic size_t refs;
-    HNativeLink *links;
-    _Atomic bool alive;
-} HNativeOwner;
-
-typedef struct HNativeListener {
-    HNativeOwner *owner;
-    HFunction *callbacks[];
-} HNativeListener;
-
-typedef struct HNativeSubscription {
-    HFunction callback;
-    void (*cancel)(struct HNativeSubscription *);
-} HNativeSubscription;
-
-`
-
-NATIVE_HELPERS = `
-static HNativeOwner *h_native_owner(void) {
-    HNativeOwner *owner = hl_alloc_zero(1, sizeof *owner);
-    if (!owner) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
-    owner->refs = 1;
-    owner->alive = true;
-    hilen_live++;
-    return owner;
-}
-
-static HNativeLink *h_native_link(HNativeOwner *owner) {
-    HNativeLink *link = hl_alloc_zero(1, sizeof *link);
-    if (!link) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
-    link->next = owner->links;
-    owner->links = link;
-    return link;
-}
-
-static HFunction *h_native_callback(HNativeOwner *owner, HFunction callback) {
-    HNativeLink *link = h_native_link(owner);
-    link->callback = callback;
-    if (callback.state) callback.state->refs++;
-    return &link->callback;
-}
-
-static void *h_native_copy(HNativeOwner *owner, const void *data, size_t size) {
-    if (!size) return NULL;
-    HNativeLink *link = h_native_link(owner);
-    link->buffer = hl_alloc(size);
-    if (!link->buffer) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
-    return __builtin_memcpy(link->buffer, data, size);
-}
-
-static void h_native_free(HNativeOwner *owner) {
-    while (owner->links) {
-        HNativeLink *link = owner->links;
-        owner->links = link->next;
-        HClosure *state = link->callback.state;
-        if (state && !--state->refs) state->drop(state);
-        if (link->release) link->release(link->buffer);
-        hl_free(link->buffer);
-        hl_free(link);
-    }
-    hl_free(owner);
-    hilen_live--;
-}
-
-static void h_native_destroyed(void *data) {
-    HNativeOwner *owner = data;
-    owner->alive = false;
-    if (!--owner->refs) h_native_free(owner);
-}
-
-static void h_subscription_cancel(HNativeSubscription *ticket) {
-    if (!ticket->cancel) return;
-    void (*cancel)(HNativeSubscription *) = ticket->cancel;
-    ticket->cancel = NULL;
-    cancel(ticket);
-    HClosure *state = ticket->callback.state;
-    if (state && !--state->refs) state->drop(state);
-    ticket->callback = (HFunction){0};
-}
-
-static void h_subscription_drop(HNativeSubscription *ticket) {
-    h_subscription_cancel(ticket);
-    hl_free(ticket);
-}
-
-`
-
 CEmitter {
     native_callback(param: I64, ty: I64, context: Bool, position: I64) -> Text {
         name = "h_callback{param}"
@@ -117,7 +21,7 @@ CEmitter {
                 if base == TEXT_TYPE {
                     args.append("const char *s{i}")
                     before += "    if (s{i}) \{\n        a{i}.tag = OPTION_SOME;\n        h_extend(&a{i}.f{field}, s{i}, __builtin_strlen(s{i}));\n    }\n"
-                    after += "    h_drop{inner}(a{i});\n"
+                    after += "    {helper("drop", inner)}(a{i});\n"
                 } else {
                     args.append("{type_name(base)} raw{i}")
                     before += "    if (raw{i}) \{\n        a{i}.tag = OPTION_SOME;\n        a{i}.f{field} = raw{i};\n    }\n"
@@ -125,7 +29,7 @@ CEmitter {
             } else if inner == TEXT_TYPE {
                 args.append("const char *s{i}")
                 before += "    HText a{i} = \{0};\n    if (s{i}) h_extend(&a{i}, s{i}, __builtin_strlen(s{i}));\n"
-                after += "    h_drop{TEXT_TYPE}(a{i});\n"
+                after += "    {helper("drop", TEXT_TYPE)}(a{i});\n"
             } else if program.types[inner].c_options.contains("drop") {
                 args.append("{program.types[inner].c_type} raw{i}")
                 before += "    {type_name(inner)} a{i} = \{raw{i}, ((HNativeListener *)context)->owner};\n"
@@ -162,7 +66,7 @@ CEmitter {
         }
         header += "static {result} {name}({list});\n"
         if not context {
-            before = "    if (!f.invoke) h_fail(__builtin_FILE(), __builtin_LINE(), \"callback called outside its registering thread or lifetime\");\n" + before
+            before = "    if (!f.invoke) h_error(\"callback called outside its registering thread or lifetime\");\n" + before
         }
         if context {
             before = "    if (f.state) f.state->refs++;\n" + before

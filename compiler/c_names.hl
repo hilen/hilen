@@ -85,7 +85,7 @@ CEmitter {
 }
 
 c_reserved(name: Text) -> Bool {
-    words = ["auto" "break" "case" "char" "const" "continue" "default" "do" "double" "else" "enum" "extern" "float" "for" "goto" "if" "inline" "int" "long" "register" "restrict" "return" "short" "signed" "sizeof" "static" "struct" "switch" "typedef" "union" "unsigned" "void" "volatile" "while" "bool" "true" "false" "alignas" "alignof" "constexpr" "nullptr" "static_assert" "thread_local" "typeof" "typeof_unqual" "complex" "imaginary" "errno" "stdin" "stdout" "stderr"]
+    words = ["auto" "break" "case" "char" "const" "continue" "default" "do" "double" "else" "enum" "extern" "float" "for" "goto" "if" "inline" "int" "long" "register" "restrict" "return" "short" "signed" "sizeof" "static" "struct" "switch" "typedef" "union" "unsigned" "void" "volatile" "while" "bool" "true" "false" "alignas" "alignof" "constexpr" "nullptr" "static_assert" "thread_local" "typeof" "typeof_unqual" "complex" "imaginary" "errno" "stdin" "stdout" "stderr" "asm" "linux" "unix" "offsetof" "unreachable"]
     words.contains(name)
 }
 
@@ -149,7 +149,7 @@ CEmitter {
                     continue
                 }
                 if op == "hash" {
-                    source += "static uint64_t hash_{name}(const {name} *value) \{\n    return h_fn{id}_hash(*value);\n}\n"
+                    source += "static uint64_t hash_{name}(const {name} *value) \{\n    return {symbol_name(id)}(*value);\n}\n"
                     hashes.insert(ty);
                 } else {
                     if changed(f.params[1]) or program.ownership.takes.contains(f.params[1]) {
@@ -160,7 +160,7 @@ CEmitter {
                     } else {
                         "same"
                     }
-                    source += "static bool {prefix}_{name}(const {name} *one, const {name} *other) \{\n    return h_fn{id}_{op}(*one, *other);\n}\n"
+                    source += "static bool {prefix}_{name}(const {name} *one, const {name} *other) \{\n    return {symbol_name(id)}(*one, *other);\n}\n"
                     if op == "operator_Less" {
                         orders.insert(ty);
                     }

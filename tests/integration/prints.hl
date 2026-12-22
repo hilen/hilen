@@ -16,7 +16,7 @@ test options_and_results_print_inside_lists_and_text {
     `)
 }
 
-test options_and_results_share_the_standard_writers {
+test options_and_results_have_1_writer_for_each_type {
     source = `main {
         number: F64? = 2.5
         word: Text? = "pear"
@@ -43,14 +43,11 @@ test options_and_results_share_the_standard_writers {
     Ok
     `)
     c = generated_c(source)
-    expect(c.split(`Option_write((Option){`).count - 1 == 4)
-    expect(c.contains(`Option_write((Option){number.tag`))
-    expect(c.contains(`? OPTION_SOME : OPTION_NONE`))
+    expect(c.split(`static void h_print_Option_Text(`).count - 1 == 1)
+    expect(c.contains(`OPTION_SOME`))
     expect(c.contains(`RESULT_OK`))
     expect(c.contains(`RESULT_ERR`))
-    expect(c.split(`Result_write(`).count - 1 == 3)
-    expect(not c.contains(`write_Option_`))
-    expect(not c.contains(`write_Result_`))
+    expect(not c.contains(`typedef enum Option_Case`))
 }
 
 test a_print_with_values_in_braces_is_1_call {
@@ -87,16 +84,12 @@ test a_print_with_values_in_braces_is_1_call {
     Peter: 10
     5 0 5 -5
     `)
-    expect(c.contains(`hilen_print_parts("%t is %d years old\n", (HilenPart[]){{.text = name}, {.whole = b}}, 2);`))
-    expect(c.contains(`hilen_print_parts("%d %u %D %U %F %f %b 100%%\n", (HilenPart[]){{.whole = (int64_t)small}, {.natural = (uint64_t)big}, {.wide = wide}, {.wide_natural = huge}, {.real = half}, {.real = real}, {.truth = yes}}, 7);`))
-    expect(c.contains(`hilen_print_parts("Point { x: %d y: %d }", (HilenPart[]){{.whole = p.x}, {.whole = p.y}}, 2);`))
-    expect(c.contains(`hilen_format_parts("%t: %d", (HilenPart[]){{.text = name}, {.whole = b}}, 2)`))
-    expect(c.contains(`hilen_print_parts("%d %d %d %d\n", (HilenPart[]){{.whole = int64_add(2, 3)}, {.whole = int64_mul(a, 0)}, {.whole = (int64_t)5}, {.whole = (int64_t)(-5)}}, 4);`))
+    expect(c.contains(`hilen_print_parts("%t is %d years old\n", (HilenPart[]){{.text = h_view(name)}, {.whole = b}}, 2);`))
+    expect(c.contains(`hilen_print_parts("%d %u %D %U %F %f %b 100%%\n", (HilenPart[]){{.whole = small}, {.natural = big}, {.wide = wide}, {.wide_natural = huge}, {.real = half}, {.real = real}, {.truth = yes}}, 7);`))
+    expect(c.contains(`HText line = h_format("%t: %d", (HilenPart[]){{.text = h_view(name)}, {.whole = b}});`))
+    expect(c.contains(`hilen_print_parts("%d %d %d %d\n", (HilenPart[]){{.whole = int64_add(2, 3)}, {.whole = int64_mul(a, 0)}, {.whole = 5}, {.whole = -5}}, 4);`))
     expect(not c.contains(`hilen_print_begin`))
-    expect(c.contains(`Array_write(words, &table_Text_list);`))
-    expect(c.contains(`    .write = hilen_write_text_callback,
-    `))
-    expect(not c.contains(`write_Point`))
+    expect(c.split(`static void h_print_Text_list(`).count - 1 == 1)
 }
 
 test eprint_with_values_in_braces_writes_to_stderr {
@@ -112,7 +105,7 @@ test eprint_with_values_in_braces_writes_to_stderr {
     `)
 }
 
-test a_list_is_written_by_the_standard_library_through_its_table {
+test each_type_in_a_list_has_1_writer_next_to_it {
     source = `Point {
         x: I64
         y: I64
@@ -185,41 +178,14 @@ test a_list_is_written_by_the_standard_library_through_its_table {
     [1 2] and [Point { x: 8 y: 8 }]
     `)
     c = generated_c(source)
-    for line in [
-        `    .write = hilen_write_int8_callback,
-        `
-        `    .write = hilen_write_uint8_callback,
-        `
-        `    .write = hilen_write_int16_callback,
-        `
-        `    .write = hilen_write_uint32_callback,
-        `
-        `    .write = hilen_write_int128_callback,
-        `
-        `    .write = hilen_write_uint128_callback,
-        `
-        `    .write = hilen_write_float_callback,
-        `
-        `    .write = hilen_write_double_callback,
-        `
-        `    .write = hilen_write_bool_callback,
-        `
-        `    .write = Array_write_callback,
-            .inner = &table_I64_list,
-        `
-        `    .write = write_Tagged_callback,
-        `
-        `    .key_write = hilen_write_text_callback,
-        `
-        `Dictionary_write(`
-    ] { expect(c.contains(line)) }
+    for name in ["I8_list" "U128_list" "I64_list" "I64_list_list" "Text_list" "Point_list" "Tagged" "Text_Tagged_map"] {
+        expect(c.split("static void h_print_{name}(HWriter stream, ").count - 1 <= 2)
+        expect(c.contains("static void h_print_{name}(HWriter stream, "))
+    }
     point = after(c.clone(), "} Point;")
     parts = point.split("typedef enum Shape_Case")
     expect(parts.count > 1)
-    expect(parts[0].contains(`static void write_Point(Point *value) {`))
-    expect(not c.contains("write_Point(&"))
-    expect(c.contains(`write_Point_callback(void *ptr, const hilen_type *) {`))
-    expect(c.contains("write_Point(ptr);"))
+    expect(parts[0].contains(`static void h_print_Point(HWriter stream, Point value) {`))
 }
 
 test a_real_is_written_in_its_shortest_form {
@@ -249,4 +215,74 @@ test a_real_is_written_in_its_shortest_form {
         }
     }
     expect(ties < 10)
+}
+
+test values_used_once_keep_their_order_and_brackets {
+    freed(`Box {
+        items: [I64]
+        name: Text
+    }
+
+    Box {
+        next {
+            items.append(items.count)
+            items.count
+        }
+    }
+
+    twice(x: F64) -> F64 = x + x
+
+    main {
+        word = "any"
+        found = false
+        print(found == (word == "all"))
+        print(not (word == "any" or found))
+        print(7 / 2.0)
+        print(twice(3) / 2)
+        n = 5
+        print(10 - (n - 2))
+        print(-(n - 2))
+        box = Box { items: [] name: "b" }
+        first = box.next
+        print(first * 10 + box.next)
+        old = box.items.count
+        box.items.append(7)
+        print("{old} {box.items.count}")
+        kept = box.name
+        box.name = "c"
+        print("{kept}{box.name}")
+        a1 = n
+        n += 1
+        print(a1 * 10 + n)
+        for i in 0..3 {
+            held: I64? = Some(i)
+            held {
+                Some(x) {
+                    if x == 1 {
+                        break
+                    }
+                }
+                None {}
+            }
+            print(i)
+        }
+        print([word == "any" 1 > 2])
+        scores = ["a": 1]
+        scores["a"] += scores["a"] * 2
+        print(scores)
+    }
+    `, `true
+    false
+    3.5
+    3
+    7
+    -3
+    12
+    2 3
+    bc
+    56
+    0
+    [true false]
+    ["a": 3]
+    `)
 }

@@ -161,6 +161,9 @@ CEmitter {
         if symbols.contains(id) {
             return symbols[id].clone()
         }
+        if function_names.contains(id) {
+            return function_names[id].clone()
+        }
         "h_fn{id}_{program.functions[id].name}"
     }
 

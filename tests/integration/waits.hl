@@ -225,3 +225,20 @@ test explicit_waits_keep_their_types {
     freed(runs[0].output.clone(), `4
     `)
 }
+
+test the_result_of_a_cancelled_task_stops_with_its_line {
+    stops(`async slow -> I64 {
+        sleep(5).await
+        1
+    }
+
+    async main {
+        task = spawn slow()
+        task.cancel()
+        print("start")
+        print(task.await)
+    }
+    `, `start
+    `, `main.hl:10: cancelled task has no result
+    `)
+}

@@ -1,7 +1,5 @@
 #include "callbacks.h"
 #include "dictionary.h"
-#include "function.h"
-#include "heap.h"
 #include "number.h"
 #include "print.h"
 #include "text.h"
@@ -39,16 +37,6 @@ NESTED(Array_write_callback, Array, Array_write(*value, inner))
 NESTED(Dictionary_clone_callback, Dictionary, *value = Dictionary_clone(value, inner))
 NESTED(Dictionary_drop_callback, Dictionary, Dictionary_drop(*value, inner))
 NESTED(Dictionary_write_callback, Dictionary, Dictionary_write(*value, inner))
-
-HILEN_CALL void Heap_clone_callback(void *, const hilen_type *) {
-    Heap_clone();
-}
-
-NESTED(Heap_drop_callback, Heap *, Heap_drop(*value, inner))
-ELEMENT(Weak_copy_callback, Heap *, Weak_copy(*value))
-ELEMENT(Weak_drop_callback, Heap *, Weak_drop(*value))
-ELEMENT(hilen_closure_clone_callback, hilen_closure, *value = hilen_closure_clone(value))
-ELEMENT(hilen_closure_drop_callback, hilen_closure, hilen_closure_drop(*value))
 
 ELEMENT(hilen_write_int8_callback, int8_t, hilen_print_int64(*value))
 ELEMENT(hilen_write_int16_callback, int16_t, hilen_print_int64(*value))

@@ -636,7 +636,7 @@ test a_gone_or_empty_weak_stops_the_program {
         print(w.value)
     }
     `, `1
-    `, #`error: the `Box` of this `Weak` is gone
+    `, #`main.hl:11: the `Box` of this `Weak` is gone
     `#)
     stops(`Box {
         value: I64
@@ -646,7 +646,7 @@ test a_gone_or_empty_weak_stops_the_program {
         w: Weak<Box> = Weak.empty
         print(w.value)
     }
-    `, "", #`error: this `Weak<Box>` is empty
+    `, "", #`main.hl:7: this `Weak<Box>` is empty
     `#)
 }
 
@@ -668,7 +668,7 @@ test a_node_in_use_cannot_be_reached_or_changed {
         n.me = n
         n.poke()
     }
-    `, "", #`error: this `Node` is in use by a changing method
+    `, "", #`main.hl:9: this `Node` is in use by a changing method
     `#)
     stops(`Node {
         items: [I64]
@@ -685,7 +685,7 @@ test a_node_in_use_cannot_be_reached_or_changed {
         }
     }
     `, `0
-    `, #`error: this `Node` is in use by a loop or a call, so it cannot change now
+    `, #`main.hl:12: this `Node` is in use by a loop or a call, so it cannot change now
     `#)
 }
 
@@ -714,7 +714,7 @@ test a_function_written_in_place_keeps_a_weak_to_a_heap {
         c = Heap.new(Counter { value: 0 })
         print(plus(1))
     }
-    `, "", #`error: the `Counter` of this `Weak` is gone
+    `, "", #`main.hl:7: the `Counter` of this `Weak` is gone
     `#)
 }
 
@@ -758,4 +758,201 @@ test take_refuses_a_live_weak_borrow {
         }
     }
     `).errors.contains(`in use by a loop or a call`))
+}
+
+test a_part_of_a_heap_cannot_be_read_after_a_change {
+    head = `Bag {
+        items: [Text]
+        count: I64
+    }
+
+    add(bag: Weak<Bag>, item: Text) {
+        bag.items.append(item.clone())
+    }
+
+    main {
+        h = Heap.new(Bag { items: ["one" "two"] count: 0 })
+        w = h.weak
+    `
+    reject(head + `
+        part = h.items.slice(0, 1)
+        w.items.append("three")
+        print(part)
+    }
+    `, #`main.hl:15:13: this can change a `Bag` while `part` is still a part of it, use `.clone()` in line 14
+    `#)
+    reject(head + `
+        first = h.items[0]
+        add(w, "three")
+        print(first)
+    }
+    `, #`main.hl:15:5: this can change a `Bag` while `first` is still a part of it, use `.clone()` in line 14
+    `#)
+    reject(head + `
+        grow: I64 -> I64 = grown(w, a)
+        part = h.items.slice(0, 1)
+        print(grow(1))
+        print(part)
+    }
+
+    grown(bag: Weak<Bag>, n: I64) -> I64 {
+        add(bag, "more")
+        n
+    }
+    `, #`main.hl:16:5: this can change a `Bag` while `part` is still a part of it, use `.clone()` in line 15
+    `#)
+    reject(head + `
+        for item in h.items.slice(0, 1) {
+            add(w, item)
+        }
+    }
+    `, #`main.hl:15:9: this can change a `Bag` while the array of this loop is still a part of it, use `.clone()` in line 14
+    `#)
+    reject(head + `
+        part = w.items[0].part(0, 1)
+        h = Heap.new(Bag { items: [] count: 0 })
+        print(part)
+    }
+    `, #`main.hl:15:7: this can change a `Bag` while `part` is still a part of it, use `.clone()` in line 14
+    `#)
+}
+
+test a_part_of_a_heap_needs_no_clone_to_be_read {
+    source = `Bag {
+        items: [Text]
+        count: I64
+    }
+
+    longest(items: [Text]) -> I64 {
+        best = 0
+        for item in items {
+            if item.count > best {
+                best = item.count
+            }
+        }
+        best
+    }
+
+    main {
+        h = Heap.new(Bag { items: ["one" "three"] count: 0 })
+        w = h.weak
+        part = h.items.slice(0, 1)
+        first = h.items[0]
+        w.count = longest(part)
+        print(first)
+        print(longest(h.items.slice(0, 0)))
+        w.items.append("two")
+        print(w.count)
+        print(w.items.count)
+    }
+    `
+    freed(source.clone(), `one
+    3
+    5
+    3
+    `)
+    copies(source, 0)
+}
+
+grown_result(name: Text) -> Text {
+    if name == "map" or name == "filter" {
+        return "[1 2]"
+    }
+    if name == "any" or name == "all" {
+        return "false"
+    }
+    if name == "find" {
+        "None"
+    } else {
+        "3"
+    }
+}
+
+test a_function_cannot_grow_the_heap_array_it_runs_over {
+    head = `Bag { items: [I64] count: I64 }
+
+    grow(w: Weak<Bag>, n: I64) -> I64 {
+        w.items.append(n)
+        n
+    }
+
+    main {
+        h = Heap.new(Bag { items: [1 2] count: 0 })
+        w = h.weak
+    `
+    for call in ["map(grow(w, a))" "filter(grow(w, a) > 0)" "any(grow(w, a) > 5)" "all(grow(w, a) > 5)" "find(grow(w, a) > 5)" "fold(0, a + grow(w, b))" `map(fn(x: I64) -> I64 { return grow(w, x) })`] {
+        name = call.split("(")[0]
+        rule = "main.hl:11:19: the function of `{name}` can change the array it runs over, which is a part of a `Bag`. Write `.clone()` in front of `.{name}`\n"
+        reject(head + "    print(h.items.{call})\n}\n", rule.clone())
+        freed(head + "    print(h.items.clone().{call})\n    print(h.items.count > 2)\n}\n", grown_result(name) + "\ntrue\n")
+    }
+    reject(head + `
+        print(h.items.find(grow(w, a) > 5)!)
+    }
+    `, #`main.hl:12:19: the function of `find` can change the array it runs over, which is a part of a `Bag`. Write `.clone()` in front of `.find`
+    `#)
+    reject(head + `
+        change: I64 -> I64 = grow(w, a)
+        print(h.items.map(change))
+    }
+    `, #`main.hl:13:19: the function of `map` can change the array it runs over, which is a part of a `Bag`. Write `.clone()` in front of `.map`
+    `#)
+}
+
+test a_function_can_change_the_rest_of_a_heap_while_it_runs_over_an_array {
+    freed(`Bag { items: [I64] count: I64 }
+
+    note(w: Weak<Bag>, n: I64) -> I64 {
+        w.count += n
+        n * 2
+    }
+
+    main {
+        h = Heap.new(Bag { items: [1 2 3] count: 0 })
+        w = h.weak
+        print(h.items.map(note(w, a)))
+        print(h.count)
+        print(h.items.sorted_by(note(w, a) > b))
+    }
+    `, `[2 4 6]
+    6
+    [3 2 1]
+    `)
+}
+
+test a_heap_can_change_after_a_function_ran_over_its_array {
+    freed(`Bag { items: [I64] count: I64 }
+
+    half(n: I64) -> Result<I64> {
+        if n % 2 == 1 {
+            return Err("{n} is odd")
+        }
+        Ok(n / 2)
+    }
+
+    halves(w: Weak<Bag>) -> Result<[I64]> = Ok(w.items.map(half(a)?))
+
+    main {
+        h = Heap.new(Bag { items: [2 4] count: 0 })
+        w = h.weak
+        print(halves(w))
+        h.items.append(3)
+        print(halves(w))
+        h.items.append(8)
+        print(h.items.map(a + 1))
+        print(h.items.find(a == 4))
+        print(h.items.any(a == 3))
+        print(h.items.fold(0, a + b))
+        h.items.append(1)
+        h.count = h.items.count
+        print(h.count)
+    }
+    `, `Ok([1 2])
+    Err("3 is odd")
+    [3 5 4 9]
+    Some(4)
+    true
+    17
+    5
+    `)
 }

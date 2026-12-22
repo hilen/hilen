@@ -5,7 +5,7 @@ CEmitter {
                 continue
             }
             name = type_name(ty)
-            head = "static {name} h_copy{ty}({name} value)"
+            head = "static {name} {helper("copy", ty)}({name} value)"
             header += "{head};\n"
             item = program.types[ty].element
             mapped = program.types[ty].mapped
@@ -18,26 +18,26 @@ CEmitter {
                 source += "{head} \{\n"
             }
             if program.types[ty].shared >= 0 or program.types[ty].heap >= 0 or program.types[ty].family == "Function" {
-                source += "    h_retain{ty}(value);\n    return value;\n"
+                source += "    {helper("retain", ty)}(value);\n    return value;\n"
             } else if item >= 0 or mapped >= 0 {
-                source += "    if (!value) return NULL;\n    if (value->data) hilen_clones++;\n    HArray *out = h_array(__builtin_FILE(), __builtin_LINE());\n"
+                source += "    if (!value) return NULL;\n    if (value->data) hilen_clones++;\n    HArray *out = h_array();\n"
                 source += "    for (int64_t i = 0; i < value->count; i++) \{\n"
                 if item >= 0 {
                     element = type_name(item)
                     source += "        {element} next = (({element}*)value->data)[i];\n"
                     copy_member(item, "next")
                 } else {
-                    source += "        HPair{ty} next = ((HPair{ty}*)value->data)[i];\n"
+                    source += "        {pair_name(ty)} next = (({pair_name(ty)}*)value->data)[i];\n"
                     copy_member(key, "next.key")
                     copy_member(mapped, "next.value")
                 }
-                source += "        h_append(out, &next, sizeof next, __builtin_FILE(), __builtin_LINE());\n    }\n    return out;\n"
+                source += "        h_append(out, &next, sizeof next);\n    }\n    return out;\n"
             } else {
                 if program.types[ty].c_options.contains("retain") {
                     retain = program.types[ty].c_options["retain"].clone()
                     source += "    if (self->owner) \{\n        {retain}(self->raw);\n        self->owner = h_native_owner();\n    }\n"
                 } else if program.types[ty].c_options.contains("drop") {
-                    source += "    h_retain{ty}(*self);\n"
+                    source += "    {helper("retain", ty)}(*self);\n"
                 }
                 if program.types[ty].destructor >= 0 {
                     source += "    if (!self->drop_refs) return;\n"
@@ -50,7 +50,7 @@ CEmitter {
                     } else {
                         "*self"
                     }
-                    source += "    h_fn{method}_clone({argument});\n"
+                    source += "    {symbol_name(method)}({argument});\n"
                 }
                 if program.types[ty].destructor >= 0 {
                     source += "    self->drop_refs = h_drop_counter();\n"
@@ -82,7 +82,7 @@ CEmitter {
         if ty == TEXT_TYPE {
             source += "    {member} = h_copy_text({member});\n"
         } else if owning.contains(ty) {
-            source += "    {member} = h_copy{ty}({member});\n"
+            source += "    {member} = {helper("copy", ty)}({member});\n"
         }
     }
 
@@ -99,12 +99,18 @@ CEmitter {
             } else {
                 "t{arg}"
             }
-            source += "{line}    h_fn{method}_clone({argument});\n"
+            source += "{line}    {symbol_name(method)}({argument});\n"
         }
-        source += "{line}    {ty} {name} = t{arg};\n"
         if owning.contains(expr.ty) {
-            copy_member(expr.ty, name)
+            copy = if expr.ty == TEXT_TYPE {
+                "h_copy_text"
+            } else {
+                helper("copy", expr.ty)
+            }
+            source += "{line}    {ty} {name} = {copy}(t{arg});\n"
             release(arg)
+        } else {
+            source += "{line}    {ty} {name} = t{arg};\n"
         }
         Ok
     }
@@ -174,6 +180,7 @@ CEmitter {
                 "{read}.tag"
             }
             source += "    switch ({selector}) \{\n"
+            enter_switch(1)
             for i = 0..expr.tags.count {
                 tag = expr.tags[i]
                 label = if tag < 0 {
@@ -187,6 +194,7 @@ CEmitter {
                 source += "        break;\n    }\n"
             }
             source += "    }\n"
+            enter_switch(-1)
             return Ok
         }
         for i = 0..expr.tags.count {

@@ -11,6 +11,7 @@
 #include "memory.h"
 #include "print.h"
 #include "thread.h"
+#include "stack.h"
 
 typedef struct Shared {
     _Atomic size_t refs;
@@ -195,10 +196,12 @@ typedef struct Worker {
 
 static void *start(void *ptr) {
     Worker *job = ptr;
+    hilen_stack_watch();
     job->run(job->input, job->work, job->result);
     release(job->input_type, job->input);
     release(job->work_type, job->work);
     hilen_print_worker_end();
+    hilen_stack_unwatch();
     job->finished = true;
     return nullptr;
 }

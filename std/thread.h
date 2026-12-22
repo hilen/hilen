@@ -57,6 +57,8 @@ HILEN_CALL void hl_slot_clone(HilenSlot slot);
 HILEN_CALL void hl_slot_drop(HilenSlot slot);
 HILEN_CALL bool hilen_task_finished(int64_t id);
 HILEN_CALL void hilen_task_wait(int64_t id, void *output, int32_t interruptible);
+// Waits too, and tells if the task has a result, a cancelled one has none.
+HILEN_CALL bool hilen_task_finish(int64_t id, void *output, int32_t interruptible);
 HILEN_CALL bool hilen_task_cancelled();
 HILEN_CALL bool hilen_task_pause(double seconds, int32_t interruptible);
 HILEN_CALL bool hilen_task_running();

@@ -45,20 +45,16 @@ Resolver {
 }
 
 CEmitter {
-    test_entry(runtime: Bool) {
+    test_entry() {
         source += "int main(int argc, char **argv) \{\n    if (argc != 2) return 1;\n"
-        if runtime {
-            source += "    hilen_keep_args(argc, argv, 1);\n"
-        } else {
-            source += "    hl_at_exit(h_report_memory);\n"
-        }
+        source += "    hilen_keep_args(argc, argv, 1);\n"
         source += "    int64_t test = 0;\n    if (!*argv[1]) return 1;\n"
         source += "    for (const char *digit = argv[1]; *digit; digit++) \{\n"
         source += "        if (*digit < '0' || *digit > '9' || test > INT32_MAX) return 1;\n"
         source += "        test = test * 10 + (*digit - '0');\n    }\n    switch (test) \{\n"
         for i = 0..program.tests.count {
             id = program.tests[i]
-            source += "    case {i}: h_fn{id}_{program.functions[id].name}(); return 0;\n"
+            source += "    case {i}: {symbol_name(id)}(); return 0;\n"
         }
         source += "    default: return 1;\n    }\n}\n"
     }

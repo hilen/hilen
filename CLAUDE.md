@@ -59,13 +59,18 @@ Rules for an agent that works in this repo.
   files of a project share stand in 1 header named like the project, like
   `app.h`, and a library has 1 of its own, like `gm/gm.h`.
 - Group methods and helpers with their type in the generated C.
-  Each struct that needs cleanup has a typed drop function. Only a table
-  that needs a drop callback gets an adapter. Keep both even for 1 line.
-  Inline other 1-line helpers and call `import C` functions directly.
-  A table names the callbacks of `std`
-  with the table of what an element holds in `.inner`. The test
+  Each struct that needs cleanup has a typed drop function, also for 1 line.
+  Helpers that any program can need stand in `std/values.h`, and the C of a
+  program holds no code that nothing uses. Another helper of 1 line is
+  `static inline`, and functions of `import C` are called directly. The test
   `hilen_writes_no_function_of_1_line` checks it. A function written in the
   Hilen source keeps its own head however short it is.
+- Functions, variables and constants keep their Hilen names in the C, and a
+  name that C or `std` already has gets `_2`. A name the compiler makes
+  itself starts with `h_` or is a short word with a number, like `t12`. A new
+  one goes into `writer_name` of `compiler/spelling.hl`.
+- The source of the compiler uses only what the seed in `bootstrap/compiler`
+  knows, so no `x--` and no `lowercase` on a text.
 - `hl compare` weighs a change of the C that hilen writes before it goes
   into the compiler. Copy a C file of `target/.c/<name>/` to
   `<file>.<label>.c`, change it, and run

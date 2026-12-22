@@ -1,0 +1,91 @@
+too_deep(source: Text, output: Text) {
+    stops(source, output, "error: the recursion is too deep, the stack is full\n")
+}
+
+test too_deep_recursion_is_an_error {
+    too_deep(`down(n: I64) -> I64 = 1 + down(n + 1)
+
+    main {
+        print("start")
+        print(down(0))
+    }
+    `, `start
+    `)
+    too_deep(`down(x: F64) -> F64 = 1.5 * down(x + 1)
+
+    main { print(down(0)) }
+    `, "")
+    too_deep(`even(n: I64) -> Bool {
+        if n == -1 { return true }
+        not odd(n + 1)
+    }
+
+    odd(n: I64) -> Bool {
+        if n == -1 { return false }
+        not even(n + 1)
+    }
+
+    main { print(even(0)) }
+    `, "")
+}
+
+test too_deep_recursion_of_a_thread_or_a_task_is_an_error {
+    too_deep(`down(n: I64) -> I64 = 1 + down(n + 1)
+
+    main {
+        print("start")
+        worker = Thread.spawn(0, down)
+        print(worker.join)
+    }
+    `, `start
+    `)
+    too_deep(`down(n: I64) -> I64 = 1 + down(n + 1)
+
+    async work(n: I64) -> I64 = down(n)
+
+    async main {
+        print("start")
+        print(work(0).await)
+    }
+    `, `start
+    `)
+}
+
+test too_deep_recursion_of_a_stored_function_or_a_drop_is_an_error {
+    too_deep(`Box { run: I64 -> I64 }
+
+    main {
+        b = Heap.new(Box { run: a })
+        w = b.weak
+        b.run = fn(n: I64) -> I64 { return w.run(n + 1) + 1 }
+        print("start")
+        print(b.run(1))
+    }
+    `, `start
+    `)
+    too_deep(`Node { next: Heap<Node>? }
+
+    main {
+        head: Heap<Node>? = None
+        for i = 0..2000000 { head = Some(Heap.new(Node { next: head })) }
+        print("made")
+        head = None
+        print("freed")
+    }
+    `, `made
+    `)
+}
+
+test another_crash_stays_a_crash {
+    trial = attempt(`import C <signal.h> {
+        raise I32 -> I32
+    }
+
+    main {
+        print("start")
+        raise(11);
+    }
+    `, [:], false)!
+    expect(trial.program!.code != 0)
+    expect(trial.program!.errors.is_empty)
+}

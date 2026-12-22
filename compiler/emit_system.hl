@@ -1,125 +1,3 @@
-SYSTEM_SOURCE = `#include "std/file.h"
-#include "std/callbacks.h"
-#include "std/dictionary.h"
-#include "std/process.h"
-#include "std/random.h"
-#include "std/system.h"
-#include "std/time.h"
-
-static void h_release_failure(void *context) {
-    HFunction *fn = context;
-    if (fn->state && !--fn->state->refs) fn->state->drop(fn->state);
-    hl_free(fn);
-}
-
-static void h_invoke_failure(void *context, const char *message, size_t size) {
-    HFunction *fn = context;
-    HText text = {message, size, NULL};
-    fn->invoke(fn->state, (void *[]){&text}, NULL);
-}
-
-static void h_register_failure(HFunction fn) {
-    HFunction *saved = hl_alloc(sizeof *saved);
-    if (!saved) h_error("out of memory");
-    if (fn.state) fn.state->refs++;
-    *saved = fn;
-    hilen_set_failure_handler((HilenFailureHandler){saved, h_invoke_failure, h_release_failure});
-}
-
-static inline TextView h_view(HText text) {
-    return hilen_view(text.bytes, text.size);
-}
-
-typedef struct HKeyPosition {
-    Text key;
-    int64_t index;
-} HKeyPosition;
-
-static const hilen_type h_position_type = {
-    .size = sizeof(int64_t),
-    .key_size = sizeof(Text),
-    .value_offset = offsetof(HKeyPosition, index),
-    .slot = sizeof(HKeyPosition),
-    .key_hash = Text_hash_callback,
-    .key_same = Text_same_callback,
-};
-
-static int64_t *h_text_order(HArray *map, size_t width) {
-    if (!map->count) return NULL;
-    int64_t *order = hl_alloc(map->count * sizeof *order);
-    if (!order) h_error("out of memory");
-    Dictionary positions = Dictionary_new(map->count, &h_position_type);
-    for (int64_t i = 0; i < map->count; i++) {
-        const HText *name = (const HText *)((const char *)map->data + i * width);
-        Text key = {.view = h_view(*name)};
-        Dictionary_put(&positions, &key, &i, &h_position_type);
-    }
-    Array keys = Dictionary_keys(&positions, &h_position_type);
-    for (int64_t i = 0; i < keys.count; i++) {
-        Text *key = &((Text *)keys.data)[i];
-        order[i] = *(int64_t *)Dictionary_index(&positions, key, &h_position_type);
-    }
-    Array_drop(keys, &(hilen_type){.size = sizeof(Text)});
-    Dictionary_drop(positions, &h_position_type);
-    return order;
-}
-
-static HText h_import_text(Text text) {
-    HText imported = {0};
-    h_extend(&imported, text.view.bytes, text.view.length);
-    Text_drop(text);
-    return imported;
-}
-
-static HArray *h_import_texts(Array list) {
-    HArray *values = h_array(__builtin_FILE(), __builtin_LINE());
-    for (int64_t i = 0; i < list.count; i++) {
-        HText text = h_import_text(((Text *)list.data)[i]);
-        h_append(values, &text, sizeof text, __builtin_FILE(), __builtin_LINE());
-    }
-    Array_drop(list, &(hilen_type){.size = sizeof(Text)});
-    return values;
-}
-
-static HArray *h_import_bytes(Array list) {
-    HArray *values = h_array(__builtin_FILE(), __builtin_LINE());
-    if (list.count) {
-        values->data = hl_alloc(list.count);
-        if (!values->data) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
-        values->count = values->capacity = list.count;
-        __builtin_memcpy(values->data, list.data, list.count);
-    }
-    Array_drop(list, &(hilen_type){.size = 1});
-    return values;
-}
-
-static HText h_join_path(HText folder, HText name) {
-    HText result = {0};
-    if (folder.size && (!name.size || name.bytes[0] != '/')) {
-        h_extend(&result, folder.bytes, folder.size);
-        if (name.size && folder.bytes[folder.size - 1] != '/') h_extend(&result, "/", 1);
-    }
-    h_extend(&result, name.bytes, name.size);
-    return result;
-}
-
-`
-
-PROCESS_SOURCE = `static Result_Captured h_run(HText program, HArray *args, HText folder, Array variables, Text invalid, bool collect) {
-    Array arguments = Array_new(args->count, &(hilen_type){.size = sizeof(Text)});
-    for (int64_t i = 0; i < args->count; i++)
-        ((Text *)arguments.data)[i] = (Text){.view = h_view(((HText *)args->data)[i])};
-    Result_Captured result = invalid.view.bytes
-        ? (Result_Captured){.tag = RESULT_ERR, .as.Err = {invalid}}
-        : Captured_execute(h_view(program), &arguments, h_view(folder), &variables, collect);
-    Array_drop(arguments, &(hilen_type){.size = sizeof(Text)});
-    for (int64_t i = 0; i < variables.count; i++) Text_drop(((Text *)variables.data)[i]);
-    Array_drop(variables, &(hilen_type){.size = sizeof(Text)});
-    return result;
-}
-
-`
-
 CEmitter {
     run_call(id: I64, expr: ProgramExpr, collect: Bool) {
         source += "    Array vars{id} = hilen_texts_new();\n    Text invalid{id} = \{0};\n"
@@ -128,15 +6,15 @@ CEmitter {
             folder = "t{expr.args[2]}"
             env = expr.args[3]
             map = program.expressions[env].ty
-            source += "    for (int64_t i = 0; i < t{env}->count; i++) \{\n"
-            source += "        HPair{map} pair = ((HPair{map}*)t{env}->data)[i];\n"
-            source += "        if (!pair.key.size || __builtin_memchr(pair.key.bytes, '=', pair.key.size)) \{\n"
+            source += "    for (int64_t h_i = 0; h_i < t{env}->count; h_i++) \{\n"
+            source += "        {pair_name(map)} h_pair = (({pair_name(map)}*)t{env}->data)[h_i];\n"
+            source += "        if (!h_pair.key.size || __builtin_memchr(h_pair.key.bytes, '=', h_pair.key.size)) \{\n"
             source += "            invalid{id} = Text_of_c(\"invalid environment name: \");\n"
-            source += "            Text_add_assign(&invalid{id}, h_view(pair.key));\n            break;\n        }\n"
-            source += "        Text entry = Text_new(pair.key.bytes, pair.key.size);\n"
-            source += "        Text_add_assign_bytes(&entry, \"=\", 1);\n"
-            source += "        Text_add_assign(&entry, h_view(pair.value));\n"
-            source += "        Array_append(&vars{id}, &(hilen_type)\{.size = sizeof(Text)}, &entry);\n    }\n"
+            source += "            Text_add_assign(&invalid{id}, h_view(h_pair.key));\n            break;\n        }\n"
+            source += "        Text h_entry = Text_new(h_pair.key.bytes, h_pair.key.size);\n"
+            source += "        Text_add_assign_bytes(&h_entry, \"=\", 1);\n"
+            source += "        Text_add_assign(&h_entry, h_view(h_pair.value));\n"
+            source += "        Array_append(&vars{id}, &(hilen_type)\{.size = sizeof(Text)}, &h_entry);\n    }\n"
         }
         source += "    Result_Captured r{id} = h_run(t{expr.args[0]}, t{expr.args[1]}, {folder}, vars{id}, invalid{id}, {collect});\n"
     }
@@ -231,8 +109,8 @@ CEmitter {
             arg = expr.args[0]
             inner = program.expressions[arg].ty
             source += "    hl_flush(HILEN_STREAM_OUTPUT);\n"
-            print_value(inner, "t{arg}", false, "(HWriter)\{.stream = HILEN_STREAM_ERRORS}")
-            source += "    h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
+            print_value(inner, "t{arg}", false, "H_ERR")
+            source += "    h_char('\\n', H_ERR);\n"
         } else if name == "seed" {
             source += "    {call};\n"
         } else if name == "exit" {
@@ -259,6 +137,9 @@ CEmitter {
             source += "    if (r{id}.view.bytes) \{\n        t{id}.tag = {some};\n        t{id}.f{field} = h_import_text(r{id});\n    }\n"
         } else if name == "now" or name == "time" {
             fields = program.types[expr.ty].fields.clone()
+            if name == "time" {
+                call = "h_time({list})"
+            }
             source += "    Time r{id} = {call};\n    {ty} t{id} = \{.f{fields[0]} = r{id}.stamp, .f{fields[1]} = r{id}.zone};\n"
         } else if program.types[expr.ty].family == "Result" {
             system_result(id, expr, name, call)
@@ -267,14 +148,18 @@ CEmitter {
                 call = "h_import_texts({call})"
             } else if name == "bytes" {
                 call = "h_import_bytes(Text_bytes({list}))"
-            } else if name == "characters" or name == "words" or name == "lines" or name == "split" {
-                call = "h_import_texts(Text_{name}({list}))"
+            } else if name == "characters" {
+                call = "h_import_texts(Text_characters({list}))"
+            } else if name == "words" or name == "lines" or name == "split" {
+                call = "h_share_texts(Text_{name}_views({list}), t{expr.args[0]})"
             } else if name == "lowercase" or name == "uppercase" or name == "replace" {
                 call = "h_import_text(Text_{name}({list}))"
             } else if name == "is_letter" or name == "is_digit" or name == "is_alphanumeric" or name == "is_whitespace" {
                 call = "Text_{name}({list})"
+            } else if name == "letter" {
+                call = "h_letter({list})"
             } else if name == "trim" {
-                call = "h_import_text(Text_trim({list}))"
+                call = "h_trim(t{expr.args[0]})"
             } else if name == "join_path" {
                 call = "h_join_path({list})"
             } else if expr.ty == TEXT_TYPE {

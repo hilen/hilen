@@ -374,7 +374,7 @@ build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.
 }
 
 template_object(generated: compiler.GeneratedC, flags: [Text], tools: Toolchain) -> Result<[U8]> {
-    unit = compiler.GeneratedC { needs_runtime: true header: generated.header.clone() source: generated.specializations.clone() }
+    unit = compiler.GeneratedC { header: generated.header.clone() source: generated.specializations.clone() }
     stamp = build_stamp(["compiler": compiler_version(tools)?], unit, flags, tools)
     root = join_path(cache_folder?, "hilen/templates")
     make_folder(root)?

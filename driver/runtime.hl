@@ -27,8 +27,6 @@ RUNTIME_STD_H = `#ifndef HILEN_STD_H
 #include "core.h"
 #include "dictionary.h"
 #include "file.h"
-#include "function.h"
-#include "heap.h"
 #include "memory.h"
 #include "number.h"
 #include "option.h"
@@ -40,6 +38,7 @@ RUNTIME_STD_H = `#ifndef HILEN_STD_H
 #include "text.hl.h"
 #include "thread.h"
 #include "time.h"
+#include "values.h"
 #endif
 `
 
@@ -58,12 +57,9 @@ RUNTIME_CORE_H = embed_text("../std/core.h")
 RUNTIME_DATE_C = embed_text("../std/date.c")
 RUNTIME_DICTIONARY_C = embed_text("../std/dictionary.c")
 RUNTIME_DICTIONARY_H = embed_text("../std/dictionary.h")
+RUNTIME_FAILURE_H = embed_text("../std/failure.h")
 RUNTIME_FILE_C = embed_text("../std/file.c")
 RUNTIME_FILE_H = embed_text("../std/file.h")
-RUNTIME_FUNCTION_C = embed_text("../std/function.c")
-RUNTIME_FUNCTION_H = embed_text("../std/function.h")
-RUNTIME_HEAP_C = embed_text("../std/heap.c")
-RUNTIME_HEAP_H = embed_text("../std/heap.h")
 RUNTIME_HOST_C = embed_text("../std/host.c")
 RUNTIME_MACHINE_C = embed_text("../std/machine.c")
 RUNTIME_TEXT_TABLES = embed_text("../std/text_tables.c")
@@ -82,6 +78,7 @@ RUNTIME_PROCESS_H = embed_text("../std/process.h")
 RUNTIME_RANDOM_C = embed_text("../std/random.c")
 RUNTIME_RANDOM_H = embed_text("../std/random.h")
 RUNTIME_RESULT_H = embed_text("../std/result.h")
+RUNTIME_OVERFLOW_C = embed_text("../std/overflow.c")
 RUNTIME_STACK_C = embed_text("../std/stack.c")
 RUNTIME_STACK_H = embed_text("../std/stack.h")
 RUNTIME_SYSTEM_C = embed_text("../std/system.c")
@@ -97,6 +94,7 @@ RUNTIME_STORAGE_H = embed_text("../std/storage.h")
 RUNTIME_STORAGE_C = embed_text("../std/storage.c")
 RUNTIME_TIME_C = embed_text("../std/time.c")
 RUNTIME_TIME_H = embed_text("../std/time.h")
+RUNTIME_VALUES_H = embed_text("../std/values.h")
 
 WEB_ATOMIC_C = embed_text("../std/web/atomic.c")
 WEB_FILE_C = embed_text("../std/web/file.c")
@@ -132,12 +130,9 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "date.c" code: RUNTIME_DATE_C }
         RuntimeFile { name: "dictionary.c" code: RUNTIME_DICTIONARY_C }
         RuntimeFile { name: "dictionary.h" code: RUNTIME_DICTIONARY_H }
+        RuntimeFile { name: "failure.h" code: RUNTIME_FAILURE_H }
         RuntimeFile { name: "file.c" code: RUNTIME_FILE_C }
         RuntimeFile { name: "file.h" code: RUNTIME_FILE_H }
-        RuntimeFile { name: "function.c" code: RUNTIME_FUNCTION_C }
-        RuntimeFile { name: "function.h" code: RUNTIME_FUNCTION_H }
-        RuntimeFile { name: "heap.c" code: RUNTIME_HEAP_C }
-        RuntimeFile { name: "heap.h" code: RUNTIME_HEAP_H }
         RuntimeFile { name: "host.c" code: RUNTIME_HOST_C }
         RuntimeFile { name: "machine.c" code: RUNTIME_MACHINE_C }
         RuntimeFile { name: "text_tables.c" code: RUNTIME_TEXT_TABLES }
@@ -156,6 +151,7 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "random.c" code: RUNTIME_RANDOM_C }
         RuntimeFile { name: "random.h" code: RUNTIME_RANDOM_H }
         RuntimeFile { name: "result.h" code: RUNTIME_RESULT_H }
+        RuntimeFile { name: "overflow.c" code: RUNTIME_OVERFLOW_C }
         RuntimeFile { name: "stack.c" code: RUNTIME_STACK_C }
         RuntimeFile { name: "stack.h" code: RUNTIME_STACK_H }
         RuntimeFile { name: "system.c" code: RUNTIME_SYSTEM_C }
@@ -174,6 +170,7 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "storage.c" code: RUNTIME_STORAGE_C }
         RuntimeFile { name: "time.c" code: RUNTIME_TIME_C }
         RuntimeFile { name: "time.h" code: RUNTIME_TIME_H }
+        RuntimeFile { name: "values.h" code: RUNTIME_VALUES_H }
     ]
 }
 

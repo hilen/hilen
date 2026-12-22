@@ -1,0 +1,404 @@
+// A type, a function or a head at the top level of a C file.
+CPart {
+    text: Text
+    names: [Text] = []
+    words: Set<Text> = Set<Text>()
+    head: Bool = false
+    removable: Bool = false
+    used: Bool = false
+    // A function with its code. The first line is its head.
+    bodied: Bool = false
+    // A constant or a variable of the file.
+    value: Bool = false
+    first: Text = ""
+}
+
+CParts {
+    parts: [CPart] = []
+    owners: [Text: [I64]] = [:]
+    types: [Text: I64] = [:]
+    bodies: [Text: I64] = [:]
+    // The helpers and the constants behind the types.
+    made: [Text: I64] = [:]
+}
+
+CPart {
+    describe {
+        lines = text.lines
+        for line in lines {
+            if not line.starts_with("#line ") and not line.is_empty {
+                first = line.clone()
+                break
+            }
+        }
+        for line in lines {
+            if line.starts_with("#line ") {
+                continue
+            }
+            for word in c_words(line) { words.insert(word.text.clone()); }
+        }
+        if first.starts_with("typedef ") {
+            removable = true
+            last = lines[lines.count - 1].trim
+            found = c_words(last)
+            if not found.is_empty {
+                names.append(found[found.count - 1].text.clone())
+            }
+            if first.starts_with("typedef enum ") {
+                for line in lines {
+                    for word in c_words(line) {
+                        if not names.contains(word.text) {
+                            names.append(word.text.clone())
+                        }
+                    }
+                }
+            }
+            return
+        }
+        found = c_words(first)
+        at = assigned_at(first)
+        if at > 0 and first.starts_with("static ") {
+            for word in found {
+                if word.start < at {
+                    names = [word.text.clone()]
+                }
+            }
+            removable = true
+            value = true
+            return
+        }
+        for word in found {
+            at = word.start + word.text.size
+            if at < first.size and first.byte(at) == '(' {
+                names.append(word.text.clone())
+                break
+            }
+        }
+        head = first.ends_with(");") and not names.is_empty
+        bodied = first.ends_with(") \{") and not names.is_empty
+        removable = first.starts_with("static ") and not names.is_empty
+    }
+}
+
+CParts {
+    add(code: Text) -> I64 {
+        begin = parts.count
+        piece = ""
+        depth = 0
+        for line in code.lines {
+            if line.is_empty and depth == 0 and piece.is_empty {
+                continue
+            }
+            piece += line
+            piece += "\n"
+            if line.starts_with("#line ") {
+                continue
+            }
+            if depth == 0 and line.starts_with("#") {
+                parts.append(CPart { text: piece })
+                piece = ""
+                continue
+            }
+            if line.ends_with("\{") and depth == 0 {
+                depth = 1
+                continue
+            }
+            if depth == 1 and line.starts_with("}") {
+                depth = 0
+            }
+            if depth == 0 and (line.starts_with("}") or line.ends_with(";") or line.ends_with("}")) {
+                part = CPart { text: piece }
+                part.describe()
+                parts.append(part)
+                piece = ""
+            }
+        }
+        if not piece.is_empty {
+            parts.append(CPart { text: piece })
+        }
+        begin
+    }
+
+    mark(roots: [Text]) {
+        for id = 0..parts.count {
+            for name in parts[id].names {
+                known = owners.get(name).value_or([]).clone()
+                known.append(id)
+                owners[name.clone()] = known
+            }
+        }
+        pending: [I64] = []
+        for id = 0..parts.count {
+            if not parts[id].removable and not parts[id].head {
+                parts[id].used = true
+                pending.append(id)
+            }
+        }
+        for name in roots {
+            for id in owners.get(name).value_or([]) {
+                if not parts[id].used {
+                    parts[id].used = true
+                    pending.append(id)
+                }
+            }
+        }
+        while not pending.is_empty {
+            id = pending.pop!
+            for word in parts[id].words.values {
+                for owner in owners.get(word).value_or([]) {
+                    if not parts[owner].used {
+                        parts[owner].used = true
+                        pending.append(owner)
+                    }
+                }
+            }
+        }
+    }
+
+    // The types that stand in a part.
+    kinds(id: I64) -> [Text] {
+        found: [Text] = []
+        for word in parts[id].words.values {
+            if types.contains(word) and not found.contains(word) {
+                found.append(word.clone())
+            }
+        }
+        found
+    }
+
+    // The type whose method or helper a function is, like `drop_Point` or `Point_length`.
+    owner(name: Text) -> Text {
+        best = ""
+        for ty in types.keys {
+            method = name.starts_with("{ty}_")
+            for kind in ["drop_" "clone_" "h_drop_" "h_retain_" "h_print_" "h_copy_" "h_find_" "h_put_" "h_keys_" "hash_" "same_" "order_"] {
+                if name == kind + ty {
+                    method = true
+                }
+            }
+            if method and ty.size > best.size {
+                best = ty.clone()
+            }
+        }
+        best
+    }
+
+    order(from: I64, to: I64) -> [I64] {
+        types = [:]
+        plain: [I64] = []
+        for id = from..to {
+            part = parts[id].clone()
+            if not part.used or part.head and part.removable {
+                continue
+            }
+            plain.append(id)
+            if part.text.contains("typedef ") and not part.names.is_empty {
+                types[part.names[0].clone()] = id
+            }
+        }
+        for id in plain {
+            if parts[id].bodied {
+                for word in parts[id].words.values {
+                    known = bodies.get(word).value_or(NO_INDEX)
+                    if known >= 0 and known != id {
+                        for kind in c_words(parts[known].first) { parts[id].words.insert(kind.text.clone()); }
+                    }
+                }
+            }
+        }
+        members: [Text: [I64]] = [:]
+        loose: [I64] = []
+        for id in plain {
+            if not parts[id].bodied {
+                continue
+            }
+            ty = owner(parts[id].names[0].clone())
+            if ty.is_empty {
+                loose.append(id)
+                continue
+            }
+            known = members.get(ty).value_or([]).clone()
+            known.append(id)
+            members[ty] = known
+        }
+        out: [I64] = []
+        values: [I64] = []
+        named = Set<Text>()
+        for id in plain {
+            if parts[id].value {
+                values.append(id)
+                named.insert(parts[id].names[0].clone());
+            }
+        }
+        ready = Set<Text>()
+        waiting: [I64] = []
+        for id in plain {
+            if parts[id].bodied or parts[id].value {
+                continue
+            }
+            out.append(id)
+            if parts[id].names.is_empty or not types.contains(parts[id].names[0]) {
+                continue
+            }
+            name = parts[id].names[0].clone()
+            ready.insert(name.clone())
+            waiting += members.get(name).value_or([]).clone()
+            left: [I64] = []
+            for member in waiting {
+                fits = true
+                for word in parts[member].words.values {
+                    if named.contains(word) {
+                        fits = false
+                    }
+                }
+                for kind in kinds(member) {
+                    if not ready.contains(kind) {
+                        fits = false
+                    }
+                }
+                if fits {
+                    out.append(member)
+                } else {
+                    left.append(member)
+                }
+            }
+            waiting = left
+        }
+        tail = values + waiting + loose
+        made = [:]
+        left = Set<I64>()
+        for id in tail {
+            name = parts[id].names[0].clone()
+            if parts[id].value or writer_name(name) {
+                made[name] = id
+            }
+            left.insert(id);
+        }
+        for id in tail {
+            if parts[id].bodied and not writer_name(parts[id].names[0]) {
+                pull(id, left, out)
+            }
+        }
+        for id in tail { pull(id, left, out) }
+        out
+    }
+
+    // Puts a part behind the helpers and the constants it names.
+    pull(id: I64, left: Set<I64>, out: [I64]) {
+        if not left.remove(id) {
+            return
+        }
+        for word in parts[id].words.values {
+            next = made.get(word).value_or(NO_INDEX)
+            if next < 0 or not left.contains(next) or parts[id].value and leads(next, id, Set<I64>()) {
+                continue
+            }
+            pull(next, left, out)
+        }
+        out.append(id)
+    }
+
+    // A constant needs only the head of a function that uses the constant itself.
+    leads(from: I64, to: I64, seen: Set<I64>) -> Bool {
+        if from == to {
+            return true
+        }
+        if not seen.insert(from) {
+            return false
+        }
+        for word in parts[from].words.values {
+            next = made.get(word).value_or(NO_INDEX)
+            if next >= 0 and leads(next, to, seen) {
+                return true
+            }
+        }
+        false
+    }
+
+    // The used parts in the order they came in, for a program of several files.
+    kept(from: I64, to: I64) -> Text {
+        out = ""
+        for id = from..to {
+            if not parts[id].used {
+                continue
+            }
+            if parts[id].bodied and not out.is_empty {
+                out += "\n"
+            }
+            out += parts[id].text
+        }
+        out
+    }
+
+    text(from: I64, to: I64) -> Text {
+        for id = from..to {
+            if parts[id].bodied and parts[id].used {
+                bodies[parts[id].names[0].clone()] = id
+            }
+        }
+        out = ""
+        written = Set<Text>()
+        prior = true
+        for id in order(from, to) {
+            part = parts[id].clone()
+            if part.bodied or part.value {
+                written.insert(part.names[0].clone())
+                heads = ""
+                for word in part.words.values.sorted {
+                    body = bodies.get(word).value_or(NO_INDEX)
+                    if body >= 0 and body != id and written.insert(word.clone()) {
+                        first = parts[body].first
+                        heads += first.part(0, first.size - 3) + ";\n"
+                    }
+                }
+                if not heads.is_empty {
+                    out += "\n" + heads
+                }
+            }
+            single = not part.bodied and (part.head or part.text.starts_with("#") and not part.text.contains("\{"))
+            if not out.is_empty and not (single and prior) {
+                out += "\n"
+            }
+            prior = single
+            out += part.text
+        }
+        out
+    }
+}
+
+CEmitter {
+    drop_unused(whole: Bool) {
+        parts = CParts {}
+        _ = parts.add(header)
+        middle = parts.add(source)
+        roots: [Text] = []
+        for path in split_units.keys {
+            for word in c_words(split_units[path]) { roots.append(word.text.clone()) }
+        }
+        for word in c_words(specializations) { roots.append(word.text.clone()) }
+        if program.entry < 0 and program.tests.is_empty {
+            for id in function_names.keys { roots.append(function_names[id].clone()) }
+            for id in linked.keys {
+                if program.functions[id].site.file == 0 {
+                    roots.append(linked[id].clone())
+                }
+            }
+        }
+        for ty in named.keys {
+            if program.types[ty].record < 0 {
+                roots.append(named[ty].clone())
+            }
+        }
+        parts.mark(roots)
+        if whole {
+            header = ""
+            source = parts.text(0, parts.parts.count)
+            return
+        }
+        header = parts.kept(0, middle)
+        source = parts.kept(middle, parts.parts.count)
+        if not header.is_empty {
+            header += "\n"
+        }
+    }
+}

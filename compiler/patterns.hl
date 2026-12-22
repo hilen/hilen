@@ -159,9 +159,9 @@ CEmitter {
                 local = step.local
                 ty = step.owner
                 declarations += location(program.locals[local].site)
-                declarations += "    {type_name(ty)} v{local} = {path};\n"
+                declarations += "    {type_name(ty)} {local_symbol(local)} = {path};\n"
                 if retain and owning.contains(ty) {
-                    declarations += "    h_retain{ty}(v{local});\n"
+                    declarations += "    {helper("retain", ty)}({local_symbol(local)});\n"
                 }
             }
         }

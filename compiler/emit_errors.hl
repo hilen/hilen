@@ -6,8 +6,7 @@ CEmitter {
         i = pending.count
         while i > 0 {
             i = i - 1
-            temporary = pending[i].id
-            release(temporary)
+            release(pending[i].id)
         }
         locals = program.ownership.early[id].clone()
         cleanup(locals)
@@ -25,20 +24,20 @@ CEmitter {
                 prefix = "{file}:{expr.site.pos.line}:{expr.site.pos.column}: `{op}` found "
                 if program.types[owner].family == "Option" {
                     message = c_quoted("{prefix}`None`\n")
-                    source += "    h_string({message}, (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
+                    source += "    h_string({message}, H_ERR);\n"
                 } else {
                     message = c_quoted(prefix)
-                    source += "    h_string({message}, (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
-                    print_value(owner, "t{arg}", false, "(HWriter)\{.stream = HILEN_STREAM_ERRORS}")
-                    source += "    h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
+                    source += "    h_string({message}, H_ERR);\n"
+                    print_value(owner, "t{arg}", false, "H_ERR")
+                    source += "    h_char('\\n', H_ERR);\n"
                 }
             } else {
-                source += "    h_string(\"error: \", (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
+                source += "    h_string(\"error: \", H_ERR);\n"
                 if not fields.is_empty {
                     ty = program.locals[fields[0]].ty
-                    print_value(ty, "t{arg}.f{fields[0]}", false, "(HWriter)\{.stream = HILEN_STREAM_ERRORS}")
+                    print_value(ty, "t{arg}.f{fields[0]}", false, "H_ERR")
                 }
-                source += "    h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
+                source += "    h_char('\\n', H_ERR);\n"
             }
             if not fields.is_empty and program.locals[fields[0]].ty == TEXT_TYPE {
                 source += "    hilen_report_failure(t{arg}.f{fields[0]}.bytes, t{arg}.f{fields[0]}.size);\n"

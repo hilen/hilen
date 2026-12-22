@@ -13,7 +13,7 @@ CEmitter {
                     name = type_name(ty)
                     header += "    {name} f{field};\n"
                     if owning.contains(ty) {
-                        source += "    h_drop{ty}(env->f{field});\n"
+                        source += "    {helper("drop", ty)}(env->f{field});\n"
                     }
                 }
                 header += "} HCapture{id};\n\n"
@@ -32,7 +32,7 @@ CEmitter {
                         value = "({name}*)args[{i}]"
                     }
                     if program.ownership.takes.contains(param) and owning.contains(ty) {
-                        source += "    h_retain{ty}({value});\n"
+                        source += "    {helper("retain", ty)}({value});\n"
                     }
                 }
                 args.append(value)
@@ -62,7 +62,7 @@ CEmitter {
         source += "{line}    HFunction t{id} = \{.invoke = h_invoke{id}};\n"
         if not expr.fields.is_empty {
             source += "    HCapture{id} *env{id} = hl_alloc(sizeof *env{id});\n"
-            source += "    if (!env{id}) h_fail(__builtin_FILE(), __builtin_LINE(), \"out of memory\");\n    hilen_live++;\n"
+            source += "    if (!env{id}) h_error(\"out of memory\");\n    hilen_live++;\n"
             source += "    env{id}->header.refs = 1;\n    env{id}->header.drop = h_free_capture{id};\n"
             for i = 0..expr.args.count {
                 source += "    env{id}->f{expr.fields[i]} = t{expr.args[i]};\n"

@@ -131,12 +131,10 @@ CEmitter {
     }
 
     add_part(path: Text, content: Text) {
-        prior = if split_units.contains(path.clone()) {
-            split_units[path.clone()].clone()
-        } else {
-            ""
+        if not split_units.contains(path) {
+            split_units[path.clone()] = ""
         }
-        split_units[path] = prior + content
+        split_units[path] += content
     }
 
     emit_decl(id: I64) -> Text {

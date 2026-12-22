@@ -319,6 +319,6 @@ test json_stops_at_a_number_it_cannot_write {
         print(json([Point { x: 1 y: exp(1000) }]))
     }
     `, `{"x":1,"y":2}
-    `, `error: json cannot write inf, at [0].y
+    `, `main.hl:29: json cannot write inf, at [0].y
     `)
 }

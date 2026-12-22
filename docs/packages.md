@@ -155,6 +155,11 @@ The consumer needs the development packages named in the manifest and
 `pkg-config`. This mode cannot be combined with a second native folder,
 `portable-c` or `--binary-only`.
 
+The interface in a `.hllib` file marks a parameter whose function goes to
+another thread, like `&run`, and a function that gives a value with a `Weak`
+in it, with a bare `&`. An `hl` older than these marks cannot read such a
+library.
+
 Use `hl publish --binary-only geo` to omit separate Hilen source files.
 Public generic definitions can still contain source code. Inspect the
 exported interface before publishing.

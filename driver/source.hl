@@ -63,10 +63,15 @@ source_command(words: [Text]) -> Result<U8> {
     }
     project = load_project(words[1].clone())?
     project.add_readers?
-    program = compiler.check_entry(project.files, "")?
+    start = if words[0] == "c" and (project.has_main or not project.has_manifest and editor_has_main(project.files[0].tree)) {
+        "main"
+    } else {
+        ""
+    }
+    program = compiler.check_entry(project.files, start)?
     if words[0] == "c" {
         generated = compiler.generate_c(program)?
-        write_source(generated.source)
+        write_source(generated.source.split("#include \"program.h\"").join(generated.header))
         return Ok(0)
     }
     if words[0] == "explicit" {

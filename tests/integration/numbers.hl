@@ -177,19 +177,19 @@ test a_number_type_with_brackets_changes_the_type_of_a_number {
         z: I64 = 300
         print(U8(z))
     }
-    `, #`error: a number does not fit a `U8`, which holds 0 to 255
+    `, #`main.hl:3: a number does not fit a `U8`, which holds 0 to 255
     `#)
     stopped(`main {
         z: I64 = -1
         print(U64(z))
     }
-    `, #`error: a number does not fit a `U64`, which holds 0 to 18446744073709551615
+    `, #`main.hl:3: a number does not fit a `U64`, which holds 0 to 18446744073709551615
     `#)
     stopped(`main {
         r = 1e30
         print(I64(r))
     }
-    `, #`error: a number does not fit an `I64`, which holds -9223372036854775808 to 9223372036854775807
+    `, #`main.hl:3: a number does not fit an `I64`, which holds -9223372036854775808 to 9223372036854775807
     `#)
     reject(`main {
         print(I64(true))
@@ -204,62 +204,62 @@ test a_whole_number_that_leaves_its_type_stops_the_program {
         b1: U8 = 100
         print(a1 + b1)
     }
-    `, #`error: the result of `+` does not fit a `U8`, which holds 0 to 255
+    `, #`main.hl:4: the result of `+` does not fit a `U8`, which holds 0 to 255
     `#)
     stopped(`main {
         n: U64 = 0
         print(n - 1)
     }
-    `, #`error: the result of `-` does not fit a `U64`, which holds 0 to 18446744073709551615
+    `, #`main.hl:3: the result of `-` does not fit a `U64`, which holds 0 to 18446744073709551615
     `#)
     stopped(`main {
         m: I64 = 9223372036854775807
         print(m + 1)
     }
-    `, #`error: the result of `+` does not fit an `I64`, which holds -9223372036854775808 to 9223372036854775807
+    `, #`main.hl:3: the result of `+` does not fit an `I64`, which holds -9223372036854775808 to 9223372036854775807
     `#)
     stopped(`main {
         m: I32 = 65536
         print(m * m)
     }
-    `, #`error: the result of `*` does not fit an `I32`, which holds -2147483648 to 2147483647
+    `, #`main.hl:3: the result of `*` does not fit an `I32`, which holds -2147483648 to 2147483647
     `#)
     stopped(`main {
         big: I128 = 170141183460469231731687303715884105727
         print(big * 2)
     }
-    `, #`error: the result of `*` does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727
+    `, #`main.hl:3: the result of `*` does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727
     `#)
     stopped(`main {
         s: I8 = -128
         print(s / -1)
     }
-    `, #`error: the result of `/` does not fit an `I8`, which holds -128 to 127
+    `, #`main.hl:3: the result of `/` does not fit an `I8`, which holds -128 to 127
     `#)
     stopped(`main {
         u: U8 = 2
         print(u^8)
     }
-    `, #`error: the result of `^` does not fit a `U8`, which holds 0 to 255
+    `, #`main.hl:3: the result of `^` does not fit a `U8`, which holds 0 to 255
     `#)
     stopped(`main {
         x = 5
         y = 0
         print(x / y)
     }
-    `, `error: division by 0
+    `, `main.hl:4: division by 0
     `)
     stopped(`main {
         x = 5
         y = 0
         print(x % y)
     }
-    `, `error: division by 0
+    `, `main.hl:4: division by 0
     `)
     stopped(`main {
         print(2^-1)
     }
-    `, `error: a whole number has no power below 0
+    `, `main.hl:2: a whole number has no power below 0
     `)
 }
 
@@ -354,7 +354,7 @@ test an_index_is_a_whole_number {
         i = -1
         print(xs[i])
     }
-    `, `error: the index -1 is out of range of an array of 3 elements
+    `, `main.hl:4: the index -1 is out of range of an array of 3 elements
     `)
 }
 
@@ -463,14 +463,14 @@ test the_logic_words_work_on_the_bits_of_whole_numbers {
         n = 8
         print(x shl n)
     }
-    `, #`error: a shift moves a `U8` by 0 to 7 bits
+    `, #`main.hl:4: a shift moves a `U8` by 0 to 7 bits
     `#)
     stopped(`main {
         x = 1
         n = -1
         print(x shr n)
     }
-    `, #`error: a shift moves an `I64` by 0 to 63 bits
+    `, #`main.hl:4: a shift moves an `I64` by 0 to 63 bits
     `#)
     reject(`main {
         a1: U8 = 1

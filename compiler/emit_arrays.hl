@@ -1,9 +1,6 @@
 CEmitter {
     resources {
-        if owning.insert(TEXT_TYPE) {
-            lifetime(TEXT_TYPE, false)
-            lifetime(TEXT_TYPE, true)
-        }
+        owning.insert(TEXT_TYPE)
         for ty = LAST_BUILTIN + 1..program.types.count {
             if program.types[ty].c_options.contains("drop") or program.types[ty].family == "Function" or program.types[ty].shared >= 0 or program.types[ty].heap >= 0 or program.types[ty].destructor >= 0 or program.types[ty].element >= 0 or program.types[ty].key >= 0 {
                 owning.insert(ty);
@@ -50,7 +47,10 @@ CEmitter {
         } else {
             "retain"
         }
-        head = "static inline void h_{action}{ty}({type_name(ty)} value)"
+        if not shared_helper(action.clone(), ty).is_empty {
+            return
+        }
+        head = "static inline void {helper(action, ty)}({type_name(ty)} value)"
         header += "{head};\n"
         item = program.types[ty].element
         mapped = program.types[ty].mapped
@@ -66,7 +66,7 @@ CEmitter {
             if drop {
                 destroy = options["drop"]
                 header += "static void h_release_native{ty}(void *value);\n"
-                remaining += "static void h_release_native{ty}(void *value) \{\n    h_drop{ty}(*({type_name(ty)} *)value);\n}\n\n"
+                remaining += "static void h_release_native{ty}(void *value) \{\n    {helper("drop", ty)}(*({type_name(ty)} *)value);\n}\n\n"
                 if options.get("ownership").value_or("") == "external" {
                     source += "    if (self->owner && !--self->owner->refs) h_native_free(self->owner);\n"
                 } else {
@@ -85,28 +85,24 @@ CEmitter {
             heap_lifetime(ty, drop)
         } else if program.types[ty].shared >= 0 {
             shared_lifetime(ty, drop)
-        } else if ty == TEXT_TYPE {
-            if drop {
-                source += "    if (value.owner && !--value.owner->refs) \{ hl_free(value.owner); hilen_live--; }\n"
-            } else {
-                source += "    if (value.owner) value.owner->refs++;\n"
-            }
         } else if item >= 0 or mapped >= 0 {
             if drop {
                 source += "    if (!value || --value->refs) return;\n    hilen_live--;\n"
-                if item >= 0 {
-                    source += "    if (value->owner) \{ h_drop{ty}(value->owner); hl_free(value); return; }\n"
+                if mapped >= 0 {
+                    source += "    hl_free(value->owner);\n"
+                } else {
+                    source += "    if (value->owner) \{ {helper("drop", ty)}(value->owner); hl_free(value); return; }\n"
                 }
                 if owning.contains(item) {
                     element = type_name(item)
-                    source += "    for (int64_t i = 0; i < value->count; i++) h_drop{item}((({element}*)value->data)[i]);\n"
+                    source += "    for (int64_t i = 0; i < value->count; i++) {helper("drop", item)}((({element}*)value->data)[i]);\n"
                 }
                 if owning.contains(mapped) {
-                    source += "    for (int64_t i = 0; i < value->count; i++) h_drop{mapped}(((HPair{ty}*)value->data)[i].value);\n"
+                    source += "    for (int64_t i = 0; i < value->count; i++) {helper("drop", mapped)}((({pair_name(ty)}*)value->data)[i].value);\n"
                 }
                 key = program.types[ty].key
                 if owning.contains(key) {
-                    source += "    for (int64_t i = 0; i < value->count; i++) h_drop{key}(((HPair{ty}*)value->data)[i].key);\n"
+                    source += "    for (int64_t i = 0; i < value->count; i++) {helper("drop", key)}((({pair_name(ty)}*)value->data)[i].key);\n"
                 }
                 source += "    hl_free(value->data);\n    hl_free(value);\n"
             } else {
@@ -120,10 +116,10 @@ CEmitter {
                     source += "    drop_{type_name(parent)}(&self->parent);\n"
                 }
                 else if drop {
-                    source += "    h_drop{parent}(self->parent);\n"
+                    source += "    {helper("drop", parent)}(self->parent);\n"
                 }
                 else {
-                    source += "    h_retain{parent}(value.parent);\n"
+                    source += "    {helper("retain", parent)}(value.parent);\n"
                 }
             }
             fields = program.types[ty].fields.clone()
@@ -138,10 +134,10 @@ CEmitter {
                 member = member_name(field)
                 if drop {
                     source += payload_guard(ty, field, "self->tag")
-                    source += "    h_drop{inner}(self->{member});\n"
+                    source += "    {helper("drop", inner)}(self->{member});\n"
                 } else {
                     source += payload_guard(ty, field, "value.tag")
-                    source += "    h_retain{inner}(value.{member});\n"
+                    source += "    {helper("retain", inner)}(value.{member});\n"
                 }
             }
         }
@@ -159,14 +155,14 @@ CEmitter {
         } else {
             "static"
         }
-        head = "{storage} void h_print{ty}(HWriter stream, {type_name(ty)} value)"
+        head = "{storage} void {helper("print", ty)}(HWriter stream, {type_name(ty)} value)"
         header += "{head};\n"
         source += "{head} \{\n"
         item = program.types[ty].element
         if compact.contains(ty) {
             inner = program.locals[program.types[ty].fields[0]].ty
             count = program.types[inner].variants.count
-            source += "    if (value == {count}) h_string(\"None\", stream);\n    else \{\n        h_string(\"Some(\", stream);\n        h_print{inner}(stream, value);\n        h_char(')', stream);\n    }\n"
+            source += "    if (value == {count}) h_string(\"None\", stream);\n    else \{\n        h_string(\"Some(\", stream);\n        {helper("print", inner)}(stream, value);\n        h_char(')', stream);\n    }\n"
         } else if family == "Flags" {
             source += "    h_whole(stream, value, false);\n"
         } else if program.types[ty].fixed > 0 {
@@ -247,7 +243,7 @@ CEmitter {
                     source += "    drop_{type_name(ty)}(&{name});\n"
                 }
                 else {
-                    source += "    h_drop{ty}({name});\n"
+                    source += "    {helper("drop", ty)}({name});\n"
                 }
             }
         }
@@ -256,11 +252,11 @@ CEmitter {
     release(id: I64) {
         ty = program.expressions[id].ty
         if owning.contains(ty) {
-            source += "    h_drop{ty}(t{id});\n"
+            source += "    {helper("drop", ty)}(t{id});\n"
         }
     }
 
     push_item(base: Text, id: I64) {
-        source += "    h_append({base}, &t{id}, sizeof t{id}, __builtin_FILE(), __builtin_LINE());\n"
+        source += "    h_push({type_name(program.expressions[id].ty)}, {base}, t{id});\n"
     }
 }

@@ -285,7 +285,7 @@ test atomic_c_handles_keep_the_pointer_type {
 }
 
 test large_atomic_values_are_exchanged_whole {
-    freed(`Triple { x: I64 y: I64 z: I64 }
+    source = `Triple { x: I64 y: I64 z: I64 }
 
     main {
         n = Atomic.new(Triple { x: 1 y: 2 z: 3 })
@@ -293,9 +293,14 @@ test large_atomic_values_are_exchanged_whole {
         print(other.swap(Triple { x: 4 y: 5 z: 6 }).z)
         print(n.load.x)
     }
-    `, `3
+    `
+    freed(source.clone(), `3
     4
     `)
+    // Apple clang 17 cannot read a field of an atomic value.
+    for line in generated_c(source).lines {
+        expect(not line.contains("atomic_") or line.ends_with(");") and not line.contains(")).x") and not line.contains(")).z"))
+    }
 }
 
 test tasks_are_lazy {
@@ -715,4 +720,58 @@ test shared_clone_and_drop_call_the_runtime_directly {
             expect(c.contains("{runtime}_{method}("))
         }
     }
+}
+
+test a_closure_with_a_weak_stays_on_its_thread {
+    head = `Node {
+        value: I64
+    }
+
+    Job {
+        run: I64 -> I64
+    }
+
+    post(inbox: Channel<I64 -> I64>, run: I64 -> I64) {
+        inbox.send(run);
+    }
+
+    main {
+        h = Heap.new(Node { value: 7 })
+        w = h.weak
+        inbox: Channel<I64 -> I64> = Channel.new
+        jobs: Channel<Job> = Channel.new
+        read: I64 -> I64 = a + w.value
+    `
+    refused = "the closure from line 18 holds a `Weak`, so it cannot go to another thread\n"
+    reject(head + `
+        inbox.send(read);
+    }
+    `, "main.hl:20:16: {refused}")
+    reject(head + `
+        post(inbox, read)
+    }
+    `, "main.hl:10:16: {refused}")
+    reject(head + `
+        jobs.send(Job { run: read });
+    }
+    `, "main.hl:20:15: {refused}")
+    reject(head + `
+        shared = Mutex.new(read)
+        print(1)
+    }
+    `, "main.hl:20:24: {refused}")
+    prints(head + `
+        k = 3
+        _ = inbox.send(a * k)
+        print(read(1))
+        inbox.receive.join {
+            Some(run) {
+                print(run(5))
+            }
+            None {}
+        }
+    }
+    `, `8
+    15
+    `)
 }

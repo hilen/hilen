@@ -1,0 +1,364 @@
+// The names of the types and the functions in std. A program that has the
+// same name gets `_2` behind it.
+STD_TYPES = ["Array" "Captured" "Dictionary" "FileInfo" "Heap" "MachineSample" "Option" "Option_Case" "Option_F64" "Option_I64" "Result" "Result_Captured" "Result_Case" "Result_FileInfo" "Result_Text" "Result_Text_list" "Result_U8_list" "Text" "TextView" "Time" "UnicodeRange"]
+
+free_name(wanted: Text, taken: Set<Text>) -> Text {
+    name = wanted.clone()
+    count = 2
+    while not taken.insert(name.clone()) {
+        name = "{wanted}_{count}"
+        count++
+    }
+    name
+}
+
+// A type like `Pair<I64, [Text]>` in the letters that a C name can have.
+spelled_name(name: Text) -> Text {
+    out = ""
+    for byte in name.bytes {
+        if lex_letter(byte) and byte < 128 or lex_digit(byte) {
+            out += letter(I64(byte))
+        } else if not out.is_empty and not out.ends_with("_") {
+            out += "_"
+        }
+    }
+    if out.ends_with("_") {
+        out = out.part(0, out.size - 2).clone()
+    }
+    out
+}
+
+small_letters(name: Text) -> Text {
+    out = ""
+    for byte in name.bytes {
+        if byte >= 'A' and byte <= 'Z' {
+            out += letter(I64(byte - 'A' + 'a'))
+        } else {
+            out += letter(I64(byte))
+        }
+    }
+    out
+}
+
+CEmitter {
+    spelled(ty: I64) -> Text {
+        if named.contains(ty) {
+            return named[ty].clone()
+        }
+        spellings.get(ty).value_or("H{ty}").clone()
+    }
+
+    spell_types {
+        for name in STD_TYPES { type_names.insert(name.clone()); }
+        for id in named.keys { type_names.insert(named[id].clone()); }
+        for ty = 0..program.types.count { spell(ty) }
+    }
+
+    spell(ty: I64) {
+        if ty < 0 or named.contains(ty) or spellings.contains(ty) {
+            return
+        }
+        item = program.types[ty].clone()
+        for inner in [item.fixed_element item.element item.key item.mapped item.heap] { spell(inner) }
+        for inner in payload_types(ty) { spell(inner) }
+        wanted = type_spelling(ty)
+        if wanted.is_empty or lex_digit(wanted.byte(0)) or wanted.size > 60 {
+            wanted = "H{ty}"
+        }
+        spellings[ty] = if ty <= LAST_BUILTIN {
+            wanted
+        } else {
+            free_name(wanted, type_names)
+        }
+    }
+
+    payload_types(ty: I64) -> [I64] {
+        found: [I64] = []
+        for fields in program.types[ty].payloads {
+            for field in fields { found.append(program.locals[field].ty) }
+        }
+        found
+    }
+
+    type_spelling(ty: I64) -> Text {
+        item = program.types[ty]
+        if ty <= LAST_BUILTIN {
+            return item.name.clone()
+        }
+        if item.fixed > 0 {
+            return "{spelled(item.fixed_element)}_{item.fixed}"
+        }
+        if item.element >= 0 {
+            return "{spelled(item.element)}_list"
+        }
+        if item.key >= 0 {
+            return "{spelled(item.key)}_{spelled(item.mapped)}_map"
+        }
+        if item.heap >= 0 {
+            return "{item.family}_{spelled(item.heap)}"
+        }
+        if item.family == "Option" or item.family == "Result" {
+            parts = [item.family.clone()]
+            for inner in payload_types(ty) { parts.append(spelled(inner)) }
+            // An error is a `Text` when the source does not name its type.
+            if item.family == "Result" and parts.last! == "Text" {
+                parts.pop!
+            }
+            return parts.join("_")
+        }
+        name = spelled_name(item.name)
+        if program.headers.is_empty {
+            name
+        } else {
+            "{name}_value"
+        }
+    }
+
+    pair_name(ty: I64) -> Text = "{spelled(ty)}_pair"
+
+    // The helper of a type that std has for every program.
+    shared_helper(kind: Text, ty: I64) -> Text {
+        if ty == TEXT_TYPE {
+            return "h_{kind}_text"
+        }
+        if ty < 0 or kind != "retain" and kind != "drop" {
+            return ""
+        }
+        item = program.types[ty]
+        if item.family == "Function" or item.family == "Weak" {
+            return "h_{kind}_{small_letters(item.family)}"
+        }
+        if kind == "retain" {
+            if item.family == "Heap" {
+                return "h_retain_heap"
+            }
+            if item.element >= 0 or item.key >= 0 {
+                return "h_retain_list"
+            }
+            return ""
+        }
+        if item.element == TEXT_TYPE {
+            return "h_drop_texts"
+        }
+        if item.element >= 0 and not owning.contains(item.element) or item.key >= 0 and not owning.contains(item.key) and not owning.contains(item.mapped) {
+            return "h_drop_list"
+        }
+        ""
+    }
+
+    helper(kind: Text, ty: I64) -> Text {
+        shared = shared_helper(kind.clone(), ty)
+        if not shared.is_empty {
+            return shared
+        }
+        "h_{kind}_{spelled(ty)}"
+    }
+}
+
+// Names that a function or a variable of a program cannot have in its C.
+C_TAKEN = ["main" "printf" "puts" "putchar" "malloc" "calloc" "realloc" "free" "exit" "abort" "memcpy" "memmove" "memset" "memcmp" "strlen" "strcmp" "strcpy" "strcat" "strchr" "strstr" "abs" "labs" "fabs" "floor" "ceil" "round" "trunc" "sqrt" "cbrt" "pow" "exp" "exp2" "log" "log2" "log10" "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "sinh" "cosh" "tanh" "hypot" "fmod" "fmin" "fmax" "index" "rindex" "signbit" "isnan" "isinf" "isalpha" "isdigit" "isspace" "tolower" "toupper" "gamma" "erf" "remainder" "scalb" "j0" "j1" "jn" "y0" "y1" "yn" "NAN" "INFINITY" "NULL" "EOF" "strerror" "size_t" "ptrdiff_t" "wchar_t" "max_align_t" "memory_order" "kill_dependency"]
+
+// The variables of the helpers that call functions of the program.
+HELPER_NAMES = ["work" "ptr" "out" "input" "inner" "slot" "state" "args" "argc" "argv" "env" "value" "self" "stream" "context" "result" "f" "test" "digit"]
+
+// A name of the writer itself, like `t12`, or a name of std.
+writer_name(name: Text) -> Bool {
+    for start in ["hilen_" "hl_" "h_" "j_" "tcp_" "double_hash" "float_hash" "atomic_" "ckd_" "int" "uint" "INT_" "INT8" "INT16" "INT32" "INT64" "INTMAX_" "INTPTR_" "UINT" "ATOMIC_" "HILEN_" "HL_" "H_" "OPTION_" "RESULT_" "SIZE_" "PTRDIFF_" "WCHAR_" "WINT_" "SIG_ATOMIC_" "drop_" "clone_" "hash_" "same_" "order_"] {
+        if name.starts_with(start) {
+            return true
+        }
+    }
+    for start in ["t" "v" "i" "at" "pair" "heap" "inside" "env" "raw" "r" "vars" "invalid" "length" "ticket" "listener" "found" "given" "bytes" "cancel" "g" "held" "more" "out" "output" "saved" "table" "why" "work"] {
+        if name.size > start.size and name.starts_with(start) {
+            digits = true
+            for i = start.size..name.size {
+                if not lex_digit(name.byte(i)) {
+                    digits = false
+                }
+            }
+            if digits {
+                return true
+            }
+        }
+    }
+    false
+}
+
+CEmitter {
+    plain_name(name: Text) -> Text {
+        wanted = spelled_name(name)
+        if wanted.is_empty or lex_digit(wanted.byte(0)) {
+            return "value"
+        }
+        if program.headers.is_empty and not c_reserved(wanted) and not writer_name(wanted) {
+            return wanted
+        }
+        "{wanted}_2"
+    }
+
+    // A function written in place is named by its variable, or by the function around it and its line.
+    closure_names -> [I64: Text] {
+        found: [I64: Text] = [:]
+        for step in program.statements {
+            if step.kind != SyntaxKind.Declare or step.args.is_empty {
+                continue
+            }
+            expr = program.expressions[step.args[0]]
+            if expr.kind == SyntaxKind.Lambda and expr.target >= 0 and program.functions[expr.target].lambda {
+                found[expr.target] = program.locals[step.local].name.clone()
+            }
+        }
+        for id = 0..program.functions.count {
+            f = program.functions[id].clone()
+            if f.lambda and not found.contains(id) {
+                found[id] = "{owner_name(f.site)}_line_{f.site.pos.line}"
+            }
+        }
+        found
+    }
+
+    owner_name(site: SourceSite) -> Text {
+        owner = "closure"
+        tree = program.files[site.file].tree
+        for f in program.functions {
+            if f.lambda or f.site.file != site.file or f.site.pos.offset >= site.pos.offset {
+                continue
+            }
+            if tree.tokens[tree.nodes[f.site.node].end - 1].end >= site.pos.offset {
+                owner = f.name.clone()
+            }
+        }
+        owner
+    }
+
+    spell_functions {
+        if not project.is_empty {
+            return
+        }
+        taken = C_TAKEN.set
+        for id in symbols.keys { taken.insert(symbols[id].clone()); }
+        for id = 0..program.functions.count {
+            f = program.functions[id].clone()
+            if f.foreign {
+                taken.insert(f.name)
+                taken.insert(f.c_release)
+                for option in ["symbol" "error"] { taken.insert(f.c_options.get(option).value_or("").clone()); }
+            }
+        }
+        for name in type_names.values { taken.insert(name.clone()); }
+        for id in linked.keys { taken.insert(linked[id].clone()); }
+        for ty in named.keys {
+            for i = 0..program.types[ty].variants.count { taken.insert(case_name(ty, i)); }
+        }
+        closures = closure_names
+        for id = 0..program.functions.count {
+            f = program.functions[id].clone()
+            if f.foreign or f.deferred or symbols.contains(id) or linked.contains(id) or not library_symbol(program, id).is_empty {
+                continue
+            }
+            if id == program.entry and f.name == "main" {
+                function_names[id] = free_name("hilen_main", taken)
+                continue
+            }
+            wanted = spelled_name(closures.get(id).value_or(f.name))
+            if constant_function(id) {
+                wanted = spelled_name(program.token(f.site).value)
+            }
+            if f.receiver >= 0 or f.static_owner >= 0 {
+                owner = if f.receiver >= 0 {
+                    program.locals[f.receiver].ty
+                } else {
+                    f.static_owner
+                }
+                label = if owner <= LAST_BUILTIN {
+                    small_letters(program.types[owner].name)
+                } else {
+                    spelled(owner)
+                }
+                wanted = "{label}_{wanted}"
+            }
+            for ty in f.arguments { wanted += "_{spelled(ty)}" }
+            wanted = if stands_apart(id) {
+                "hilen_fn_{spelled_name(program.files[f.site.file].package)}_{wanted}"
+            } else {
+                plain_name(wanted)
+            }
+            if HELPER_NAMES.contains(wanted) {
+                wanted += "_2"
+            }
+            function_names[id] = free_name(wanted, taken)
+        }
+        for id = 0..program.functions.count {
+            f = program.functions[id].clone()
+            if f.foreign or f.deferred {
+                continue
+            }
+            used = Set<Text>()
+            for param in f.params { spell_local(param, taken, used) }
+            spell_block(f.body, taken, used)
+        }
+    }
+
+    spell_local(id: I64, taken: Set<Text>, used: Set<Text>) {
+        if id < 0 or local_names.contains(id) {
+            return
+        }
+        wanted = plain_name(program.locals[id].name)
+        name = wanted.clone()
+        count = 2
+        while taken.contains(name) or used.contains(name) {
+            name = "{wanted}_{count}"
+            count++
+        }
+        used.insert(name.clone())
+        local_names[id] = name
+    }
+
+    loop_name(iterator: I64) -> Text = loop_names.get(iterator).value_or("i{iterator}").clone()
+
+    spell_block(block: I64, taken: Set<Text>, used: Set<Text>) {
+        if block < 0 {
+            return
+        }
+        for id in program.blocks[block].statements.clone() {
+            step = program.statements[id].clone()
+            if step.kind == SyntaxKind.Declare or step.kind == SyntaxKind.ForLoop or step.kind == SyntaxKind.EachLoop or step.kind == SyntaxKind.Guard and step.guard_new {
+                spell_local(step.local, taken, used)
+            }
+            if step.kind == SyntaxKind.EachLoop {
+                name = "i"
+                for letter in ["i" "j" "k" "n"] {
+                    if not used.contains(letter) and not taken.contains(letter) {
+                        name = letter.clone()
+                        break
+                    }
+                }
+                if used.insert(name.clone()) {
+                    loop_names[step.iterator] = name
+                }
+            }
+            for bindings in step.bindings {
+                for local in bindings { spell_local(local, taken, used) }
+            }
+            if step.destination >= 0 {
+                spell_expression(step.destination, taken, used)
+            }
+            for arg in step.args { spell_expression(arg, taken, used) }
+            for child in step.blocks { spell_block(child, taken, used) }
+        }
+    }
+
+    spell_expression(id: I64, taken: Set<Text>, used: Set<Text>) {
+        expr = program.expressions[id].clone()
+        if expr.target == ARRAY_MAP or expr.target == ARRAY_FIND or expr.target == ASYNC_CALL and program.token(expr.site).value == "update" {
+            for local in expr.fields { spell_local(local, taken, used) }
+        }
+        for bindings in expr.bindings {
+            for local in bindings { spell_local(local, taken, used) }
+        }
+        if expr.kind == SyntaxKind.Block {
+            spell_block(expr.target, taken, used)
+        }
+        for arg in expr.args { spell_expression(arg, taken, used) }
+    }
+}

@@ -173,7 +173,7 @@ test other_texts_get_another_name {
 }
 
 test the_runtime_includes_its_public_headers {
-    for name in ["array" "callbacks" "dictionary" "file" "function" "heap" "memory" "number" "option" "print" "process" "random" "result" "system" "text.hl" "thread" "time"] {
+    for name in ["array" "callbacks" "dictionary" "file" "memory" "number" "option" "print" "process" "random" "result" "system" "text.hl" "thread" "time" "values"] {
         expect(RUNTIME_STD_H.contains("#include \"{name}.h\""))
         found = false
         for file in runtime_files {

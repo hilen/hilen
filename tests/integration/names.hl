@@ -370,3 +370,129 @@ test recursive_void_cannot_come_from_the_caller {
     `, #`main.hl:1:1: cannot tell what `start` gives, every way through it needs what `start` gives. Write its type behind a `->`
     `#)
 }
+
+test a_variable_can_have_any_name_beside_a_loop_of_the_compiler {
+    freed(`main {
+        i = "b"
+        words = ["a" "b" "c"]
+        print(words.contains(i))
+        print(words.index_of(i))
+        print(words.join(i))
+        next = 3
+        numbers = [3 1 2]
+        print(numbers.sorted)
+        print(numbers.map(a + next))
+        print(numbers.find(a == next))
+        print(numbers.filter(a < next))
+        print(numbers.fold(next, a + b))
+        j = 2
+        input = 10
+        result = 1
+        print(numbers.map(fn(x: I64) -> I64 { return x * input + j + result }))
+        items = [5 4]
+        print(items.sorted)
+        print(items.sorted_by(a < b))
+        data = [7 8]
+        print(data.reversed)
+        print(data + items)
+        end = [1 2]
+        end += end
+        print(end)
+        pair = ["x" "y"].set
+        print(pair.union(["z"].set).count)
+        print(pair.remove("x"))
+    }
+    `, `true
+    Some(1)
+    abbbc
+    [1 2 3]
+    [6 4 5]
+    Some(3)
+    [1 2]
+    9
+    [33 13 23]
+    [4 5]
+    [4 5]
+    [8 7]
+    [7 8 5 4]
+    [1 2 1 2]
+    3
+    true
+    `)
+    prints(`Point { x: I64 }
+
+    Point {
+        text = "p{x}"
+    }
+
+    main {
+        i = 1
+        for row in [[1 2] [3 4]] {
+            for j in row {
+                print(row.map(a * i + j))
+            }
+        }
+        written = Point { x: 4 }
+        rendered = Point { x: 5 }
+        print(written)
+        print(rendered)
+    }
+    `, `[2 3]
+    [3 4]
+    [6 7]
+    [7 8]
+    p4
+    p5
+    `)
+}
+
+test a_name_of_a_c_macro_is_free_in_hilen {
+    prints(`Machine {
+        linux: I64
+        unix: Text
+        asm: I64
+    }
+
+    unreachable(size_t: I64) -> I64 = size_t + 1
+
+    offsetof(unix: I64) -> I64 = unix * 2
+
+    main {
+        linux = 3
+        asm = Machine { linux: linux unix: "u" asm: 4 }
+        print(asm)
+        print(unreachable(linux) + offsetof(asm.asm))
+    }
+    `, `Machine { linux: 3 unix: "u" asm: 4 }
+    12
+    `)
+}
+
+test a_function_can_have_the_name_of_a_variable_in_a_c_helper {
+    prints(`out(n: I64) -> I64 = n + 1
+
+    state(n: I64) -> I64 = n + 2
+
+    args(n: I64) -> I64 = n + 3
+
+    f(n: I64) -> I64 = n + 4
+
+    async work(n: I64) -> I64 = n + 5
+
+    async ptr(n: I64) -> I64 = n + 6
+
+    async main {
+        xs = [1 2]
+        print(xs.map(out))
+        print(xs.map(state))
+        print(xs.map(args))
+        print(xs.map(f))
+        print(work(1).await + ptr(1).await)
+    }
+    `, `[2 3]
+    [3 4]
+    [4 5]
+    [5 6]
+    13
+    `)
+}

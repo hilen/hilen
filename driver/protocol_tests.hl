@@ -201,7 +201,7 @@ test one_funnel_covers_all_instances_of_a_template {
     instances = 0
     for i = 0..lines.count {
         line = lines[i]
-        if not line.contains("_double(") or not line.ends_with(") \{") {
+        if not line.contains(" double_") or not line.ends_with(") \{") {
             continue
         }
         instances++

@@ -94,10 +94,85 @@ Resolver {
         Ok(function_type(inputs, output))
     }
 
+    // The type of a value that needs no `a` or `b` of a function written in place.
+    stored_type(index: I64) -> Result<I64> {
+        node = node_at(index)
+        if node.kind == SyntaxKind.Variable {
+            name = name_at(index)
+            if name == "a" or name == "b" {
+                return Ok(NO_INDEX)
+            }
+            slot = lookup(name.clone(), active)
+            if slot >= 0 {
+                return Ok(program.locals[slot].ty)
+            }
+            if receiver >= 0 {
+                return Ok(field_type(program.locals[receiver].ty, name))
+            }
+            return Ok(NO_INDEX)
+        }
+        if node.kind == SyntaxKind.Call {
+            if not node_at(node.parts[1]).parts.is_empty {
+                return Ok(NO_INDEX)
+            }
+            target = imported(index, 1, NO_INDEX)?
+            if target < 0 {
+                return Ok(NO_INDEX)
+            }
+            if program.functions[target].result < 0 {
+                resolve_function(target)?
+            }
+            return Ok(program.functions[target].result)
+        }
+        if node.kind != SyntaxKind.Member and node.kind != SyntaxKind.Index and node.kind != SyntaxKind.MethodCall {
+            return Ok(NO_INDEX)
+        }
+        owner = stored_type(node.parts[0])?
+        if owner < 0 {
+            return Ok(NO_INDEX)
+        }
+        if program.types[owner].heap >= 0 {
+            owner = program.types[owner].heap
+        }
+        if node.kind == SyntaxKind.Index {
+            for i = node_at(node.parts[1]).token..node.end {
+                word = program.files[file].tree.tokens[i]
+                if word.kind == LexKind.Ident and (word.value == "a" or word.value == "b") {
+                    return Ok(NO_INDEX)
+                }
+            }
+            if program.types[owner].mapped >= 0 {
+                return Ok(program.types[owner].mapped)
+            }
+            return Ok(program.types[owner].element)
+        }
+        name = name_at(index)
+        if node.kind == SyntaxKind.MethodCall {
+            if name == "clone" and node_at(node.parts[2]).parts.is_empty {
+                return Ok(owner)
+            }
+            return Ok(NO_INDEX)
+        }
+        Ok(field_type(owner, name))
+    }
+
+    field_type(owner: I64, name: Text) -> I64 {
+        for field in program.types[owner].fields {
+            if program.locals[field].name == name {
+                return program.locals[field].ty
+            }
+        }
+        NO_INDEX
+    }
+
     named_callback(index: I64) -> Result<I64> {
         node = node_at(index)
         if node.kind != SyntaxKind.Variable {
-            return Ok(NO_INDEX)
+            ty = stored_type(index)?
+            if ty < 0 or program.types[ty].family != "Function" {
+                return Ok(NO_INDEX)
+            }
+            return value(index)
         }
         name = name_at(index)
         slot = lookup(name.clone(), active)
@@ -107,6 +182,10 @@ Resolver {
                 return value(index)
             }
             return Ok(NO_INDEX)
+        }
+        stored = stored_type(index)?
+        if stored >= 0 and program.types[stored].family == "Function" {
+            return value(index)
         }
         target = imported(index, 1, NO_INDEX)?
         site = site_at(index)

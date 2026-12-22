@@ -113,3 +113,41 @@ test an_exclamation_on_a_value_of_reflection_is_decided_by_the_checker {
     `, #`main.hl:8:43: `!` found `None`
     `#)
 }
+
+test an_ignored_result_does_not_build {
+    save = `save(x: I64) -> Result {
+        if x > 0 {
+            return Err("disk full")
+        }
+        Ok
+    }
+    `
+    ignored = "this `Result` is ignored, add `?` to pass its error on or write `_ = ` in front to drop it"
+    reject(save + `
+    main {
+        save(1)
+        print("saved")
+    }
+    `, "main.hl:9:5: {ignored}\n")
+    reject(save + `
+    main {
+        if true {
+            save(1);
+        }
+        print("saved")
+    }
+    `, "main.hl:10:9: {ignored}\n")
+    reject(save + `
+    main {
+        save(1)
+    }
+    `, "main.hl:9:5: {ignored}\n")
+    prints(save + `
+    main {
+        _ = save(1)
+        save(0)?
+        print("saved")
+    }
+    `, `saved
+    `)
+}

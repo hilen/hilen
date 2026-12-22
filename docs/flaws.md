@@ -4,88 +4,56 @@ Each section names a flaw in the design of Hilen or its compiler and gives
 the proof. The programs build with the installed `hl`. The times are from an
 Apple M1 Pro under Linux.
 
-## A closure can carry a `Weak` to another thread
+## A `drop` or `text` method can free what is still in use
 
-A function type does not record what its closure captures. So
-[`thread_safe`](../compiler/async.hl#L8) cannot see a `Weak` inside a
-closure. It does refuse a `Weak` or a `Heap` in an array, a dictionary, a
-struct field, an `Option` or an enum case. The counts of
-[`HHeap`](../compiler/emit_runtime.hl#L35) are plain `size_t`. So 2 threads
-that copy or drop a `Weak` to the same heap lose updates of its count. A
-lost update frees the heap while it is still in use, or never frees it.
-
-This program has no `import C`:
+[`heap_loans.hl`](../compiler/heap_loans.hl) refuses a change of a heap
+while a part of it is still read, like a slice or the array that `map` runs
+over. It follows the calls that stand in the source. A `drop` method runs with
+no call in the source, and so does a `text` method behind `print`. So the rule
+does not see a change inside of them.
 
 ```hilen
-Node {
-    value: I64
+Bag {
+    items: [Text]
 }
 
-worker(inbox: Channel<I64 -> I64>) -> I64 {
-    total = 0
-    inbox.receive.join {
-        Some(f) {
-            for i = 0..200000 {
-                total += f(1)
-                again = f.clone()
-                total += again(0)
-            }
-        }
-        None {}
+Eraser {
+    bag: Weak<Bag>
+}
+
+Eraser {
+    drop {
+        bag.items = []
     }
-    total
+}
+
+clear(w: Weak<Bag>) {
+    eraser = Eraser { bag: w }
+    print("cleared")
+}
+
+note(w: Weak<Bag>, item: Text) -> Text {
+    clear(w)
+    item + "!"
 }
 
 main {
-    owner = Heap.new(Node { value: 7 })
-    link = owner.weak
-    other = owner.weak
-    reader: I64 -> I64 = if link.alive {
-        a
-    } else {
-        0
-    }
-    inbox: Channel<I64 -> I64> = Channel.new
-    job = Thread.spawn(inbox, worker)
-    inbox.send(reader)
-    count = 0
-    for i = 0..200000 {
-        copy = other.clone()
-        if copy.alive {
-            count++
-        }
-    }
-    print(count)
-    print(job.join)
+    h = Heap.new(Bag { items: ["one {1}" "two {2}"] })
+    w = h.weak
+    print(h.items.map(note(w, a)))
 }
 ```
 
-A plain `hl run main.hl` aborted in 6 of 20 runs with:
-
-```text
-free(): double free detected in tcache 2
-```
-
-`hl run -fsanitize=address -g main.hl` found a use after free in 2 of 5
-runs. The other 3 ended with a leak of 40 bytes. The addresses are cut and
-the paths are cut to the file name:
+`hl run -fsanitize=address -g main.hl` stops with a use after free. The
+paths are cut to the file name:
 
 ```text
 ERROR: AddressSanitizer: heap-use-after-free
-READ of size 8 thread T1
-    #0 in h_retain21 main.hl:509
-    #1 in h_fn2_closure main.hl:25
-freed by thread T0 here:
-    #1 in h_drop21 main.hl:514
-    #2 in h_fn1_main main.hl:38
+READ of size 5 thread T0
+    #2 in h_join values.h:162
+    #3 in note main.hl:22
+    #4 in hilen_main main.hl:28
 ```
-
-The main thread frees the heap at the end of its loop on line 38, while
-`owner` is still alive and the worker still holds the closure.
-`hl run -fsanitize=thread -g main.hl` reported 26 data races. In each one
-the main thread and the worker thread touch the heap with no lock. 25 are
-on the `weak` count. 1 is the main thread freeing the heap after the worker
-read it.
 
 ## The methods of built-in types live in the checker
 
@@ -115,39 +83,14 @@ main {
 main.hl:4:8: an array has no method `shrink_to_fit`
 ```
 
-## The compiler writes C in 3 ways with 2 runtimes
+## `std` has 2 kinds of text and array
 
-- [`emit_runtime.hl`](../compiler/emit_runtime.hl) holds a runtime as C
-  text, with `HArray`, `HHeap`, `HText` and `HClosure`.
-- `std/array.c` and `std/heap.c` hold a second runtime, with `Array` and
-  `Heap`.
-- [`standard_program`](../compiler/standard.hl#L41) is a third C writer. It
-  and its 5 helper files `compiler/standard_*.hl` are 1,498 lines. It writes
-  the C of a single-file program that passes its 11 checks of shape and the
-  checks in its helpers. Any other program goes to the main writer.
-
-The 2 heaps have different fields:
-
-```c
-typedef struct HHeap {
-    void *data;
-    size_t strong;
-    size_t weak;
-    size_t readers;
-    bool changing;
-} HHeap;
-
-typedef struct Heap {
-    int64_t weak;
-    bool live;
-    bool moved;
-    uint16_t busy;
-    alignas(max_align_t) unsigned char value[];
-} Heap;
-```
-
-A fix in one runtime does not reach the other. The race of the first section
-is in the count of `HHeap`.
+The C of a program uses `HText` and `HArray` of
+[`values.h`](../std/values.h). The C files of `std`, like
+[`text.c`](../std/text.c) and [`file.c`](../std/file.c), use `Text` and
+`Array`. The compiler turns one into the other at each call, with functions
+like `h_view` and `h_import_text`. So each value from `std` is made a second
+time, and a fix in one kind does not reach the other.
 
 ## `std` modules are found by scanning names
 
@@ -164,13 +107,12 @@ main {
 }
 ```
 
-`hl c main.hl | wc -l` gives 1,510 lines. The C holds 10 methods of `Time`
-from `std/time.hl`, like `year`, `month` and `weekday`. With `x` in place of
-`time` it gives 392 lines.
+The compiler reads and checks `std/time.hl` for this program. The C has no
+trace of it, because code that nothing uses is left out.
 
 ## A build reports only 1 error
 
-[`check_unit`](../compiler/bodies.hl#L607) returns at the first error in the
+[`check_unit`](../compiler/bodies.hl#L645) returns at the first error in the
 whole project. This file has 3 errors:
 
 ```hilen
@@ -240,10 +182,10 @@ separate the native build from checking and generating C.
   same, in [`ProgramExpr`](../compiler/program.hl#L72).
 - A type is 1 flat [`ProgramType`](../compiler/program.hl#L18) record where
   unused fields hold `-1`.
-- The kind of a type is a text compare like `family == "Option"`, in 144
+- The kind of a type is a text compare like `family == "Option"`, in 208
   places.
-- `Resolver` is spread over 44 files and `CEmitter` over 37.
+- `Resolver` is spread over 47 files and `CEmitter` over 35.
 
 Hilen has enums with payloads, but the compiler does not use them for its
 own nodes. So nothing catches a pass that forgets a case. That is what lets
-the code table of built-in methods and the 3 C writers keep growing.
+the code table of built-in methods keep growing.

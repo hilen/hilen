@@ -45,25 +45,17 @@ run_sample(path: Text, code: compiler.GeneratedC) -> Result<Captured> {
         root = resolve_path("../../..")?
     }
     headers = join_path(root, "tests/sources/emission/target/.c/emission-tests")
-    flags = ["-std=c23" "-iquote" headers.clone() "program.c" "{root}/std/core.c"]
-    if code.needs_runtime {
-        strip = if platform == "macos" {
-            "-Wl,-dead_strip"
-        } else {
-            "-Wl,--gc-sections"
-        }
-        flags = ["-std=c23" "-iquote" headers.clone() "-ffunction-sections" "-fdata-sections" "-pthread" strip "program.c"]
-        for file in ["core" "file" "host" "path" "process" "stack" "system" "random" "time" "shortest" "function" "heap" "dictionary" "array" "callbacks" "memory" "text" "tasks" "thread" "print"] {
-            flags.append("{root}/std/{file}.c")
-        }
+    strip = if platform == "macos" {
+        "-Wl,-dead_strip"
+    } else {
+        "-Wl,--gc-sections"
+    }
+    flags = ["-std=c23" "-iquote" headers.clone() "-ffunction-sections" "-fdata-sections" "-pthread" strip "program.c"]
+    for file in ["core" "file" "host" "path" "process" "overflow" "stack" "system" "random" "time" "shortest" "dictionary" "array" "callbacks" "memory" "text" "tasks" "thread" "print"] {
+        flags.append("{root}/std/{file}.c")
     }
     if not code.external_headers {
-        standard = if code.needs_runtime {
-            "-std=c23"
-        } else {
-            "-std=c11"
-        }
-        alone = capture_with("cc", [standard "-ffreestanding" "-nostdinc" "-isystem" compiler_headers? "-iquote" headers "-fsyntax-only" "program.c"], path, [:])?
+        alone = capture_with("cc", ["-std=c23" "-ffreestanding" "-nostdinc" "-isystem" compiler_headers? "-iquote" headers "-fsyntax-only" "program.c"], path, [:])?
         if alone.code != 0 {
             return Err("the C needs the C library: {alone.errors}")
         }
@@ -225,7 +217,7 @@ test bounds {
     compile_sample("main \{\n    print([1 2][2])\n}") {
         Ok(result) {
             expect(result.code == 1)
-            expect(result.errors == "error: the index 2 is out of range of an array of 2 elements\n")
+            expect(result.errors == "sample.hl:2: the index 2 is out of range of an array of 2 elements\n")
         }
         Err(why) {
             print(why)

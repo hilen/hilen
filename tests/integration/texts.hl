@@ -415,22 +415,22 @@ test a_place_out_of_a_text_stops_the_program {
     stopped(`main {
         print("ab".byte(2))
     }
-    `, `error: the byte 2 is out of range of a text of 2 bytes
+    `, `main.hl:2: the byte 2 is out of range of a text of 2 bytes
     `)
     stopped(`main {
         print("ab".part(1, 2))
     }
-    `, `error: the part 1 to 2 is out of range of a text of 2 bytes
+    `, `main.hl:2: the part 1 to 2 is out of range of a text of 2 bytes
     `)
     stopped(`main {
         print("aé".part(0, 1))
     }
-    `, `error: the part 0 to 1 of a text cuts a letter
+    `, `main.hl:2: the part 0 to 1 of a text cuts a letter
     `)
     stopped(`main {
         print(letter(55296))
     }
-    `, `error: 55296 is the number of no letter
+    `, `main.hl:2: 55296 is the number of no letter
     `)
 }
 
@@ -447,7 +447,7 @@ test texts_have_an_order {
     `)
 }
 
-test a_text_a_function_only_reads_comes_as_a_view {
+test a_text_a_function_only_reads_is_not_counted {
     source = `first(word: Text) -> Text = word.part(0, 0).clone()
 
     shout(word: Text) {
@@ -468,10 +468,11 @@ test a_text_a_function_only_reads_comes_as_a_view {
     ["x"]
     `)
     c = generated_c(source)
-    expect(c.contains(`static Text first(TextView word)`))
-    expect(c.contains(`first((TextView){"hey", 3})`))
-    expect(c.contains(`static void shout(Text *word)`))
-    expect(c.contains(`static Array keep(Text word)`))
+    expect(c.contains(`static HText first(HText word)`))
+    expect(c.contains(`first(h_text("hey"))`))
+    expect(c.contains(`static void shout(HText *word)`))
+    expect(c.contains(`static HArray *keep(HText word)`))
+    expect(not after(c, `static HText first(HText word) {`).split("}")[0].contains(`h_retain_text`))
 }
 
 test a_text_in_quotes_needs_no_block {
@@ -496,12 +497,12 @@ test a_text_in_quotes_needs_no_block {
     `)
     c = generated_c(source)
     expect(not c.contains(`Text_new(`))
-    expect(c.contains(`word = (Text){{"world", 5}, 0};`))
-    expect(c.contains(`(Person){ .name = (Text){{"Ann", 3}, 0} }`))
-    expect(c.contains(`((Text *)list.data)[1] = (Text){{"John", 4}, 0};`))
+    expect(c.contains(`HText word = h_text("world");`))
+    expect(c.contains(`(Person){.name = h_text("Ann")}`))
+    expect(c.contains(`h_list(HText, h_text("Ann"), h_text("John"), h_text("Bob"));`))
 }
 
-test a_local_that_keeps_its_text_in_quotes_is_a_view {
+test a_local_keeps_its_text_in_quotes_with_no_copy {
     source = `shout(word: Text) {
         print(word + "!")
     }
@@ -534,10 +535,10 @@ test a_local_that_keeps_its_text_in_quotes_is_a_view {
     ["k"]
     `)
     c = generated_c(source)
-    expect(c.contains(`TextView name = {"Ann", 3};`))
+    expect(c.contains(`HText name = h_text("Ann");`))
     expect(c.contains(`shout(name);`))
-    expect(c.contains(`Text grown = (Text){{"a", 1}, 0};`))
-    expect(c.contains(`Text kept = (Text){{"k", 1}, 0};`))
+    expect(c.contains(`HText grown = h_text("a");`))
+    expect(c.contains(`HText kept = h_text("k");`))
     expect(not c.contains(`Text_drop(name)`))
 }
 
@@ -569,13 +570,12 @@ test a_text_constant_is_a_c_constant_and_known_texts_join {
     Ann!
     `)
     c = generated_c(source)
-    expect(c.contains(`static const TextView GREETING = {"hello", 5};`))
-    expect(c.contains(`static const TextView FULL = {"hello world", 11};`))
-    expect(c.contains(`hilen_print_text_line(GREETING);`))
-    expect(c.contains(`(Person){ .name = (Text){GREETING, 0} }`))
-    expect(c.contains(`hilen_print_text_line((TextView){"hello!", 6});`))
-    expect(c.contains(`TextView both = {"ab", 2};`))
-    expect(c.contains(`Text_add(word, (TextView){"!", 1})`))
+    expect(c.contains(`hilen_print_text_line(h_view(h_text("hello")));`))
+    expect(c.contains(`hilen_print_text_line(h_view(h_text("hello world")));`))
+    expect(c.contains(`(Person){.name = h_text("hello")}`))
+    expect(c.contains(`HText both = h_text("ab");`))
+    expect(c.contains(`hilen_print_text_line(h_view(h_text("hello!")));`))
+    expect(c.contains(`h_join(word, h_text("!"))`))
 }
 
 test a_part_that_is_only_read_is_a_view {
@@ -619,13 +619,11 @@ test a_part_that_is_only_read_is_a_view {
       a b  a b
     `)
     c = generated_c(source)
-    expect(c.contains(`hilen_print_text_line(Text_trim_view(line.view));`))
-    expect(c.contains(`Text_part_view(line.view, 2, 2)`))
-    expect(c.contains(`Text_split_views(line.view, (TextView){" ", 1})`))
-    expect(c.contains(`Text_words_views(line.view)`))
-    expect(c.contains(`Text_lines_views((TextView){"x\ny", 3})`))
-    expect(c.contains(`Text kept = Text_trim(line.view);`))
-    expect(c.contains(`Text_add_assign(&other, given`))
+    expect(c.contains(`h_trim(line)`))
+    expect(c.contains(`h_Text_part_view(line, 2, 2)`))
+    expect(c.contains(`h_share_texts(Text_split_views(h_view(line), h_view(h_text(" "))), line)`))
+    expect(c.contains(`h_share_texts(Text_words_views(h_view(line)), line)`))
+    expect(not c.contains(`h_import_text`))
 }
 
 test every_text_is_freed {
@@ -713,7 +711,7 @@ test the_first_value_of_a_text_drops_nothing {
     bHello
     `)
     c = generated_c(source)
-    expect(c.contains(`Text message = Text_add(text, (TextView){" world!", 7});`))
-    expect(c.split(`Text_drop(message);`).count - 1 == 2)
-    expect(not c.contains(`message = (Text){};`))
+    expect(c.contains(`HText message = h_join(text, h_text(" world!"));`))
+    expect(c.split(`h_drop_text(message);`).count - 1 == 2)
+    expect(not c.contains(`message = (HText){0};`))
 }

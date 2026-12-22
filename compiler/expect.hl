@@ -36,7 +36,7 @@ CEmitter {
         condition = program.expressions[test_id].clone()
         if condition.kind != SyntaxKind.Comparison {
             value(test_id)?
-            source += "{line}    if (!t{test_id}) \{\n        hl_flush(HILEN_STREAM_OUTPUT);\n        h_string({message}, (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n        h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n        hl_exit(1);\n    }\n"
+            source += "{line}    if (!t{test_id}) \{\n        hl_flush(HILEN_STREAM_OUTPUT);\n        h_string({message}, H_ERR);\n        h_char('\\n', H_ERR);\n        hl_exit(1);\n    }\n"
             return Ok
         }
         parts = program.files[condition.site.file].tree.nodes[condition.site.node].parts.clone()
@@ -50,7 +50,7 @@ CEmitter {
             token = parts[i * 2 - 1]
             op = c_operator(program.files[condition.site.file].tree.tokens[token].kind)
             test = comparison_test(condition.args[i - 1], arg, op)
-            source += "{line}    if (!({test})) \{\n        hl_flush(HILEN_STREAM_OUTPUT);\n        h_string({message}, (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
+            source += "{line}    if (!({test})) \{\n        hl_flush(HILEN_STREAM_OUTPUT);\n        h_string({message}, H_ERR);\n"
             for j = 0..=i {
                 separator = if condition.args.count == 2 {
                     if j == 0 {
@@ -65,12 +65,12 @@ CEmitter {
                 } else {
                     ", "
                 }
-                source += "        h_string(\"{separator}\", (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
+                source += "        h_string(\"{separator}\", H_ERR);\n"
                 id = condition.args[j]
                 ty = program.expressions[id].ty
-                print_value(ty, "t{id}", true, "(HWriter)\{.stream = HILEN_STREAM_ERRORS}")
+                print_value(ty, "t{id}", true, "H_ERR")
             }
-            source += "        h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n        hl_exit(1);\n    }\n"
+            source += "        h_char('\\n', H_ERR);\n        hl_exit(1);\n    }\n"
         }
         Ok
     }

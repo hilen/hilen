@@ -105,11 +105,11 @@ CEmitter {
         item = type_name(program.types[program.expressions[expr.args[0]].ty].element)
         ty = type_name(expr.ty)
         source += "{line}    {ty} t{id} = t{initial};\n"
-        source += "    for (int64_t i = 0; i < {base}->count; i++) \{\n"
-        source += "        {item} input = (({item}*){base}->data)[i];\n        {ty} next = \{0};\n"
-        source += "        t{callback}.invoke(t{callback}.state, (void*[])\{&t{id}, &input}, &next);\n"
+        source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"
+        source += "        {item} h_input = (({item}*){base}->data)[h_i];\n        {ty} h_next = \{0};\n"
+        source += "        t{callback}.invoke(t{callback}.state, (void*[])\{&t{id}, &h_input}, &h_next);\n"
         release(id)
-        source += "        t{id} = next;\n    }\n"
+        source += "        t{id} = h_next;\n    }\n"
         Ok
     }
 
@@ -125,35 +125,35 @@ CEmitter {
         f = "t{callback}"
         source += line
         if expr.target == ARRAY_ORDER {
-            source += "    HArray *t{id} = h_copy{ty}({base});\n"
-            source += "    for (int64_t i = 1; i < t{id}->count; i++) \{\n"
-            source += "        {item} *items = t{id}->data;\n        {item} next = items[i];\n"
-            source += "        int64_t j = i;\n        while (j > 0) \{\n            bool before = false;\n"
-            source += "            {f}.invoke({f}.state, (void*[])\{&next, &items[j - 1]}, &before);\n"
-            source += "            if (!before) break;\n            items[j] = items[j - 1];\n            j--;\n        }\n"
-            source += "        items[j] = next;\n    }\n"
+            source += "    HArray *t{id} = {helper("copy", ty)}({base});\n"
+            source += "    for (int64_t h_i = 1; h_i < t{id}->count; h_i++) \{\n"
+            source += "        {item} *h_items = t{id}->data;\n        {item} h_next = h_items[h_i];\n"
+            source += "        int64_t h_j = h_i;\n        while (h_j > 0) \{\n            bool h_before = false;\n"
+            source += "            {f}.invoke({f}.state, (void*[])\{&h_next, &h_items[h_j - 1]}, &h_before);\n"
+            source += "            if (!h_before) break;\n            h_items[h_j] = h_items[h_j - 1];\n            h_j--;\n        }\n"
+            source += "        h_items[h_j] = h_next;\n    }\n"
         } else {
             find = expr.target == ARRAY_PREDICATE
             if find {
                 none = case_name(expr.ty, 1)
                 source += "    {result_ty} t{id} = \{.tag = {none}};\n"
             } else {
-                source += "    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n"
+                source += "    HArray *t{id} = h_array();\n"
             }
             output = type_name(program.types[program.expressions[callback].ty].output)
-            source += "    for (int64_t i = 0; i < {base}->count; i++) \{\n"
-            source += "        {item} input = (({item}*){base}->data)[i];\n        {output} result;\n"
-            source += "        {f}.invoke({f}.state, (void*[])\{&input}, &result);\n"
+            source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"
+            source += "        {item} h_input = (({item}*){base}->data)[h_i];\n        {output} h_result;\n"
+            source += "        {f}.invoke({f}.state, (void*[])\{&h_input}, &h_result);\n"
             if find {
                 some = case_name(expr.ty, 0)
                 field = program.types[expr.ty].fields[0]
-                source += "        if (result) \{\n"
+                source += "        if (h_result) \{\n"
                 if owning.contains(element) {
-                    source += "            h_retain{element}(input);\n"
+                    source += "            {helper("retain", element)}(h_input);\n"
                 }
-                source += "            t{id}.tag = {some};\n            t{id}.f{field} = input;\n            break;\n        }\n"
+                source += "            t{id}.tag = {some};\n            t{id}.f{field} = h_input;\n            break;\n        }\n"
             } else {
-                source += "        h_append(t{id}, &result, sizeof result, __builtin_FILE(), __builtin_LINE());\n"
+                source += "        h_append(t{id}, &h_result, sizeof h_result);\n"
             }
             source += "    }\n"
         }

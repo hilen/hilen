@@ -396,7 +396,7 @@ test a_wrong_index_or_key_stops_the_program {
         print(xs[3])
     }
     `, `1
-    `, `error: the index 3 is out of range of an array of 3 elements
+    `, `main.hl:4: the index 3 is out of range of an array of 3 elements
     `)
     reject(`main {
         xs: [F64] = [1 2 3]
@@ -408,7 +408,7 @@ test a_wrong_index_or_key_stops_the_program {
         d: [F64: F64] = [1: 2]
         print(d[2])
     }
-    `, `error: the dictionary has no such key
+    `, `main.hl:3: the dictionary has no such key
     `)
 }
 
@@ -525,7 +525,7 @@ test a_library_gives_and_takes_functions {
     `))
 }
 
-test text_keys_and_elements_use_the_text_callbacks {
+test text_keys_use_the_hash_of_std {
     source = `main {
         scores = ["Anna": 10]
         names = ["Anna" "Sam"]
@@ -537,9 +537,7 @@ test text_keys_and_elements_use_the_text_callbacks {
     true
     `)
     c = generated_c(source)
-    expect(c.contains(`.key_hash = Text_hash_callback`))
-    expect(c.contains(`.key_same = Text_same_callback`))
-    expect(c.split(`Text_same_callback`).count - 1 >= 2)
-    expect(not c.contains(`same_Text`))
-    expect(not c.contains(`hash_Text`))
+    expect(c.contains(`sizeof key, h_hash_text, h_same_text);`))
+    expect(not c.contains(`h_same_Text`))
+    expect(not c.contains(`h_hash_Text`))
 }

@@ -12,7 +12,7 @@ CEmitter {
             field = program.types[ty].payloads[0][0]
             source += line
             if owning.contains(ty) {
-                source += "    h_drop{ty}({base}.f{slot});\n"
+                source += "    {helper("drop", ty)}({base}.f{slot});\n"
             }
             source += "    {base}.f{slot} = ({label})\{.tag = {tag}, .f{field} = t{arg}};\n"
             return Ok
@@ -61,7 +61,7 @@ CEmitter {
         }
         array_option(id, expr.ty, checks.join(" && "), built)
         if owning.contains(expr.ty) {
-            source += "    h_retain{expr.ty}(t{id});\n"
+            source += "    {helper("retain", expr.ty)}(t{id});\n"
         }
         // Retain the borrowed fields before starting the new owner's lifetime.
         current = owner

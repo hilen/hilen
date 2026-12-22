@@ -140,6 +140,8 @@ TypedProgram {
     expressions: [ProgramExpr]
     entry: I64
     ownership: ProgramOwnership
+    sent_params: [I64] = []
+    weak_results: [I64] = []
 }
 
 TypedProgram {

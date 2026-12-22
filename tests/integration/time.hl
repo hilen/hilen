@@ -143,6 +143,6 @@ test a_part_too_big_for_a_date_stops_the_program {
         print(time(3000000000, 1, 1, 0, 0, 0))
     }
     `, `1
-    `, `error: the part 3000000000 of a time is too big
+    `, `main.hl:3: the part 3000000000 of a time is too big
     `)
 }

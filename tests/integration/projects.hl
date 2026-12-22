@@ -1128,3 +1128,73 @@ test a_library_gives_its_structs_and_functions_in_its_header {
     expect(runs[2].output.contains("#include \"geo/geo.h\"\n"))
     expect(not runs[2].output.contains("typedef struct Point"))
 }
+
+test a_compiled_library_tells_which_closures_go_to_a_thread {
+    main = `main {
+        h = Heap.new(post.Node { value: 7 })
+        w = h.weak
+        inbox: Channel<I64 -> I64> = Channel.new
+        read: I64 -> I64 = a + w.value
+    `
+    runs = project_steps([
+            "post/hilen.toml": `[package]
+            name = "post"
+            version = "1.0.0"
+            `
+            "post/export.hl": `later
+            reader
+            show
+            Node
+            `
+            "post/post.hl": `Node {
+                value: I64
+            }
+
+            later(inbox: Channel<I64 -> I64>, run: I64 -> I64) {
+                inbox.send(run);
+            }
+
+            reader(node: Weak<Node>) {
+                run: I64 -> I64 = a + node.value
+                run
+            }
+
+            show(run: I64 -> I64) {
+                print(run(1))
+            }
+            `
+            "app/hilen.toml": `[package]
+            name = "app"
+            [dependencies]
+            post = { lib = "../post/post.hllib" }
+            `
+            "app/main.hl": main + `
+                post.later(inbox, read)
+            }
+            `
+        ], [
+            ProjectStep.Invoke(["post"])
+            ProjectStep.Invoke(["app"])
+            ProjectStep.Write("app/main.hl" main + `
+                run = post.reader(h.weak)
+                _ = inbox.send(run)
+            }
+            `)
+            ProjectStep.Invoke(["app"])
+            ProjectStep.Write("app/main.hl" main + `
+                post.show(read)
+                run = post.reader(h.weak)
+                print(run(2))
+                post.later(inbox, a + 5)
+            }
+            `)
+            ProjectStep.Invoke(["run" "app"])
+    ])!
+    refused = "holds a `Weak`, so it cannot go to another thread\n"
+    expect(runs[0].code == 0)
+    expect(runs[1].errors == "app/main.hl:7:23: the closure from line 5 {refused}")
+    expect(runs[2].errors == "app/main.hl:8:20: the closure from a library {refused}")
+    expect(runs[3].output == `8
+    9
+    `)
+}

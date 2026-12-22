@@ -11,11 +11,7 @@ cache_folder -> Result<Text> {
 }
 
 compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolchain) -> Result<[Text]> {
-    arguments = if generated.needs_runtime {
-        ["-std=c23" "-ffunction-sections" "-fdata-sections" "-pthread"]
-    } else {
-        ["-std=c11"]
-    }
+    arguments = ["-std=c23" "-ffunction-sections" "-fdata-sections" "-pthread"]
     for flag in tools.flags { arguments.append(flag.clone()) }
     if tools.target == "macos" and flags.contains("-O0") {
         arguments.append("-Wl,-stack_size,0x4000000")
@@ -33,9 +29,7 @@ compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolcha
     for flag in flags { arguments.append(flag.clone()) }
     arguments += runtime_links(generated.libraries, flags, tools.target)?
     arguments.append("std/libhilen.a")
-    if generated.needs_runtime or mobile_target(tools.target) or tools.target == "web" or tools.target == "windows" {
-        for flag in tools.links { arguments.append(flag.clone()) }
-    }
+    for flag in tools.links { arguments.append(flag.clone()) }
     arguments.append("-lm")
     arguments.append("-o")
     arguments.append("program")

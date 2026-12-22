@@ -42,25 +42,6 @@ Resolver {
     }
 }
 
-COMPLEX_RUNTIME = `#include "std/complex.hl.h"
-static _Complex double h_power_complex(_Complex double base, _Complex double exponent) {
-    double r = __builtin_creal(exponent);
-    if (__builtin_cimag(exponent) == 0 && __builtin_isfinite(r) && r == __builtin_floor(r)) {
-        _Complex double result = 1;
-        double n = __builtin_fabs(r);
-        while (n > 0) {
-            if (__builtin_fmod(n, 2) != 0) result *= base;
-            n = __builtin_floor(n / 2);
-            if (n > 0) base *= base;
-        }
-        return r < 0 ? 1 / result : result;
-    }
-    if (__builtin_cabs(base) == 0 && r > 0) return 0;
-    return __builtin_cexp(__builtin_clog(base) * exponent);
-}
-
-`
-
 CEmitter {
     complex_arg(id: I64) -> Text {
         ty = program.expressions[id].ty

@@ -54,8 +54,7 @@ CEmitter {
         i = pending.count
         while i > 0 {
             i = i - 1
-            arg = pending[i].id
-            release(arg)
+            release(pending[i].id)
         }
         exits = program.ownership.early[id].clone()
         cleanup(exits)
@@ -145,7 +144,7 @@ CEmitter {
         if name == "seed" {
             source += "    hilen_seed({base});\n"
         } else if name == "clone" {
-            source += "    {ty} t{id} = {base};\n    h_retain{owner}(t{id});\n"
+            source += "    {ty} t{id} = {base};\n    {helper("retain", owner)}(t{id});\n"
         } else if name == "drop" {
             return Ok
         } else if name == "await" or name == "join" {
@@ -162,7 +161,7 @@ CEmitter {
                 source += "    hilen_join({base}, {output});\n"
             } else {
                 interrupt = name == "await"
-                source += "    hilen_task_wait({base}, {output}, {interrupt});\n"
+                source += "    h_task_wait({base}, {output}, {interrupt});\n"
                 if interrupt {
                     cancelled(id, expr)
                 }
@@ -209,7 +208,7 @@ CEmitter {
             if name == "update" {
                 local = expr.fields[0]
                 item = type_name(inner)
-                source += "    {item} v{local} = *({item}*)hilen_guard_value({guard});\n"
+                source += "    {item} {local_symbol(local)} = *({item}*)hilen_guard_value({guard});\n"
                 value(arg)?
                 hold(arg, false)
             }

@@ -378,9 +378,8 @@ test clone_and_drop_share_the_field_operations {
     expect(c.split(`static void clone_Note(`).count - 1 == 1)
     expect(c.split(`static void drop_Note(`).count - 1 == 1)
     expect(c.contains(`clone_Note(Note *self) {`))
-    expect(not c.contains(`clone_Note_callback`))
-    expect(not c.contains(`Note_clone`))
-    expect(not c.contains(`Note_drop`))
+    expect(c.split(`static void Note_clone(Note self) {`).count - 1 == 1)
+    expect(c.split(`static void Note_drop(Note self) {`).count - 1 == 1)
     freed(source, `clone hello
     hello
     drop hello

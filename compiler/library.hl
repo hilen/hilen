@@ -32,7 +32,7 @@ library_mode(p: TypedProgram, f: ProgramFunction, param: I64) -> AccessMode {
         return Change
     }
     for i = dots + 1..part.end - 1 {
-        if tree.tokens[i].kind == LexKind.Mut {
+        if tree.tokens[i].kind == LexKind.Mut or tree.tokens[i].kind == LexKind.Ampersand or tree.tokens[i - 1].kind == LexKind.Ampersand {
             continue
         }
         if tree.tokens[i].value == p.locals[param].name {

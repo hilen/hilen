@@ -20,7 +20,6 @@ CEmitter {
         if reads.is_empty and writes.is_empty {
             return Ok
         }
-        source += JSON_RUNTIME
         for ty in writes { source += "static inline void j_write{ty}(HJson *j, {type_name(ty)} v);\n" }
         for ty in reads { source += "static bool j_read{ty}(HJson *j, {type_name(ty)} *out);\n" }
         for ty in writes { write_json_type(ty) }
@@ -40,20 +39,20 @@ CEmitter {
             err = case_name(expr.ty, 1)
             success = program.types[expr.ty].fields[0]
             failure = program.types[expr.ty].fields[1]
-            source += "{line}    HJson {name} = \{.input = t{arg}};\n    {ty} t{id} = \{.tag = {ok}};\n"
+            source += "{line}    HJson {name} = \{.input = t{arg}, .file = __FILE__, .line = __LINE__};\n    {ty} t{id} = \{.tag = {ok}};\n"
             source += "    if (j_read{root}(&{name}, &t{id}.f{success})) \{\n"
             source += "        j_space(&{name});\n        if ({name}.at != {name}.input.size) j_expected(&{name}, \"the end of the text\");\n    }\n"
             source += "    if ({name}.error.size) \{\n"
             if owning.contains(root) {
-                source += "        h_drop{root}(t{id}.f{success});\n"
+                source += "        {helper("drop", root)}(t{id}.f{success});\n"
             }
             source += "        t{id} = ({ty})\{.tag = {err}, .f{failure} = {name}.error};\n    }\n"
         } else {
             pretty = expr.target == JSON_FORMAT
-            source += "{line}    HJson {name} = \{.pretty = {pretty}};\n"
+            source += "{line}    HJson {name} = \{.pretty = {pretty}, .file = __FILE__, .line = __LINE__};\n"
             source += "    j_write{root}(&{name}, t{arg});\n    HText t{id} = {name}.out;\n"
         }
-        source += "    h_drop{TEXT_TYPE}({name}.path);\n"
+        source += "    {helper("drop", TEXT_TYPE)}({name}.path);\n"
         Ok
     }
 
@@ -76,9 +75,9 @@ CEmitter {
                 "v"
             }
             if program.ownership.takes.contains(param) and owning.contains(ty) {
-                source += "    h_retain{ty}(v);\n"
+                source += "    {helper("retain", ty)}(v);\n"
             }
-            source += "    HText text = h_fn{method}_json({arg});\n    h_extend(&j->out, text.bytes, text.size);\n    h_drop{TEXT_TYPE}(text);\n"
+            source += "    HText text = {symbol_name(method)}({arg});\n    h_extend(&j->out, text.bytes, text.size);\n    {helper("drop", TEXT_TYPE)}(text);\n"
         } else if item.heap >= 0 {
             source += "    j_write{item.heap}(j, *({type_name(item.heap)}*)v->data);\n"
         } else if item.family == "Option" {
@@ -90,7 +89,7 @@ CEmitter {
             source += "    for (int64_t i = 0; i < v->count; i++) \{\n        j_item(j, &first);\n        j_index(j, i);\n"
             source += "        j_write{item.element}(j, (({type_name(item.element)}*)v->data)[i]);\n        j->path.size = path;\n    }\n    j_close(j, \"]\", first);\n"
         } else if item.key >= 0 {
-            source += "    bool first = true;\n    j_open(j, \"\{\");\n    HPair{ty} *items = v->data;\n"
+            source += "    bool first = true;\n    j_open(j, \"\{\");\n    {pair_name(ty)} *items = v->data;\n"
             source += "    for (int64_t i = 0; i < v->count; i++) \{\n        j_item(j, &first);\n"
             numeric = integer_type(item.key) or real_type(item.key)
             if numeric {

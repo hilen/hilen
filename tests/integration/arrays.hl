@@ -179,7 +179,7 @@ test reserve_takes_no_count_below_0 {
         bytes: [U8] = []
         bytes.reserve(-1)
     }
-    `, #`error: `reserve` takes a count from 0 on, not -1
+    `, #`main.hl:3: `reserve` takes a count from 0 on, not -1
     `#)
 }
 
@@ -188,19 +188,19 @@ test a_wrong_index_stops_the_program {
         xs = [1 2]
         xs.remove(5)
     }
-    `, `error: the index 5 is out of range of an array of 2 elements
+    `, `main.hl:3: the index 5 is out of range of an array of 2 elements
     `)
     stopped(`main {
         xs = [1 2]
         xs.insert(3, 5)
     }
-    `, `error: the index 3 is out of range of an array of 2 elements
+    `, `main.hl:3: the index 3 is out of range of an array of 2 elements
     `)
     stopped(`main {
         xs = [1 2]
         print(xs.slice(1, 2))
     }
-    `, `error: the slice 1 to 2 is out of range of an array of 2 elements
+    `, `main.hl:3: the slice 1 to 2 is out of range of an array of 2 elements
     `)
 }
 
@@ -260,19 +260,23 @@ test a_wrong_array_method_is_refused {
 test a_method_of_c_is_called_where_it_stands {
     source = `main {
         array = [1 2 3]
+        print(array.count)
         array.append(4)
         print(array.count)
         print(array.is_empty)
     }
     `
-    freed(source.clone(), `4
+    freed(source.clone(), `3
+    4
     false
     `)
     c = generated_c(source)
-    expect(c.contains(`Array_append(&array, &table_I64_list, &(int64_t){4});`))
-    expect(c.contains(`hilen_print_int64_line(array.count);`))
-    expect(c.contains(`hilen_print_bool_line(array.count == 0);`))
-    expect(not c.contains(`Array_I64_`))
+    expect(c.contains(`HArray *array = h_list(int64_t, 1, 2, 3);`))
+    expect(c.contains(`h_push(int64_t, array, 4);`))
+    expect(c.contains(`hilen_print_int64_line(array->count);`))
+    expect(c.contains(`hilen_print_bool_line(array->count == 0);`))
+    expect(c.contains(`h_drop_list(array);`))
+    expect(not c.contains(`h_drop_I64_list`))
 }
 
 test a_list_of_lists_takes_the_functions_of_the_standard_library {
@@ -298,18 +302,9 @@ test a_list_of_lists_takes_the_functions_of_the_standard_library {
     5
     `)
     c = generated_c(source)
-    expect(c.contains(`    .clone = Array_clone_callback,
-        .release = Array_drop_callback,
-        .write = Array_write_callback,
-        .inner = &table_I64_list,
-    `))
-    expect(c.contains(`    .write = hilen_write_int64_callback,
-    `))
-    expect(c.contains(`    .key_write = hilen_write_text_callback,
-    `))
-    expect(c.contains(`    .release = Heap_drop_callback,
-        .inner = &table_Node_list,
-    `))
-    expect(not c.contains(`in_place`))
-    expect(not c.contains(`static void write_`))
+    expect(c.contains(`h_drop_list(((HArray **)value->data)[i]);`))
+    expect(c.contains(`return h_find_pair(map, &key, sizeof(Text_I64_list_map_pair), sizeof key, h_hash_text, h_same_text);`))
+    expect(c.contains(`h_drop_Heap_Node_list(nodes);`))
+    expect(not c.contains(`h_drop_I64_list(`))
+    expect(not c.contains(`h_drop_Text(`))
 }

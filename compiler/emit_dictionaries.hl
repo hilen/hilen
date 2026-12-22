@@ -35,46 +35,75 @@ CEmitter {
         checks.join(" && ")
     }
 
+    // The C that gives the hash of a key, or nothing for a type whose keys are compared one by one.
+    key_hash(ty: I64) -> Text {
+        if ty == TEXT_TYPE {
+            return "h_hash_text"
+        }
+        if hashes.contains(ty) and equalities.contains(ty) {
+            return "hash_{type_name(ty)}(key)"
+        }
+        if equalities.contains(ty) {
+            return ""
+        }
+        if ty == WIDE_TYPE or ty == WIDE_UNSIGNED_TYPE {
+            return "h_hash_bits((uint64_t)*(const {type_name(ty)} *)key ^ (uint64_t)(*(const {type_name(ty)} *)key >> 64))"
+        }
+        plain = integer_type(ty) or ty == BOOL_TYPE or not program.types[ty].variants.is_empty and program.types[ty].payloads.is_empty
+        if plain {
+            return "h_hash_bits((uint64_t)*(const {type_name(ty)} *)key)"
+        }
+        ""
+    }
+
     dictionary_helpers(ty: I64) {
         key = program.types[ty].key
         mapped = program.types[ty].mapped
         key_type = type_name(key)
         value_type = type_name(mapped)
-        pair = "HPair{ty}"
+        pair = "{pair_name(ty)}"
         header += "typedef struct {pair} \{\n    {key_type} key;\n    {value_type} value;\n} {pair};\n"
-        find = "{pair} *h_find{ty}(HArray *map, {key_type} key)"
-        compare = same_key(key, "pairs[i].key", "key")
-        if key == TEXT_TYPE {
-            compare = "Text_same_callback(&(Text)\{.view = h_view(pairs[i].key)}, &(Text)\{.view = h_view(key)})"
+        find = "{pair} *{helper("find", ty)}(HArray *map, {key_type} key)"
+        hash = key_hash(key)
+        if hash.is_empty {
+            compare = same_key(key, "pairs[i].key", "key")
+            source += "static {find} \{\n    {pair} *pairs = map->data;\n"
+            source += "    for (int64_t i = 0; i < map->count; i++) \{\n        if ({compare}) return &pairs[i];\n    }\n    return NULL;\n}\n\n"
+        } else {
+            same = "h_same_text"
+            if key != TEXT_TYPE {
+                same = helper("same", key)
+                if hashed_keys.insert(key) {
+                    test = same_key(key, "(*(const {key_type} *)one)", "(*(const {key_type} *)two)")
+                    source += "static inline bool {same}(const void *one, const void *two) \{\n    return {test};\n}\n\n"
+                    source += "static inline uint64_t {helper("hash", key)}(const void *key) \{\n    return {hash};\n}\n\n"
+                }
+            }
+            source += "static inline {find} \{\n"
+            source += "    return h_find_pair(map, &key, sizeof({pair}), sizeof key, {helper("hash", key)}, {same});\n}\n\n"
         }
-        source += "static {find} \{\n    {pair} *pairs = map->data;\n"
-        if hashes.contains(key) and equalities.contains(key) {
-            source += "    uint64_t hash = hash_{key_type}(&key);\n"
-            compare = "hash_{key_type}(&pairs[i].key) == hash && ({compare})"
-        }
-        source += "    for (int64_t i = 0; i < map->count; i++) \{\n        if ({compare}) return &pairs[i];\n    }\n    return NULL;\n}\n\n"
-        source += "static void h_put{ty}(HArray *map, {pair} pair, const char *file, int line) \{\n"
-        source += "    {pair} *old = h_find{ty}(map, pair.key);\n    if (old) \{\n"
+        source += "static void {helper("put", ty)}(HArray *map, {pair} pair) \{\n"
+        source += "    {pair} *old = {helper("find", ty)}(map, pair.key);\n    if (old) \{\n"
         if owning.contains(key) {
-            source += "        h_drop{key}(old->key);\n"
+            source += "        {helper("drop", key)}(pair.key);\n"
         }
         if owning.contains(mapped) {
-            source += "        h_drop{mapped}(old->value);\n"
+            source += "        {helper("drop", mapped)}(old->value);\n"
         }
-        source += "        *old = pair;\n    } else \{\n        h_append(map, &pair, sizeof pair, file, line);\n    }\n}\n\n"
-        source += "static HArray *h_keys{ty}(HArray *map, const char *file, int line) \{\n"
-        source += "    HArray *keys = h_array(file, line);\n    {pair} *pairs = map->data;\n"
+        source += "        old->value = pair.value;\n    } else \{\n        h_append(map, &pair, sizeof pair);\n    }\n}\n\n"
+        source += "static HArray *{helper("keys", ty)}(HArray *map) \{\n"
+        source += "    HArray *keys = h_array();\n    {pair} *pairs = map->data;\n"
         source += "    for (int64_t i = 0; i < map->count; i++) \{\n"
         if owning.contains(key) {
-            source += "        h_retain{key}(pairs[i].key);\n"
+            source += "        {helper("retain", key)}(pairs[i].key);\n"
         }
-        source += "        h_append(keys, &pairs[i].key, sizeof pairs[i].key, file, line);\n    }\n    return keys;\n}\n\n"
+        source += "        h_append(keys, &pairs[i].key, sizeof pairs[i].key);\n    }\n    return keys;\n}\n\n"
     }
 
     dictionary_print(ty: I64) {
         key = program.types[ty].key
         mapped = program.types[ty].mapped
-        source += "    HPair{ty} *pairs = value->data;\n    h_char('[', stream);\n    if (!value->count) h_char(':', stream);\n"
+        source += "    {pair_name(ty)} *pairs = value->data;\n    h_char('[', stream);\n    if (!value->count) h_char(':', stream);\n"
         if key == TEXT_TYPE {
             source += "    int64_t *order = h_text_order(value, sizeof *pairs);\n"
         }
@@ -94,7 +123,7 @@ CEmitter {
     }
 
     put(ty: I64, base: Text, key: I64, item: I64) {
-        source += "    h_put{ty}({base}, (HPair{ty})\{.key = t{key}, .value = t{item}}, __builtin_FILE(), __builtin_LINE());\n"
+        source += "    {helper("put", ty)}({base}, ({pair_name(ty)})\{.key = t{key}, .value = t{item}});\n"
     }
 
     dictionary_get(id: I64, expr: ProgramExpr, line: Text) -> Result {
@@ -104,7 +133,7 @@ CEmitter {
         base = place(owner)?
         value(key)?
         hold(key, false)
-        source += "{line}    HPair{ty} *pair{id} = h_find{ty}({base}, t{key});\n"
+        source += "{line}    {pair_name(ty)} *pair{id} = {helper("find", ty)}({base}, t{key});\n"
         if expr.target == -2 {
             source += "    bool t{id} = pair{id} != NULL;\n"
         } else {
@@ -115,7 +144,7 @@ CEmitter {
             source += "    {name} t{id} = \{.tag = {none}};\n    if (pair{id}) \{\n"
             source += "        t{id}.tag = {some};\n        t{id}.f{field} = pair{id}->value;\n"
             if owning.contains(expr.ty) {
-                source += "        h_retain{expr.ty}(t{id});\n"
+                source += "        {helper("retain", expr.ty)}(t{id});\n"
             }
             source += "    }\n"
         }

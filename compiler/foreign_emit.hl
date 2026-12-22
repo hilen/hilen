@@ -22,9 +22,9 @@ CEmitter {
             field = "{slot}.f{program.types[ty].payloads[0][0]}"
             source += "    {slot}.tag = {valid} ? {some} : {none};\n    if ({valid}) \{\n"
         } else if options.contains("invalid") {
-            source += "    if (!({valid})) h_fail(__builtin_FILE(), __builtin_LINE(), \"invalid native handle\");\n"
+            source += "    if (!({valid})) h_error(\"invalid native handle\");\n"
         } else {
-            source += "    hilen_refuse_null({raw}, \"{name}\");\n"
+            source += "    h_refuse_null({raw}, \"{name}\");\n"
         }
         if c_inner(ty) == TEXT_TYPE {
             source += "    h_extend(&{field}, {raw}, __builtin_strlen({raw}));\n"
@@ -146,7 +146,7 @@ CEmitter {
                 fields = program.types[ty].fields.clone()
                 native_name = program.types[ty].c_options["listener"].clone()
                 source += "    HNativeListener *listener{arg} = hl_alloc(sizeof(HNativeListener) + sizeof(HFunction *) * {fields.count});\n"
-                source += "    if (!listener{arg}) h_fail(__builtin_FILE(), __builtin_LINE(), \"out of memory\");\n    h_native_link({owner})->buffer = listener{arg};\n    listener{arg}->owner = {owner};\n"
+                source += "    if (!listener{arg}) h_error(\"out of memory\");\n    h_native_link({owner})->buffer = listener{arg};\n    listener{arg}->owner = {owner};\n"
                 table: [Text] = []
                 for j = 0..fields.count {
                     field = fields[j]
@@ -235,11 +235,11 @@ CEmitter {
             if program.types[ty].c_options.contains("drop") {
                 text += ".raw"
                 if program.types[ty].c_options.contains("destroyed") {
-                    source += "    if (!t{arg}.owner->alive) h_fail(__builtin_FILE(), __builtin_LINE(), \"native object was destroyed\");\n"
+                    source += "    if (!t{arg}.owner->alive) h_error(\"native object was destroyed\");\n"
                 }
                 if param.c_take {
                     taken.append(arg)
-                    source += "    if (t{arg}.owner->refs != 1 || t{arg}.owner->links) h_fail(__builtin_FILE(), __builtin_LINE(), \"native handle still borrowed\");\n"
+                    source += "    if (t{arg}.owner->refs != 1 || t{arg}.owner->links) h_error(\"native handle still borrowed\");\n"
                 }
             } else if ty == TEXT_TYPE {
                 source += "    Text held{arg} = \{0};\n"
@@ -291,17 +291,17 @@ CEmitter {
             if native_subscriptions.insert(expr.target) {
                 header += "typedef struct {ticket} \{\n    HNativeSubscription base;\n    {type_name(parent_ty)} owner;\n} {ticket};\n"
                 header += "static void cancel{expr.target}(HNativeSubscription *base);\n"
-                remaining += "static void cancel{expr.target}(HNativeSubscription *base) \{\n    {ticket} *ticket = ({ticket} *)base;\n    {remove}(ticket->owner.raw, &base->callback);\n    h_drop{parent_ty}(ticket->owner);\n}\n\n"
+                remaining += "static void cancel{expr.target}(HNativeSubscription *base) \{\n    {ticket} *ticket = ({ticket} *)base;\n    {remove}(ticket->owner.raw, &base->callback);\n    {helper("drop", parent_ty)}(ticket->owner);\n}\n\n"
             }
-            source += "    {ticket} *ticket{id} = hl_alloc(sizeof *ticket{id});\n    if (!ticket{id}) h_fail(__builtin_FILE(), __builtin_LINE(), \"out of memory\");\n"
-            source += "    ticket{id}->base = (HNativeSubscription)\{t{callback}, cancel{expr.target}};\n    ticket{id}->owner = t{parent};\n    h_retain{parent_ty}(t{parent});\n    h_retain{program.expressions[callback].ty}(t{callback});\n"
+            source += "    {ticket} *ticket{id} = hl_alloc(sizeof *ticket{id});\n    if (!ticket{id}) h_error(\"out of memory\");\n"
+            source += "    ticket{id}->base = (HNativeSubscription)\{t{callback}, cancel{expr.target}};\n    ticket{id}->owner = t{parent};\n    {helper("retain", parent_ty)}(t{parent});\n    {helper("retain", program.expressions[callback].ty)}(t{callback});\n"
             source += "    {call};\n    {ty} t{id} = \{.raw = &ticket{id}->base, .owner = h_native_owner()};\n"
         } else if options.contains("failure") {
             native_result(id, expr.ty, func.clone(), call)
         } else if options.contains("length") {
             element = type_name(program.types[expr.ty].element)
-            source += "    const {element} *raw{id} = {call};\n    if (length{id} && !raw{id}) h_fail(__builtin_FILE(), __builtin_LINE(), \"null native buffer\");\n"
-            source += "    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n    h_reserve(t{id}, length{id}, sizeof *raw{id});\n    if (length{id}) __builtin_memcpy(t{id}->data, raw{id}, length{id} * sizeof *raw{id});\n    t{id}->count = length{id};\n"
+            source += "    const {element} *raw{id} = {call};\n    if (length{id} && !raw{id}) h_error(\"null native buffer\");\n"
+            source += "    HArray *t{id} = h_array();\n    h_reserve(t{id}, length{id}, sizeof *raw{id});\n    if (length{id}) __builtin_memcpy(t{id}->data, raw{id}, length{id} * sizeof *raw{id});\n    t{id}->count = length{id};\n"
             if not func.c_release.is_empty {
                 source += "    {func.c_release}((void *)raw{id});\n"
             }
@@ -327,7 +327,7 @@ CEmitter {
                 source += "    if (t{id}.tag == {case_name(expr.ty, 0)}) \{\n"
             }
             parent = program.expressions[owner_arg].ty
-            source += "    h_retain{parent}(t{owner_arg});\n    h_native_copy({child}.owner, &t{owner_arg}, sizeof t{owner_arg});\n    {child}.owner->links->release = h_release_native{parent};\n"
+            source += "    {helper("retain", parent)}(t{owner_arg});\n    h_native_copy({child}.owner, &t{owner_arg}, sizeof t{owner_arg});\n    {child}.owner->links->release = h_release_native{parent};\n"
             if expr.ty != inner {
                 source += "    }\n"
             }
@@ -335,7 +335,7 @@ CEmitter {
         source += restore
         for arg in taken {
             if options.contains("transfer") and options["transfer"] == "success" {
-                source += "    if (t{id}.tag == RESULT_ERR) h_drop{program.expressions[arg].ty}(t{arg});\n    else "
+                source += "    if (t{id}.tag == RESULT_ERR) {helper("drop", program.expressions[arg].ty)}(t{arg});\n    else "
             }
             source += "    \{ h_native_free(t{arg}.owner); }\n"
         }
@@ -345,7 +345,7 @@ CEmitter {
             item = program.expressions[arg].ty
             item_type = type_name(item)
             if owning.contains(item) {
-                source += "    h_drop{item}({slot});\n"
+                source += "    {helper("drop", item)}({slot});\n"
             }
             source += "    {slot} = ({item_type})\{0};\n"
             release_name = program.locals[func.params[i]].c_release.clone()

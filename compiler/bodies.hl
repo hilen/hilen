@@ -390,6 +390,9 @@ Resolver {
                             program.functions[function_id].literal_result = expr
                         }
                         program.functions[function_id].result = result
+                        if program.functions[function_id].name == "main" {
+                            kept_result(node.parts[0], result)?
+                        }
                         if program.functions[function_id].name == "main" and result != UNIT_TYPE and result != BYTE_TYPE {
                             return Err(error_at(node.parts[0], "`main` can only give a `U8` exit code, end this line with `;` to discard the value"))
                         }
@@ -417,6 +420,7 @@ Resolver {
                         if program.types[program.expressions[expr].ty].family == "Future" {
                             return Err(error_at(node.parts[0], "unused future"))
                         }
+                        kept_result(node.parts[0], program.expressions[expr].ty)?
                         if kind == SyntaxKind.Tail and loops > 0 and inner.kind == SyntaxKind.Variable and program.expressions[expr].ty != UNIT_TYPE {
                             return Err(error_at(node.parts[0], "a loop gives no value, end this line with `;`"))
                         }
@@ -434,6 +438,13 @@ Resolver {
         id = program.statements.count
         program.statements.append(ProgramStmt { iterator: iterator bindings: bindings patterns: patterns tags: tags destination: destination compound: compound kind: kind site: site local: slot inclusive: inclusive args: args blocks: blocks })
         Ok(id)
+    }
+
+    kept_result(index: I64, ty: I64) -> Result {
+        if program.types[ty].family == "Result" {
+            return Err(error_at(index, "this `Result` is ignored, add `?` to pass its error on or write `_ = ` in front to drop it"))
+        }
+        Ok
     }
 
     missing_result(token: I64) -> Text {
@@ -622,6 +633,7 @@ Resolver {
         check_public_names?
         validate_keys?
         validate_atomics?
+        validate_closures?
         Ok
     }
 }

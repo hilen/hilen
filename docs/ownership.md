@@ -41,5 +41,22 @@ boundaries. An end before the start gives an empty range.
 
 Nested slices borrow from the original owner. The owner can change or
 move after the last read. A named slice of a temporary keeps the owner
-alive in the same block. Use `.clone()` to change the slice, return it,
-store it in an owning collection or keep a slice of a field in a heap.
+alive in the same block. Use `.clone()` to change the slice, return it
+or store it in an owning collection.
+
+A slice of a field in a heap can be read until something changes that field
+or the whole value. The same holds for an element with a name, like
+`first = h.items[0]`. A program that reads one after such a change does not
+build, and the error names the line that needs a `.clone()`. The rule looks
+at the type, so a change of another heap that holds the same type counts too.
+
+The function of `map`, `filter`, `find`, `any`, `all` and `fold` cannot
+change the array it runs over. Write `h.items.clone().map(..)` when it has to.
+A `for` loop over an array in a heap stops the program with an error when
+its body changes that heap.
+
+## Threads
+
+A closure that holds a `Weak` stays on its thread. The build refuses to send
+it to a channel or to another thread, also when a function in between takes
+it as a parameter.

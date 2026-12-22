@@ -88,14 +88,14 @@ test a_compound_form_stops_where_its_binary_operator_stops {
         x--
         print(x)
     }
-    `, "error: the result of `-` does not fit a `U8`, which holds 0 to 255\n")
+    `, "main.hl:3: the result of `-` does not fit a `U8`, which holds 0 to 255\n")
     stopped(`main {
         x = 7
         zero = 0
         x /= zero
         print(x)
     }
-    `, "error: division by 0\n")
+    `, "main.hl:4: division by 0\n")
 }
 
 test a_compound_form_works_on_complex_numbers {
