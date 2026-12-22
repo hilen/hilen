@@ -24,7 +24,7 @@ CLine {
     closes: Bool = false
 }
 
-// A line like `HText t4 = name;`.
+// A line like `Text t4 = name;`.
 CDeclaration {
     name: Text
     kind: Text
@@ -50,7 +50,7 @@ tame_function(name: Text) -> Bool {
     if quiet_function(name) {
         return true
     }
-    tame = ["h_trim" "h_share_texts" "h_join" "h_add" "h_append" "h_push" "h_format" "h_list" "h_extend" "h_bytes" "h_char" "h_string" "h_quote" "h_whole" "h_real" "h_copy_text" "h_retain_text" "h_drop_text" "h_array" "h_reserve" "h_Text_part_view" "h_Array_slice_view" "h_import_text" "h_error" "hl_exit" "Text_add"]
+    tame = ["h_trim" "h_share_texts" "h_join" "h_add" "h_append" "h_push" "h_format" "h_list" "h_extend" "h_bytes" "h_char" "h_string" "h_quote" "h_whole" "h_real" "h_copy_text" "h_retain_text" "h_drop_text" "h_array" "h_reserve" "h_Text_part_view" "h_Array_slice_view" "h_take_array" "h_error" "hl_exit" "Text_add"]
     tame.contains(name) or name.starts_with("hilen_print_")
 }
 
@@ -617,7 +617,7 @@ CTidy {
         head.contains("->") or head.contains("*") or head.contains("(")
     }
 
-    // `HText name = t4;` gives the value its name from the start.
+    // `Text name = t4;` gives the value its name from the start.
     name_value(id: I64) {
         item = lines[id].declaration
         item {
@@ -941,7 +941,7 @@ CTidy {
         }
     }
 
-    // `HArray *xs = h_array();` and the values right behind it are 1 list.
+    // `Array *xs = h_array();` and the values right behind it are 1 list.
     lists {
         for id = 0..lines.count {
             if lines[id].gone or not lines[id].text.ends_with(" = h_array();") {
@@ -983,7 +983,7 @@ CTidy {
             if values.is_empty {
                 continue
             }
-            lines[id].text = "    HArray *{name} = h_list({kind}, {values.join(", ")});"
+            lines[id].text = "    Array *{name} = h_list({kind}, {values.join(", ")});"
             read(id)
             for at in taken { lines[at].gone = true }
         }

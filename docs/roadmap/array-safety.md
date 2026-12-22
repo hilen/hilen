@@ -1,8 +1,11 @@
 # Prove memory safety for Array
 
-[Array](../../std/array.c) grows its buffer without checking for
-size overflow or allocation failure. Indexing returns an address that
-can become invalid when the buffer moves.
+[Array](../../std/array.h) and [Text](../../std/text.h) each have one
+representation shared by generated code and the standard library.
+[Array growth](../../std/array.c) checks the allocation size and result.
+A resize can invalidate an element address. A slice held by generated
+code retains its owner. A borrowed view in the standard library relies
+on the caller to keep storage alive and stable.
 
 Prove that every sequence of calls that follows the rules below
 is memory safe, regardless of its length.

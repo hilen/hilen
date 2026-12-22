@@ -25,7 +25,7 @@ CEmitter {
             inner = item.element
             element = type_name(inner)
             source += "    if (!j_take(j, '[')) return j_expected(j, \"an array\");\n"
-            source += "    HArray *a = *out = h_array();\n    if (j_take(j, ']')) return true;\n"
+            source += "    Array *a = *out = h_array();\n    if (j_take(j, ']')) return true;\n"
             source += "    size_t path = j->path.size;\n    for (;;) \{\n        j_index(j, a->count);\n"
             source += "        {element} next = \{0};\n        h_append(a, &next, sizeof next);\n"
             source += "        if (!j_read{inner}(j, &(({element}*)a->data)[a->count - 1])) return false;\n"
@@ -54,7 +54,7 @@ CEmitter {
             }
         }
         source += "    if (!j_take(j, '}')) for (;;) \{\n"
-        source += "        HText key = \{0};\n        if (!j_string(j, &key)) \{ h_drop_text(key); return false; }\n"
+        source += "        Text key = \{0};\n        if (!j_string(j, &key)) \{ h_drop_text(key); return false; }\n"
         source += "        j_space(j);\n        if (!j_take(j, ':')) \{ h_drop_text(key); return j_expected(j, \"\\140:\\140\"); }\n"
         for field in item.fields {
             slot = program.locals[field].clone()
@@ -92,7 +92,7 @@ CEmitter {
         source += "    if (!j_take(j, '\{')) return j_expected(j, \"an object\");\n    *out = h_array();\n"
         source += "    if (j_take(j, '}')) return true;\n    for (;;) \{\n        {pair_name(ty)} pair = \{0};\n        size_t start = j->at;\n"
         if integer_type(key) or real_type(key) {
-            source += "        HText text = \{0};\n        if (!j_string(j, &text)) \{ h_drop_text(text); return false; }\n"
+            source += "        Text text = \{0};\n        if (!j_string(j, &text)) \{ h_drop_text(text); return false; }\n"
             source += "        HJson k = \{.input = text};\n        if (!j_read{key}(&k, &pair.key) || k.at != text.size) \{\n"
             source += "            j->at = start;\n            j_error(j, \"expected a key that is a number of the type {program.types[key].name}, found \\\"%t\\\"\", \"\", text.bytes ? text.bytes : \"\", text.size);\n"
             source += "            h_drop_text(k.error);\n            h_drop_text(text);\n            return false;\n        }\n        h_drop_text(text);\n"
@@ -118,7 +118,7 @@ CEmitter {
             "out->tag"
         }
         source += "    bool object = j_take(j, '\{');\n    size_t opened = j->at, path = j->path.size;\n"
-        source += "    HText key = \{0};\n    if (!j_string(j, &key)) \{ h_drop_text(key); return false; }\n"
+        source += "    Text key = \{0};\n    if (!j_string(j, &key)) \{ h_drop_text(key); return false; }\n"
         for i = 0..item.variants.count {
             name = item.variants[i]
             empty = item.payloads.is_empty or item.payloads[i].is_empty

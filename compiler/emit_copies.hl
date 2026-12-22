@@ -20,7 +20,7 @@ CEmitter {
             if program.types[ty].shared >= 0 or program.types[ty].heap >= 0 or program.types[ty].family == "Function" {
                 source += "    {helper("retain", ty)}(value);\n    return value;\n"
             } else if item >= 0 or mapped >= 0 {
-                source += "    if (!value) return NULL;\n    if (value->data) hilen_clones++;\n    HArray *out = h_array();\n"
+                source += "    if (!value) return NULL;\n    if (value->data) hilen_clones++;\n    Array *out = h_array();\n"
                 source += "    for (int64_t i = 0; i < value->count; i++) \{\n"
                 if item >= 0 {
                     element = type_name(item)

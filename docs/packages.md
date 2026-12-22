@@ -16,6 +16,10 @@ specialized method blocks in a package interface.
 
 ## Use a package
 
+Rebuild compiled libraries from source with the same compiler as the
+application. The shared array and text layouts require version 3 of the
+binary interface. Rebuild dependencies first.
+
 Hilen reads source files beside `hilen.toml` and in subfolders under `src`.
 All files share one package. Keep `export.hl` beside the manifest.
 Folders with their own manifest belong to separate projects.
@@ -146,13 +150,13 @@ signed index of SHA-256 checksums. The registry stores all sources in one
 folder. Give each source file a unique name.
 
 Use `hl publish --source-only folder` for a library that needs system
-headers and libraries on the target machine. It needs a nonempty `[native]`
-table and exact dependency versions. Put the required headers directly
+headers and libraries on the target machine. It needs headers in `native/` or a
+nonempty `[native]` table, plus exact dependency versions. Put the required headers directly
 in `native/`. Each header must be a regular file. The release includes the
 Hilen files, headers and manifest. The registry signs their checksums.
 The compiler verifies the package and builds its sources with the application.
-The consumer needs the development packages named in the manifest and
-`pkg-config`. This mode cannot be combined with a second native folder,
+For a nonempty `[native]` table the consumer needs the listed development
+packages and `pkg-config`. This mode cannot be combined with a second native folder,
 `portable-c` or `--binary-only`.
 
 The interface in a `.hllib` file marks a parameter whose function goes to

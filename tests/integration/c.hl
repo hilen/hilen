@@ -435,8 +435,8 @@ test a_program_takes_the_standard_library_from_its_headers {
     expect(c.contains("hilen_op_C_add_C("))
     expect(c.contains("h_join("))
     expect(not c.contains("C hilen_op_C_add_C(C, C);"))
-    expect(not c.contains("HText h_join(HText"))
-    expect(not c.contains(`typedef struct HText {`))
+    expect(not c.contains("Text h_join(Text"))
+    expect(not c.contains(`typedef struct Text {`))
 }
 
 test native_bindings_references_and_symbols {

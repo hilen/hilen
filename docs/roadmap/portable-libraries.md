@@ -296,8 +296,8 @@ also passed on Windows and in the mobile debug files.
 
 The application binary interface, or ABI, defines how separately compiled
 code calls functions and shares values. The universal archive reader accepts
-`hilen-abi-2` and `hilen-abi-2+indirect`. Rebuild older archives from
-source because enum cases now share payload storage. The second form
+`hilen-abi-3` and `hilen-abi-3+indirect`. Rebuild older archives from
+source to use the shared array and text layouts. The second form
 passes affected wide and small arguments indirectly. Dependencies compare
 compiler signatures. These checks do not establish compatibility between
 released compiler versions.

@@ -1,7 +1,7 @@
 CEmitter {
     run_call(id: I64, expr: ProgramExpr, collect: Bool) {
         source += "    Array vars{id} = hilen_texts_new();\n    Text invalid{id} = \{0};\n"
-        folder = "(HText)\{0}"
+        folder = "(Text)\{0}"
         if expr.args.count == 4 {
             folder = "t{expr.args[2]}"
             env = expr.args[3]
@@ -47,7 +47,7 @@ CEmitter {
             source += "    {result} r{id} = {call};\n"
         }
         source += "    {ty} t{id} = \{.tag = {ok}};\n    if (r{id}.tag == RESULT_ERR) \{\n"
-        source += "        t{id}.tag = {error};\n        t{id}.f{why} = h_import_text(r{id}.as.Err.value_0);\n"
+        source += "        t{id}.tag = {error};\n        t{id}.f{why} = r{id}.as.Err.value_0;\n"
         if not fields.is_empty {
             source += "    } else \{\n"
             item = "r{id}.as.Ok.value_0"
@@ -64,20 +64,16 @@ CEmitter {
             } else if collect {
                 slots = program.types[program.locals[fields[0]].ty].fields.clone()
                 source += "        t{id}.f{fields[0]}.f{slots[0]} = {item}.code;\n"
-                source += "        t{id}.f{fields[0]}.f{slots[1]} = h_import_text({item}.output);\n"
-                source += "        t{id}.f{fields[0]}.f{slots[2]} = h_import_text({item}.errors);\n"
+                source += "        t{id}.f{fields[0]}.f{slots[1]} = {item}.output;\n"
+                source += "        t{id}.f{fields[0]}.f{slots[2]} = {item}.errors;\n"
             } else if running {
                 source += "        t{id}.f{fields[0]} = {item}.code;\n"
                 source += "        Text_drop({item}.output);\n        Text_drop({item}.errors);\n"
             } else {
-                convert = if name == "read_folder" {
-                    "texts"
-                } else if name == "read_bytes" {
-                    "bytes"
-                } else {
-                    "text"
+                if name == "read_folder" or name == "read_bytes" {
+                    item = "h_take_array({item})"
                 }
-                source += "        t{id}.f{fields[0]} = h_import_{convert}({item});\n"
+                source += "        t{id}.f{fields[0]} = {item};\n"
             }
         }
         source += "    }\n"
@@ -97,12 +93,8 @@ CEmitter {
         source += line
         list = params.join(", ")
         call = "hilen_{name}({list})"
-        if name == "write_bytes" or name == "append_bytes" {
-            data = params[1]
-            call = "hilen_{name}({params[0]}, &(Array)\{.data = {data}->data, .count = {data}->count})"
-        }
         if name == "from_bytes" {
-            call = "Text_from_bytes(&(Array)\{.data = {list}->data, .count = {list}->count})"
+            call = "Text_from_bytes({list})"
         }
         ty = type_name(expr.ty)
         if name == "eprint" {
@@ -134,7 +126,7 @@ CEmitter {
             none = case_name(expr.ty, 1)
             field = program.types[expr.ty].payloads[0][0]
             source += "    Text r{id} = {call};\n    {ty} t{id} = \{.tag = {none}};\n"
-            source += "    if (r{id}.view.bytes) \{\n        t{id}.tag = {some};\n        t{id}.f{field} = h_import_text(r{id});\n    }\n"
+            source += "    if (r{id}.view.bytes) \{\n        t{id}.tag = {some};\n        t{id}.f{field} = r{id};\n    }\n"
         } else if name == "now" or name == "time" {
             fields = program.types[expr.ty].fields.clone()
             if name == "time" {
@@ -145,15 +137,15 @@ CEmitter {
             system_result(id, expr, name, call)
         } else {
             if name == "args" or name == "stack_trace" {
-                call = "h_import_texts({call})"
+                call = "h_take_array({call})"
             } else if name == "bytes" {
-                call = "h_import_bytes(Text_bytes({list}))"
+                call = "h_take_array(Text_bytes({list}))"
             } else if name == "characters" {
-                call = "h_import_texts(Text_characters({list}))"
+                call = "h_take_array(Text_characters({list}))"
             } else if name == "words" or name == "lines" or name == "split" {
                 call = "h_share_texts(Text_{name}_views({list}), t{expr.args[0]})"
             } else if name == "lowercase" or name == "uppercase" or name == "replace" {
-                call = "h_import_text(Text_{name}({list}))"
+                call = "Text_{name}({list})"
             } else if name == "is_letter" or name == "is_digit" or name == "is_alphanumeric" or name == "is_whitespace" {
                 call = "Text_{name}({list})"
             } else if name == "letter" {
@@ -162,8 +154,6 @@ CEmitter {
                 call = "h_trim(t{expr.args[0]})"
             } else if name == "join_path" {
                 call = "h_join_path({list})"
-            } else if expr.ty == TEXT_TYPE {
-                call = "h_import_text({call})"
             }
             source += "    {ty} t{id} = {call};\n"
         }

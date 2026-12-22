@@ -297,7 +297,7 @@ CEmitter {
                 item = local_symbol(stmt.local)
                 ty = program.locals[stmt.local].ty
                 name = type_name(ty)
-                source += "    HArray *{base} = {arg};\n"
+                source += "    Array *{base} = {arg};\n"
                 source += "    for (int64_t {offset} = 0; {offset} < {base}->count; {offset}++) \{\n"
                 owner = program.locals[stmt.iterator].ty
                 if program.types[owner].family == "Set" {

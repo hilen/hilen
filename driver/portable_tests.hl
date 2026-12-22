@@ -141,6 +141,17 @@ check_archive_errors(archive: ObjectArchive) {
         Ok(_) expect(false)
         Err(why) expect(why.contains("truncated"))
     }
+    for identity in ["hilen-abi-2" "hilen-abi-2+indirect"] {
+        archive.identity = identity.clone()
+        previous = LibraryFile { data: archive.encoded at: 0 }
+        previous.native {
+            Ok(_) expect(false)
+            Err(why) expect(why.contains("unsupported library ABI"))
+        }
+        previous.at = 0
+        known = previous.read_native(true)!
+        expect(known.package == archive.package)
+    }
     archive.identity = "hilen-abi-999"
     future = LibraryFile { data: archive.encoded at: 0 }
     future.native {

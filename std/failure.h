@@ -38,8 +38,12 @@
 
 /* Stops the program with the place in the Hilen source that failed. */
 [[noreturn, maybe_unused]] static void h_stop(const char *file, int line, const char *message, const char *name, int64_t first, int64_t second, int64_t third) {
-    const char *folder = __builtin_strrchr(file, '/');
     char text[1024] = {0};
+    if (!file) {
+        h_message(text, sizeof text - 1, message, name, (int64_t[]){first, second, third});
+        hilen_stop(text);
+    }
+    const char *folder = __builtin_strrchr(file, '/');
     size_t size = h_message(text, sizeof text, "%s:%d: ", folder ? folder + 1 : file, (int64_t[]){line});
     size_t whole = size + h_message(text + size, sizeof text - size - 1, message, name, (int64_t[]){first, second, third});
     hilen_report_failure(text + size, whole - size);

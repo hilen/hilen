@@ -49,15 +49,12 @@ Result_Text hilen_read_file(TextView path) {
     if (size < 0) return no_text(refusal("read", path));
     if (size > INT32_MAX) return no_text(Text_of_c("file too large, use a stream"));
     if (!size) return (Result_Text){ .tag = RESULT_OK, .as.Ok = { Text_with_length(0) } };
-    char *data = malloc((size_t)size + 1);
-    if (!data) return no_text(Text_of_c("file too large, use a stream"));
-    if (browser_file_read(path.bytes, path.length, 0, data, size) != size) {
-        free(data);
+    Text text = Text_try_with_length(size);
+    if (!text.bytes) return no_text(Text_of_c("file too large, use a stream"));
+    if (browser_file_read(path.bytes, path.length, 0, (char *)text.bytes, size) != size) {
+        Text_drop(text);
         return no_text(Text_of_c("cannot read selected file"));
     }
-    data[size] = 0;
-    Text text = { {data, size}, size };
-    hilen_live++;
     return (Result_Text){ .tag = RESULT_OK, .as.Ok = { text } };
 }
 Result_Text hilen_resolve_path(TextView path) {
@@ -72,7 +69,7 @@ Result_U8_list hilen_read_bytes(TextView path) {
     int64_t size = selected_size(path);
     if (size < 0) return (Result_U8_list){ .tag = RESULT_ERR, .as.Err = { refusal("read", path) } };
     if (size > INT32_MAX) return (Result_U8_list){ .tag = RESULT_ERR, .as.Err = { Text_of_c("file too large, use a stream") } };
-    Array bytes = {size ? malloc(size) : nullptr, size, size};
+    Array bytes = {.data = size ? malloc(size) : nullptr, .count = size, .capacity = size};
     if (size && !bytes.data) return (Result_U8_list){ .tag = RESULT_ERR, .as.Err = { Text_of_c("file too large, use a stream") } };
     if (size && browser_file_read(path.bytes, path.length, 0, bytes.data, size) != size) {
         free(bytes.data);

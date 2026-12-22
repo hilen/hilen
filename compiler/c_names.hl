@@ -32,7 +32,7 @@ c_label(text: Text) -> Text {
 
 CEmitter {
     private_names {
-        reserved = ["Array" "Text" "TextView" "Heap" "Dictionary" "Time" "FileInfo" "Option" "Result" "Captured" "FILE" "NULL" "EOF" "NAN" "INFINITY" "I" "HArray" "HText" "HHeap" "HGuard" "HWriter" "HFunction" "HClosure" "HStorage"]
+        reserved = ["Array" "Text" "TextView" "Heap" "Dictionary" "Time" "FileInfo" "Option" "Result" "Captured" "FILE" "NULL" "EOF" "NAN" "INFINITY" "I" "HHeap" "HGuard" "HWriter" "HFunction" "HClosure" "HStorage"]
         used = reserved.set
         for ty = LAST_BUILTIN + 1..program.types.count {
             item = program.types[ty].clone()

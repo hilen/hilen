@@ -1,4 +1,4 @@
-portable_identity -> Text = "portable-arm64-1-{OBJECT_COMPILER.hash}-{OBJECT_RUNTIME.hash}-{OBJECT_TYPES.hash}"
+portable_identity -> Text = "portable-arm64-1-{OBJECT_COMPILER.hash}-{object_runtime.hash}-{OBJECT_TYPES.hash}"
 
 portable_flags -> [Text] = [
     "--target=aarch64-unknown-linux-gnu" "-ffreestanding" "-ffixed-x18" "-fsigned-char"

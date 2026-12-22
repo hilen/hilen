@@ -104,7 +104,7 @@ CEmitter {
                 if owning.contains(key) {
                     source += "    for (int64_t i = 0; i < value->count; i++) {helper("drop", key)}((({pair_name(ty)}*)value->data)[i].key);\n"
                 }
-                source += "    hl_free(value->data);\n    hl_free(value);\n"
+                source += "    Array_free_storage(value);\n    hl_free(value);\n"
             } else {
                 source += "    if (value) value->refs++;\n"
             }

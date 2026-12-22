@@ -468,11 +468,11 @@ test a_text_a_function_only_reads_is_not_counted {
     ["x"]
     `)
     c = generated_c(source)
-    expect(c.contains(`static HText first(HText word)`))
+    expect(c.contains(`static Text first(Text word)`))
     expect(c.contains(`first(h_text("hey"))`))
-    expect(c.contains(`static void shout(HText *word)`))
-    expect(c.contains(`static HArray *keep(HText word)`))
-    expect(not after(c, `static HText first(HText word) {`).split("}")[0].contains(`h_retain_text`))
+    expect(c.contains(`static void shout(Text *word)`))
+    expect(c.contains(`static Array *keep(Text word)`))
+    expect(not after(c, `static Text first(Text word) {`).split("}")[0].contains(`h_retain_text`))
 }
 
 test a_text_in_quotes_needs_no_block {
@@ -497,9 +497,9 @@ test a_text_in_quotes_needs_no_block {
     `)
     c = generated_c(source)
     expect(not c.contains(`Text_new(`))
-    expect(c.contains(`HText word = h_text("world");`))
+    expect(c.contains(`Text word = h_text("world");`))
     expect(c.contains(`(Person){.name = h_text("Ann")}`))
-    expect(c.contains(`h_list(HText, h_text("Ann"), h_text("John"), h_text("Bob"));`))
+    expect(c.contains(`h_list(Text, h_text("Ann"), h_text("John"), h_text("Bob"));`))
 }
 
 test a_local_keeps_its_text_in_quotes_with_no_copy {
@@ -535,10 +535,10 @@ test a_local_keeps_its_text_in_quotes_with_no_copy {
     ["k"]
     `)
     c = generated_c(source)
-    expect(c.contains(`HText name = h_text("Ann");`))
+    expect(c.contains(`Text name = h_text("Ann");`))
     expect(c.contains(`shout(name);`))
-    expect(c.contains(`HText grown = h_text("a");`))
-    expect(c.contains(`HText kept = h_text("k");`))
+    expect(c.contains(`Text grown = h_text("a");`))
+    expect(c.contains(`Text kept = h_text("k");`))
     expect(not c.contains(`Text_drop(name)`))
 }
 
@@ -573,7 +573,7 @@ test a_text_constant_is_a_c_constant_and_known_texts_join {
     expect(c.contains(`hilen_print_text_line(h_view(h_text("hello")));`))
     expect(c.contains(`hilen_print_text_line(h_view(h_text("hello world")));`))
     expect(c.contains(`(Person){.name = h_text("hello")}`))
-    expect(c.contains(`HText both = h_text("ab");`))
+    expect(c.contains(`Text both = h_text("ab");`))
     expect(c.contains(`hilen_print_text_line(h_view(h_text("hello!")));`))
     expect(c.contains(`h_join(word, h_text("!"))`))
 }
@@ -711,7 +711,7 @@ test the_first_value_of_a_text_drops_nothing {
     bHello
     `)
     c = generated_c(source)
-    expect(c.contains(`HText message = h_join(text, h_text(" world!"));`))
+    expect(c.contains(`Text message = h_join(text, h_text(" world!"));`))
     expect(c.split(`h_drop_text(message);`).count - 1 == 2)
-    expect(not c.contains(`message = (HText){0};`))
+    expect(not c.contains(`message = (Text){0};`))
 }

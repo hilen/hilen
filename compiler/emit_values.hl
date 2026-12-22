@@ -29,7 +29,7 @@ CEmitter {
             if owning.contains(ty) and program.ownership.takes.contains(local) {
                 source += "        {helper("retain", ty)}(h_written);\n"
             }
-            source += "        HText h_rendered = {symbol_name(method)}({argument});\n"
+            source += "        Text h_rendered = {symbol_name(method)}({argument});\n"
             source += "        h_bytes(h_rendered.bytes, h_rendered.size, {stream});\n        {helper("drop", TEXT_TYPE)}(h_rendered);\n    }\n"
             return
         }
@@ -307,7 +307,7 @@ CEmitter {
         if expr.ty == TEXT_TYPE and expr.kind == SyntaxKind.Binary {
             known_text(id) {
                 Some(known) {
-                    source += "{line}    HText t{id} = h_text({c_quoted(known)});\n"
+                    source += "{line}    Text t{id} = h_text({c_quoted(known)});\n"
                     return Ok
                 }
                 None {}
@@ -540,7 +540,7 @@ CEmitter {
                 } else if expr.target == -2 {
                     base = place(expr.args[0])?
                     owner = program.expressions[expr.args[0]].ty
-                    source += "{line}    HArray *t{id} = {helper("keys", owner)}({base});\n"
+                    source += "{line}    Array *t{id} = {helper("keys", owner)}({base});\n"
                     return Ok
                 } else {
                     base = place(expr.args[0])?
@@ -553,7 +553,7 @@ CEmitter {
             }
             Index { text = place(id)? }
             DictionaryValue {
-                source += "{line}    HArray *t{id} = h_array();\n"
+                source += "{line}    Array *t{id} = h_array();\n"
                 hold(id, true)
                 i = 0
                 while i < expr.args.count {
@@ -570,7 +570,7 @@ CEmitter {
                 return Ok
             }
             ArrayValue {
-                source += "{line}    HArray *t{id} = h_array();\n"
+                source += "{line}    Array *t{id} = h_array();\n"
                 hold(id, true)
                 if program.embedded_files.contains(id) {
                     bytes = program.embedded_files[id].clone()
@@ -689,7 +689,7 @@ CEmitter {
                     hold(second, false)
                     inner = program.types[expr.ty].element
                     item = type_name(inner)
-                    source += "{line}    HArray *t{id} = h_array();\n"
+                    source += "{line}    Array *t{id} = h_array();\n"
                     for input in expr.args {
                         source += "    for (int64_t h_i = 0; h_i < t{input}->count; h_i++) \{\n"
                         source += "        {item} h_next = (({item}*)t{input}->data)[h_i];\n"

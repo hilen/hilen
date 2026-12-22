@@ -344,3 +344,14 @@ test native_source_packages_compile_from_verified_inputs {
             "app/main.hl": "main \{ print(widget.answer) }\n"
         ], source_package_case)!
 }
+
+test source_packages_with_only_native_headers {
+    driver_case([
+            "widget/hilen.toml": "[package]\nname='widget'\nversion='1.0.0'\n"
+            "widget/native/widget.h": "static inline int widget_value(void) \{ return 7; }\n"
+            "widget/export.hl": "answer\n"
+            "widget/src/widget.hl": "import C <widget.h> \{\n    widget_value\n}\nanswer = widget_value\n"
+            "app/hilen.toml": "[package]\nname='app'\n[dependencies]\nwidget='1.0.0'\n"
+            "app/main.hl": "main \{ print(widget.answer) }\n"
+        ], source_package_case)!
+}

@@ -50,7 +50,7 @@ CEmitter {
         } else {
             pretty = expr.target == JSON_FORMAT
             source += "{line}    HJson {name} = \{.pretty = {pretty}, .file = __FILE__, .line = __LINE__};\n"
-            source += "    j_write{root}(&{name}, t{arg});\n    HText t{id} = {name}.out;\n"
+            source += "    j_write{root}(&{name}, t{arg});\n    Text t{id} = {name}.out;\n"
         }
         source += "    {helper("drop", TEXT_TYPE)}({name}.path);\n"
         Ok
@@ -77,7 +77,7 @@ CEmitter {
             if program.ownership.takes.contains(param) and owning.contains(ty) {
                 source += "    {helper("retain", ty)}(v);\n"
             }
-            source += "    HText text = {symbol_name(method)}({arg});\n    h_extend(&j->out, text.bytes, text.size);\n    {helper("drop", TEXT_TYPE)}(text);\n"
+            source += "    Text text = {symbol_name(method)}({arg});\n    h_extend(&j->out, text.bytes, text.size);\n    {helper("drop", TEXT_TYPE)}(text);\n"
         } else if item.heap >= 0 {
             source += "    j_write{item.heap}(j, *({type_name(item.heap)}*)v->data);\n"
         } else if item.family == "Option" {

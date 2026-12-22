@@ -34,7 +34,7 @@ CEmitter {
                 less = "{symbol_name(method_id)}(h_next, h_items[h_j - 1])"
             }
         }
-        source += "    HArray *t{id} = {helper("copy", ty)}({base});\n"
+        source += "    Array *t{id} = {helper("copy", ty)}({base});\n"
         source += "    for (int64_t h_i = 1; h_i < t{id}->count; h_i++) \{\n"
         source += "        {item} *h_items = t{id}->data;\n        {item} h_next = h_items[h_i];\n"
         source += "        int64_t h_j = h_i;\n        while (h_j > 0 && {less}) \{\n"
@@ -59,7 +59,7 @@ CEmitter {
         source += line
         items = "(({item}*){base}->data)"
         if name == "set" {
-            source += "    HArray *t{id} = h_array();\n"
+            source += "    Array *t{id} = h_array();\n"
             source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"
             if owning.contains(element) {
                 source += "        {helper("retain", element)}({items}[h_i]);\n"
@@ -72,7 +72,7 @@ CEmitter {
             }
             source += "    {base}->count = 0;\n"
         } else if name == "reversed" {
-            source += "    HArray *t{id} = {helper("copy", owner)}({base});\n"
+            source += "    Array *t{id} = {helper("copy", owner)}({base});\n"
             source += "    for (int64_t h_i = 0; h_i < t{id}->count / 2; h_i++) \{\n"
             source += "        {item} *h_data = t{id}->data; int64_t h_j = t{id}->count - 1 - h_i;\n"
             source += "        {item} h_tmp = h_data[h_i]; h_data[h_i] = h_data[h_j]; h_data[h_j] = h_tmp;\n    }\n"
@@ -104,28 +104,23 @@ CEmitter {
             }
         } else if name == "join" {
             separator = "t{expr.args[1]}"
-            source += "    HText t{id} = \{0};\n    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"
-            source += "        if (h_i) h_extend(&t{id}, {separator}.bytes, {separator}.size);\n"
-            source += "        h_extend(&t{id}, {items}[h_i].bytes, {items}[h_i].size);\n    }\n"
+            source += "    Text t{id} = Array_join({base}, h_view({separator}));\n"
         } else if name == "slice" {
             first = "t{expr.args[1]}"
             last = "t{expr.args[2]}"
-            source += "    HArray *t{id} = h_Array_slice_view({base}, {first}, {last}, sizeof({item}));\n"
+            source += "    Array *t{id} = h_Array_slice_view({base}, {first}, {last}, sizeof({item}));\n"
         } else if name == "insert" {
             at = "t{expr.args[1]}"
             fresh = "t{expr.args[2]}"
             source += "    if ({at} != {base}->count) h_check_index({at}, {base}->count);\n"
-            source += "    h_append({base}, &{fresh}, sizeof({item}));\n"
-            source += "    __builtin_memmove({items} + {at} + 1, {items} + {at}, ({base}->count - 1 - {at}) * sizeof({item}));\n"
-            source += "    {items}[{at}] = {fresh};\n"
+            source += "    Array_insert_at({base}, {at}, sizeof({item}), &{fresh});\n"
         } else if name == "remove" {
             at = "t{expr.args[1]}"
             source += "    h_check_index({at}, {base}->count);\n"
             if owning.contains(element) {
                 source += "    {helper("drop", element)}({items}[{at}]);\n"
             }
-            source += "    {base}->count--;\n"
-            source += "    __builtin_memmove({items} + {at}, {items} + {at} + 1, ({base}->count - {at}) * sizeof({item}));\n"
+            source += "    Array_remove_at({base}, {at}, sizeof({item}));\n"
         } else {
             return Err(program.problem(expr.site, "cannot emit {name}"))
         }

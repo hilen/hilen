@@ -168,7 +168,7 @@ HILEN_CALL Result_U8_list hilen_read_bytes(TextView path) {
     }
     Array bytes = Array_new(0, &(hilen_type){ .size = 1 });
     if (content.capacity > 0) {
-        bytes = (Array){(unsigned char *)content.bytes, (int64_t)content.length, (int64_t)content.capacity};
+        bytes = (Array){.data = content.bytes, .count = content.length, .capacity = content.capacity};
         hilen_live++;
     }
     return (Result_U8_list){ .tag = RESULT_OK, .as.Ok = { bytes } };

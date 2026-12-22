@@ -114,7 +114,7 @@ CEmitter {
             return "bool"
         }
         if ty == TEXT_TYPE {
-            return "HText"
+            return "Text"
         }
         if program.types[ty].family == "Function" {
             return "HFunction"
@@ -132,7 +132,7 @@ CEmitter {
             return "int64_t"
         }
         if program.types[ty].element >= 0 or program.types[ty].key >= 0 {
-            return "HArray *"
+            return "Array *"
         }
         spelled(ty)
     }
@@ -682,7 +682,7 @@ CEmitter {
     }
 }
 
-// `HArray *` and a name have no space between them.
+// `Array *` and a name have no space between them.
 typed(kind: Text, name: Text) -> Text {
     if kind.ends_with("*") {
         kind + name

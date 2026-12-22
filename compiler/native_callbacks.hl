@@ -28,7 +28,7 @@ CEmitter {
                 }
             } else if inner == TEXT_TYPE {
                 args.append("const char *s{i}")
-                before += "    HText a{i} = \{0};\n    if (s{i}) h_extend(&a{i}, s{i}, __builtin_strlen(s{i}));\n"
+                before += "    Text a{i} = \{0};\n    if (s{i}) h_extend(&a{i}, s{i}, __builtin_strlen(s{i}));\n"
                 after += "    {helper("drop", TEXT_TYPE)}(a{i});\n"
             } else if program.types[inner].c_options.contains("drop") {
                 args.append("{program.types[inner].c_type} raw{i}")

@@ -1,23 +1,24 @@
 OBJECT_MAGIC = "HILENST2"
 UNIVERSAL_MAGIC = "HILENST3"
 HEADER_MAGIC = "HILENST4"
-LIBRARY_ABI = "hilen-abi-2"
-INDIRECT_ABI = "hilen-abi-2+indirect"
+LIBRARY_ABI = "hilen-abi-3"
+INDIRECT_ABI = "hilen-abi-3+indirect"
 UNIVERSAL_FILE = "universal.hllib"
 
 library_targets -> [Text] = ["arm64" "x86_64" "wasm32"]
-OBJECT_RUNTIME = embed_text("../compiler/emit_runtime.hl")
+
+object_runtime -> Text = RUNTIME_VALUES_H + RUNTIME_ARRAY_H + RUNTIME_TEXT_H
 OBJECT_COMPILER = embed_text("../compiler/emit.hl")
 OBJECT_TYPES = embed_text("../compiler/program.hl")
 
-web_identity -> Text = "web-wasm32-wasip1-threads-{WASI_SDK}-{OBJECT_COMPILER.hash}-{OBJECT_RUNTIME.hash}-{OBJECT_TYPES.hash}"
+web_identity -> Text = "web-wasm32-wasip1-threads-{WASI_SDK}-{OBJECT_COMPILER.hash}-{object_runtime.hash}-{OBJECT_TYPES.hash}"
 
 object_identity -> Result<Text> {
     machine = capture(native_tools.cc, ["-dumpmachine"])?
     if machine.code != 0 {
         return Err(machine.errors)
     }
-    Ok("hl-1-{machine.output.trim}-{OBJECT_COMPILER.hash}-{OBJECT_RUNTIME.hash}-{OBJECT_TYPES.hash}")
+    Ok("hl-1-{machine.output.trim}-{OBJECT_COMPILER.hash}-{object_runtime.hash}-{OBJECT_TYPES.hash}")
 }
 
 Requirement {
@@ -59,7 +60,9 @@ LibraryFile {
         for byte in bytes { data.append(byte) }
     }
 
-    native -> Result<ObjectArchive> {
+    native -> Result<ObjectArchive> = read_native(false)
+
+    read_native(replacing: Bool) -> Result<ObjectArchive> {
         if data.count < OBJECT_MAGIC.size {
             return Err("missing library header")
         }
@@ -82,7 +85,8 @@ LibraryFile {
         if not universal and identity.starts_with("standalone-1-") {
             identity = "hl-1-" + identity.part(13, identity.size - 1)
         }
-        if universal and identity != LIBRARY_ABI and identity != INDIRECT_ABI {
+        previous = replacing and (identity == "hilen-abi-2" or identity == "hilen-abi-2+indirect")
+        if universal and not previous and identity != LIBRARY_ABI and identity != INDIRECT_ABI {
             return Err("unsupported library ABI {identity}")
         }
         package = text?
@@ -148,7 +152,7 @@ ObjectArchive {
     save(path: Text) -> Result {
         if file_exists(path) {
             old = LibraryFile { data: read_bytes(path)? at: 0 }
-            known = old.native?
+            known = old.read_native(true)?
             if known.package != package {
                 return Err("{path}: refusing to replace a different library")
             }

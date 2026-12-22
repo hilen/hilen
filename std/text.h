@@ -2,6 +2,7 @@
 #define HILEN_TEXT_H
 
 #include "abi.h"
+#include <stddef.h>
 #include <stdint.h>
 
 #include "array.h"
@@ -12,12 +13,38 @@ typedef struct TextView {
     int64_t length;
 } TextView;
 
+typedef struct HStorage {
+    _Atomic size_t refs;
+    size_t capacity;
+    char bytes[];
+} HStorage;
+
 typedef struct Text {
-    TextView view;
-    int64_t capacity;
+    union {
+        TextView view;
+        struct {
+            const char *bytes;
+            int64_t size;
+        };
+    };
+    HStorage *owner;
 } Text;
 
+static inline void Text_retain(Text text) {
+    if (text.owner) text.owner->refs++;
+}
+
+static inline uint8_t Text_byte_at(TextView text, int64_t at, const char *file, int line) {
+    if (at < 0 || at >= text.length) {
+        h_stop(file, line, "the byte %d is out of range of a text of %d bytes", "", at, text.length, 0);
+    }
+    return (uint8_t)text.bytes[at];
+}
+
+HILEN_CALL TextView Text_range(TextView text, int64_t from, int64_t to, const char *file, int line);
+HILEN_CALL int Text_compare(TextView first, TextView second);
 HILEN_CALL Text Text_new(const char *bytes, int64_t length);
+HILEN_CALL Text Text_try_with_length(int64_t length);
 HILEN_CALL Text Text_with_length(int64_t length);
 HILEN_CALL Text Text_of_c(const char *bytes);
 HILEN_CALL Text Text_clone(TextView text);

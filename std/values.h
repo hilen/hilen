@@ -46,33 +46,13 @@ typedef struct HGuard {
     _Atomic size_t refs;
 } HGuard;
 
-typedef struct HStorage {
-    _Atomic size_t refs;
-    size_t capacity;
-    char bytes[];
-} HStorage;
-
-typedef struct HText {
-    const char *bytes;
-    size_t size;
-    HStorage *owner;
-} HText;
-
 typedef struct HWriter {
     int32_t stream;
-    HText *text;
+    Text *text;
 } HWriter;
 
 #define H_OUT ((HWriter){.stream = HILEN_STREAM_OUTPUT})
 #define H_ERR ((HWriter){.stream = HILEN_STREAM_ERRORS})
-
-typedef struct HArray {
-    struct HArray *owner;
-    void *data;
-    int64_t count;
-    int64_t capacity;
-    _Atomic size_t refs;
-} HArray;
 
 [[maybe_unused]] static _Atomic size_t *h_drop_counter(void) {
     _Atomic size_t *count = hl_alloc(sizeof *count);
@@ -104,64 +84,21 @@ static inline void *h_heap_place(HHeap *heap, const char *name, bool change, con
 
 #define h_heap_access(heap, name, change) h_heap_place(heap, name, change, __FILE__, __LINE__)
 
-[[maybe_unused]] static void h_extend(HText *dest, const char *bytes, size_t count) {
-    if (!count) return;
-    size_t limit = SIZE_MAX - sizeof(HStorage) - 1;
-    if (count > limit - dest->size) hilen_stop("text too large");
-    size_t size = dest->size + count;
-    HStorage *old = dest->owner;
-    if (!old || old->refs > 1 || dest->bytes != old->bytes || size > old->capacity) {
-        size_t capacity = size > limit / 2 ? size : size * 2;
-        if (capacity < 32) capacity = 32;
-        HStorage *storage = hl_alloc(sizeof *storage + capacity + 1);
-        if (!storage) hilen_stop("out of memory");
-        storage->capacity = capacity;
-        storage->refs = 1;
-        hilen_live++;
-        if (dest->size) __builtin_memcpy(storage->bytes, dest->bytes, dest->size);
-        dest->bytes = storage->bytes;
-        dest->owner = storage;
-    }
-    __builtin_memcpy(dest->owner->bytes + dest->size, bytes, count);
-    dest->size = size;
-    dest->owner->bytes[size] = 0;
-    if (old && old != dest->owner && !--old->refs) {
-        hl_free(old);
-        hilen_live--;
-    }
+#define h_extend Text_add_assign_bytes
+#define h_retain_text Text_retain
+#define h_drop_text Text_drop
+#define h_text(letters) ((Text){.bytes = letters, .size = sizeof(letters) - 1})
+
+static inline Text h_copy_text(Text value) {
+    return Text_clone(value.view);
 }
 
-static inline void h_retain_text(HText text) {
-    if (text.owner) text.owner->refs++;
+static inline void h_add(Text *dest, Text text) {
+    Text_add_assign(dest, text.view);
 }
 
-static inline void h_drop_text(HText text) {
-    if (text.owner && !--text.owner->refs) {
-        hl_free(text.owner);
-        hilen_live--;
-    }
-}
-
-#define h_text(letters) ((HText){.bytes = letters, .size = sizeof(letters) - 1})
-
-[[maybe_unused]] static HText h_copy_text(HText value) {
-    HText copy = {0};
-    if (value.bytes) {
-        hilen_clones++;
-        h_extend(&copy, value.bytes, value.size);
-    }
-    return copy;
-}
-
-static inline void h_add(HText *dest, HText text) {
-    h_extend(dest, text.bytes, text.size);
-}
-
-[[maybe_unused]] static HText h_join(HText first, HText second) {
-    HText joined = {0};
-    h_extend(&joined, first.bytes, first.size);
-    h_extend(&joined, second.bytes, second.size);
-    return joined;
+static inline Text h_join(Text first, Text second) {
+    return Text_add(first.view, second.view);
 }
 
 [[maybe_unused]] static void h_bytes(const char *bytes, size_t count, HWriter stream) {
@@ -180,61 +117,40 @@ static inline void h_add(HText *dest, HText text) {
     else h_extend(stream.text, s, __builtin_strlen(s));
 }
 
-[[maybe_unused]] static int h_compare(HText a, HText b) {
-    size_t size = a.size < b.size ? a.size : b.size;
-    int order = size ? __builtin_memcmp(a.bytes, b.bytes, size) : 0;
-    if (order) return order;
-    return (a.size > b.size) - (a.size < b.size);
+static inline int h_compare(Text a, Text b) {
+    return Text_compare(a.view, b.view);
 }
 
-[[maybe_unused]] static int64_t h_count(HText text) {
-    int64_t count = 0;
-    for (size_t i = 0; i < text.size; i++) count += (text.bytes[i] & 192) != 128;
-    return count;
+static inline int64_t h_count(Text text) {
+    return Text_count(text.view);
 }
 
-[[maybe_unused]] static uint8_t h_byte_at(HText text, int64_t i, const char *file, int line) {
-    if (i < 0 || (uint64_t)i >= text.size) {
-        h_stop(file, line, "the byte %d is out of range of a text of %d bytes", "", i, (int64_t)text.size, 0);
-    }
-    return (uint8_t)text.bytes[i];
+static inline Text h_share(Text text, TextView part) {
+    Text_retain(text);
+    return (Text){.view = part, .owner = text.owner};
 }
 
-[[maybe_unused]] static HText h_Text_part_at(HText text, int64_t start, int64_t end, const char *file, int line) {
-    HText out = {0};
-    if (end < start) return out;
-    if (start < 0 || (uint64_t)end >= text.size) {
-        h_stop(file, line, "the part %d to %d is out of range of a text of %d bytes", "", start, end, (int64_t)text.size);
-    }
-    size_t past = (size_t)end + 1;
-    if ((text.bytes[start] & 192) == 128 || (past < text.size && (text.bytes[past] & 192) == 128)) {
-        h_stop(file, line, "the part %d to %d of a text cuts a letter", "", start, end, 0);
-    }
-    if (text.owner) text.owner->refs++;
-    return (HText){text.bytes + start, past - start, text.owner};
+static inline Text h_Text_part_at(Text text, int64_t start, int64_t end, const char *file, int line) {
+    if (end < start) return (Text){0};
+    return h_share(text, Text_range(text.view, start, end, file, line));
 }
 
-#define h_byte(text, index) h_byte_at(text, index, __FILE__, __LINE__)
+#define h_byte(text, index) Text_byte_at((text).view, index, __FILE__, __LINE__)
 #define h_Text_part_view(text, start, end) h_Text_part_at(text, start, end, __FILE__, __LINE__)
 
-[[maybe_unused]] static bool h_starts_with(HText text, HText part) {
-    if (!part.size) return true;
-    return part.size <= text.size && !__builtin_memcmp(text.bytes, part.bytes, part.size);
+static inline bool h_starts_with(Text text, Text part) {
+    return Text_starts_with(text.view, part.view);
 }
 
-[[maybe_unused]] static bool h_ends_with(HText text, HText part) {
-    if (!part.size) return true;
-    return part.size <= text.size && !__builtin_memcmp(text.bytes + (text.size - part.size), part.bytes, part.size);
+static inline bool h_ends_with(Text text, Text part) {
+    return Text_ends_with(text.view, part.view);
 }
 
-[[maybe_unused]] static bool h_contains(HText text, HText part) {
-    if (!part.size) return true;
-    for (size_t i = 0; i + part.size <= text.size; i++)
-        if (!__builtin_memcmp(text.bytes + i, part.bytes, part.size)) return true;
-    return false;
+static inline bool h_contains(Text text, Text part) {
+    return Text_contains(text.view, part.view);
 }
 
-[[maybe_unused]] static void h_quote(HWriter stream, HText text) {
+[[maybe_unused]] static void h_quote(HWriter stream, Text text) {
     h_char('"', stream);
     for (size_t i = 0; i < text.size; i++) {
         unsigned char c = text.bytes[i];
@@ -265,18 +181,18 @@ static inline void h_add(HText *dest, HText text) {
     Text_drop(text);
 }
 
-static inline void h_retain_list(HArray *list) {
+static inline void h_retain_list(Array *list) {
     if (list) list->refs++;
 }
 
 /* A slice holds the list it is a part of, and a dictionary its index. */
-[[maybe_unused]] static void h_drop_list(HArray *list) {
+[[maybe_unused]] static void h_drop_list(Array *list) {
     while (list && !--list->refs) {
-        HArray *owner = list->owner;
+        Array *owner = list->owner;
         hilen_live--;
         if (!owner || list->capacity) {
             hl_free(owner);
-            hl_free(list->data);
+            Array_free_storage(list);
             owner = NULL;
         }
         hl_free(list);
@@ -284,13 +200,13 @@ static inline void h_retain_list(HArray *list) {
     }
 }
 
-[[maybe_unused]] static void h_drop_texts(HArray *list) {
+[[maybe_unused]] static void h_drop_texts(Array *list) {
     while (list && !--list->refs) {
-        HArray *owner = list->owner;
+        Array *owner = list->owner;
         hilen_live--;
         if (!owner) {
-            for (int64_t i = 0; i < list->count; i++) h_drop_text(((HText *)list->data)[i]);
-            hl_free(list->data);
+            for (int64_t i = 0; i < list->count; i++) h_drop_text(((Text *)list->data)[i]);
+            Array_free_storage(list);
         }
         hl_free(list);
         list = owner;
@@ -321,8 +237,8 @@ static inline void h_drop_function(HFunction function) {
 }
 
 /* Writes parts into a text by the codes that hilen_print_parts takes. */
-[[maybe_unused]] static HText h_format(const char *format, const HilenPart *parts) {
-    HText out = {0};
+[[maybe_unused]] static Text h_format(const char *format, const HilenPart *parts) {
+    Text out = {0};
     HWriter to = {.text = &out};
     for (const char *at; (at = __builtin_strchr(format, '%')); format = at + 2) {
         h_bytes(format, (size_t)(at - format), to);
@@ -356,50 +272,37 @@ static inline void *h_pair_at(void *pair, const char *file, int line) {
 #define h_found(pair) ((typeof(pair))h_pair_at(pair, __FILE__, __LINE__))
 #define h_inside(type, heap, name, change) ((type *)h_heap_place(heap, name, change, __FILE__, __LINE__))
 
-[[maybe_unused]] static HArray *h_array(void) {
-    HArray *a = hl_alloc_zero(1, sizeof *a);
+[[maybe_unused]] static Array *h_array(void) {
+    Array *a = hl_alloc_zero(1, sizeof *a);
     if (!a) hilen_stop("out of memory");
     a->refs = 1;
     hilen_live++;
     return a;
 }
 
-static inline int64_t h_index(int64_t index, int64_t count, const char *file, int line) {
-    if ((uint64_t)index >= (uint64_t)count) {
-        h_stop(file, line, "the index %d is out of range of an array of %d elements", "", index, count, 0);
-    }
-    return index;
-}
-
 #define h_check_index(index, count) h_index(index, count, __FILE__, __LINE__)
 #define h_item(type, array, index) (*(type *)h_slot(array, index, sizeof(type), __FILE__, __LINE__))
 
-static inline void *h_slot(HArray *array, int64_t index, size_t width, const char *file, int line) {
-    return (char *)array->data + h_index(index, array->count, file, line) * width;
+static inline void *h_slot(Array *array, int64_t index, size_t width, const char *file, int line) {
+    return Array_slot(array, h_index(index, array->count, file, line), width);
 }
 
-[[maybe_unused]] static void h_reserve_at(HArray *array, int64_t count, size_t width, const char *file, int line) {
+[[maybe_unused]] static void h_reserve_at(Array *array, int64_t count, size_t width, const char *file, int line) {
     if (count < 0) {
         h_stop(file, line, "`reserve` takes a count from 0 on, not %d", "", count, 0, 0);
     }
-    if (count <= array->capacity) return;
-    if ((uint64_t)count > SIZE_MAX / width) hilen_stop("array too large");
-    void *data = hl_resize(array->data, count * width);
-    if (!data) hilen_stop("out of memory");
-    array->data = data;
-    array->capacity = count;
+    if (count > array->capacity) Array_resize(array, count, width);
 }
 
-[[maybe_unused]] static HArray *h_Array_slice_at(HArray *base, int64_t first, int64_t last, size_t width, const char *file, int line) {
-    if (first > last) return h_array();
-    if (first < 0 || last >= base->count) {
-        h_stop(file, line, "the slice %d to %d is out of range of an array of %d elements", "", first, last, base->count);
+[[maybe_unused]] static Array *h_Array_slice_at(Array *base, int64_t first, int64_t last, size_t width, const char *file, int line) {
+    Array range = Array_range(base, first, last, width, file, line);
+    Array *view = h_array();
+    if (range.count) {
+        view->owner = base->owner ? base->owner : base;
+        view->owner->refs++;
+        view->data = range.data;
+        view->count = range.count;
     }
-    HArray *view = h_array();
-    view->owner = base->owner ? base->owner : base;
-    view->owner->refs++;
-    view->data = (char *)base->data + first * width;
-    view->count = last - first + 1;
     return view;
 }
 
@@ -409,19 +312,7 @@ static inline void *h_slot(HArray *array, int64_t index, size_t width, const cha
 #define h_list(type, ...) h_list_of((type[]){__VA_ARGS__}, sizeof((type[]){__VA_ARGS__}) / sizeof(type), sizeof(type))
 #define h_push(type, array, ...) h_append(array, (type[]){__VA_ARGS__}, sizeof(type))
 
-[[maybe_unused]] static void h_append(HArray *a, const void *value, size_t width) {
-    if (a->count == a->capacity) {
-        if (a->capacity > INT64_MAX / 2) hilen_stop("array too large");
-        int64_t capacity = a->capacity ? a->capacity * 2 : 4;
-        if ((uint64_t)capacity > SIZE_MAX / width) hilen_stop("array too large");
-        void *data = hl_resize(a->data, capacity * width);
-        if (!data) hilen_stop("out of memory");
-        a->data = data;
-        a->capacity = capacity;
-    }
-    __builtin_memcpy((char *)a->data + a->count * width, value, width);
-    a->count++;
-}
+#define h_append Array_push
 
 [[maybe_unused]] static void h_release_failure(void *context) {
     HFunction *fn = context;
@@ -431,7 +322,7 @@ static inline void *h_slot(HArray *array, int64_t index, size_t width, const cha
 
 [[maybe_unused]] static void h_invoke_failure(void *context, const char *message, size_t size) {
     HFunction *fn = context;
-    HText text = {message, size, NULL};
+    Text text = {.bytes = message, .size = size};
     fn->invoke(fn->state, (void *[]){&text}, NULL);
 }
 
@@ -443,7 +334,7 @@ static inline void *h_slot(HArray *array, int64_t index, size_t width, const cha
     hilen_set_failure_handler((HilenFailureHandler){saved, h_invoke_failure, h_release_failure});
 }
 
-static inline TextView h_view(HText text) {
+static inline TextView h_view(Text text) {
     return hilen_view(text.bytes, text.size);
 }
 
@@ -461,13 +352,13 @@ static const hilen_type h_position_type = {
     .key_same = Text_same_callback,
 };
 
-[[maybe_unused]] static int64_t *h_text_order(HArray *map, size_t width) {
+[[maybe_unused]] static int64_t *h_text_order(Array *map, size_t width) {
     if (!map->count) return NULL;
     int64_t *order = hl_alloc(map->count * sizeof *order);
     if (!order) hilen_stop("out of memory");
     Dictionary positions = Dictionary_new(map->count, &h_position_type);
     for (int64_t i = 0; i < map->count; i++) {
-        const HText *name = (const HText *)((const char *)map->data + i * width);
+        const Text *name = (const Text *)((const char *)map->data + i * width);
         Text key = {.view = h_view(*name)};
         Dictionary_put(&positions, &key, &i, &h_position_type);
     }
@@ -481,58 +372,26 @@ static const hilen_type h_position_type = {
     return order;
 }
 
-[[maybe_unused]] static HText h_import_text(Text text) {
-    HText imported = {0};
-    h_extend(&imported, text.view.bytes, text.view.length);
-    Text_drop(text);
-    return imported;
+static inline Array *h_take_array(Array list) {
+    Array *result = h_array();
+    result->data = list.data;
+    result->capacity = list.capacity;
+    result->count = list.count;
+    return result;
 }
 
-[[maybe_unused]] static HArray *h_import_texts(Array list) {
-    HArray *values = h_array();
-    for (int64_t i = 0; i < list.count; i++) {
-        HText text = h_import_text(((Text *)list.data)[i]);
-        h_append(values, &text, sizeof text);
-    }
-    Array_drop(list, &(hilen_type){.size = sizeof(Text)});
-    return values;
-}
-
-[[maybe_unused]] static HArray *h_import_bytes(Array list) {
-    HArray *values = h_array();
-    if (list.count) {
-        values->data = hl_alloc(list.count);
-        if (!values->data) hilen_stop("out of memory");
-        values->count = values->capacity = list.count;
-        __builtin_memcpy(values->data, list.data, list.count);
-    }
-    Array_drop(list, &(hilen_type){.size = 1});
-    return values;
-}
-
-/* A part of a text shares its storage. */
-static inline HText h_share(HText text, TextView part) {
-    if (text.owner) text.owner->refs++;
-    return (HText){part.bytes, (size_t)part.length, text.owner};
-}
-
-static inline HText h_trim(HText text) {
+static inline Text h_trim(Text text) {
     return h_share(text, Text_trim_view(h_view(text)));
 }
 
-[[maybe_unused]] static HArray *h_share_texts(Array views, HText text) {
-    HArray *parts = h_array();
-    h_reserve(parts, views.count, sizeof(HText));
-    for (int64_t i = 0; i < views.count; i++) {
-        ((HText *)parts->data)[i] = h_share(text, ((Text *)views.data)[i].view);
-    }
-    parts->count = views.count;
-    Array_drop(views, &(hilen_type){.size = sizeof(Text)});
-    return parts;
+[[maybe_unused]] static Array *h_share_texts(Array views, Text text) {
+    Text *parts = views.data;
+    for (int64_t i = 0; i < views.count; i++) parts[i] = h_share(text, parts[i].view);
+    return h_take_array(views);
 }
 
-[[maybe_unused]] static HText h_join_path(HText folder, HText name) {
-    HText result = {0};
+[[maybe_unused]] static Text h_join_path(Text folder, Text name) {
+    Text result = {0};
     if (folder.size && (!name.size || name.bytes[0] != '/')) {
         h_extend(&result, folder.bytes, folder.size);
         if (name.size && folder.bytes[folder.size - 1] != '/') h_extend(&result, "/", 1);
@@ -541,14 +400,10 @@ static inline HText h_trim(HText text) {
     return result;
 }
 
-[[maybe_unused]] static Result_Captured h_run(HText program, HArray *args, HText folder, Array variables, Text invalid, bool collect) {
-    Array arguments = Array_new(args->count, &(hilen_type){.size = sizeof(Text)});
-    for (int64_t i = 0; i < args->count; i++)
-        ((Text *)arguments.data)[i] = (Text){.view = h_view(((HText *)args->data)[i])};
+[[maybe_unused]] static Result_Captured h_run(Text program, Array *args, Text folder, Array variables, Text invalid, bool collect) {
     Result_Captured result = invalid.view.bytes
         ? (Result_Captured){.tag = RESULT_ERR, .as.Err = {invalid}}
-        : Captured_execute(h_view(program), &arguments, h_view(folder), &variables, collect);
-    Array_drop(arguments, &(hilen_type){.size = sizeof(Text)});
+        : Captured_execute(h_view(program), args, h_view(folder), &variables, collect);
     for (int64_t i = 0; i < variables.count; i++) Text_drop(((Text *)variables.data)[i]);
     Array_drop(variables, &(hilen_type){.size = sizeof(Text)});
     return result;
@@ -580,8 +435,8 @@ static inline HText h_trim(HText text) {
     return guard;
 }
 
-[[maybe_unused]] static HArray *h_list_of(const void *items, size_t count, size_t width) {
-    HArray *list = h_array();
+[[maybe_unused]] static Array *h_list_of(const void *items, size_t count, size_t width) {
+    Array *list = h_array();
     h_reserve(list, (int64_t)count, width);
     __builtin_memcpy(list->data, items, count * width);
     list->count = (int64_t)count;
@@ -601,14 +456,14 @@ typedef struct HIndex {
 typedef uint64_t (*HHash)(const void *key);
 typedef bool (*HSame)(const void *key, const void *other);
 
-static inline bool h_index_knows(const HIndex *index, const HArray *map, size_t width, size_t key_size) {
+static inline bool h_index_knows(const HIndex *index, const Array *map, size_t width, size_t key_size) {
     if (!index || index->count > map->count) return false;
     if (!index->count) return true;
     size_t size = key_size < sizeof index->last ? key_size : sizeof index->last;
     return !__builtin_memcmp(index->last, (const char *)map->data + (index->count - 1) * width, size);
 }
 
-[[maybe_unused]] static HIndex *h_index_pairs(HArray *map, size_t width, size_t key_size, HHash hash) {
+[[maybe_unused]] static HIndex *h_index_pairs(Array *map, size_t width, size_t key_size, HHash hash) {
     HIndex *index = (HIndex *)map->owner;
     if (!h_index_knows(index, map, width, key_size) || (size_t)map->count * 4 > (index->mask + 1) * 3) {
         size_t slots = 32;
@@ -617,7 +472,7 @@ static inline bool h_index_knows(const HIndex *index, const HArray *map, size_t 
         index = hl_alloc_zero(1, sizeof *index + slots * sizeof index->slots[0]);
         if (!index) hilen_stop("out of memory");
         index->mask = slots - 1;
-        map->owner = (HArray *)index;
+        map->owner = (Array *)index;
     }
     if (index->count == map->count) return index;
     for (; index->count < map->count; index->count++) {
@@ -630,7 +485,7 @@ static inline bool h_index_knows(const HIndex *index, const HArray *map, size_t 
     return index;
 }
 
-static inline void *h_find_pair(HArray *map, const void *key, size_t width, size_t key_size, HHash hash, HSame same) {
+static inline void *h_find_pair(Array *map, const void *key, size_t width, size_t key_size, HHash hash, HSame same) {
     if (map->count <= 8 || map->count >= INT32_MAX) {
         for (int64_t i = 0; i < map->count; i++) {
             void *pair = (char *)map->data + i * width;
@@ -647,7 +502,7 @@ static inline void *h_find_pair(HArray *map, const void *key, size_t width, size
 }
 
 [[maybe_unused]] static uint64_t h_hash_text(const void *key) {
-    const HText *text = key;
+    const Text *text = key;
     uint64_t hash = 0x9e3779b97f4a7c15u ^ text->size;
     size_t i = 0;
     for (; i + 8 <= text->size; i += 8) {
@@ -662,8 +517,8 @@ static inline void *h_find_pair(HArray *map, const void *key, size_t width, size
 }
 
 [[maybe_unused]] static bool h_same_text(const void *key, const void *other) {
-    const HText *one = key;
-    const HText *two = other;
+    const Text *one = key;
+    const Text *two = other;
     return one->size == two->size && (!one->size || !__builtin_memcmp(one->bytes, two->bytes, one->size));
 }
 
@@ -673,11 +528,11 @@ static inline uint64_t h_hash_bits(uint64_t bits) {
     return bits ^ bits >> 31;
 }
 
-[[maybe_unused]] static HText h_letter_at(int64_t code, const char *file, int line) {
+[[maybe_unused]] static Text h_letter_at(int64_t code, const char *file, int line) {
     if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
         h_stop(file, line, "%d is the number of no letter", "", code, 0, 0);
     }
-    return h_import_text(hilen_letter(code));
+    return hilen_letter(code);
 }
 
 [[maybe_unused]] static Time h_time_at(int64_t year, int64_t month, int64_t day, int64_t hour, int64_t minute, int64_t second, const char *file, int line) {
@@ -704,10 +559,10 @@ static inline void h_refuse_null_at(const void *address, const char *function, c
 #define h_refuse_null(address, function) h_refuse_null_at(address, function, __FILE__, __LINE__)
 
 typedef struct HJson {
-    HText input;
-    HText error;
-    HText path;
-    HText out;
+    Text input;
+    Text error;
+    Text path;
+    Text out;
     size_t at;
     unsigned depth;
     bool pretty;
@@ -748,7 +603,7 @@ static inline void j_put(HJson *j, const char *s) {
     j_put(j, j->pretty ? "\": " : "\":");
 }
 
-[[maybe_unused]] static void j_quoted(HJson *j, HText text) {
+[[maybe_unused]] static void j_quoted(HJson *j, Text text) {
     j_put(j, "\"");
     size_t start = 0;
     for (size_t i = 0; i < text.size; ++i) {
@@ -787,7 +642,7 @@ static inline void j_put(HJson *j, const char *s) {
 }
 
 [[maybe_unused]] static void j_real_error(HJson *j, double number) {
-    HText why = {0};
+    Text why = {0};
     HWriter out = {.text = &why};
     h_string("json cannot write ", out);
     h_string(number != number ? "nan" : number > 0 ? "inf" : "-inf", out);
@@ -867,7 +722,7 @@ static inline void j_space(HJson *j) {
     return code;
 }
 
-[[maybe_unused]] static bool j_string(HJson *j, HText *text) {
+[[maybe_unused]] static bool j_string(HJson *j, Text *text) {
     if (j_peek(j) != '"') return j_expected(j, "a text");
     ++j->at;
     while (j->at < j->input.size) {
@@ -966,7 +821,7 @@ overflow:
     return j_error(j, "expected a number that fits in %s, found %t", name, first, length);
 }
 
-static inline bool j_named(HText key, const char *name) {
+static inline bool j_named(Text key, const char *name) {
     return key.size == __builtin_strlen(name) && (!key.size || !__builtin_memcmp(key.bytes, name, key.size));
 }
 
@@ -975,7 +830,7 @@ static inline bool j_named(HText key, const char *name) {
     if (j_word(j, "true") || j_word(j, "false") || j_word(j, "null")) return true;
     unsigned char c = j_peek(j);
     if (c == '"') {
-        HText text = {0};
+        Text text = {0};
         bool valid = j_string(j, &text);
         h_drop_text(text);
         return valid;
@@ -986,7 +841,7 @@ static inline bool j_named(HText key, const char *name) {
     if (j_take(j, end)) return true;
     for (;;) {
         if (c == '{') {
-            HText text = {0};
+            Text text = {0};
             bool valid = j_string(j, &text);
             h_drop_text(text);
             if (!valid) return false;

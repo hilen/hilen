@@ -67,10 +67,10 @@ CEmitter {
         if not format.is_empty and not expr.args.is_empty {
             at = format.size
             while format.byte(at - 1) != ',' { at = at - 1 }
-            source += "{line}    HText t{id} = h_format({format.part(0, at - 2)});\n"
+            source += "{line}    Text t{id} = h_format({format.part(0, at - 2)});\n"
             return Ok
         }
-        source += "{line}    HText t{id} = \{0};\n"
+        source += "{line}    Text t{id} = \{0};\n"
         hold(id, true)
         parts = program.files[expr.site.file].tree.nodes[expr.site.node].parts.clone()
         for i = 0..=expr.args.count {

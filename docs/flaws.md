@@ -83,15 +83,6 @@ main {
 main.hl:4:8: an array has no method `shrink_to_fit`
 ```
 
-## `std` has 2 kinds of text and array
-
-The C of a program uses `HText` and `HArray` of
-[`values.h`](../std/values.h). The C files of `std`, like
-[`text.c`](../std/text.c) and [`file.c`](../std/file.c), use `Text` and
-`Array`. The compiler turns one into the other at each call, with functions
-like `h_view` and `h_import_text`. So each value from `std` is made a second
-time, and a fix in one kind does not reach the other.
-
 ## `std` modules are found by scanning names
 
 [`reader_uses`](../driver/readers.hl#L41) checks every name in the

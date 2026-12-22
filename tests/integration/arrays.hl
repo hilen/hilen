@@ -1,3 +1,29 @@
+test shared_storage_survives_moves_between_std_and_generated_code {
+    source = `main {
+        bytes = "ab".bytes
+        bytes.insert(1, 120)
+        bytes.append(99)
+        bytes.remove(0)
+        word = Text.from_bytes(bytes)?
+        word += " d"
+        parts = word.words
+        parts.insert(1, "and")
+        parts.append(word.clone())
+        print(parts.join("|"))
+        print(parts.slice(1, 2))
+        print(word)
+    }
+    `
+    freed(source.clone(), `xbc|and|d|xbc d
+    ["and" "d"]
+    xbc d
+    `)
+    code = generated_c(source)
+    expect(code.contains("h_take_array(Text_bytes("))
+    expect(code.contains("Array_join("))
+    expect(not code.contains("h_import_"))
+}
+
 test an_array_gives_its_elements_in_another_order_and_parts_of_them {
     freed(`main {
         xs = [3 1 4 1 5]
@@ -271,7 +297,7 @@ test a_method_of_c_is_called_where_it_stands {
     false
     `)
     c = generated_c(source)
-    expect(c.contains(`HArray *array = h_list(int64_t, 1, 2, 3);`))
+    expect(c.contains(`Array *array = h_list(int64_t, 1, 2, 3);`))
     expect(c.contains(`h_push(int64_t, array, 4);`))
     expect(c.contains(`hilen_print_int64_line(array->count);`))
     expect(c.contains(`hilen_print_bool_line(array->count == 0);`))
@@ -302,7 +328,7 @@ test a_list_of_lists_takes_the_functions_of_the_standard_library {
     5
     `)
     c = generated_c(source)
-    expect(c.contains(`h_drop_list(((HArray **)value->data)[i]);`))
+    expect(c.contains(`h_drop_list(((Array **)value->data)[i]);`))
     expect(c.contains(`return h_find_pair(map, &key, sizeof(Text_I64_list_map_pair), sizeof key, h_hash_text, h_same_text);`))
     expect(c.contains(`h_drop_Heap_Node_list(nodes);`))
     expect(not c.contains(`h_drop_I64_list(`))

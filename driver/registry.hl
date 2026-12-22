@@ -157,8 +157,8 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool, s
     if remote and not file_exists(registry_user?) {
         return Err("sign in with hl login before publishing")
     }
-    if source_only and (binary_only or not native.is_empty or data.native.is_empty or not data.portable_c.is_empty) {
-        return Err("--source-only needs a native dependency table and no binary options")
+    if source_only and (binary_only or not native.is_empty or not data.portable_c.is_empty) {
+        return Err("--source-only cannot include binary options or portable C")
     }
     if binary_only and not native.is_empty {
         return Err("binary-only publishing needs a universal library")
@@ -213,6 +213,7 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool, s
     }
     if source_only {
         directory = join_path(folder, "native")
+        has_header = false
         if folder_exists(directory) {
             if is_symlink(directory) {
                 return Err("native headers cannot be symlinks")
@@ -227,8 +228,12 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool, s
                 }
                 path = join_path(work, item.clone())
                 copy_file(original, path.clone())?
+                has_header = true
                 index += "{digest_file(path)?} {item}\n"
             }
+        }
+        if not has_header and data.native.is_empty {
+            return Err("--source-only needs native dependencies or headers")
         }
     }
     if not native.is_empty {
@@ -392,7 +397,7 @@ Resolution {
             return Err("{key}: invalid release manifest")
         }
         for child in data.versions.keys.sorted { resolve_package(child.clone(), data.versions[child].clone())? }
-        if source_release(entries) and not data.native.is_empty {
+        if source_release(entries) and (not data.native.is_empty or entries.keys.any(interface_header(a))) {
             directory = join_path(folder, "source")
             headers = join_path(directory, "native")
             make_folder(headers)?

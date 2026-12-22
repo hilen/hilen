@@ -301,7 +301,7 @@ CEmitter {
         } else if options.contains("length") {
             element = type_name(program.types[expr.ty].element)
             source += "    const {element} *raw{id} = {call};\n    if (length{id} && !raw{id}) h_error(\"null native buffer\");\n"
-            source += "    HArray *t{id} = h_array();\n    h_reserve(t{id}, length{id}, sizeof *raw{id});\n    if (length{id}) __builtin_memcpy(t{id}->data, raw{id}, length{id} * sizeof *raw{id});\n    t{id}->count = length{id};\n"
+            source += "    Array *t{id} = h_array();\n    h_reserve(t{id}, length{id}, sizeof *raw{id});\n    if (length{id}) __builtin_memcpy(t{id}->data, raw{id}, length{id} * sizeof *raw{id});\n    t{id}->count = length{id};\n"
             if not func.c_release.is_empty {
                 source += "    {func.c_release}((void *)raw{id});\n"
             }

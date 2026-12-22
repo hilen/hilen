@@ -25,7 +25,7 @@ CEmitter {
         } else {
             hold(arg, false)
             key = program.types[ty].key
-            source += "{line}    HArray *t{id} = h_array();\n"
+            source += "{line}    Array *t{id} = h_array();\n"
             source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"
             source += "        {pair_name(ty)} h_pair = (({pair_name(ty)}*){base}->data)[h_i];\n"
             method = program.token(expr.site).value

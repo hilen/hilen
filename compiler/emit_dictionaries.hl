@@ -63,7 +63,7 @@ CEmitter {
         value_type = type_name(mapped)
         pair = "{pair_name(ty)}"
         header += "typedef struct {pair} \{\n    {key_type} key;\n    {value_type} value;\n} {pair};\n"
-        find = "{pair} *{helper("find", ty)}(HArray *map, {key_type} key)"
+        find = "{pair} *{helper("find", ty)}(Array *map, {key_type} key)"
         hash = key_hash(key)
         if hash.is_empty {
             compare = same_key(key, "pairs[i].key", "key")
@@ -82,7 +82,7 @@ CEmitter {
             source += "static inline {find} \{\n"
             source += "    return h_find_pair(map, &key, sizeof({pair}), sizeof key, {helper("hash", key)}, {same});\n}\n\n"
         }
-        source += "static void {helper("put", ty)}(HArray *map, {pair} pair) \{\n"
+        source += "static void {helper("put", ty)}(Array *map, {pair} pair) \{\n"
         source += "    {pair} *old = {helper("find", ty)}(map, pair.key);\n    if (old) \{\n"
         if owning.contains(key) {
             source += "        {helper("drop", key)}(pair.key);\n"
@@ -91,8 +91,8 @@ CEmitter {
             source += "        {helper("drop", mapped)}(old->value);\n"
         }
         source += "        old->value = pair.value;\n    } else \{\n        h_append(map, &pair, sizeof pair);\n    }\n}\n\n"
-        source += "static HArray *{helper("keys", ty)}(HArray *map) \{\n"
-        source += "    HArray *keys = h_array();\n    {pair} *pairs = map->data;\n"
+        source += "static Array *{helper("keys", ty)}(Array *map) \{\n"
+        source += "    Array *keys = h_array();\n    {pair} *pairs = map->data;\n"
         source += "    for (int64_t i = 0; i < map->count; i++) \{\n"
         if owning.contains(key) {
             source += "        {helper("retain", key)}(pairs[i].key);\n"

@@ -125,7 +125,7 @@ CEmitter {
         f = "t{callback}"
         source += line
         if expr.target == ARRAY_ORDER {
-            source += "    HArray *t{id} = {helper("copy", ty)}({base});\n"
+            source += "    Array *t{id} = {helper("copy", ty)}({base});\n"
             source += "    for (int64_t h_i = 1; h_i < t{id}->count; h_i++) \{\n"
             source += "        {item} *h_items = t{id}->data;\n        {item} h_next = h_items[h_i];\n"
             source += "        int64_t h_j = h_i;\n        while (h_j > 0) \{\n            bool h_before = false;\n"
@@ -138,7 +138,7 @@ CEmitter {
                 none = case_name(expr.ty, 1)
                 source += "    {result_ty} t{id} = \{.tag = {none}};\n"
             } else {
-                source += "    HArray *t{id} = h_array();\n"
+                source += "    Array *t{id} = h_array();\n"
             }
             output = type_name(program.types[program.expressions[callback].ty].output)
             source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"

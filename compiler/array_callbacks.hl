@@ -87,7 +87,7 @@ CEmitter {
             none = case_name(expr.ty, 1)
             source += "{line}    {ty} t{id} = \{.tag = {none}};\n"
         } else {
-            source += "{line}    HArray *t{id} = h_array();\n"
+            source += "{line}    Array *t{id} = h_array();\n"
             hold(id, true)
         }
         source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"

@@ -86,7 +86,7 @@ test a_print_with_values_in_braces_is_1_call {
     `)
     expect(c.contains(`hilen_print_parts("%t is %d years old\n", (HilenPart[]){{.text = h_view(name)}, {.whole = b}}, 2);`))
     expect(c.contains(`hilen_print_parts("%d %u %D %U %F %f %b 100%%\n", (HilenPart[]){{.whole = small}, {.natural = big}, {.wide = wide}, {.wide_natural = huge}, {.real = half}, {.real = real}, {.truth = yes}}, 7);`))
-    expect(c.contains(`HText line = h_format("%t: %d", (HilenPart[]){{.text = h_view(name)}, {.whole = b}});`))
+    expect(c.contains(`Text line = h_format("%t: %d", (HilenPart[]){{.text = h_view(name)}, {.whole = b}});`))
     expect(c.contains(`hilen_print_parts("%d %d %d %d\n", (HilenPart[]){{.whole = int64_add(2, 3)}, {.whole = int64_mul(a, 0)}, {.whole = 5}, {.whole = -5}}, 4);`))
     expect(not c.contains(`hilen_print_begin`))
     expect(c.split(`static void h_print_Text_list(`).count - 1 == 1)

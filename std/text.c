@@ -19,9 +19,10 @@ HILEN_CALL Array Text_bytes(TextView text) {
 }
 
 static bool hilen_valid_utf8(const Array *bytes) {
+    const uint8_t *data = bytes->data;
     int64_t at = 0;
     while (at < bytes->count) {
-        uint8_t first = bytes->data[at++];
+        uint8_t first = data[at++];
         if (first < 0x80) {
             continue;
         }
@@ -32,13 +33,13 @@ static bool hilen_valid_utf8(const Array *bytes) {
         if (bytes->count - at < extra) {
             return false;
         }
-        uint8_t second = bytes->data[at];
+        uint8_t second = data[at];
         if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
             (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) {
             return false;
         }
         for (int i = 0; i < extra; i++) {
-            if ((bytes->data[at++] & 0xc0) != 0x80) {
+            if ((data[at++] & 0xc0) != 0x80) {
                 return false;
             }
         }
@@ -54,18 +55,28 @@ HILEN_CALL Result_Text Text_from_bytes(const Array *bytes) {
     return (Result_Text){ .tag = RESULT_OK, .as.Ok = { text } };
 }
 
-static size_t hilen_text_bytes(int64_t capacity) {
-    return (size_t)capacity + 1;
+static HStorage *hilen_text_storage(uint64_t capacity) {
+    if (capacity > SIZE_MAX - sizeof(HStorage) - 1) hilen_stop("text too large");
+    HStorage *storage = malloc(sizeof *storage + capacity + 1);
+    if (!storage) return nullptr;
+    storage->refs = 1;
+    storage->capacity = capacity;
+    hilen_live++;
+    return storage;
+}
+
+HILEN_CALL Text Text_try_with_length(int64_t length) {
+    if (!length) return (Text){.bytes = hilen_empty_text};
+    HStorage *storage = hilen_text_storage(length);
+    if (!storage) return (Text){};
+    storage->bytes[length] = 0;
+    return (Text){.bytes = storage->bytes, .size = length, .owner = storage};
 }
 
 HILEN_CALL Text Text_with_length(int64_t length) {
-    if (length == 0) {
-        return (Text){{hilen_empty_text, 0}, 0};
-    }
-    char *bytes = malloc(hilen_text_bytes(length));
-    bytes[length] = 0;
-    hilen_live++;
-    return (Text){{bytes, length}, length};
+    Text text = Text_try_with_length(length);
+    if (!text.bytes) hilen_stop("out of memory");
+    return text;
 }
 
 HILEN_CALL Text Text_new(const char *bytes, int64_t length) {
@@ -92,11 +103,10 @@ HILEN_CALL Text Text_clone(TextView text) {
 }
 
 HILEN_CALL void Text_drop(Text text) {
-    if (text.capacity == 0) {
-        return;
+    if (text.owner && !--text.owner->refs) {
+        free(text.owner);
+        hilen_live--;
     }
-    free((char *)text.view.bytes);
-    hilen_live--;
 }
 
 HILEN_CALL const char *hilen_terminated(TextView text, Text *held) {
@@ -112,9 +122,9 @@ HILEN_CALL bool Text_eq(TextView first, TextView second) {
            memcmp(first.bytes, second.bytes, (size_t)first.length) == 0;
 }
 
-static int hilen_compare(TextView first, TextView second) {
+HILEN_CALL int Text_compare(TextView first, TextView second) {
     int64_t shared = first.length < second.length ? first.length : second.length;
-    int found = memcmp(first.bytes, second.bytes, (size_t)shared);
+    int found = shared ? memcmp(first.bytes, second.bytes, (size_t)shared) : 0;
     if (found != 0) {
         return found;
     }
@@ -122,7 +132,7 @@ static int hilen_compare(TextView first, TextView second) {
 }
 
 HILEN_CALL bool Text_lt(TextView first, TextView second) {
-    return hilen_compare(first, second) < 0;
+    return Text_compare(first, second) < 0;
 }
 
 HILEN_CALL int64_t Text_utf16_length(TextView text) {
@@ -147,33 +157,20 @@ HILEN_CALL bool Text_is_empty(TextView text) {
 }
 
 HILEN_CALL void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added) {
-    if (added == 0) {
-        return;
+    if (!added) return;
+    if (added < 0 || text->size > INT64_MAX - added) hilen_stop("text too large");
+    uint64_t length = text->size + added;
+    HStorage *storage = text->owner;
+    if (!storage || storage->refs > 1 || text->bytes != storage->bytes || length > storage->capacity) {
+        uint64_t capacity = length > (SIZE_MAX - sizeof(HStorage) - 1) / 2 ? length : length * 2;
+        storage = hilen_text_storage(capacity < 32 ? 32 : capacity);
+        if (!storage) hilen_stop("out of memory");
+        if (text->size) memcpy(storage->bytes, text->bytes, text->size);
     }
-    int64_t before = text->view.length;
-    int64_t length = before + added;
-    char *own = (char *)text->view.bytes;
-    if (length > text->capacity) {
-        int64_t capacity = text->capacity < 16 ? 32 : text->capacity * 2;
-        if (capacity < length) {
-            capacity = length;
-        }
-        if (text->capacity == 0) {
-            own = malloc(hilen_text_bytes(capacity));
-            memcpy(own, text->view.bytes, (size_t)before);
-            hilen_live++;
-        } else {
-            int same = bytes == text->view.bytes;
-            own = realloc(own, hilen_text_bytes(capacity));
-            if (same) {
-                bytes = own;
-            }
-        }
-        text->capacity = capacity;
-    }
-    memcpy(own + before, bytes, (size_t)added);
-    own[length] = 0;
-    text->view = (TextView){own, length};
+    memmove(storage->bytes + text->size, bytes, added);
+    storage->bytes[length] = 0;
+    if (storage != text->owner) Text_drop(*text);
+    *text = (Text){.bytes = storage->bytes, .size = length, .owner = storage};
 }
 
 HILEN_CALL void Text_add_assign(Text *text, TextView piece) {
@@ -185,11 +182,12 @@ HILEN_CALL bool Text_eq_bytes(TextView text, const char *bytes, int64_t length) 
 }
 
 HILEN_CALL Text Text_add(TextView first, TextView second) {
+    if (first.length > INT64_MAX - second.length) hilen_stop("text too large");
     Text text = Text_with_length(first.length + second.length);
     if (text.view.length > 0) {
         char *into = (char *)text.view.bytes;
-        memcpy(into, first.bytes, (size_t)first.length);
-        memcpy(into + first.length, second.bytes, (size_t)second.length);
+        if (first.length) memcpy(into, first.bytes, (size_t)first.length);
+        if (second.length) memcpy(into + first.length, second.bytes, (size_t)second.length);
     }
     return text;
 }
@@ -265,7 +263,7 @@ static void hilen_piece_add(Array *list, const char *bytes, int64_t length, bool
         hilen_texts_add(list, bytes, length);
         return;
     }
-    Text piece = {{bytes, length}, 0};
+    Text piece = {.view = {bytes, length}};
     Array_append(list, &hilen_texts_type, &piece);
 }
 
@@ -381,6 +379,7 @@ HILEN_CALL Text Text_trim(TextView text) {
 }
 
 HILEN_CALL bool Text_contains(TextView text, TextView part) {
+    if (!part.length) return true;
     for (int64_t at = 0; at + part.length <= text.length; at++) {
         if (memcmp(text.bytes + at, part.bytes, (size_t)part.length) == 0) {
             return true;
@@ -390,11 +389,13 @@ HILEN_CALL bool Text_contains(TextView text, TextView part) {
 }
 
 HILEN_CALL bool Text_starts_with(TextView text, TextView part) {
+    if (!part.length) return true;
     return part.length <= text.length &&
            memcmp(text.bytes, part.bytes, (size_t)part.length) == 0;
 }
 
 HILEN_CALL bool Text_ends_with(TextView text, TextView part) {
+    if (!part.length) return true;
     int64_t from = text.length - part.length;
     return from >= 0 && memcmp(text.bytes + from, part.bytes, (size_t)part.length) == 0;
 }
@@ -404,38 +405,26 @@ HILEN_CALL int64_t Text_size(TextView text) {
 }
 
 HILEN_CALL int64_t Text_byte(TextView text, int64_t at) {
-    if (at < 0 || at >= text.length) {
-        char message[128] = {};
-        snprintf(message, sizeof message, "the byte %lld is out of range of a text of %lld bytes",
-                 (long long)at, (long long)text.length);
-        hilen_stop(message);
-    }
-    return (unsigned char)text.bytes[at];
+    return Text_byte_at(text, at, nullptr, 0);
 }
 
 static int hilen_inside_letter(TextView text, int64_t at) {
     return at < text.length && ((unsigned char)text.bytes[at] & 0xC0) == 0x80;
 }
 
-HILEN_CALL TextView Text_part_view(TextView text, int64_t from, int64_t to) {
-    if (to < from) {
-        return (TextView){text.bytes, 0};
-    }
-    char message[160] = {};
+HILEN_CALL TextView Text_range(TextView text, int64_t from, int64_t to, const char *file, int line) {
+    if (to < from) return (TextView){text.bytes, 0};
     if (from < 0 || to >= text.length) {
-        snprintf(message, sizeof message,
-                 "the part %lld to %lld is out of range of a text of %lld bytes", (long long)from,
-                 (long long)to, (long long)text.length);
-        hilen_stop(message);
+        h_stop(file, line, "the part %d to %d is out of range of a text of %d bytes", "", from, to, text.length);
     }
-    int64_t start = from;
-    int64_t end = to + 1;
-    if (hilen_inside_letter(text, start) || hilen_inside_letter(text, end)) {
-        snprintf(message, sizeof message, "the part %lld to %lld of a text cuts a letter",
-                 (long long)from, (long long)to);
-        hilen_stop(message);
+    if (hilen_inside_letter(text, from) || hilen_inside_letter(text, to + 1)) {
+        h_stop(file, line, "the part %d to %d of a text cuts a letter", "", from, to, 0);
     }
-    return (TextView){text.bytes + start, end - start};
+    return (TextView){text.bytes + from, to - from + 1};
+}
+
+HILEN_CALL TextView Text_part_view(TextView text, int64_t from, int64_t to) {
+    return Text_range(text, from, to, nullptr, 0);
 }
 
 HILEN_CALL Text Text_part(TextView text, int64_t from, int64_t to) {

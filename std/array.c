@@ -8,23 +8,38 @@
 #include "print.h"
 #include "text.h"
 
-alignas(max_align_t) static unsigned char hilen_empty_array[1] = {};
-
-static size_t hilen_array_bytes(int64_t capacity, const hilen_type *type) {
-    size_t bytes = (size_t)(capacity * type->size);
-    return bytes > 0 ? bytes : 1;
+static size_t hilen_array_bytes(int64_t capacity, size_t width) {
+    if (!width || (uint64_t)capacity > SIZE_MAX / width) hilen_stop("array too large");
+    return (size_t)capacity * width;
 }
 
-static unsigned char *hilen_element(const Array *list, const hilen_type *type, int64_t at) {
-    return list->data + at * type->size;
+HILEN_CALL void Array_free_storage(Array *list) {
+    if (list->capacity) {
+        free(list->data);
+        hilen_live--;
+    }
+    list->data = nullptr;
+    list->capacity = 0;
+}
+
+HILEN_CALL void Array_resize(Array *list, int64_t capacity, size_t width) {
+    if (capacity < list->count || (list->count && !list->capacity)) hilen_stop("invalid array resize");
+    if (!capacity) {
+        Array_free_storage(list);
+        return;
+    }
+    size_t bytes = hilen_array_bytes(capacity, width);
+    void *data = realloc(list->data, bytes);
+    if (!data) hilen_stop("out of memory");
+    if (!list->capacity) hilen_live++;
+    list->data = data;
+    list->capacity = capacity;
 }
 
 static Array hilen_make(int64_t capacity, const hilen_type *type) {
-    if (capacity == 0) {
-        return (Array){hilen_empty_array, 0, 0};
-    }
-    hilen_live++;
-    return (Array){malloc(hilen_array_bytes(capacity, type)), 0, capacity};
+    Array list = {};
+    if (capacity) Array_resize(&list, capacity, type->size);
+    return list;
 }
 
 static void hilen_each_element(const Array *list, const hilen_type *type, int up) {
@@ -33,15 +48,14 @@ static void hilen_each_element(const Array *list, const hilen_type *type, int up
         return;
     }
     for (int64_t at = 0; at < list->count; at++) {
-        value(hilen_element(list, type, at), type->inner);
+        value(Array_slot(list, at, type->size), type->inner);
     }
 }
 
 HILEN_CALL void Array_drop(Array list, const hilen_type *type) {
     if (list.capacity > 0) {
         hilen_each_element(&list, type, 0);
-        free(list.data);
-        hilen_live--;
+        Array_free_storage(&list);
     }
 }
 
@@ -52,7 +66,7 @@ HILEN_CALL void Array_write(Array list, const hilen_type *type) {
         if (at > 0) {
             hilen_print_c(" ");
         }
-        type->write(hilen_element(&list, type, at), type->inner);
+        type->write(Array_slot(&list, at, type->size), type->inner);
     }
     hilen_print_c("]");
     hilen_print_release();
@@ -67,7 +81,7 @@ HILEN_CALL Array Array_clone(const Array *list, const hilen_type *type) {
     Array copy = hilen_make(capacity, type);
     copy.count = list->count;
     if (list->count > 0) {
-        memcpy(copy.data, list->data, hilen_array_bytes(list->count, type));
+        memcpy(copy.data, list->data, hilen_array_bytes(list->count, type->size));
     }
     hilen_each_element(&copy, type, 1);
     return copy;
@@ -87,49 +101,16 @@ HILEN_CALL Array Array_new(int64_t count, const hilen_type *type) {
     return list;
 }
 
-static void hilen_out_of_range(const Array *list, int64_t index) {
-    char message[128] = {};
-    snprintf(message, sizeof message, "the index %lld is out of range of an array of %lld elements",
-             (long long)index, (long long)list->count);
-    hilen_stop(message);
-}
-
 HILEN_CALL void *Array_index(const Array *list, int64_t index, const hilen_type *type) {
-    if (index < 0 || index >= list->count) {
-        hilen_out_of_range(list, index);
-    }
-    return hilen_element(list, type, index);
+    return Array_slot(list, h_index(index, list->count, nullptr, 0), type->size);
 }
 
 HILEN_CALL void *Array_index_mut(Array *list, int64_t index, const hilen_type *type) {
     return Array_index(list, index, type);
 }
 
-static void hilen_resize(Array *list, int64_t capacity, const hilen_type *type) {
-    if (list->capacity == 0) {
-        list->data = malloc(hilen_array_bytes(capacity, type));
-        hilen_live++;
-    } else if (capacity == 0) {
-        free(list->data);
-        hilen_live--;
-        list->data = hilen_empty_array;
-    } else {
-        list->data = realloc(list->data, hilen_array_bytes(capacity, type));
-    }
-    list->capacity = capacity;
-}
-
-static unsigned char *hilen_new_last(Array *list, const hilen_type *type) {
-    if (list->count == list->capacity) {
-        int64_t capacity = list->capacity < 4 ? 4 : list->capacity + list->capacity / 2;
-        hilen_resize(list, capacity, type);
-    }
-    list->count++;
-    return hilen_element(list, type, list->count - 1);
-}
-
 HILEN_CALL void Array_append(Array *list, const hilen_type *type, void *value) {
-    memcpy(hilen_new_last(list, type), value, (size_t)type->size);
+    Array_push(list, value, type->size);
 }
 
 HILEN_CALL void Array_reserve(Array *list, int64_t more, const hilen_type *type) {
@@ -139,56 +120,58 @@ HILEN_CALL void Array_reserve(Array *list, int64_t more, const hilen_type *type)
                  (long long)more);
         hilen_stop(message);
     }
+    if (more > INT64_MAX - list->count) hilen_stop("array too large");
     int64_t capacity = list->count + more;
     if (capacity > list->capacity) {
-        hilen_resize(list, capacity, type);
+        Array_resize(list, capacity, type->size);
     }
 }
 
 HILEN_CALL void Array_shrink_to_fit(Array *list, const hilen_type *type) {
     if (list->capacity > list->count) {
-        hilen_resize(list, list->count, type);
+        Array_resize(list, list->count, type->size);
     }
 }
 
 HILEN_CALL Array Array_add(const Array *first, const Array *second, const hilen_type *type) {
+    if (first->count > INT64_MAX - second->count) hilen_stop("array too large");
     Array list = Array_new(first->count + second->count, type);
-    size_t left = (size_t)(first->count * type->size);
+    size_t left = hilen_array_bytes(first->count, type->size);
     if (left > 0) {
         memcpy(list.data, first->data, left);
     }
     if (second->count > 0) {
-        memcpy(list.data + left, second->data, (size_t)(second->count * type->size));
+        memcpy((unsigned char *)list.data + left, second->data, hilen_array_bytes(second->count, type->size));
     }
     hilen_each_element(&list, type, 1);
     return list;
 }
 
-static int64_t hilen_place(const Array *list, int64_t index, int64_t most) {
-    if (index < 0 || index > most) {
-        hilen_out_of_range(list, index);
-    }
-    return index;
-}
-
 HILEN_CALL void Array_remove(Array *list, int64_t index, const hilen_type *type) {
-    int64_t at = hilen_place(list, index, list->count - 1);
-    unsigned char *slot = hilen_element(list, type, at);
+    int64_t at = h_index(index, list->count, nullptr, 0);
+    unsigned char *slot = Array_slot(list, at, type->size);
     if (type->release != nullptr) {
         type->release(slot, type->inner);
     }
-    size_t behind = (size_t)((list->count - at - 1) * type->size);
-    memmove(slot, slot + type->size, behind);
+    Array_remove_at(list, at, type->size);
+}
+
+HILEN_CALL void Array_remove_at(Array *list, int64_t index, size_t width) {
+    unsigned char *slot = Array_slot(list, index, width);
     list->count--;
+    memmove(slot, slot + width, (list->count - index) * width);
+}
+
+HILEN_CALL void Array_insert_at(Array *list, int64_t index, size_t width, const void *value) {
+    Array_grow(list, width);
+    unsigned char *slot = Array_slot(list, index, width);
+    memmove(slot + width, slot, (list->count - index - 1) * width);
+    memcpy(slot, value, width);
 }
 
 HILEN_CALL void Array_insert(Array *list, int64_t index, const hilen_type *type, void *value) {
-    int64_t at = hilen_place(list, index, list->count);
-    hilen_new_last(list, type);
-    unsigned char *slot = hilen_element(list, type, at);
-    size_t behind = (size_t)((list->count - at - 1) * type->size);
-    memmove(slot + type->size, slot, behind);
-    memcpy(slot, value, (size_t)type->size);
+    if (index != list->count) h_index(index, list->count, nullptr, 0);
+    Array_insert_at(list, index, type->size, value);
 }
 
 HILEN_CALL Option Array_pop(Array *list, const hilen_type *type) {
@@ -196,13 +179,13 @@ HILEN_CALL Option Array_pop(Array *list, const hilen_type *type) {
         return (Option){.tag = OPTION_NONE};
     }
     list->count--;
-    return (Option){.tag = OPTION_SOME, .value = hilen_element(list, type, list->count)};
+    return (Option){.tag = OPTION_SOME, .value = Array_slot(list, list->count, type->size)};
 }
 
 HILEN_CALL Option Array_find(const Array *list, hilen_predicate wanted, const void *closure,
                   const hilen_type *type) {
     for (int64_t at = 0; at < list->count; at++) {
-        void *item = hilen_element(list, type, at);
+        void *item = Array_slot(list, at, type->size);
         if (wanted(closure, item)) {
             return (Option){.tag = OPTION_SOME, .value = item};
         }
@@ -214,20 +197,20 @@ HILEN_CALL Option Array_first(const Array *list, const hilen_type *type) {
     if (list->count == 0) {
         return (Option){.tag = OPTION_NONE};
     }
-    return (Option){.tag = OPTION_SOME, .value = hilen_element(list, type, 0)};
+    return (Option){.tag = OPTION_SOME, .value = Array_slot(list, 0, type->size)};
 }
 
 HILEN_CALL Option Array_last(const Array *list, const hilen_type *type) {
     if (list->count == 0) {
         return (Option){.tag = OPTION_NONE};
     }
-    return (Option){.tag = OPTION_SOME, .value = hilen_element(list, type, list->count - 1)};
+    return (Option){.tag = OPTION_SOME, .value = Array_slot(list, list->count - 1, type->size)};
 }
 
 static int64_t hilen_find(const Array *list, const void *value, hilen_key_same same,
                          const hilen_type *type) {
     for (int64_t at = 0; at < list->count; at++) {
-        if (same(hilen_element(list, type, at), value) != 0) {
+        if (same(Array_slot(list, at, type->size), value) != 0) {
             return at;
         }
     }
@@ -252,24 +235,14 @@ static Array hilen_part(const Array *list, int64_t from, int64_t count,
                        const hilen_type *type) {
     Array part = Array_new(count, type);
     if (count > 0) {
-        memcpy(part.data, hilen_element(list, type, from), (size_t)(count * type->size));
+        memcpy(part.data, Array_slot(list, from, type->size), hilen_array_bytes(count, type->size));
     }
     hilen_each_element(&part, type, 1);
     return part;
 }
 
 HILEN_CALL Array Array_slice_view(const Array *list, int64_t from, int64_t to, const hilen_type *type) {
-    if (to < from) {
-        return (Array){hilen_empty_array, 0, 0};
-    }
-    if (from < 0 || to >= list->count) {
-        char message[128] = {};
-        snprintf(message, sizeof message,
-                 "the slice %lld to %lld is out of range of an array of %lld elements",
-                 (long long)from, (long long)to, (long long)list->count);
-        hilen_stop(message);
-    }
-    return (Array){hilen_element(list, type, from), to - from + 1, 0};
+    return Array_range(list, from, to, type->size, nullptr, 0);
 }
 
 HILEN_CALL Array Array_slice(const Array *list, int64_t from, int64_t to, const hilen_type *type) {
@@ -280,8 +253,8 @@ HILEN_CALL Array Array_slice(const Array *list, int64_t from, int64_t to, const 
 HILEN_CALL Array Array_reversed(const Array *list, const hilen_type *type) {
     Array made = Array_new(list->count, type);
     for (int64_t at = 0; at < list->count; at++) {
-        memcpy(hilen_element(&made, type, at),
-               hilen_element(list, type, list->count - 1 - at), (size_t)type->size);
+        memcpy(Array_slot(&made, at, type->size),
+               Array_slot(list, list->count - 1 - at, type->size), (size_t)type->size);
     }
     hilen_each_element(&made, type, 1);
     return made;
@@ -334,7 +307,9 @@ static void hilen_merge_sort(unsigned char *data, unsigned char *spare, int64_t 
 
 static Array hilen_sort(const Array *list, const hilen_order *order, const hilen_type *type) {
     Array sorted = hilen_part(list, 0, list->count, type);
-    unsigned char *spare = malloc((size_t)(list->count * type->size));
+    if (list->count < 2) return sorted;
+    unsigned char *spare = malloc(hilen_array_bytes(list->count, type->size));
+    if (!spare) hilen_stop("out of memory");
     hilen_merge_sort(sorted.data, spare, sorted.count, order);
     free(spare);
     return sorted;
@@ -355,9 +330,11 @@ HILEN_CALL Text Array_join(const Array *list, TextView separator) {
     const Text *pieces = (const Text *)list->data;
     int64_t length = 0;
     for (int64_t at = 0; at < list->count; at++) {
-        length += pieces[at].view.length;
+        if (pieces[at].size > INT64_MAX - length) hilen_stop("text too large");
+        length += pieces[at].size;
     }
     if (list->count > 1) {
+        if (separator.length > (INT64_MAX - length) / (list->count - 1)) hilen_stop("text too large");
         length += (list->count - 1) * separator.length;
     }
     Text joined = Text_with_length(length);

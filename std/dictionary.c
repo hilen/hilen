@@ -281,7 +281,7 @@ HILEN_CALL Array Dictionary_keys(const Dictionary *list, const hilen_type *type)
         if (list->data[slot] != SLOT_FULL) {
             continue;
         }
-        unsigned char *to = keys.data + next * keys_type.size;
+        unsigned char *to = Array_slot(&keys, next, keys_type.size);
         memcpy(to, hilen_slot(list, type, slot), (size_t)type->key_size);
         if (keys_type.clone != nullptr) {
             keys_type.clone(to, keys_type.inner);
