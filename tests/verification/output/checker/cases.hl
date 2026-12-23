@@ -258,6 +258,55 @@ Trial {
         cast = tree.clone()
         cast.nodes[wrapper].cast = "BitCast"
         reject_tree(cast, "unsupported cast BitCast")?
+        integral = tree.clone()
+        integral.nodes[wrapper].cast = "IntegralCast"
+        reject_tree(integral, "unsupported cast IntegralCast")?
+        checked_push = false
+        checked_null = false
+        checked_type = false
+        checked_expression = false
+        checked_decay = false
+        for i = 0..tree.nodes.count {
+            if not checked_push and tree.nodes[i].kind == "CallExpr" and tree.callee(i)? == "Array_push" {
+                width = tree.nodes[i].children[3]
+                if not tree.nodes[width].argument_type.is_empty {
+                    narrow = tree.clone()
+                    narrow.nodes[width].argument_type = "uint8_t"
+                    reject_tree(narrow, "wrong push element size")?
+                    checked_push = true
+                }
+            }
+            if not checked_null and tree.nodes[i].cast == "NullToPointer" and tree.nodes[tree.nodes[i].children[0]].kind == "IntegerLiteral" {
+                nonzero = tree.clone()
+                nonzero.nodes[tree.nodes[i].children[0]].literal = "1"
+                reject_tree(nonzero, "invalid null pointer conversion")?
+                record_target = tree.clone()
+                record_target.nodes[i].ty = "Text"
+                reject_tree(record_target, "invalid null pointer conversion")?
+                checked_null = true
+            }
+            if not checked_type and tree.nodes[i].kind == "UnaryExprOrTypeTraitExpr" and tree.nodes[i].children.is_empty {
+                no_type = tree.clone()
+                no_type.nodes[i].argument_type = ""
+                reject_tree(no_type, "unsupported unevaluated operand")?
+                checked_type = true
+            }
+            if not checked_expression and tree.nodes[i].kind == "UnaryExprOrTypeTraitExpr" and not tree.nodes[i].children.is_empty {
+                both = tree.clone()
+                both.nodes[i].argument_type = "Text"
+                reject_tree(both, "unsupported unevaluated operand")?
+                checked_expression = true
+            }
+            if not checked_decay and tree.nodes[i].cast == "ArrayToPointerDecay" {
+                wrong_element = tree.clone()
+                wrong_element.nodes[i].ty = "void *"
+                reject_tree(wrong_element, "array element and pointer types differ")?
+                checked_decay = true
+            }
+        }
+        if not checked_push or not checked_null or not checked_type or not checked_expression or not checked_decay {
+            return Err("missing conversion or size expression in direct.hl")
+        }
         no_op = tree.clone()
         no_op.nodes[wrapper].cast = "NoOp"
         reject_tree(no_op, "expected operand ImplicitCastExpr LValueToRValue")?
@@ -305,6 +354,26 @@ Trial {
         extra.nodes.append(Node { kind: "CallExpr" })
         reject_tree(extra, "unaccounted")?
         loops = tools.inspect(inputs["consume"].clone())?
+        checked_list = false
+        for i = 0..loops.nodes.count {
+            if loops.nodes[i].kind == "CallExpr" and loops.callee(i)? == "h_list_of" {
+                args = loops.nodes[i].children
+                division = loops.nodes[args[2]]
+                for width in [division.children[1] args[3]] {
+                    narrow = loops.clone()
+                    narrow.nodes[width].argument_type = "uint8_t"
+                    reject_tree(narrow, "list length and element size disagree")?
+                }
+                wrong_count = loops.clone()
+                wrong_count.nodes[args[2]].operator = "-"
+                reject_tree(wrong_count, "unsupported list length")?
+                checked_list = true
+                break
+            }
+        }
+        if not checked_list {
+            return Err("missing array literal in consume.hl")
+        }
         loop_id = loops.nodes[loops.root].children.find(loops.nodes[a].name == "walk")!
         body = loops.nodes[loop_id].children.last!
         first = loops.nodes[body].children.find(loops.nodes[a].kind == "ForStmt")!
@@ -342,9 +411,22 @@ Trial {
         subscript = loops.descend(element, ["DeclStmt" "VarDecl" "ImplicitCastExpr LValueToRValue"])?
         offset = loops.nodes[subscript].children[1]
         pointer = loops.nodes[loops.nodes[subscript].children[0]].children[0]
+        collision = loops.clone()
+        counter = loops.descend(loops.nodes[first].children[0], ["DeclStmt"])?
+        array = loops.descend(bound, ["MemberExpr count" "ImplicitCastExpr LValueToRValue"])?
+        guard = loops.descend(loops.nodes[condition].children[0], ["ImplicitCastExpr LValueToRValue"])?
+        identity = loops.nodes[array].reference_id
+        collision.nodes[counter].identity = identity.clone()
+        for ref in [guard loops.nodes[update].children[0] loops.nodes[offset].children[0]] {
+            collision.nodes[ref].reference_id = identity.clone()
+        }
+        reject_tree(collision, "indexed read must match")?
         wrong_width = loops.clone()
         wrong_width.nodes[pointer].ty = "Array **"
         reject_tree(wrong_width, "wrong indexed element type")?
+        scalar_target = loops.clone()
+        scalar_target.nodes[pointer].ty = "int64_t"
+        reject_tree(scalar_target, "invalid pointer bit cast")?
         wrong_index = loops.clone()
         wrong_index.nodes[offset].cast = "IntegralCast"
         reject_tree(wrong_index, "expected operand ImplicitCastExpr LValueToRValue")?
@@ -355,7 +437,7 @@ Trial {
         drop = items.nodes[items.root].children.find(items.nodes[a].name == "Item_drop" and a != prototype)!
         detached = items.clone()
         detached.nodes[drop].previous = items.nodes[drop].identity.clone()
-        reject_tree(detached, "unsupported item drop effect")?
+        reject_tree(detached, "detached function definition Item_drop")?
         changed = items.clone()
         call = items.nodes[items.nodes[drop].children.last!].children[0]
         refs_in_drop = Operands {}
@@ -398,6 +480,20 @@ Trial {
         tools.validate(renamed)?
         reject(method, "return t1;", "return self.text;", "incorrect field transfer")?
         reject(method, "drop_HasText(&self);", "h_drop_text(t1);", "incorrect field transfer")?
+        seasons = accept("output/enum", "Spring\nFall\n")?
+        if seasons.printers.count != 1 or seasons.printers[0].function != "h_print_Season" {
+            return Err("unproved enum switch")
+        }
+        reject_proof("enum-print", seasons.printers[0], `h_string("Fall", stream);`, "(void)stream;", "writer")?
+        reject("output/enum", "break;", "(void)value;", "unsupported enum case")?
+        mailbox = accept("output/channel", "ready\ndone\n")?
+        if not mailbox.releases.contains("drop_Mailbox fields messages h_drop_Channel_I64 label h_drop_text") {
+            return Err("missing channel field release")
+        }
+        reject("output/channel", "h_retain_Channel_I64(t2);", "", "unbalanced messages")?
+        reject("output/channel", "sizeof(int64_t)", "sizeof(int32_t)", "wrong or missing value")?
+        reject("output/channel", ".messages = t2", ".messages = 1", "wrong or missing value")?
+        reject("output/channel", "drop_Mailbox(&box);", "", "unbalanced box")?
         fields = accept("output/fields", "a\n")?
         for width in ["uint8_t" "uint32_t"] {
             declaration = "typedef enum Shade : {width} \{\n    LIGHT,\n    DARK\n} Shade;\n"
@@ -768,7 +864,8 @@ check_proof_edits(suite: Text) -> Result {
         edits = 0
         for i = 0..original.count {
             line = original[i]
-            if (line.starts_with("static ") or line.starts_with("HILEN_CALL ")) and line.contains(" {function}(") {
+            if (line.starts_with("static ") or line.starts_with("HILEN_CALL ")) and
+                (line.contains(" {function}(") or line.contains("*{function}(")) {
                 target = true
             }
             if line.contains("/*@") {
@@ -879,6 +976,7 @@ check_histories -> Result {
 
 check_output(tools: Tools) -> Result {
     check_histories?
+    check_dump_reader?
     if call_action("Text_drop", 0, 0) != I64('d') {
         return Err("wrong release action")
     }
@@ -887,6 +985,8 @@ check_output(tools: Tools) -> Result {
         trial.inputs[name.clone()] = trial.tools.generate("tests/verification/{name}.hl")?
     }
     trial.check_variant_layouts?
+    trial.check_task_arguments?
+    trial.check_map_helpers?
     trial.check_coverage?
     trial.check_scalars?
     trial.check_programs?
@@ -912,6 +1012,48 @@ check_output(tools: Tools) -> Result {
 }
 
 Trial {
+    check_task_arguments -> Result {
+        sample = `
+        typedef struct HWork9 {
+            Text arg8;
+        } HWork9;
+        static inline void h_free_work9(void *ptr, const hilen_type *inner) {
+            HWork9 *work = ptr;
+            h_drop_text(work->arg8);
+        }
+        static const hilen_type h_work9 = {.size = sizeof(HWork9), .release = h_free_work9};
+
+        static inline void h_worker9(void *ptr, void *out) {
+            HWork9 *work = ptr;
+            show(work->arg8);
+        }
+        static void launch(Text input) {
+            HWork9 work9 = {0};
+            work9.arg8 = input;
+            work9.arg8 = h_copy_text(work9.arg8);
+            int64_t t9 = hilen_task_new(HILEN_LAZY, &h_work9, &work9, NULL, h_worker9);
+        }`
+        source = "\n" + sample
+        work = task_arguments(source.clone())?
+        if work.captures != 1 or work.records.keys.count != 1 {
+            return Err("missing task argument")
+        }
+        proof = tools.prove_function("capture_9", "tasks", work.declarations + work.program)?
+        reject_proof("tasks", proof.clone(), "work->arg8 = h_copy_text(work->arg8);", "(void)work;", "captured")?
+        proof.function = "h_free_work9"
+        reject_proof("tasks", proof.clone(), "h_drop_text(work->arg8);", "(void)work;", "leaks heap chunks")?
+        reject_proof("tasks", proof, "h_drop_text(work->arg8);", "h_drop_text(work->arg8); h_drop_text(work->arg8);", "captured")?
+        for bad in [source.replace("h_copy_text(work9.arg8)", "input") source.replace("h_drop_text(work->arg8);", "")
+            source.replace("sizeof(HWork9)", "sizeof(Text)") source.replace(".release = h_free_work9", ".release = 0")
+            source.replace("&work9, NULL", "&work9, &h_desc9") source.replace("NULL, h_worker9", "NULL, h_worker8")] {
+            task_arguments(bad.clone()) {
+                Ok(_) { return Err("accepted damaged task arguments") }
+                Err(_) {}
+            }
+        }
+        Ok
+    }
+
     check_parameters -> Result {
         nested = tools.ownership_input("tests/verification/output/inner.hl")?
         for change in ["data h_drop_text" "name h_drop_Detail" ""] {
@@ -1027,6 +1169,65 @@ Trial {
 
 Trial {
     check_variant_layouts -> Result {
+        tagged = `typedef enum Notice_Case : uint8_t {
+            Notice_MESSAGE,
+            Notice_EXIT
+        } Notice_Case;
+        typedef struct Notice {
+            Notice_Case tag;
+            union {
+                struct {
+                    bool f1;
+                    Text f2;
+                };
+                uint8_t f3;
+            };
+        } Notice;
+        static void drop_Notice(Notice *self) {
+            if (self->tag == Notice_MESSAGE)
+                h_drop_text(self->f2);
+        }
+        static inline void h_retain_Notice(Notice value) {
+            if (value.tag == Notice_MESSAGE)
+                h_retain_text(value.f2);
+        }
+        static void clone_Notice(Notice *self) {
+            if (self->tag == Notice_MESSAGE)
+                self->f2 = h_copy_text(self->f2);
+        }
+        static Notice h_copy_Notice(Notice value) {
+            clone_Notice(&value);
+            return value;
+        }`
+        include = `#include "std/process.h"`
+        program = inputs["direct"].replace(include, "{include}\n{tagged}")
+        cert = tools.validate(program.clone())?
+        if not cert.records.any(a.function == "drop_Notice") or not cert.releases.contains("drop_Notice variant Notice_MESSAGE f2 h_drop_text") {
+            return Err("missing union release evidence")
+        }
+        keep = cert.records.clone().find(a.function == "h_retain_Notice")!
+        copied = cert.records.find(a.function == "clone_Notice")!
+        reject_proof("variants", keep, "h_retain_text(self->payload.arm0.f2);", "(void)self;", "error:")?
+        reject_proof("variants", copied, "self->payload.arm0.f2 = fresh;", "(void)fresh;", "error:")?
+        reject_source(program.clone(), "value.tag == Notice_MESSAGE", "value.tag == Notice_EXIT", "wrong active fields")?
+        reject_source(program.clone(), "clone_Notice(&value);", "(void)value;", "unexpected copy wrapper")?
+        broken = tools.inspect(program.clone())?
+        tagged_drop = broken.unique_decl("FunctionDecl", "drop_Notice")?
+        block = broken.nodes[tagged_drop].children[1]
+        branch = broken.nodes[block].children[0]
+        test = broken.nodes[branch].children[0]
+        call = broken.nodes[branch].children[1]
+        field = broken.descend(broken.nodes[call].children[1], ["ImplicitCastExpr LValueToRValue"])?
+        member = broken.nodes[field].children[0]
+        option = broken.descend(broken.nodes[test].children[1], ["ImplicitCastExpr IntegralCast"])?
+        wrong_tag = broken.clone()
+        wrong_tag.nodes[option].reference_id = broken.nodes[field].reference_id.clone()
+        reject_tree(wrong_tag, "wrong release tag")?
+        wrong_path = broken.clone()
+        wrong_path.nodes[member].reference_id = broken.nodes[field].reference_id.clone()
+        reject_tree(wrong_path, "wrong union field binding")?
+        broken.nodes[field].arrow = true
+        reject_tree(broken, "wrong union field binding")?
         sample = `#include <stdint.h>
         typedef enum Choice_Case : uint8_t { LEFT, RIGHT } Choice_Case;
         typedef struct Choice {
@@ -1055,6 +1256,16 @@ Trial {
                 }
             }
         }
+        owned = Variant { name: "Either" tags: ["FIRST" "SECOND"] }
+        owned.payload(["    union \{" "        struct \{" "            Text f1;" "            Text f2;" "        };" "        Text f3;" "    };"])?
+        drops = ["    if (self->tag == FIRST)" "        h_drop_text(self->f1);"
+            "    if (self->tag == FIRST)" "        h_drop_text(self->f2);"
+            "    if (self->tag == SECOND)" "        h_drop_text(self->f3);"]
+        tested = VariantProof {}
+        tested.add(owned, drops.join("\n"), "")?
+        proof = tools.prove_function("drop_Either", "arms", tested.declarations + tested.program)?
+        reject_proof("arms", proof, "h_drop_text(self->payload.arm1.f3);", "h_drop_text(self->payload.arm0.f1);", "error:")?
+        reject_proof("arms", proof, "h_drop_text(self->payload.arm0.f2);", "h_drop_text(self->payload.arm0.f1);", "error:")?
         Ok
     }
 
@@ -1065,7 +1276,7 @@ Trial {
         }
         tag = proofs["variants"].clone()
         tag.function = "drop_PageEvent_value"
-        reject_proof("variants", tag, "if (self->tag == PageEvent_value_OUTPUT)", "if (self->tag == PageEvent_value_EXIT)", "error:")?
+        reject_proof("variants", tag, "if (self->tag == PageEvent_value_OUTPUT)\n        h_drop_text", "if (self->tag == PageEvent_value_EXIT)\n        h_drop_text", "error:")?
         socket = proofs["sockets"].clone()
         reject_proof("sockets", socket, "close(s->fd);", "(void)s;", "descriptor")?
         reject_proof("sockets", socket, "close(s->fd);", "close(s->fd); close(s->fd);", "descriptor")?
@@ -1107,6 +1318,70 @@ Trial {
         reject("examples/basics/loops", "i < 5;", "i <= 9223372036854775807;", "overflow")?
         reject("examples/basics/recursion", "int64_sub(a, 1)", "a / 0", "division by zero")?
         reject("examples/basics/hello", `hilen_print_text_line(h_view(h_text("hello world")));`, "hilen_seed(1);", "unsupported scalar call")?
+        Ok
+    }
+}
+
+check_dump_parts(dump: Text, width: I64) -> Result {
+    reader = DumpReader { unit: Unit { source: "xy" } }
+    data = dump.bytes
+    start = 0
+    while start < data.count {
+        stop = start + width
+        if stop > data.count {
+            stop = data.count
+        }
+        reader.feed(data.slice(start, stop - 1))?
+        start = stop
+    }
+    reader.finish?
+    if reader.unit.nodes.count != 5 or reader.unit.root != 4 or reader.unit.nodes[4].children.count != 2 or
+        reader.unit.nodes[1].identity != "x" or reader.unit.nodes[3].identity != "y" {
+        return Err("wrong declaration order")
+    }
+    Ok
+}
+
+check_dump_reader -> Result {
+    prefix = `{"kind":"TranslationUnitDecl","inner": [`
+    first = `{"id":"x","name":"hilen_main","kind":"FunctionDecl","type":{"qualType":"void (void)"},"loc":{"offset":0},"range":{"begin":{"offset":0,"tokLen":1},"end":{"offset":0,"tokLen":1}},"inner":[{"kind":"CompoundStmt","range":{"begin":{"offset":0,"tokLen":1},"end":{"offset":0,"tokLen":1}},"extra":"{\"}"}]}`
+    second = first.replace(`"x"`, `"y"`).replace("hilen_main", "main").replace(`"offset":0`, `"offset":1`)
+    valid = prefix + first + ",\n" + second + "]}"
+    for width in [1 2 7 31 512 4096] {
+        check_dump_parts(valid.clone(), width)?
+    }
+    for bad in [prefix + first valid + "}" valid.replace(",\n", "") valid.replace(",\n", ",,")
+        valid.replace("]}", ",]}") valid.replace("TranslationUnitDecl", "RecordDecl") valid.replace(`"y"`, `"x"`)] {
+        check_dump_parts(bad.clone(), 7) {
+            Ok { return Err("accepted damaged Clang tree") }
+            Err(_) {}
+        }
+    }
+    Ok
+}
+
+Trial {
+    check_map_helpers -> Result {
+        find = tools.lookup_proof?
+        reject_proof("map-find", find.clone(), "for (int64_t i = 0; i < map->count;", "for (int64_t i = 0; i <= map->count;", "error:")?
+        reject_proof("map-find", find.clone(), "(index->slots[at] - 1) * width", "index->slots[at] * width", "error:")?
+        reject_proof("map-find", find, "at = (at + 1) & index->mask;", "at = at + 1;", "error:")?
+        pair = MapPair { name: "Text_Text_map" key: "Text" value: "Text" drop_key: "h_drop_text" drop_value: "h_drop_text" }
+        update = `static void h_put_Text_Text_map(Array *map, Text_Text_map_pair pair) {
+            Text_Text_map_pair *old = h_find_Text_Text_map(map, pair.key);
+            if (old) {
+                h_drop_text(pair.key);
+                h_drop_text(old->value);
+                old->value = pair.value;
+            } else {
+                h_append(map, &pair, sizeof pair);
+            }
+        }`
+        program = pair.update("\n{update}\n")?
+        put = tools.prove_function("h_put_Text_Text_map", "map-put", program)?
+        reject_proof("map-put", put.clone(), "dispose_key(pair.key);", "(void)pair;", "error:")?
+        reject_proof("map-put", put.clone(), "dispose_value(old->value);", "(void)old;", "error:")?
+        reject_proof("map-put", put, "old->value = pair.value;", "old->value = pair.key;", "error:")?
         Ok
     }
 }

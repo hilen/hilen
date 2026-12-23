@@ -1,0 +1,11 @@
+Season {
+    Winter
+    Spring
+    Summer
+    Fall
+}
+
+main {
+    print(Season.Spring)
+    print(Season.Fall)
+}

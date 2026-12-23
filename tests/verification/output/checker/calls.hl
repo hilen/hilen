@@ -192,6 +192,12 @@ Analysis {
     }
 
     call_statement(state: State, text: Text, id: I64) -> Result {
+        if text.starts_with("h_print_") {
+            name = text.split("(")[0]
+            if name.size > 8 and unit.enums.contains(name.part(8, name.size - 1)) and proof.printers.any(a.function == name) {
+                return unit.print_constant(id, name)
+            }
+        }
         parts = groups(text, `hilen_print_parts\("[^%"\\]*%t[^%"\\]*%d[^%"\\]*\\n", \(HilenPart\[\]\)\{\{\.text = h_view\(([[:alnum:]_]+)\)\}, \{\.whole = h_count\(([[:alnum:]_]+)\)\}\}, 2\)`)?
         if not parts.is_empty {
             state.act(parts[1], "u", "text")?

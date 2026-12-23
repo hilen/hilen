@@ -159,3 +159,20 @@ void drain_shared_texts(Array *list, const hilen_type *type, size_t length_offse
         release_shared_word(value);
     }
 }
+
+/*@
+lemma void forward_counts(list<Text> values, list<HStorage *> keys, list<HStorage *> outside, list<HStorage *> suffix)
+    requires counts(keys, owners_of(values, suffix), outside) &*& registered(keys, owners_of(values, suffix)) == true;
+    ensures length(reverse(values)) == length(values) &*& counts(keys, owners_of(reverse(values), suffix), outside) &*& registered(keys, owners_of(reverse(values), suffix)) == true &*&
+        frees(keys, owners_of(values, suffix), outside) == frees(keys, owners_of(reverse(values), suffix), outside);
+{
+    switch (values) {
+        case nil:
+        case cons(word, rest):
+            move_registered(keys, word.owner, rest, suffix);
+            move_count(keys, word.owner, rest, suffix, outside, false);
+            forward_counts(rest, keys, outside, cons(word.owner, suffix));
+            owners_append(reverse(rest), cons(word, nil), suffix);
+    }
+}
+@*/

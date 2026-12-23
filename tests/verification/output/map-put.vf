@@ -1,0 +1,37 @@
+#include <stdint.h>
+#include <stddef.h>
+
+#define Array void
+typedef struct @pair@ {
+    uintptr_t key;
+    uintptr_t value;
+} @pair@;
+
+/*@
+predicate table(Array *map, int count);
+predicate selected(Array *map, int count, uintptr_t key, @pair@ *slot);
+predicate key_owner(uintptr_t key);
+predicate value_owner(uintptr_t value);
+predicate stored(Array *map, int count, uintptr_t key, uintptr_t value) =
+    exists<@pair@ *>(?slot) &*& selected(map, count, key, slot) &*& slot != 0 &*&
+    slot->value |-> value &*& @value_right@;
+@*/
+
+@helpers@
+
+@pair@ *@find@(Array *map, uintptr_t key);
+    //@ requires table(map, ?n) &*& @search_key@;
+    /*@ ensures @search_key@ &*& (result == 0 ? table(map, n) :
+        selected(map, n, key, result) &*& result->value |-> ?old &*& @old_right@); @*/
+
+void h_append(Array *map, @pair@ *item, size_t width);
+    /*@ requires table(map, ?n) &*& width == sizeof(@pair@) &*& item->key |-> ?key &*&
+        item->value |-> ?value &*& @search_key@ &*& @value_right@; @*/
+    /*@ ensures item->key |-> key &*& item->value |-> value &*& stored(map, n + 1, key, value); @*/
+
+@signature@
+    //@ requires table(map, ?count) &*& @key_input@ &*& @value_input@;
+    //@ ensures stored(map, ?n, pair.key, pair.value) &*& (n == count || n == count + 1);
+{
+@body@
+}

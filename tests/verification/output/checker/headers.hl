@@ -174,14 +174,14 @@ Tools {
     }
 }
 
-screen_records(source: Text) -> Result {
+screen_records(source: Text, variants: [Text: Variant], native: [Text: [Text: Text]]) -> Result {
     known = contracts
     lines = source.lines.filter(not a.starts_with("#line "))
     shapes = field_records(lines)?.map(a.name.clone())
     for line in lines {
         if line.starts_with("typedef struct ") and line.ends_with(" \{") and line.words.count == 4 {
             name = line.words[2]
-            if not known.contains(name) and not shapes.contains(name) {
+            if not known.contains(name) and not shapes.contains(name) and not variants.contains(name) and not native.contains(name) {
                 return Err("unsupported record {name}")
             }
         }

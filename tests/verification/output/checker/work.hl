@@ -1,0 +1,298 @@
+Descriptor {
+    ty: Text
+    copy: Text = ""
+    release: Text = ""
+}
+
+WorkProof {
+    declarations: Text = "#include <stdint.h>\n//@ predicate borrowed(uintptr_t token, int kind);\n//@ predicate captured(uintptr_t token, int kind);\n"
+    program: Text = ""
+    kinds: [Text: I64] = [:]
+    records: [Text: [Text: Text]] = [:]
+    descriptors: [Text: Descriptor] = [:]
+    captures: I64 = 0
+}
+
+WorkProof {
+    result_type(lines: [Text], at: I64) -> Result {
+        parts = groups(lines[at], `static const hilen_type h_desc([0-9]+) = \{\.size = sizeof\(([[:alnum:]_]+)\)(.*)\};`)?
+        if parts.is_empty or descriptors.contains("h_desc{parts[1]}") {
+            return Err("unsupported task result descriptor")
+        }
+        id = parts[1]
+        ty = parts[2]
+        descriptor = Descriptor { ty: ty.clone() }
+        if parts[3].is_empty {
+            if ty != "int32_t" and ty != "int64_t" {
+                return Err("missing result cleanup for {ty}")
+            }
+        } else {
+            if parts[3] != ", .clone = h_duplicate{id}, .release = h_release{id}" or at < 7 or
+                lines[at - 7] != "static inline void h_duplicate{id}(void *slot, const hilen_type *inner) \{" or
+                lines[at - 6] != "    *({ty}*)slot = h_copy_{ty}(*({ty}*)slot);" or lines[at - 5] != "}" or
+                lines[at - 3] != "static inline void h_release{id}(void *slot, const hilen_type *inner) \{" or
+                lines[at - 2] != "    h_drop_{ty}(*({ty}*)slot);" or lines[at - 1] != "}" {
+                return Err("incorrect result callbacks for {ty}")
+            }
+            descriptor.copy = "h_duplicate{id}"
+            descriptor.release = "h_release{id}"
+        }
+        descriptors["h_desc{id}"] = descriptor
+        Ok
+    }
+
+    resource(helper: Text) -> I64 {
+        if not kinds.contains(helper) {
+            kind = kinds.keys.count
+            kinds[helper.clone()] = kind
+            declarations += "uintptr_t h_copy_{helper}(uintptr_t value);\n    //@ requires borrowed(value, {kind});\n    //@ ensures borrowed(value, {kind}) &*& captured(result, {kind});\n"
+            declarations += "void h_drop_{helper}(uintptr_t value);\n    //@ requires captured(value, {kind});\n    //@ ensures true;\n"
+        }
+        kinds[helper]
+    }
+
+    add(lines: [Text], start: I64, init: I64, drop: I64, id: Text) -> Result {
+        name = "HWork{id}"
+        local = "work{id}"
+        clean = "h_free_work{id}"
+        if records.contains(name) or lines[start] != "typedef struct {name} \{" or
+            lines[init].trim != "{name} {local} = \{0};" or
+            lines[drop] != "static inline void {clean}(void *ptr, const hilen_type *inner) \{" or
+            drop + 2 >= lines.count or lines[drop + 1] != "    {name} *work = ptr;" {
+            return Err("invalid task argument record {name}")
+        }
+        at = init + 1
+        end = drop + 2
+        fields: [Text] = []
+        members: [Text: Text] = [:]
+        inputs: [Text] = []
+        borrowed: [Text] = []
+        owned: [Text] = []
+        copies = ""
+        layout = "typedef struct {name} \{\n"
+        for i = start + 1..lines.count {
+            if lines[i] == "} {name};" {
+                break
+            }
+            field = groups(lines[i], `    ([A-Za-z_][A-Za-z_0-9]*) (arg[0-9]+);`)?
+            if field.is_empty or at >= lines.count {
+                return Err("unexpected task field in {name}")
+            }
+            ty = field[1]
+            key = field[2]
+            if members.contains(key) {
+                return Err("duplicate task input {key}")
+            }
+            members[key.clone()] = ty.clone()
+            target = "{local}.{key}"
+            assign = groups(lines[at].trim, "{target.replace(".", "\\.")} = " + `([[:alnum:]_]+|[0-9]+\.[0-9]+);`)?
+            if assign.is_empty {
+                return Err("missing task input {target}")
+            }
+            at++
+            layout += "    uintptr_t {key};\n"
+            fields.append("work->{key} |-> _")
+            if ["bool" "double" "int32_t"].contains(ty) {
+                inputs.append("work->{key} |-> _")
+                continue
+            }
+            helper = if ty == "Text" {
+                "text"
+            } else if ty == "int64_t" {
+                if at >= lines.count {
+                    return Err("missing channel copy")
+                }
+                channel = groups(lines[at].trim, `.* = h_copy_Channel_([[:alnum:]_]+)\(.*`)?
+                if channel.is_empty {
+                    return Err("unknown task handle {target}")
+                }
+                "Channel_{channel[1]}"
+            } else if ["TcpStream_value" "TcpListener_value" "PageSite_value"].contains(ty) {
+                ty.clone()
+            } else {
+                return Err("unsupported task input type {ty}")
+            }
+            if at >= lines.count or lines[at].trim != "{target} = h_copy_{helper}({target});" {
+                return Err("missing task copy for {target}")
+            }
+            if end >= lines.count or lines[end] != "    h_drop_{helper}(work->{key});" {
+                return Err("incorrect task release for {target}")
+            }
+            copies += "    " + lines[at].trim.replace("{local}.", "work->") + "\n"
+            kind = resource(helper)
+            inputs.append("work->{key} |-> ?input{key}")
+            borrowed.append("borrowed(input{key}, {kind})")
+            owned.append("work->{key} |-> ?v{key} &*& captured(v{key}, {kind})")
+            captures++
+            at++
+            end++
+        }
+        if fields.is_empty or end + 4 >= lines.count or lines[end] != "}" or
+            lines[end + 1] != "static const hilen_type h_work{id} = \{.size = sizeof({name}), .release = {clean}};" or
+            lines[end + 3] != "static inline void h_worker{id}(void *ptr, void *out) \{" or lines[end + 4] != "    {name} *work = ptr;" {
+            return Err("incorrect task cleanup descriptor {name}")
+        }
+        if at >= lines.count or end + 6 >= lines.count {
+            return Err("incomplete task launch {name}")
+        }
+        launch = groups(lines[at].trim, "int64_t t{id} = hilen_task_new\\((HILEN_LAZY|HILEN_SCOPED|HILEN_DETACHED), &h_work{id}, &{local}, (NULL|&h_desc[0-9]+), h_worker{id}\\);")?
+        if launch.is_empty {
+            return Err("incorrect task launch {name}")
+        }
+        output = launch[2]
+        run = lines[end + 5].trim
+        if output == "NULL" {
+            if run.contains("out") or lines[end + 6] != "}" {
+                return Err("unexpected result for {name}")
+            }
+        } else {
+            key = output.part(1, output.size - 1)
+            if not descriptors.contains(key) {
+                return Err("missing output descriptor {key}")
+            }
+            ty = descriptors[key].ty
+            if run == "{ty} *value = out;" {
+                if end + 7 >= lines.count or lines[end + 7] != "}" or not ty.starts_with("Option_") or
+                    not lines[end + 6].trim.starts_with("(*value).tag = hilen_receive(") {
+                    return Err("incorrect receive result for {name}")
+                }
+            } else if not run.starts_with("*({ty}*)out = ") or lines[end + 6] != "}" {
+                return Err("wrong output type for {name}")
+            }
+        }
+        descriptors["h_work{id}"] = Descriptor { ty: name.clone() release: clean.clone() }
+        records[name.clone()] = members
+        program += "{layout}} {name};\n"
+        if owned.is_empty {
+            return Ok
+        }
+        release = lines.slice(drop + 1, end - 1).join("\n")
+        pre = owned.join(" &*& ")
+        post = owned.map(a.split(" |-> ")[0] + " |-> _").join(" &*& ")
+        program += "static inline void {clean}(void *ptr, const void *inner)\n"
+        program += "    //@ requires {pre.replace("work->", "(({name} *)ptr)->")};\n    //@ ensures {post.replace("work->", "(({name} *)ptr)->")};\n\{\n{release}\n}\n"
+        program += "static void capture_{id}({name} *work)\n    //@ requires {inputs.join(" &*& ")} &*& {borrowed.join(" &*& ")};\n"
+        program += "    //@ ensures {fields.join(" &*& ")} &*& {borrowed.join(" &*& ")};\n\{\n{copies}    {clean}(work, 0);\n}\n"
+        Ok
+    }
+}
+
+task_arguments(source: Text) -> Result<WorkProof> {
+    result = WorkProof {}
+    if not source.contains("\ntypedef struct HWork") and not source.contains("\nstatic const hilen_type h_desc") {
+        return Ok(result)
+    }
+    starts: [Text: I64] = [:]
+    inits: [Text: I64] = [:]
+    drops: [Text: I64] = [:]
+    lines = source.lines.filter(not a.starts_with("#line "))
+    for i = 0..lines.count {
+        line = lines[i]
+        if line.starts_with("static const hilen_type h_desc") {
+            result.result_type(lines, i)?
+        } else if line.starts_with("typedef struct HWork") {
+            parts = groups(line, `typedef struct HWork([0-9]+) \{`)?
+            if parts.is_empty or starts.contains(parts[1]) {
+                return Err("unexpected work declaration")
+            }
+            starts[parts[1].clone()] = i
+        } else if line.starts_with("static inline void h_free_work") {
+            parts = groups(line, `static inline void h_free_work([0-9]+)\(.*`)?
+            if parts.is_empty or drops.contains(parts[1]) {
+                return Err("unexpected work release")
+            }
+            drops[parts[1].clone()] = i
+        } else if line.trim.starts_with("HWork") and line.ends_with(" = \{0};") {
+            parts = groups(line.trim, `HWork([0-9]+) work[0-9]+ = \{0\};`)?
+            if parts.is_empty or inits.contains(parts[1]) {
+                return Err("unexpected work initializer")
+            }
+            inits[parts[1].clone()] = i
+        }
+    }
+    if starts.keys.count != inits.keys.count or starts.keys.count != drops.keys.count {
+        return Err("incomplete task helpers")
+    }
+    for id in starts.keys.sorted {
+        if not inits.contains(id) or not drops.contains(id) {
+            return Err("missing task helper for HWork{id}")
+        }
+        result.add(lines, starts[id], inits[id], drops[id], id)?
+    }
+    Ok(result)
+}
+
+Unit {
+    check_descriptor(id: I64) -> Result {
+        node = nodes[id]
+        descriptor = descriptors[node.name].clone()
+        if node.identity.is_empty or node.ty != "const hilen_type" or node.children.count != 1 {
+            return Err("invalid type descriptor {node.name}")
+        }
+        init = nodes[node.children[0]]
+        order = declarations.descriptor_fields.clone()
+        if init.kind != "InitListExpr" or init.ty != "hilen_type" or init.children.count != order.count or
+            not order.contains("size") or not order.contains("clone") or not order.contains("release") {
+            return Err("incomplete descriptor {node.name}")
+        }
+        for i = 0..order.count {
+            field = order[i]
+            child = init.children[i]
+            if field == "size" {
+                size = nodes[descend(child, ["ImplicitCastExpr IntegralCast"])?]
+                if size.kind != "UnaryExprOrTypeTraitExpr" or size.name != "sizeof" or not size.children.is_empty or
+                    size.argument_type != descriptor.ty or nodes[child].ty != "int64_t" {
+                    return Err("incorrect size in {node.name}")
+                }
+                continue
+            }
+            if field == "clone" and not descriptor.copy.is_empty or field == "release" and not descriptor.release.is_empty {
+                expected = if field == "clone" {
+                    descriptor.copy.clone()
+                } else {
+                    descriptor.release.clone()
+                }
+                ref = nodes[descend(child, ["ImplicitCastExpr FunctionToPointerDecay"])?]
+                if ref.kind != "DeclRefExpr" or ref.reference != expected or ref.reference_kind != "FunctionDecl" or
+                    not ref.children.is_empty or ref.ty != "void (void *, const hilen_type *)" or
+                    not declarations.functions.contains(ref.reference_id) or not same_binding(ref, declarations.functions[ref.reference_id]) {
+                    return Err("incorrect {field} callback in {node.name}")
+                }
+            } else if nodes[child].kind != "ImplicitValueInitExpr" or not nodes[child].children.is_empty or
+                nodes[child].ty != declarations.members["hilen_type.{field}"].ty {
+                return Err("unexpected {field} in {node.name}")
+            }
+        }
+        Ok
+    }
+}
+
+Unit {
+    channel_kind(id: I64) -> Result<Text> {
+        call = descend(id, ["DeclStmt" "VarDecl"])?
+        args = nodes[call].children
+        if nodes[call].kind != "CallExpr" or args.count != 2 or callee(call)? != "hilen_channel" {
+            return Err("unsupported channel creation")
+        }
+        ref = nodes[descend(args[1], ["UnaryOperator &"])?]
+        if ref.kind != "DeclRefExpr" or ref.reference_kind != "VarDecl" or not descriptors.contains(ref.reference) or
+            not ref.children.is_empty or ref.ty != "const hilen_type" or not ref.reference.starts_with("h_desc") {
+            return Err("expected channel element descriptor")
+        }
+        decl = unique_decl("VarDecl", ref.reference)?
+        if nodes[decl].identity != ref.reference_id or line(call) != "hilen_channel(&{ref.reference})" {
+            return Err("wrong channel descriptor binding")
+        }
+        ty = descriptors[ref.reference].ty
+        if ty == "int64_t" {
+            return Ok("Channel_I64")
+        }
+        if ty == "int32_t" {
+            return Ok("Channel_I32")
+        }
+        if variants.contains(ty) {
+            return Ok("Channel_{ty}")
+        }
+        Err("unverified channel element {ty}")
+    }
+}

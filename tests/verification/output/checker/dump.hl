@@ -1,0 +1,160 @@
+import std.json
+import std.file
+import std.process
+
+DumpReader {
+    buffer: [U8] = []
+    top: Node = Node {}
+    unit: Unit
+    depth: I64 = 0
+    quoted: Bool = false
+    escaped: Bool = false
+    started: Bool = false
+    comma: Bool = false
+    ended: Bool = false
+    complete: Bool = false
+}
+
+DumpReader {
+    header -> Result {
+        prefix = Text.from_bytes(buffer)?
+        reader = JsonReader { text: prefix + "]}" at: 0 }
+        scratch: [Node] = []
+        root = read_node(reader, scratch, unit.declarations, 0)?
+        if root != 0 or scratch[0].kind != "TranslationUnitDecl" or reader.at != reader.text.size or
+            not prefix.trim.ends_with(`"inner": [`) {
+            return Err("invalid Clang tree header")
+        }
+        top = scratch[0].clone()
+        buffer = []
+        started = true
+        Ok
+    }
+
+    declaration -> Result {
+        reader = JsonReader { text: Text.from_bytes(buffer)? at: 0 }
+        id = read_node(reader, unit.nodes, unit.declarations, 1)?
+        if reader.at != reader.text.size {
+            return Err("incomplete Clang declaration")
+        }
+        if id >= 0 {
+            top.children.append(id)
+        }
+        buffer = []
+        comma = true
+        Ok
+    }
+
+    feed(data: [U8]) -> Result {
+        for byte in data {
+            if quoted {
+                buffer.append(byte)
+                if escaped {
+                    escaped = false
+                } else if byte == 92 {
+                    escaped = true
+                } else if byte == 34 {
+                    quoted = false
+                }
+                continue
+            }
+            if byte == 32 or byte == 9 or byte == 10 or byte == 13 {
+                if not started or depth > 0 {
+                    buffer.append(byte)
+                }
+                continue
+            }
+            if complete {
+                return Err("trailing Clang tree data")
+            }
+            if ended {
+                if byte != '}' {
+                    return Err("unexpected Clang tree suffix")
+                }
+                complete = true
+                continue
+            }
+            if not started {
+                buffer.append(byte)
+                if byte == 34 {
+                    quoted = true
+                } else if byte == '{' {
+                    depth++
+                } else if byte == '}' {
+                    depth--
+                } else if byte == '[' and depth == 1 {
+                    header?
+                    depth = 0
+                }
+                continue
+            }
+            if depth == 0 {
+                if comma and byte == ',' {
+                    comma = false
+                    continue
+                }
+                if comma and byte == ']' {
+                    ended = true
+                    continue
+                }
+                if comma or byte != '{' {
+                    return Err("expected a Clang declaration")
+                }
+            }
+            buffer.append(byte)
+            if byte == 34 {
+                quoted = true
+            } else if byte == '{' {
+                depth++
+            } else if byte == '}' {
+                depth--
+                if depth == 0 {
+                    declaration?
+                }
+            }
+        }
+        Ok
+    }
+
+    finish -> Result {
+        if not complete or quoted or escaped or depth != 0 or not buffer.is_empty {
+            return Err("incomplete Clang tree")
+        }
+        unit.root = unit.nodes.count
+        unit.nodes.append(top.clone())
+        unit.check_declarations?
+        Ok
+    }
+}
+
+read_dump(path: Text, unit: Unit) -> Result<Unit> {
+    input = open_file(path, "r")?
+    data: [U8] = []
+    data.reserve(262144)
+    for i = 0..262144 {
+        data.append(0)
+    }
+    reader = DumpReader { unit: unit }
+    while true {
+        n = input.read_into(data)?
+        if n == 0 {
+            break
+        }
+        reader.feed(data.slice(0, n - 1))?
+    }
+    input.close?
+    reader.finish?
+    Ok(reader.unit)
+}
+
+Tools {
+    inspect_file(folder: Text, arguments: [Text], unit: Unit) -> Result<Unit> {
+        output = "{folder}/tree.json"
+        errors = "{folder}/errors"
+        child = Child.launch(clang, arguments, ProcessOptions { input: "null" output: output.clone() errors: errors.clone() })?
+        if child.wait.join? != 0 {
+            return Err(read_file(errors)?)
+        }
+        read_dump(output, unit)
+    }
+}

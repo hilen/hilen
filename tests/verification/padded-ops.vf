@@ -86,3 +86,19 @@ finish if (index > 0) { chars__join(p); }
 finish if (n == 1) { open chars_((char *)p, 0, _); }
 finish chars__join((char *)p + (n - 1) * width);
 finish close storage(p, (n - 1) * width, cap * width, append(take(index * width, xs), drop(width, drop(index * width, xs))));
+
+@@static void resize_direct(Array *list, int64_t capacity, size_t width)
+    /*@ requires list->data |-> ?old &*& list->capacity |-> ?cap &*& list->count |-> ?n &*&
+        width == sizeof(Text) &*& 0 <= n &*& n <= cap &*&
+        storage(old, n * width, cap * width, ?contents) &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures list->data |-> ?fresh &*& list->capacity |-> capacity &*& list->count |-> n &*&
+        storage(fresh, n * width, capacity * width, contents) &*& capacity * width <= SIZE_MAX &*&
+        hilen_live |-> k - (cap == 0 ? 0 : 1) + (capacity == 0 ? 0 : 1) &*& n <= capacity &*&
+        (capacity == 0 ? true : aligned_allocation(fresh) == true &*&
+        retained_range(old, fresh, nat_of_int(cap * width < capacity * width ? cap * width : capacity * width)) == true); @*/
+before Array_free_storage(list); => if (cap > 0) { mul_mono_l(1, cap, width); }
+before Array_free_storage(list); => open storage(old, n * width, cap * width, contents);
+before Array_free_storage(list); => close storage(old, n * width, cap * width, contents);
+before return; => close storage(0, 0, 0, nil);
+before void *data = realloc => mul_mono_l(n, capacity, width);
+before void *data = realloc => mul_mono_l(1, capacity, width);

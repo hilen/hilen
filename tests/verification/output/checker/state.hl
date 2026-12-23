@@ -223,7 +223,7 @@ spelling(kind: Text) -> Text {
     if kind == "byte" {
         return "uint8_t"
     }
-    if kind == "int" {
+    if kind == "int" or kind.starts_with("Channel_") {
         return "int64_t"
     }
     if kind == "result" {

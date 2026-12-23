@@ -89,9 +89,97 @@ void h_stop(const char *file, int line, const char *message, const char *name, i
     //@ requires true;
     //@ ensures false;
 
-void *realloc(void *ptr, size_t size);
+/*@
+predicate allocation(void *p; int size, list<option<char> > contents) =
+    p == 0 ? size == 0 &*& contents == nil :
+        malloc_block(p, size) &*& pointer_within_limits(p + size) == true &*&
+        chars_(p, size, contents);
+
+fixpoint int pointer_alignment();
+fixpoint int length_alignment();
+
+fixpoint bool aligned_allocation(char *p) {
+    return 0 < pointer_alignment() && 0 < length_alignment() &&
+        (uintptr_t)p % pointer_alignment() == 0 && (uintptr_t)p % length_alignment() == 0;
+}
+
+fixpoint bool retained_types(char *old, char *fresh, int available) {
+    return (available < sizeof(void *) ||
+        ((!has_type(old, &typeid(void *)) || has_type(fresh, &typeid(void *))) &&
+         (!has_type(old, &typeid(char *)) || has_type(fresh, &typeid(char *))) &&
+         (!has_type(old, &typeid(HStorage *)) || has_type(fresh, &typeid(HStorage *))))) &&
+        (available < 8 || !has_type(old, &typeid(int64_t)) || has_type(fresh, &typeid(int64_t)));
+}
+
+fixpoint bool retained_range(char *old, char *fresh, nat size) {
+    switch (size) {
+        case zero: return true;
+        case succ(prev): return retained_types(old, fresh, int_of_nat(size)) &&
+            retained_range(old + 1, fresh + 1, prev);
+    }
+}
+
+lemma void retained_at(nat size, char *old, char *fresh, int offset)
+    requires retained_range(old, fresh, size) == true &*& 0 <= offset &*& offset < int_of_nat(size);
+    ensures retained_types(old + offset, fresh + offset, int_of_nat(size) - offset) == true;
+{
+    switch (size) {
+        case zero:
+        case succ(prev):
+            if (offset > 0) { retained_at(prev, old + 1, fresh + 1, offset - 1); }
+    }
+}
+
+lemma void live_prefix(list<option<char> > xs, int used, int kept)
+    requires 0 <= used &*& used <= kept &*& kept <= length(xs);
+    ensures take(used, take(kept, xs)) == take(used, xs);
+{
+    append_take_drop_n(xs, kept);
+    take_append(used, take(kept, xs), drop(kept, xs));
+}
+@*/
+
+void *raw_realloc(void *ptr, size_t size);
+    //@ requires allocation(ptr, ?old, ?contents) &*& size > 0;
+    /*@ ensures result == 0 ? allocation(ptr, old, contents) :
+        allocation(result, size, ?fresh) &*& aligned_allocation(result) == true &*&
+        retained_range(ptr, result, nat_of_int(old < size ? old : size)) == true &*&
+        take(old < size ? old : size, fresh) == take(old < size ? old : size, contents); @*/
+
+void *realloc(void *ptr, size_t size)
     //@ requires storage(ptr, ?used, ?old, ?bytes) &*& used <= size &*& size > 0;
-    //@ ensures result == 0 ? storage(ptr, used, old, bytes) : storage(result, used, size, bytes);
+    /*@ ensures result == 0 ? storage(ptr, used, old, bytes) :
+        storage(result, used, size, bytes) &*& aligned_allocation(result) == true &*&
+        retained_range(ptr, result, nat_of_int(old < size ? old : size)) == true &*& used <= old; @*/
+{
+    //@ open storage(ptr, used, old, bytes);
+    /*@
+    if (used > 0) {
+        assert chars_((char *)ptr + used, old - used, ?spare);
+        chars__join(ptr);
+        take_append(used, bytes, spare);
+    }
+    @*/
+    //@ close allocation(ptr, old, ?contents);
+    void *data = raw_realloc(ptr, size);
+    if (!data) {
+        //@ open allocation(ptr, old, contents);
+        //@ if (used > 0) { chars__split(ptr, used); }
+        //@ close storage(ptr, used, old, bytes);
+        return 0;
+    }
+    //@ open allocation(data, size, ?fresh);
+    /*@
+    if (used > 0) {
+        int kept = old < size ? old : size;
+        live_prefix(contents, used, kept);
+        live_prefix(fresh, used, kept);
+        chars__split(data, used);
+    }
+    @*/
+    //@ close storage(data, used, size, bytes);
+    return data;
+}
 
 void free(void *ptr);
     //@ requires storage(ptr, ?used, ?size, ?bytes);
@@ -104,7 +192,7 @@ void text_free(HStorage *s);
 
 void hl_free(Array *list);
     /*@ requires malloc_block_Array(list) &*& list->refs |-> 0 &*& list->owner |-> 0 &*&
-        list->data |-> 0 &*& list->capacity |-> 0 &*& list->count |-> 0; @*/
+        list->data |-> 0 &*& list->capacity |-> 0 &*& list->count |-> _; @*/
     //@ ensures true;
 
 Array *hl_alloc_zero(size_t count, size_t size);

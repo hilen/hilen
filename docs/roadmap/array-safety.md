@@ -49,9 +49,9 @@ The ownership checker accepts 13 of the 39 programs under
 checker lacks a rule. The count measures examples, not proof completeness.
 
 The driver passes the header and record checks. The record check matches
-137 cleanup contracts. Whole-program checking stops at `PageEvent_value`,
-which contains an anonymous union. The checker accepts fixed-width enum
-declarations with consecutive implicit values.
+137 cleanup contracts. The checker reads the driver's declarations in
+parts and checks tagged field bindings, socket hooks and task captures.
+Whole-program checking remains incomplete, including dictionary helpers.
 
 On m5, median times in seconds for three fresh checked builds and three
 separate rechecks are 0.446 and 0.363 for `owned.hl`, 1.585 and 1.485 for
@@ -62,10 +62,10 @@ run on the same machine.
 
 ## Next steps
 
-1. **Connect direct reads to storage.** Bridge the allocate, copy and free
-   model to the runtime's `realloc`. Recover field types, pointer origins,
-   alignment and values from the same allocation despite padding. Connect
-   the generated reads and release loop to that storage.
+1. **Extend direct reads.** The [direct storage proof](../../tests/verification/direct-storage.vf)
+   checks generated loops and cleanup after repeated resizes under a
+   typed allocator contract. Establish the initial field types at every
+   construction site and cover empty arrays and nested containers.
 2. **Connect the checker rules.** Prove that the reader gives the checked
    tree and source ranges to the analysis. Cover skipped headers, macros,
    implicit conversions and expressions that do not run. Derive each

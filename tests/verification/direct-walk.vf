@@ -1,0 +1,36 @@
+#define h_retain_text Text_retain
+#define h_drop_text Text_drop
+#define RESULT_OK 0
+#define RESULT_ERR 1
+typedef struct Result_2 {
+    uint8_t tag;
+    Text f2;
+} Result_2;
+
+@@static Result_2 check_word(int64_t size, int64_t fail)
+    //@ requires true;
+    //@ ensures result.f2.owner == 0 &*& result.tag == (size == fail ? RESULT_ERR : RESULT_OK);
+
+@@static Text take_word(Text word)
+    //@ requires true;
+    //@ ensures result == word;
+
+@@static Result_2 walk_direct(Array *words, int64_t skip, int64_t stop, int64_t leave, int64_t fail, size_t lenAt, size_t ownerAt)
+    //@ requires direct_frame(words, lenAt, ownerAt, ?p, ?n, ?cap, ?price, ?all, ?left);
+    //@ ensures @walk_done@ &*& result.f2.owner == 0;
+before for (int64_t => open direct_frame(v16, lenAt, ownerAt, p, n, cap, price, all, left);
+before for (int64_t => div_rem_nonneg_unique(0, pointer_alignment(), 0, 0);
+after i++) => invariant 0 <= i &*& i <= n &*& v16->count |-> n &*& v16->data |-> p &*&
+after i++) => malloc_block_Array(v16) &*& v16->owner |-> 0 &*& v16->capacity |-> cap &*& v16->refs |-> 1 &*&
+after i++) => malloc_block(p, cap * sizeof(Text)) &*& chars_(p + n * sizeof(Text), (cap - n) * sizeof(Text), _) &*&
+after i++) => release_queue(p, n, lenAt, ownerAt, price, all) &*& @walk_state@;
+before char *slot => mul_mono_l(0, i, sizeof(Text));
+before char *slot => mul_mono_l(i + 1, n, sizeof(Text));
+before char *slot => mul_mono_l(n, cap, sizeof(Text));
+before Text word = => select_word(nat_of_int(i), p, n, i, lenAt, ownerAt);
+before Text word = => open release_queue(slot, n - i, lenAt, ownerAt, ?cost, ?rest);
+before Text word = => assert exists<Text>(?v);
+before Text word = => slot_alignment((uintptr_t)p, sizeof(Text), 0, sizeof(void *), i, n, pointer_alignment());
+before Text word = => slot_alignment((uintptr_t)p, sizeof(Text), lenAt, 8, i, n, length_alignment());
+before Text word = => slot_alignment((uintptr_t)p, sizeof(Text), ownerAt, sizeof(void *), i, n, pointer_alignment());
+@walk_retain@

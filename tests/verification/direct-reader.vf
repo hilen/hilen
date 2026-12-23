@@ -1,0 +1,71 @@
+void hilen_print_int64_line(int64_t value);
+    //@ requires true;
+    //@ ensures true;
+
+/*@
+predicate read_prefix(char *p, int i, int lenAt, int ownerAt, int cost, int left, list<Text> all, list<Text> rest) =
+    0 <= i &*& 0 <= cost &*&
+    (i == 0 ? cost == left &*& all == rest :
+        chars_(p, sizeof(Text), ?bytes) &*& exists<Text>(?v) &*&
+        text_encoding(v, lenAt, ownerAt, bytes) == true &*& direct_access(p, lenAt, ownerAt) == true &*&
+        @slot_payload@(v, _) &*& read_prefix(p + sizeof(Text), i - 1, lenAt, ownerAt, ?next, left, ?tailWords, rest) &*&
+        all == cons(v, tailWords) &*&
+        0 <= next &*& cost == next + (v.owner == 0 ? 0 : 1));
+
+lemma void select_word(nat steps, char *p, int n, int i, int lenAt, int ownerAt)
+    requires int_of_nat(steps) == i &*& 0 <= i &*& i < n &*& release_queue(p, n, lenAt, ownerAt, ?cost, ?all);
+    ensures read_prefix(p, i, lenAt, ownerAt, cost, ?left, all, ?rest) &*&
+        release_queue(p + i * sizeof(Text), n - i, lenAt, ownerAt, left, rest) &*&
+        nth(i, all) == head(rest);
+{
+    switch (steps) {
+        case zero:
+            open release_queue(p, n, lenAt, ownerAt, cost, all);
+            close release_queue(p, n, lenAt, ownerAt, cost, all);
+            close read_prefix(p, 0, lenAt, ownerAt, cost, cost, all, all);
+        case succ(prev):
+            open release_queue(p, n, lenAt, ownerAt, cost, all);
+            last_offset(i, sizeof(Text));
+            select_word(prev, p + sizeof(Text), n - 1, i - 1, lenAt, ownerAt);
+            assert read_prefix(_, _, _, _, _, ?left, _, ?rest);
+            close read_prefix(p, i, lenAt, ownerAt, cost, left, all, rest);
+    }
+}
+
+lemma void restore_word(nat steps, char *p, int n, int i, int lenAt, int ownerAt)
+    requires int_of_nat(steps) == i &*& 0 <= i &*& i < n &*& read_prefix(p, i, lenAt, ownerAt, ?cost, ?left, ?all, ?rest) &*&
+        release_queue(p + i * sizeof(Text), n - i, lenAt, ownerAt, left, rest);
+    ensures release_queue(p, n, lenAt, ownerAt, cost, all);
+{
+    switch (steps) {
+        case zero:
+            open read_prefix(p, i, lenAt, ownerAt, cost, left, all, rest);
+        case succ(prev):
+            open read_prefix(p, i, lenAt, ownerAt, cost, left, all, rest);
+            last_offset(i, sizeof(Text));
+            restore_word(prev, p + sizeof(Text), n - 1, i - 1, lenAt, ownerAt);
+            close release_queue(p, n, lenAt, ownerAt, cost, all);
+    }
+}
+@*/
+
+@@static void borrow_direct(Array *words, size_t lenAt, size_t ownerAt)
+    /*@ requires words->count |-> ?n &*& words->data |-> ?p &*& 0 <= n &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits((Text *)p + n) == true &*&
+        field_alignment(p, ownerAt, pointer_alignment()) == true &*& field_alignment(p, lenAt, length_alignment()) == true &*&
+        release_queue(p, n, lenAt, ownerAt, ?cost, ?all); @*/
+    /*@ ensures words->count |-> n &*& words->data |-> p &*& release_queue(p, n, lenAt, ownerAt, cost, all); @*/
+before for (int64_t => div_rem_nonneg_unique(0, pointer_alignment(), 0, 0);
+after i++) => invariant words->count |-> n &*& words->data |-> p &*& 0 <= i &*& i <= n &*&
+after i++) => release_queue(p, n, lenAt, ownerAt, cost, all);
+before char *slot => mul_mono_l(0, i, sizeof(Text));
+before char *slot => mul_mono_l(i + 1, n, sizeof(Text));
+before Text word = => select_word(nat_of_int(i), p, n, i, lenAt, ownerAt);
+before Text word = => open release_queue(slot, n - i, lenAt, ownerAt, ?left, ?rest);
+before Text word = => assert exists<Text>(?v);
+before Text word = => slot_alignment((uintptr_t)p, sizeof(Text), 0, sizeof(void *), i, n, pointer_alignment());
+before Text word = => slot_alignment((uintptr_t)p, sizeof(Text), lenAt, 8, i, n, length_alignment());
+before Text word = => slot_alignment((uintptr_t)p, sizeof(Text), ownerAt, sizeof(void *), i, n, pointer_alignment());
+after hilen_print_int64_line((int64_t)word.view.length); => { close exists(v);
+after hilen_print_int64_line((int64_t)word.view.length); => close release_queue(slot, n - i, lenAt, ownerAt, left, rest);
+after hilen_print_int64_line((int64_t)word.view.length); => restore_word(nat_of_int(i), p, n, i, lenAt, ownerAt); }

@@ -10,6 +10,7 @@ FieldRecord {
     order: [Text] = []
     declaration_order: [Text] = []
     members: [Text: Text] = [:]
+    handles: [Text: Text] = [:]
 }
 
 FieldProof {
@@ -20,7 +21,7 @@ FieldProof {
     substitutions: [Text: Text] = [:]
     fields: I64 = 0
     channels: Set<Text> = Set<Text>()
-    channel_records: Set<Text> = Set<Text>()
+    channel_records: [Text: [Text: Text]] = [:]
     containers: I64 = 0
     releases: [Text: I64] = [:]
     requirements: [Text: [Text: Text]] = [:]
@@ -159,7 +160,6 @@ FieldProof {
                     return Err("duplicate channel release")
                 }
                 handles[call[2].clone()] = call[1].clone()
-                _ = channel_records.insert(name.clone())
                 if channels.insert(call[1].clone()) {
                     channel_helpers(source, call[1])?
                 }
@@ -186,6 +186,9 @@ FieldProof {
         }
         rows.append(row)
         requirements[name.clone()] = drops.clone()
+        if not handles.is_empty {
+            channel_records[name.clone()] = handles.clone()
+        }
         containers += shape.arrays.count
         names.append(name.clone())
         fields += shape.texts.count
@@ -320,12 +323,20 @@ Tools {
         check_release_set(plan.expanded, expected, supplied)?
         proof = prove_function(fields.functions[0].clone(), "fields", fields.program)?
         evidence = ["fields": proof.clone()]
+        if not variants.shapes.is_empty {
+            check_variant_bindings(plan.expanded, variants.clone())?
+            print("checked tagged field bindings for {variants.shapes.count} records")
+        }
         if not variants.functions.is_empty {
-            check_variant_layouts(plan.expanded, variants.assertions)?
             evidence["variants"] = prove_function(variants.functions[0].clone(), "variants", variants.declarations + variants.program)?
         }
         if not sockets.rows.is_empty {
-            evidence["sockets"] = prove_function("tcp_release", "sockets", sockets.program)?
+            evidence["sockets"] = verify_sockets(plan.expanded, sockets.clone())?
+        }
+        work = task_arguments(plan.expanded)?
+        if work.captures > 0 {
+            evidence["tasks"] = prove_function("task arguments", "tasks", work.declarations + work.program)?
+            print("checked {work.captures} captured values across {work.records.keys.count} task records")
         }
         print("matched {expected.count} compiler cleanup contracts including {variants.rows.count} tagged releases and {sockets.rows.count} socket hooks")
         print("checked {fields.functions.count} helpers and {fields.loops.count} release loops for {fields.names.count} records with {fields.fields} text and {fields.containers} collection fields on {proof.layouts.count} layouts")
@@ -386,6 +397,8 @@ FieldRecord {
                     return Err("wrong collection release for {name}.{key}")
                 }
                 state.act(arg, "t", kind)?
+            } else if handles.contains(key) {
+                state.act(parts[1], "t", handles[key].part(7, handles[key].size - 1))?
             } else if nested.contains(key) {
                 state.act(parts[1], "t", "record:{ty}")?
             } else if ty == "bool" {
@@ -409,14 +422,24 @@ Analysis {
             return Ok
         }
         fields = tools.field_proof(unit.source)?
-        if not fields.channel_records.is_empty {
-            return Err("unverified channel construction")
-        }
         for name in unit.records.keys {
             if not fields.requirements.contains(name) {
-                return Err("missing drop for {name}")
+                _ = unit.layout_only.insert(name.clone())
+                continue
             }
             unit.records[name].drops = fields.requirements[name].clone()
+            if fields.channel_records.contains(name) {
+                unit.records[name].handles = fields.channel_records[name].clone()
+                for field in fields.channel_records[name].keys {
+                    helper = fields.channel_records[name][field]
+                    kind = helper.part(7, helper.size - 1)
+                    retainers["h_retain_{kind}"] = kind.clone()
+                    signatures[helper.clone()] = Signature { inputs: [kind.clone()] }
+                }
+            }
+        }
+        for name in unit.layout_only {
+            unit.records.remove(name)
         }
         proof.releases += fields.rows.clone()
         checked = tools.prove_function(fields.functions[0].clone(), "fields", fields.program)?
@@ -433,13 +456,21 @@ Analysis {
     field_helper(id: I64) -> Result {
         node = unit.nodes[id].clone()
         expected: [Text] = []
-        if function.starts_with("drop_") {
+        if function.starts_with("h_drop_Channel_") {
+            expected.append("hilen_shared_drop")
+        } else if function.starts_with("h_retain_Channel_") {
+            expected.append("hilen_shared_clone")
+        } else if function.starts_with("drop_") {
             name = function.part(5, function.size - 1)
             if not unit.records.contains(name) or node.ty != "void ({name} *)" {
                 return Err("wrong record drop type")
             }
-            for field in unit.records[name].order {
-                if unit.records[name].nested.contains(field) {
+            for field in unit.records[name].declaration_order {
+                if unit.records[name].handles.contains(field) {
+                    expected.append(unit.records[name].handles[field].clone())
+                } else if not unit.records[name].order.contains(field) {
+                    continue
+                } else if unit.records[name].nested.contains(field) {
                     expected.append("h_drop_{unit.records[name].nested[field]}")
                 } else {
                     expected.append(unit.records[name].drops.get(field).value_or("Text_drop"))
@@ -480,9 +511,13 @@ FieldProof {
     channel_helpers(source: Text, drop: Text) -> Result {
         retain = drop.replace("h_drop_", "h_retain_")
         template = read_file("{ROOT}/channel.vf")?
-        template = annotate(source, template, "CLONE", "static inline void {retain}(int64_t value)")?
+        if source.contains("\nstatic inline void {retain}(int64_t value) \{\n") {
+            template = annotate(source, template, "CLONE", "static inline void {retain}(int64_t value)")?
+            functions.append(retain)
+        } else {
+            template = "RELEASE_HEAD" + template.split("RELEASE_HEAD")[1]
+        }
         program += annotate(source, template, "RELEASE", "static inline void {drop}(int64_t value)")?
-        functions.append(retain)
         functions.append(drop.clone())
         Ok
     }

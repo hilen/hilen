@@ -59,10 +59,10 @@ Tools {
     }
 
     inspect(source: Text) -> Result<Unit> {
-        inspect_expanded(source, 0)
+        inspect_expanded(source, 0, false)
     }
 
-    inspect_expanded(source: Text, imports: I64) -> Result<Unit> {
+    inspect_expanded(source: Text, imports: I64, guarded: Bool) -> Result<Unit> {
         source_encoding(source)?
         native = driver_imports
         seen = 0
@@ -87,16 +87,71 @@ Tools {
         if includes == 0 or seen != imports {
             return Err("missing runtime header")
         }
+        unit = Unit { source: source.clone() }
+        if source.contains("\n    union \{") {
+            variants = variant_proof(source.clone())?
+            if not variants.shapes.is_empty {
+                check_variant_bindings(source.clone(), variants.clone())?
+                known = contracts
+                for shape in variants.shapes {
+                    if not known.contains(shape.name) {
+                        unit.variants[shape.name.clone()] = shape.clone()
+                    }
+                    for helper in shape.helpers {
+                        if not known.contains(helper) {
+                            unit.variant_helpers[helper.clone()] = shape.clone()
+                        }
+                    }
+                }
+                if not unit.variant_helpers.is_empty {
+                    checked = prove_function(variants.functions[0].clone(), "variants", variants.declarations + variants.program)?
+                    for helper in unit.variant_helpers.keys.sorted {
+                        entry = checked.clone()
+                        entry.function = helper.clone()
+                        unit.variant_checks.append(entry)
+                    }
+                }
+            }
+        }
+        work = task_arguments(source)?
+        unit.descriptors = work.descriptors.clone()
+        if guarded {
+            sockets = socket_proof(source)?
+            if not sockets.rows.is_empty {
+                checked = verify_sockets(source, sockets.clone())?
+                unit.socket_helpers = sockets.helpers.clone()
+                for helper in sockets.helpers.keys.sorted {
+                    entry = checked.clone()
+                    entry.function = helper.clone()
+                    unit.native_checks.append(entry)
+                }
+                for name in sockets.handles.keys {
+                    unit.native_records[name.clone()] = ["drop_refs": "_Atomic(size_t) *" sockets.handles[name].clone(): "SocketHandle_value"]
+                }
+            }
+            if work.captures > 0 {
+                unit.native_checks.append(prove_function("task arguments", "tasks", work.declarations + work.program)?)
+            }
+            for name in work.records.keys {
+                unit.native_records[name.clone()] = work.records[name].clone()
+            }
+            screen_records(source, unit.variants, unit.native_records)?
+        }
         folder = temp_path(true)?
         path = "{folder}/program.c"
         write_file(path, source)?
-        parsed = capture(clang, ["-Qunused-arguments" "-std=c23" "-pthread" "-Werror" "-x" "c" "-fsyntax-only" "-Xclang" "-ast-dump=json" "-I" directory.clone() path.clone()])
+        arguments = ["-Qunused-arguments" "-std=c23" "-pthread" "-Werror" "-x" "c" "-fsyntax-only" "-Xclang" "-ast-dump=json" "-I" directory.clone() path.clone()]
+        if guarded {
+            streamed = inspect_file(folder.clone(), arguments, unit)
+            remove_tree(folder)?
+            return streamed
+        }
+        parsed = capture(clang, arguments)
         remove_tree(folder)?
         result = parsed?
         if result.code != 0 {
             return Err(result.errors)
         }
-        unit = Unit { source: source }
         unit.parse(result.output)?
         Ok(unit)
     }

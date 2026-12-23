@@ -80,3 +80,49 @@ padded-cycle-release recycle_text_storage /^void recycle_text_storage(/,/^}/s/re
 padded-cycle-regrow recycle_text_storage /^void recycle_text_storage(/,/^}/s/insert_owned_text(list, 0, second);/(void)list;/
 padded-cycle-shrink recycle_text_storage /^void recycle_text_storage(/,/^}/s/shrink_texts(list, type);/(void)list;/
 padded-cycle-end recycle_text_storage /^void recycle_text_storage(/,/^}/s/resize_text_list(list, 0);/resize_text_list(list, 1);/
+padded-lost-prefix realloc s/void \*data = raw_realloc(ptr, size);/void *data = raw_realloc(ptr, size - 1);/
+padded-lost-allocation realloc s/void \*data = raw_realloc(ptr, size);/void *data = raw_realloc(0, size);/
+padded-stale-result realloc /^void \*realloc(/,/^}/s/return data;/return ptr;/
+padded-lost-failure realloc /^void \*realloc(/,/^}/s/return 0;/return ptr;/
+padded-prefix-bytes realloc s/take(old < size ? old : size, fresh) == take(old < size ? old : size, contents)/length(fresh) == size/
+padded-direct-data direct_word s/\*(const char \*\*)slot;/\*(const char **)(slot + ownerAt);/
+padded-direct-length direct_word s/\*(int64_t \*)(slot + lenAt);/\*(int64_t *)(slot + ownerAt);/
+padded-direct-owner direct_word s/\*(HStorage \*\*)(slot + ownerAt);/\*(HStorage **)slot;/
+padded-direct-index release_direct /^void release_direct(/,/^}/s/list->data + i/list->data + i + 1/
+padded-direct-skip release_direct /^void release_direct(/,/^}/s/release_word(word);/(void)word;/
+padded-direct-twice release_direct /^void release_direct(/,/^}/s/release_word(word);/release_word(word); release_word(word);/
+padded-direct-type queue_words /^lemma void queue_words(/,/^}/s/direct_slots(base, nat_of_int(n), lenAt, ownerAt) == true/true/
+padded-direct-alignment release_direct s/field_alignment(base, lenAt, length_alignment()) == true/true/
+padded-direct-short release_direct /^void release_direct(/,/^}/s/i < list->count/i + 1 < list->count/
+padded-direct-free release_direct /^void release_direct(/,/^}/s/Array_free_storage(list);/(void)list;/
+padded-queue-owner queue_words /^lemma void queue_words(/,/^}/s/value.owner == 0/value.owner != 0/
+padded-retained-types realloc /^void \*raw_realloc(/,/^$/s/retained_range(ptr, result, .* == true/true/
+padded-return-alignment realloc /^void \*raw_realloc(/,/^$/s/aligned_allocation(result) == true/true/
+padded-field-origin relocate_fields /^lemma void relocate_fields(/,/^}/s/fresh, cut + ownerAt/fresh, cut + lenAt/
+padded-resize-data resize_direct /^static void resize_direct(/,/^}/s/list->data = data;/list->data = 0;/
+padded-resize-size resize_direct /^static void resize_direct(/,/^}/s/hilen_array_bytes(capacity, width)/hilen_array_bytes(list->count, width)/
+padded-direct-stride resize_and_release_direct /^void resize_and_release_direct(/,/^}/s/sizeof(Text) % length_alignment() == 0/true/
+padded-direct-source resize_and_release_direct /^void resize_and_release_direct(/,/^}/s/direct_slots(old, nat_of_int(n), lenAt, ownerAt) == true/true/
+padded-direct-leak resize_and_release_direct /^void resize_and_release_direct(/,/^}/s/walk_direct(list, skip, stop, leave, fail, lenAt, ownerAt);/(void)list;/
+padded-reader-index borrow_direct /^static void borrow_direct(/,/^}/s/words->data + i/words->data + i + 1/
+padded-reader-limit borrow_direct /^static void borrow_direct(/,/^}/s/i < words->count/i <= words->count/
+padded-reader-stale borrow_direct /^static void borrow_direct(/,/^}/s/direct_word(slot, lenAt, ownerAt)/direct_word(words->data, lenAt, ownerAt)/
+padded-reader-drop borrow_direct /^static void borrow_direct(/,/^}/s/hilen_print_int64_line((int64_t)word.view.length);/release_word(word);/
+padded-reader-offset borrow_direct /^static void borrow_direct(/,/^}/s/direct_word(slot, lenAt, ownerAt)/direct_word(slot, ownerAt, lenAt)/
+padded-direct-copy direct_word /^Text direct_word(/,/^}/s/__builtin_memcpy(\&copy, slot, sizeof(Text));/__builtin_memcpy(\&copy, slot, sizeof(void *));/
+padded-direct-mismatch direct_word /^Text direct_word(/,/^}/s/Text decoded = unpack_word((char \*)\&copy, lenAt, ownerAt);/Text decoded = unpack_word((char *)\&copy, lenAt, ownerAt); decoded.owner = 0;/
+padded-direct-target resize_series /^void resize_series(/,/^}/s/capacity = sizes\[i\];/capacity = sizes[0];/
+padded-direct-past resize_series /^void resize_series(/,/^}/s/i < steps;/i <= steps;/
+padded-direct-empty resize_series /^void resize_series(/,/^}/s/0 < steps/0 <= steps/
+padded-direct-retired resize_series /^void resize_series(/,/^}/s/resize_direct(list, capacity, sizeof(Text));/void *prior = list->data; resize_direct(list, capacity, sizeof(Text)); list->data = prior;/
+padded-walk-retain walk_direct /^static Result_2 walk_direct(/,/^}/s/h_retain_text(word);/(void)word;/
+padded-walk-skip walk_direct /== skip) {/,/continue;/s/h_drop_text(word);/(void)word;/
+padded-walk-stop walk_direct /== stop) {/,/break;/s/h_drop_text(word);/(void)word;/
+padded-walk-leave walk_direct /== leave) {/,/return ok;/s/release_direct(v16, lenAt, ownerAt);/(void)v16;/
+padded-walk-error walk_direct /if (t24.tag == RESULT_ERR)/,/return err;/s/release_direct(v16, lenAt, ownerAt);/(void)v16;/
+padded-walk-move walk_direct /^static Result_2 walk_direct(/,/^}/s/take_word(t26)/take_word(word)/
+padded-walk-release walk_direct /^static Result_2 walk_direct(/,/^}/s/h_drop_text(received);/(void)received;/
+padded-walk-clear walk_direct /^static Result_2 walk_direct(/,/^}/s/words = 0;/(void)words;/
+padded-walk-slot walk_direct /^static Result_2 walk_direct(/,/^}/s/v16->data + i/v16->data + i + 1/
+padded-walk-header release_direct /^void release_direct(/,/^}/s/hl_free(list);/(void)list;/
+padded-walk-ref release_direct /^void release_direct(/,/^}/s/list->refs--;/list->refs++;/

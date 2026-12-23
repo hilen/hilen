@@ -243,6 +243,21 @@ text_body(signature: Text, body: Text) -> Text {
         out = out.replace(`words = (Array *){0};`, "words = 0;")
         out = out.replace(`word = (Text){0};`, `Text empty = {{0, 0}, 0}; word = empty;`)
         out = out.replace(".size", ".view.length")
+        if signature.starts_with("static Result_2 walk_direct(") {
+            out = out.replace("Text word = ((Text*)v16->data)[i];", "char *slot = (char *)((Text *)v16->data + i); Text word = direct_word(slot, lenAt, ownerAt);")
+            for value in ["word" "received"] {
+                out = out.replace("h_drop_text({value});", "@before_drop@h_drop_text({value});\n" +
+                    "            @after_drop@" +
+                        "            //@ close exists(v);\n" +
+                        "            //@ close release_queue(slot, n - i, lenAt, ownerAt, cost, rest);\n" +
+                        "            //@ restore_word(nat_of_int(i), p, n, i, lenAt, ownerAt);")
+            }
+            out = out.replace("h_drop_texts(v16);", `//@ close direct_frame(v16, lenAt, ownerAt, p, n, cap, price, all, left);
+            //@ close direct_cleanup(v16, lenAt, ownerAt, left);
+            release_direct(v16, lenAt, ownerAt);`)
+            return out.replace("h_drop_texts(words);", `//@ close direct_cleanup(words, lenAt, ownerAt, left);
+            release_direct(words, lenAt, ownerAt);`)
+        }
         out = out.replace("Text word = ((Text*)v16->data)[i];", "Text *slot = (Text *)v16->data + i; Text word = *slot;")
         out = out.replace("h_drop_texts(v16);", `//@ close header(v16, 0, cap, p, n);
         //@ close releasing(p, n, 0, cost);
@@ -654,7 +669,57 @@ selected_operations(template: Text, source: Text) -> Result<Text> {
     Ok(selected)
 }
 
+direct_reader(generated: Text) -> Result<Text> {
+    body = definition(generated, "static void borrow_words(Array *words) \{", "}")?
+    load = "Text word = ((Text*)words->data)[i];"
+    if body.split(load).count != 2 {
+        return Err("update the direct text read proof for borrow_words")
+    }
+    body = body.replace(load, "char *slot = (char *)((Text *)words->data + i);\n        Text word = direct_word(slot, lenAt, ownerAt);")
+    body = body.replace("word.size", "word.view.length")
+    source = "\nstatic void borrow_direct(Array *words, size_t lenAt, size_t ownerAt) \{\n{body}\n}\n"
+    template = read_file("tests/verification/direct-reader.vf")?
+    proof_source(source, template, "direct-reader", "")
+}
+
+direct_walk(generated: Text, shared: Bool) -> Result<Text> {
+    signature = "static Result_2 walk(Array *words, int64_t skip, int64_t stop, int64_t leave, int64_t fail)"
+    body = definition(generated, "{signature} \{", "}")?
+    source = generated + "\nstatic Result_2 walk_direct(Array *words, int64_t skip, int64_t stop, int64_t leave, int64_t fail, size_t lenAt, size_t ownerAt) \{\n{body}\n}\n"
+    template = read_file("tests/verification/direct-walk.vf")?
+    if shared {
+        template = template.replace("@walk_state@", "counts(left.keys, owners_of(all, nil), left.outside) &*& hilen_live |-> left.live + frees(left.keys, owners_of(all, nil), left.outside) + 2")
+        template = template.replace("@walk_done@", "counts(left.keys, nil, left.outside) &*& hilen_live |-> left.live")
+        template = template.replace("@walk_retain@", read_file("tests/verification/shared-retain.vf")?)
+        template = template.replace("#define h_drop_text Text_drop", "#define h_drop_text release_shared_word")
+        result = proof_source(source, template, "text", "")?
+        return Ok(result.replace("@before_drop@", "//@ close exists(owners_of(all, nil));\n            ").replace("@after_drop@", ""))
+    }
+    template = template.replace("@walk_state@", "hilen_live |-> left + price + 2")
+    template = template.replace("@walk_done@", "hilen_live |-> left")
+    template = template.replace("@walk_retain@", `before h_retain_text => open owned(v, ?data);
+    before h_retain_text => if (v.view.length != 0) { open block(v.owner, 1, v.view.length); }
+    before h_retain_text => close references(v.owner, v.owner == 0 ? 0 : 1);`)
+    result = proof_source(source, template, "text", "")?
+    Ok(result.replace("@before_drop@", "").replace("@after_drop@", "//@ if (v.owner != 0) \{ close block(v.owner, 1, v.view.length); }\n            //@ close owned(v, data);\n"))
+}
+
 padded_array(source: Text, template: Text) -> Result {
+    drop = definition(source, `[[maybe_unused]] static void h_drop_texts(Array *list) {`, "}")?
+    expected = `while (list && !--list->refs) {
+        Array *owner = list->owner;
+        hilen_live--;
+        if (!owner) {
+            for (int64_t i = 0; i < list->count; i++) h_drop_text(((Text *)list->data)[i]);
+            Array_free_storage(list);
+        }
+        hl_free(list);
+        list = owner;
+    }`
+    if drop.lines.map(a.trim.clone()).join(" ") != expected.lines.map(a.trim.clone()).join(" ") or
+        not source.lines.contains("#define h_drop_text Text_drop") or not source.lines.contains("#define h_retain_text Text_retain") {
+        return Err("update the direct text release proof for h_drop_texts")
+    }
     blocks = template.split("\n@@")
     padded = read_file("tests/verification/padded.vf")?
     padded = padded.replace("OPTION_TAGS", definition(template, "enum Option_Tags \{", "};")?)
@@ -664,7 +729,8 @@ padded_array(source: Text, template: Text) -> Result {
     padded = padded.replace("VIEW_FIELDS", definition(header, "typedef struct TextView \{", "} TextView;")?)
     storage = definition(header, "typedef struct HStorage \{", "} HStorage;")?
     padded = padded.replace("STORAGE_FIELDS", storage.replace("_Atomic ", "").replace("    char bytes[];", ""))
-    text = read_file("tests/verification/text.vf")?.split("\n\n")
+    text_template = read_file("tests/verification/text.vf")?
+    text = text_template.split("\n\n")
     for predicate in ["block" "owned" "references"] {
         found = text.filter(a.starts_with("predicate {predicate}("))
         if found.count != 1 {
@@ -684,14 +750,25 @@ padded_array(source: Text, template: Text) -> Result {
         padded += "\n@@{block}"
     }
     padded += read_file("tests/verification/padded-ops.vf")?
-    release = read_file("tests/verification/text.vf")?.split("\n@@").filter(a.starts_with("HILEN_CALL void Text_drop("))
+    release = text_template.split("\n@@").filter(a.starts_with("HILEN_CALL void Text_drop("))
     if release.count != 1 {
         return Err("expected one Text_drop contract")
     }
     padded += "\n@@{release[0]}"
     padded += "\n@@declarations\n" + read_file("tests/verification/text-list.vf")?
     runtime = source + "\n" + read_file("std/text.c")?
-    write_proof(runtime.clone(), padded.clone(), "padded", "padded-client")?
+    resize = definition(source, "HILEN_CALL void Array_resize(Array *list, int64_t capacity, size_t width) \{", "}")?
+    runtime += "\nstatic void resize_direct(Array *list, int64_t capacity, size_t width) \{\n{resize}\n}\n"
+    keep = text_template.split("\n@@").filter(a.starts_with("static inline void Text_retain("))
+    if keep.count != 1 {
+        return Err("expected one independent retain contract")
+    }
+    generated = generated_source("consume")?
+    direct = read_file("tests/verification/direct-storage.vf")?.replace("@direct_reader@", direct_reader(generated)?)
+    client = read_file("tests/verification/padded-client.vf")?.replace("@direct_storage@", direct)
+    edits = read_file("tests/verification/text-edits.vf")?
+    independent = (client + edits).replace("@slot_payload@", "owned").replace("@direct_walk@", direct_walk(generated, false)?)
+    write_proof(runtime + "\n" + header, padded + "\n@@{keep[0]}\n@@declarations\n" + independent, "padded", "")?
     mixed = read_file("tests/verification/mixed.vf")?.split("\n@@declarations\n")
     if mixed.count < 3 or not mixed[1].starts_with("/*@\nfixpoint int uses(") or not mixed[1].ends_with("@*/\n") {
         return Err("expected the shared owner predicates")
@@ -701,8 +778,19 @@ padded_array(source: Text, template: Text) -> Result {
     if retain.count != 1 {
         return Err("expected one shared retain contract")
     }
-    shared += "\n@@{retain[0]}"
-    write_proof(runtime + "\n" + header, shared, "shared", "padded-client")
+    first = client.split("\nvoid release_word(")
+    last = client.split("\nvoid push_owned_text(")
+    operations = edits.split("\n/*@\npredicate text_steps(")
+    if first.count != 2 or last.count != 2 or operations.count != 2 {
+        return Err("expected the text storage and edit helpers")
+    }
+    common = first[0] + "\nvoid push_owned_text(" + last[1] + operations[0]
+    shared += "\n@@{retain[0]}\n@@declarations\n" + common.replace("@slot_payload@", "shared_view")
+    shared += read_file("tests/verification/shared-owners.vf")?
+    shared += read_file("tests/verification/shared-repeat.vf")?
+    shared += read_file("tests/verification/shared-walk.vf")?.replace("@direct_walk@", direct_walk(generated, true)?)
+    shared += read_file("tests/verification/shared-edits.vf")?
+    write_proof(runtime + "\n" + header, shared, "shared", "")
 }
 
 resolve_source(source: Text, lines: [Text]) -> Result<Text> {
@@ -2707,27 +2795,7 @@ proof_source(source: Text, template: Text, name: Text, client: Text) -> Result<T
         }
     }
     if not client.is_empty {
-        content = read_file("tests/verification/{client}.vf")?
-        if client == "padded-client" {
-            edits = read_file("tests/verification/text-edits.vf")?
-            if name == "shared" {
-                first = content.split("\nvoid release_word(")
-                last = content.split("\nvoid push_owned_text(")
-                operations = edits.split("\n/*@\npredicate text_steps(")
-                if first.count != 2 or last.count != 2 or operations.count != 2 {
-                    return Err("expected the text storage and edit helpers")
-                }
-                common = first[0] + "\nvoid push_owned_text(" + last[1] + operations[0]
-                output += common.replace("@slot_payload@", "shared_view")
-                output += read_file("tests/verification/shared-owners.vf")?
-                output += read_file("tests/verification/shared-repeat.vf")?
-                output += read_file("tests/verification/shared-edits.vf")?
-            } else {
-                output += (content + edits).replace("@slot_payload@", "owned")
-            }
-        } else {
-            output += content
-        }
+        output += read_file("tests/verification/{client}.vf")?
     }
     Ok(output)
 }

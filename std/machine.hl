@@ -176,7 +176,7 @@ find_executable(name: Text) -> Text? {
 
 import C <hilen_machine.h> {
     VolumeHandle = HilenVolume *
-    hl_volumes -> VolumeHandle?
+        hl_volumes -> VolumeHandle?
     hl_volume_next VolumeHandle -> VolumeHandle?
     hl_volume_source VolumeHandle -> CText
     hl_volume_mount VolumeHandle -> CText
@@ -205,13 +205,13 @@ mounted_volumes -> Result<[VolumeInfo]> {
             None { break }
             Some(v) {
                 volumes.append(VolumeInfo {
-                    source: hl_volume_source(v)
-                    mount: hl_volume_mount(v)
-                    file_system: hl_volume_format(v)
-                    total: hl_volume_total(v)
-                    available: hl_volume_available(v)
-                    device: hl_volume_device(v)
-                    read_only: hl_volume_read_only(v)
+                        source: hl_volume_source(v)
+                        mount: hl_volume_mount(v)
+                        file_system: hl_volume_format(v)
+                        total: hl_volume_total(v)
+                        available: hl_volume_available(v)
+                        device: hl_volume_device(v)
+                        read_only: hl_volume_read_only(v)
                 })
                 cursor = hl_volume_next(v)
             }

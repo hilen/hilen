@@ -1,0 +1,157 @@
+/*@
+fixpoint bool direct_access(char *p, int lenAt, int ownerAt) {
+    return text_access(p, lenAt, ownerAt) && has_type(p, &typeid(char *)) && has_type(p + ownerAt, &typeid(HStorage *));
+}
+
+fixpoint bool direct_slots(char *p, nat n, int lenAt, int ownerAt) {
+    switch (n) {
+        case zero: return true;
+        case succ(prev): return direct_access(p + int_of_nat(prev) * sizeof(Text), lenAt, ownerAt) &&
+            direct_slots(p, prev, lenAt, ownerAt);
+    }
+}
+
+fixpoint bool field_alignment(char *p, int offset, int alignment) {
+    return 0 < alignment && (uintptr_t)p % alignment == 0 &&
+        sizeof(Text) % alignment == 0 && offset % alignment == 0;
+}
+
+lemma void last_offset(int n, int w)
+    requires 0 < n &*& 0 < w;
+    ensures (n - 1) * w + w == n * w;
+{
+}
+
+lemma void relocate_fields(nat count, int n, int w, char *old, char *fresh, int kept, int lenAt, int ownerAt)
+    requires w == sizeof(Text) &*& int_of_nat(count) == n &*& direct_slots(old, count, lenAt, ownerAt) == true &*&
+        retained_range(old, fresh, nat_of_int(kept)) == true &*& n * w <= kept &*&
+        sizeof(void *) <= lenAt &*& lenAt + 8 <= ownerAt &*& ownerAt + sizeof(void *) <= w;
+    ensures direct_slots(fresh, count, lenAt, ownerAt) == true;
+{
+    switch (count) {
+        case zero:
+        case succ(prev):
+            int cut = (n - 1) * w;
+            mul_mono_l(0, n - 1, w);
+            mul_mono_l(n - 1, n, w);
+            last_offset(n, w);
+            retained_at(nat_of_int(kept), old, fresh, cut);
+            retained_at(nat_of_int(kept), old, fresh, cut + lenAt);
+            retained_at(nat_of_int(kept), old, fresh, cut + ownerAt);
+            relocate_fields(prev, n - 1, w, old, fresh, kept, lenAt, ownerAt);
+    }
+}
+@*/
+
+Text direct_word(char *slot, size_t lenAt, size_t ownerAt)
+    /*@ requires chars_(slot, sizeof(Text), ?bytes) &*& exists<Text>(?value) &*&
+        text_encoding(value, lenAt, ownerAt, bytes) == true &*& direct_access(slot, lenAt, ownerAt) == true &*&
+        (uintptr_t)slot % pointer_alignment() == 0 &*& (uintptr_t)(slot + lenAt) % length_alignment() == 0 &*&
+        (uintptr_t)(slot + ownerAt) % pointer_alignment() == 0; @*/
+    /*@ ensures chars_(slot, sizeof(Text), bytes) &*& result.view.bytes == value.view.bytes &*&
+        result.view.length == value.view.length &*& result.owner == value.owner &*&
+        INT64_MIN <= result.view.length &*& result.view.length <= INT64_MAX; @*/
+{
+    //@ open exists(value);
+    //@ chars__limits(slot);
+    //@ borrow_text_pointer(slot, 0, value.view.bytes);
+    const char *data = *(const char **)slot;
+    //@ restore_text_pointer(slot, 0, value.view.bytes);
+    //@ borrow_text_length(slot, lenAt, ownerAt, value);
+    //@ open integers_(slot + lenAt, 8, true, 1, _);
+    //@ integer__limits(slot + lenAt);
+    //@ assert (1 << 63) == 9223372036854775808;
+    int64_t length = *(int64_t *)(slot + lenAt);
+    //@ close integers_(slot + lenAt, 8, true, 1, cons(value.view.length, nil));
+    //@ integers__to_chars(slot + lenAt);
+    //@ return_field(slot, lenAt, 8, sizeof(Text), bytes);
+    //@ borrow_text_pointer(slot, ownerAt, value.owner);
+    HStorage *owner = *(HStorage **)(slot + ownerAt);
+    //@ restore_text_pointer(slot, ownerAt, value.owner);
+    Text copy;
+    //@ open_struct(&copy);
+    __builtin_memcpy(&copy, slot, sizeof(Text));
+    //@ close exists(value);
+    Text decoded = unpack_word((char *)&copy, lenAt, ownerAt);
+    //@ close_struct(&copy);
+    //@ assert decoded.view.bytes == data && decoded.view.length == length && decoded.owner == owner;
+    Text word = {{data, length}, owner};
+    return word;
+}
+
+/*@
+predicate release_queue(char *p, int n, int lenAt, int ownerAt, int cost, list<Text> words) =
+    0 <= n &*& 0 <= cost &*&
+    (n == 0 ? cost == 0 &*& words == nil :
+        chars_(p, sizeof(Text), ?bytes) &*& exists<Text>(?v) &*&
+        text_encoding(v, lenAt, ownerAt, bytes) == true &*& direct_access(p, lenAt, ownerAt) == true &*&
+        @slot_payload@(v, _) &*& release_queue(p + sizeof(Text), n - 1, lenAt, ownerAt, ?next, ?rest) &*&
+        words == cons(v, rest) &*&
+        0 <= next &*& cost == next + (v.owner == 0 ? 0 : 1));
+
+lemma void queue_words(nat steps, char *base, int n, int total, int lenAt, int ownerAt, list<Text> values)
+    requires int_of_nat(steps) == n &*& 0 <= n &*& n <= total &*&
+        slot_rights(text_element(lenAt, ownerAt), sizeof(Text), n, ?xs) &*& chars_(base, n * sizeof(Text), xs) &*&
+        encoded(nat_of_int(n), lenAt, ownerAt, values, xs) == true &*&
+        direct_slots(base, nat_of_int(n), lenAt, ownerAt) == true &*&
+        release_queue(base + n * sizeof(Text), total - n, lenAt, ownerAt, ?cost, ?rest) &*& 0 <= cost;
+    ensures release_queue(base, total, lenAt, ownerAt, cost + buffers(values), append(reverse(values), rest));
+{
+    switch (steps) {
+    case zero:
+        open slot_rights(text_element(lenAt, ownerAt), sizeof(Text), n, xs);
+        open chars_(base, 0, xs);
+    case succ(prev):
+        int w = sizeof(Text);
+        open slot_rights(text_element(lenAt, ownerAt), w, n, xs);
+        succ_int(n - 1);
+        switch (values) { case nil: case cons(v, more): }
+        mul_mono_l(0, n - 1, w);
+        mul_mono_l(n - 1, n, w);
+        int cut = (n - 1) * w;
+        open text_element(lenAt, ownerAt)(drop(cut, xs));
+        open exists<Text>(?value);
+        same_text(value, head(values), lenAt, ownerAt, drop(cut, xs));
+        if (n > 1) { chars__split(base, cut); }
+        open @slot_payload@(value, ?payload);
+        close @slot_payload@(head(values), payload);
+        close exists(head(values));
+        append_assoc(reverse(tail(values)), cons(head(values), nil), rest);
+        close release_queue(base + cut, total - n + 1, lenAt, ownerAt, cost + (value.owner == 0 ? 0 : 1), cons(head(values), rest));
+        if (n == 1) { close chars_(base, 0, nil); }
+        queue_words(prev, base, n - 1, total, lenAt, ownerAt, tail(values));
+    }
+}
+@*/
+
+@direct_reader@
+
+void resize_series(Array *list, const int64_t *sizes, int64_t steps, size_t lenAt, size_t ownerAt)
+    /*@ requires 0 < steps &*& [?f]integers_(sizes, 8, true, steps, ?targets) &*& has_type(sizes, &typeid(int64_t)) == true &*&
+        list->data |-> ?old &*& list->capacity |-> ?cap &*& list->count |-> ?n &*&
+        0 < n &*& n <= cap &*& storage(old, n * sizeof(Text), cap * sizeof(Text), ?bytes) &*&
+        sizeof(void *) <= lenAt &*& lenAt + 8 <= ownerAt &*& ownerAt + sizeof(void *) <= sizeof(Text) &*&
+        direct_slots(old, nat_of_int(n), lenAt, ownerAt) == true &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]integers_(sizes, 8, true, steps, targets) &*& list->data |-> ?p &*& list->capacity |-> ?capacity &*&
+        list->count |-> n &*& n <= capacity &*& capacity == nth(steps - 1, targets) &*& capacity * sizeof(Text) <= SIZE_MAX &*&
+        storage(p, n * sizeof(Text), capacity * sizeof(Text), bytes) &*& direct_slots(p, nat_of_int(n), lenAt, ownerAt) == true &*&
+        aligned_allocation(p) == true &*& hilen_live |-> k; @*/
+{
+    //@ int w = sizeof(Text);
+    for (int64_t i = 0; i < steps; i++)
+        /*@ invariant 0 <= i &*& i <= steps &*& [f]integers_(sizes, 8, true, steps, targets) &*&
+            list->data |-> ?base &*& list->capacity |-> ?current &*& list->count |-> n &*& n <= current &*&
+            storage(base, n * w, current * w, bytes) &*& direct_slots(base, nat_of_int(n), lenAt, ownerAt) == true &*&
+            (i == 0 || current == nth(i - 1, targets) && current * w <= SIZE_MAX && aligned_allocation(base)) &*&
+            hilen_live |-> k; @*/
+        //@ decreases steps - i;
+    {
+        int64_t capacity = sizes[i];
+        resize_direct(list, capacity, sizeof(Text));
+        //@ assert list->data |-> ?fresh;
+        //@ mul_mono_l(n, capacity, w);
+        //@ mul_mono_l(n, current, w);
+        //@ relocate_fields(nat_of_int(n), n, w, base, fresh, current * w < capacity * w ? current * w : capacity * w, lenAt, ownerAt);
+    }
+}

@@ -167,7 +167,8 @@ member_binding(field: Node, decl: Declaration, arrow: Bool) -> Bool {
 }
 
 loop_binding(counter: Node, guard: Node, step: Node, bound: Node, base: Node, offset: Node, first: I64, load: I64) -> Bool {
-    first == load and counter.identity == guard.reference_id and counter.identity == step.reference_id and
+    first == load and first >= 0 and counter.identity != bound.reference_id and
+        counter.identity == guard.reference_id and counter.identity == step.reference_id and
         counter.identity == offset.reference_id and bound.reference_id == base.reference_id
 }
 
@@ -695,6 +696,14 @@ Analysis {
     statement_effects(id: I64, before: State, after: State, frame: Frame) -> Result {
         node = unit.nodes[id]
         plan = Effects { statement: id path: "statement" }
+        if node.kind == "DeclStmt" and unit.nodes[node.children[0]].ty == "int64_t" and unit.line(id).contains(" = hilen_channel(") {
+            target = node.children[0]
+            if unit.channel_kind(id)? != after.kind(unit.nodes[target].name)? {
+                return Err("channel type mismatch")
+            }
+            bind(target, after, plan, binding_action(unit.nodes[target], false, false, "hilen_channel", ""))?
+            return plan.check(before, after, scan.inventory)
+        }
         operands = unit.operands(id, before)?
         call = ""
         output = ""
@@ -722,7 +731,12 @@ Analysis {
             if root != call_id {
                 return Err("unexpected call position")
             }
-            if call == "hilen_print_parts" {
+            if call.starts_with("h_print_") and call.size > 8 and unit.enums.contains(call.part(8, call.size - 1)) and proof.printers.any(a.function == call) {
+                if not operands.refs.is_empty or operands.calls.count != 1 or operands.indexed {
+                    return Err("unexpected enum print effect")
+                }
+                unit.print_constant(call_id, call)?
+            } else if call == "hilen_print_parts" {
                 print_effects(call_id, operands, before, plan)?
             } else if call == "hilen_print_text_line" {
                 parts = unit.nodes[call_id].children
@@ -760,7 +774,8 @@ Analysis {
         } else if node.kind == "DeclStmt" and not after.values[unit.nodes[node.children[0]].name].origin.is_empty and not operands.indexed {
             decl = unit.nodes[node.children[0]]
             ref = unit.descend(id, ["DeclStmt" "VarDecl" "ImplicitCastExpr LValueToRValue"])?
-            if not unit.records.contains(decl.ty) or operands.refs.count != 1 or operands.refs[0] != ref or
+            channel = decl.ty == "int64_t" and after.values[decl.name].kind.starts_with("Channel_")
+            if not unit.records.contains(decl.ty) and not channel or operands.refs.count != 1 or operands.refs[0] != ref or
                 unit.nodes[ref].reference != after.values[decl.name].origin or unit.nodes[ref].ty != decl.ty {
                 return Err("wrong retained record source")
             }

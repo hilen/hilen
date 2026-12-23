@@ -1,0 +1,12 @@
+Mailbox {
+    messages: Channel<I64>
+    label: Text
+}
+
+main {
+    messages: Channel<I64> = Channel.new
+    box = Mailbox { messages: messages.clone() label: "ready" }
+    print(box.label)
+    next = Mailbox { messages: messages label: "done" }
+    print(next.label)
+}

@@ -72,7 +72,8 @@ structure-reject valid_structure_2 /^static int32_t valid_structure_2(/,/^}/s/if
 location-limit range_end_2 /^static int64_t range_end_2(/,/^}/s/last_2 > int64_sub(total_2, size_2)/last_2 > total_2/
 location-empty range_end_2 /^static int64_t range_end_2(/,/^}/s/width_2 <= 0/width_2 < 0/
 location-order range_end_2 /^static int64_t range_end_2(/,/^}/s/last_2 < first_2/last_2 < 0/
-implicit-slot implicit_child_2 /^static int32_t implicit_child_2(/,/^}/s/return position_2 == 1/return position_2 == 2/
+implicit-slot implicit_child_2 /^static int32_t implicit_child_2(/,/^}/s/position_2 < 4/position_2 <= 4/
+implicit-type implicit_child_2 /^static int32_t implicit_child_2(/,/^}/s/h_text("PointerType")/h_text("CallExpr")/
 implicit-init implicit_child_2 /^static int32_t implicit_child_2(/,/^}/s/h_text("ImplicitValueInitExpr")/h_text("CallExpr")/
 whitespace-code whitespace_2 /^static int32_t whitespace_2(/,/^}/s/byte_2 != 32/byte_2 != 59/
 header-order include_kind_2 /^static int64_t include_kind_2(/,/^}/s/return 2;/return 1;/
@@ -141,3 +142,22 @@ release-move branch_release_2 /^static int64_t branch_release_2(/,/^}/s/op_2 == 
 rights-mutate check_rights_2 /if (op_2 == 109)/,/return false;/s/state_2 != 2/state_2 == 0/
 action-mutate call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_add")/h_text("h_update")/
 initial-view-kind binding_action_2 /^static int64_t binding_action_2(/,/^}/s/h_text("view")/h_text("void")/
+cast-integer-type integer_operand_2 /^static int32_t integer_operand_2(/,/^}/s/h_text("int64_t")/h_text("Text")/
+cast-integer-input conversion_allowed_2 /^static int32_t conversion_allowed_2(/,/^}/s/integer_operand_2(input_2)/true/
+cast-integer-output conversion_allowed_2 /^static int32_t conversion_allowed_2(/,/^}/s/integer_operand_2(output_2)/true/
+cast-null-value null_operand_2 /^static int32_t null_operand_2(/,/^}/s/h_text("0")/h_text("1")/
+cast-null-leaf null_operand_2 /^static int32_t null_operand_2(/,/^}/s/children_2 == 0;/children_2 <= 1;/
+cast-null-type conversion_allowed_2 /^static int32_t conversion_allowed_2(/,/^}/s/h_text("int")) == 0 || h_compare(input_2, h_text("void \*"))/h_text("Text")) == 0 || h_compare(input_2, h_text("void *"))/
+size-operand-type size_operand_2 /^static int32_t size_operand_2(/,/^}/s/h_compare(argument_2, h_text("")) != 0/true/
+size-operand-child size_operand_2 /^static int32_t size_operand_2(/,/^}/s/children_2 == 1 \&\& h_compare/children_2 >= 1 \&\& h_compare/
+size-operand-expression size_operand_2 /^static int32_t size_operand_2(/,/^}/s/h_text("ParenExpr")/h_text("CallExpr")/
+width-source matching_width_2 /^static int32_t matching_width_2(/,/^}/s/h_compare(array_2, measured_2)/h_compare(array_2, array_2)/
+width-divisor matching_width_2 /^static int32_t matching_width_2(/,/^}/s/h_compare(element_2, divisor_2)/h_compare(element_2, width_2)/
+width-copy matching_width_2 /^static int32_t matching_width_2(/,/^}/s/h_compare(element_2, width_2)/h_compare(element_2, divisor_2)/
+index-distinct loop_binding_2 /^static int32_t loop_binding_2(/,/^}/s/h_compare(counter_2\.f[0-9]*, bound_2\.f[0-9]*) != 0/true/
+index-negative loop_binding_2 /^static int32_t loop_binding_2(/,/^}/s/first_2 >= 0 && h_compare/true \&\& h_compare/
+index-width Array_slot /^static inline void \*Array_slot(/,/^}/s/(size_t)index \* width/(size_t)index/
+index-past checked_slot /^static void \*checked_slot(/,/^}/s/i >= tested->count/i > tested->count/
+prototype-parent matching_prototype_2 /^static int32_t matching_prototype_2(/,/^}/s/= h_compare(decl_2\.f[0-9]*, body_2\.f[0-9]*) == 0/= true/
+prototype-unique matching_prototype_2 /^static int32_t matching_prototype_2(/,/^}/s/h_compare(decl_2\.f[0-9]*, body_2\.f[0-9]*) != 0/true/
+prototype-type matching_prototype_2 /^static int32_t matching_prototype_2(/,/^}/s/\(= t[0-9]* .*\)h_compare(decl_2\.f[0-9]*, body_2\.f[0-9]*) == 0;/\1true;/

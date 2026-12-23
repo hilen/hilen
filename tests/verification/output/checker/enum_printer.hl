@@ -1,0 +1,87 @@
+import std.file
+
+Unit {
+    enum_member(ty: Text, id: I64) -> Result {
+        if not enums.contains(ty) {
+            return Err("unverified enum type")
+        }
+        ref = nodes[id]
+        if ref.kind != "DeclRefExpr" or ref.reference_kind != "EnumConstantDecl" or
+            not ref.children.is_empty or ref.reference_id.is_empty {
+            return Err("expected enum constant")
+        }
+        decl = nodes[unique_decl("EnumDecl", ty)?]
+        for field in decl.children {
+            item = nodes[field]
+            if item.identity == ref.reference_id and item.name == ref.reference and item.ty == ref.ty {
+                return Ok
+            }
+        }
+        Err("incorrect enum constant binding")
+    }
+
+    print_constant(id: I64, function: Text) -> Result {
+        ty = function.part(8, function.size - 1)
+        args = nodes[id].children
+        if args.count != 3 or callee(id)? != function {
+            return Err("wrong enum printer")
+        }
+        item = descend(args[2], ["ImplicitCastExpr IntegralCast"])?
+        enum_member(ty, item)?
+        if line(id) != "{function}(H_OUT, {nodes[item].reference})" {
+            return Err("unsupported enum print arguments")
+        }
+        Ok
+    }
+}
+
+Analysis {
+    enum_printer(id: I64, tools: Tools, ty: Text) -> Result {
+        node = unit.nodes[id].clone()
+        enumeration = unit.nodes[unit.unique_decl("EnumDecl", ty)?]
+        members = enumeration.children
+        signature = "static void {function}(HWriter stream, {ty} value)"
+        code = unit.raw(id).lines
+        if node.ty != "void (HWriter, {ty})" or node.children.count != 3 or code.count != 4 + members.count * 2 or
+            code[0] != "{signature} \{" or code[1] != "    switch (value) \{" or code[code.count - 2] != "    }" or code.last! != "}" {
+            return Err("unexpected enum printer {function}")
+        }
+        branch = unit.nodes[unit.descend(node.children[2], ["CompoundStmt"])?]
+        if branch.kind != "SwitchStmt" or branch.children.count != 2 or unit.nodes[branch.children[1]].kind != "CompoundStmt" {
+            return Err("invalid enum switch")
+        }
+        cases = unit.nodes[branch.children[1]].children
+        if cases.count != 2 * members.count {
+            return Err("incomplete enum switch")
+        }
+        names = ""
+        calls: [Text] = []
+        valid: [Text] = []
+        for i = 0..members.count {
+            member = unit.nodes[members[i]]
+            choice = unit.nodes[cases[2 * i]]
+            if choice.kind != "CaseStmt" or choice.children.count != 2 or unit.nodes[cases[2 * i + 1]].kind != "BreakStmt" or
+                code[2 * i + 3] != "    break;" or groups(code[2 * i + 2], "    case {member.name}: " + `h_string\("[A-Za-z_][A-Za-z_0-9]*", stream\);`)?.is_empty {
+                return Err("unsupported enum case {member.name}")
+            }
+            label = choice.children[0]
+            if unit.nodes[label].kind == "ImplicitCastExpr" {
+                label = unit.descend(label, ["ImplicitCastExpr IntegralCast"])?
+            }
+            ref = unit.descend(label, ["ConstantExpr"])?
+            unit.enum_member(ty, ref)?
+            if unit.nodes[ref].reference_id != member.identity or unit.callee(choice.children[1])? != "h_string" {
+                return Err("wrong enum print case {member.name}")
+            }
+            names += "#define {member.name} {i}\n"
+            valid.append("value == {member.name}")
+            calls.append("h_string")
+        }
+        template = read_file("{ROOT}/enum-printer.vf")?.replace("@width@", enumeration.ty).replace("@type@", ty)
+        program = template.replace("@members@", names).replace("@signature@", signature).replace("@valid@", valid.join(" || "))
+        program = program.replace("@body@", code.slice(1, code.count - 2).join("\n"))
+        proof.printers.append(tools.prove_function(function.clone(), "enum-print", program)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "enum printer", calls)
+    }
+}

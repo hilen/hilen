@@ -3,6 +3,8 @@ import std.file
 SocketProof {
     program: Text = ""
     rows: [Text] = []
+    handles: [Text: Text] = [:]
+    helpers: [Text: [Text]] = [:]
 }
 
 Tools {
@@ -18,7 +20,12 @@ Tools {
         }
         layout = between(header, "typedef struct HilenSocket \{", "} HilenSocket;")?
         template = read_file("{ROOT}/socket.vf")?.replace("@layout@", layout.replace("_Atomic ", ""))
-        proof.program = annotate(read_file("std/net.c")?, template, "NATIVE", "HILEN_CALL void tcp_release(HilenSocket *s)")?
+        net = read_file("std/net.c")?
+        keep = between(net, "\nHILEN_CALL void tcp_retain(HilenSocket *s) \{", "}\n")?
+        template = template.replace("@retain@", keep)
+        template = annotate(read_file("{directory}/std/values.h")?, template, "COUNTER", "[[maybe_unused]] static _Atomic size_t *h_drop_counter(void)")?
+        template = template.replace("_Atomic size_t *count", "size_t *count").replace("sizeof *count", "sizeof(size_t)")
+        proof.program = annotate(net, template, "NATIVE", "HILEN_CALL void tcp_release(HilenSocket *s)")?
         for name in ["TcpStream_value" "TcpListener_value"] {
             signature = "static void drop_{name}({name} *self)"
             if not source.contains("\n{signature} \{\n") {
@@ -37,9 +44,143 @@ Tools {
             code = annotate(source, code, "DROP", signature)?
             code = code.replace("!--*self->drop_refs", "!--(*self->drop_refs)")
             code = annotate(source, code, "WRAP", "static inline void h_drop_{name}({name} value)")?
+            code = annotate(source, code, "DUPLICATE", "static void {name}_clone_2({name} self_2)")?
+            code = annotate(source, code, "CLONE", "static void clone_{name}({name} *self)")?
+            code = annotate(source, code, "COPY", "static {name} h_copy_{name}({name} value)")?
+            code = code.replace("if (!self->drop_refs) return;", `if (!self->drop_refs) {
+                //@ close counted(old.drop_refs, old.@field@, 0, 0);
+                //@ close_points_to(self);
+                return;
+            }`.replace("@field@", field[1]))
             proof.program += code
+            proof.handles[name.clone()] = field[1].clone()
             proof.rows.append("drop_{name} hook {hook}")
+            proof.helpers[hook.clone()] = ["tcp_release"]
+            proof.helpers["{name}_clone_2"] = ["tcp_retain"]
+            proof.helpers["h_retain_{name}"] = []
+            proof.helpers["drop_{name}"] = ["hl_free" hook.clone()]
+            proof.helpers["h_drop_{name}"] = ["drop_{name}"]
+            proof.helpers["clone_{name}"] = ["{name}_clone_2" "h_drop_counter"]
+            proof.helpers["h_copy_{name}"] = ["clone_{name}"]
         }
         Ok(proof)
+    }
+}
+
+Unit {
+    socket_call(id: I64, name: Text) -> Result<I64> {
+        call = nodes[id]
+        if call.kind != "CallExpr" or call.children.count != 2 or call.ty != "void" {
+            return Err("invalid socket call to {name}")
+        }
+        target = descend(call.children[0], ["ImplicitCastExpr FunctionToPointerDecay"])?
+        ref = nodes[target]
+        if ref.kind != "DeclRefExpr" or ref.reference != name or ref.reference_kind != "FunctionDecl" or
+            ref.reference_id.is_empty or not ref.children.is_empty {
+            return Err("unbound socket call to {name}")
+        }
+        Ok(target)
+    }
+
+    socket_binding(name: Text, field: Text, native_name: Text, identity: Text, copy: Bool) -> Result {
+        record = nodes[unique_decl("RecordDecl", name)?]
+        if record.record_kind != "struct" or record.children.count != 2 {
+            return Err("invalid socket record {name}")
+        }
+        refs = nodes[record.children[0]]
+        handle = nodes[record.children[1]]
+        if refs.kind != "FieldDecl" or refs.name != "drop_refs" or refs.ty != "_Atomic(size_t) *" or
+            handle.kind != "FieldDecl" or handle.name != field or handle.ty != "SocketHandle_value" or handle.identity.is_empty {
+            return Err("invalid socket fields in {name}")
+        }
+        hook = if copy {
+            "{name}_clone_2"
+        } else {
+            "{name}_drop_2"
+        }
+        matches = nodes[root].children.filter(nodes[a].kind == "FunctionDecl" and nodes[a].name == hook)
+        if matches.count != 2 {
+            return Err("expected one socket hook declaration and definition for {name}")
+        }
+        decl = nodes[matches[0]]
+        definition = nodes[matches[1]]
+        if decl.identity.is_empty or decl.ty != "void ({name})" or decl.children.count != 1 or
+            definition.previous != decl.identity or definition.ty != decl.ty or definition.children.count != 2 {
+            return Err("detached socket hook for {name}")
+        }
+        action = if copy {
+            "clone_{name}"
+        } else {
+            "drop_{name}"
+        }
+        drop = nodes[unique_decl("FunctionDecl", action)?]
+        if drop.children.count != 2 or drop.ty != "void ({name} *)" {
+            return Err("wrong socket drop signature for {name}")
+        }
+        invoke = if copy {
+            body = nodes[drop.children[1]]
+            if body.kind != "CompoundStmt" or body.children.count != 3 or nodes[body.children[0]].kind != "IfStmt" {
+                return Err("invalid socket clone")
+            }
+            body.children[1]
+        } else {
+            guard = nodes[descend(drop.children[1], ["CompoundStmt"])?]
+            if guard.kind != "IfStmt" or guard.children.count != 2 {
+                return Err("missing last socket owner test")
+            }
+            cleanup = nodes[guard.children[1]]
+            if cleanup.kind != "CompoundStmt" or cleanup.children.count != 4 {
+                return Err("invalid socket cleanup")
+            }
+            cleanup.children[3]
+        }
+        target = socket_call(invoke, hook)?
+        if nodes[target].reference_id != decl.identity or nodes[target].ty != decl.ty {
+            return Err("wrong socket hook declaration")
+        }
+        ref = descend(nodes[invoke].children[1], ["ImplicitCastExpr LValueToRValue" "UnaryOperator *" "ImplicitCastExpr LValueToRValue"])?
+        if nodes[ref].kind != "DeclRefExpr" or nodes[ref].reference_id != nodes[drop.children[0]].identity {
+            return Err("wrong socket receiver")
+        }
+        call = descend(definition.children[1], ["CompoundStmt"])?
+        native = nodes[socket_call(call, native_name)?]
+        if native.reference_id != identity or native.ty != "void (HilenSocket *)" {
+            return Err("wrong native socket hook")
+        }
+        member = nodes[descend(nodes[call].children[1], ["ImplicitCastExpr LValueToRValue"])?]
+        if member.kind != "MemberExpr" or member.arrow or member.reference_id != handle.identity or member.name != handle.name or
+            member.ty != handle.ty or member.children.count != 1 or nodes[member.children[0]].kind != "DeclRefExpr" or
+            nodes[member.children[0]].reference_id != nodes[definition.children[0]].identity {
+            return Err("wrong socket handle binding")
+        }
+        Ok
+    }
+}
+
+Tools {
+    verify_sockets(source: Text, sockets: SocketProof) -> Result<FunctionProof> {
+        probe = "static void proofTcpHooks(HilenSocket *value) \{ tcp_retain(value); tcp_release(value); }"
+        selected = Set<Text>()
+        _ = selected.insert("proofTcpHooks")
+        for name in sockets.handles.keys {
+            _ = selected.insert(name.clone())
+            _ = selected.insert("drop_{name}")
+            _ = selected.insert("{name}_drop_2")
+            _ = selected.insert("clone_{name}")
+            _ = selected.insert("{name}_clone_2")
+        }
+        tree = filtered_tree(source + "\n{probe}\n", "Tcp", selected)?
+        func = tree.unique_decl("FunctionDecl", "proofTcpHooks")?
+        calls = tree.nodes[tree.nodes[func].children[1]].children
+        if calls.count != 2 {
+            return Err("missing native socket hooks")
+        }
+        retain = tree.nodes[tree.socket_call(calls[0], "tcp_retain")?].reference_id.clone()
+        release = tree.nodes[tree.socket_call(calls[1], "tcp_release")?].reference_id.clone()
+        for name in sockets.handles.keys {
+            tree.socket_binding(name, sockets.handles[name], "tcp_retain", retain, true)?
+            tree.socket_binding(name, sockets.handles[name], "tcp_release", release, false)?
+        }
+        prove_function("tcp_release", "sockets", sockets.program)
     }
 }

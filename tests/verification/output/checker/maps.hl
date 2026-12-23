@@ -1,0 +1,187 @@
+import std.file
+
+Tools {
+    lookup_proof -> Result<FunctionProof> {
+        header = read_file("{directory}/std/values.h")?
+        if header != read_file("std/values.h")? {
+            return Err("different map runtime header")
+        }
+        signature = "static inline void *h_find_pair(Array *map, const void *key, size_t width, size_t key_size, HHash hash, HSame same)"
+        code = between(header, "\n{signature} \{\n", "\n}\n")?.lines
+        if code.count != 13 or code[1] != "        for (int64_t i = 0; i < map->count; i++) \{" or
+            code[3].trim != "if (same(pair, key)) return pair;" or code[4].trim != "}" or code[5].trim != "return NULL;" or
+            code[6].trim != "}" or code[7].trim != "const HIndex *index = h_index_pairs(map, width, key_size, hash);" or
+            code[8].trim != "for (size_t at = hash(key) & index->mask; index->slots[at]; at = (at + 1) & index->mask) \{" or
+            code[10].trim != code[3].trim or code[11].trim != "}" or code[12].trim != "return NULL;" {
+            return Err("unsupported map lookup loop")
+        }
+        template = read_file("{ROOT}/map-find.vf")?.replace("@array@", array_fields(directory)?)
+        linear = code[0] + "\n" + code[1].part(0, code[1].size - 3)
+        proof = template.replace("@linear@", linear).replace("@pair@", code[2].replace("i * width", "(size_t)i * width"))
+        prove_function("h_find_pair", "map-find", proof.replace("@indexed@", code[9]))
+    }
+}
+
+Analysis {
+    map_lookup(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        name = function.part(7, function.size - 1)
+        pair = "{name}_pair"
+        key = unit.declarations.members.get("{pair}.key")
+        if key == None or not unit.declarations.members.contains("{pair}.value") or
+            not unit.layouts.contains(pair) or node.children.count != 3 {
+            return Err("missing pair declaration for {function}")
+        }
+        ty = key!.ty
+        suffix = if ty == "Text" {
+            "text"
+        } else if ty == "int64_t" {
+            "I64"
+        } else {
+            return Err("unsupported lookup key {ty}")
+        }
+        head = "static inline {pair} *{function}(Array *map, {ty} key)"
+        call = "h_find_pair(map, &key, sizeof({pair}), sizeof key, h_hash_{suffix}, h_same_{suffix})"
+        if unit.line(id) != "{head} \{ return {call}; }" or unit.nodes[node.children[0]].ty != "Array *" or
+            unit.nodes[node.children[1]].ty != ty or unit.nodes[unit.layouts[pair]].ty != "struct {pair}" {
+            return Err("unexpected lookup implementation {function}")
+        }
+        lookup = unit.descend(node.children[2], ["CompoundStmt" "ReturnStmt" "ImplicitCastExpr BitCast"])?
+        args = unit.nodes[lookup].children
+        if unit.nodes[lookup].kind != "CallExpr" or args.count != 7 or unit.callee(lookup)? != "h_find_pair" {
+            return Err("unexpected lookup call")
+        }
+        map_ref = unit.descend(args[1], ["ImplicitCastExpr LValueToRValue"])?
+        key_ref = unit.descend(args[2], ["ImplicitCastExpr BitCast" "UnaryOperator &"])?
+        measured = unit.descend(args[4], ["UnaryExprOrTypeTraitExpr"])?
+        if unit.nodes[args[3]].argument_type != pair or unit.nodes[args[4]].name != "sizeof" or
+            unit.nodes[map_ref].reference_id != unit.nodes[node.children[0]].identity or
+            unit.nodes[key_ref].reference_id != unit.nodes[node.children[1]].identity or
+            unit.nodes[measured].reference_id != unit.nodes[key_ref].reference_id {
+            return Err("wrong map lookup bindings")
+        }
+        checked = tools.lookup_proof?
+        proof.records.append(checked)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "map lookup", ["h_find_pair"])
+    }
+}
+
+MapPair {
+    name: Text
+    key: Text
+    value: Text
+    drop_key: Text = ""
+    drop_value: Text = ""
+}
+
+MapPair {
+    update(source: Text) -> Result<Text> {
+        pair = "{name}_pair"
+        head = "static void h_put_{name}(Array *map, {pair} pair)"
+        code = between(source, "\n{head} \{\n", "\n}\n")?
+        expected = ["    {pair} *old = h_find_{name}(map, pair.key);" "    if (old) \{"]
+        if not drop_key.is_empty {
+            expected.append("        {drop_key}(pair.key);")
+        }
+        if not drop_value.is_empty {
+            expected.append("        {drop_value}(old->value);")
+        }
+        expected += ["        old->value = pair.value;" "    } else \{" "        h_append(map, &pair, sizeof pair);" "    }"]
+        if code != expected.join("\n") {
+            return Err("unmatched map update {name}")
+        }
+        helpers = ""
+        body = code.replace("sizeof pair", "sizeof({pair})")
+        if not drop_key.is_empty {
+            helpers += "void dispose_key(uintptr_t key);\n    //@ requires key_owner(key);\n    //@ ensures true;\n"
+            body = body.replace("{drop_key}(pair.key)", "dispose_key(pair.key)")
+        }
+        if not drop_value.is_empty {
+            helpers += "void dispose_value(uintptr_t value);\n    //@ requires value_owner(value);\n    //@ ensures true;\n"
+            body = body.replace("{drop_value}(old->value)", "dispose_value(old->value)")
+        }
+        body = body.replace("old->value = pair.value;", `old->value = pair.value;
+        //@ close exists(old);
+        //@ close stored(map, count, pair.key, pair.value);`)
+        template = read_file("{ROOT}/map-put.vf")?.replace("@signature@", head).replace("@body@", body)
+        template = template.replace("@pair@", pair).replace("@find@", "h_find_{name}").replace("@helpers@", helpers)
+        template = template.replace("@key_input@", map_claim(drop_key, "key_owner(pair.key)"))
+        template = template.replace("@value_input@", map_claim(drop_value, "value_owner(pair.value)"))
+        template = template.replace("@search_key@", map_claim(drop_key, "key_owner(key)"))
+        template = template.replace("@value_right@", map_claim(drop_value, "value_owner(value)"))
+        Ok(template.replace("@old_right@", map_claim(drop_value, "value_owner(old)")))
+    }
+}
+
+map_claim(helper: Text, claim: Text) -> Text {
+    if helper.is_empty {
+        return "true"
+    }
+    claim.clone()
+}
+
+Unit {
+    map_release(ty: Text, name: Text) -> Result<Text> {
+        if ty == "Text" {
+            return Ok("h_drop_text")
+        }
+        if ty == "bool" or ty == "int64_t" or ty == "int32_t" or ty == "uint8_t" {
+            return Ok("")
+        }
+        if ty == "Array *" {
+            if name.ends_with("_Text_list_map") {
+                return Ok("h_drop_texts")
+            }
+            if name.ends_with("_U8_list_map") or name.ends_with("_I64_list_map") or name.ends_with("_I64_Bool_map_map") {
+                return Ok("h_drop_list")
+            }
+            if name.ends_with("_Text_Text_map_map") {
+                return Ok("h_drop_Text_Text_map")
+            }
+        }
+        if records.contains(ty) {
+            if records[ty].order.is_empty and records[ty].handles.is_empty {
+                return Ok("")
+            }
+            return Ok("h_drop_{ty}")
+        }
+        Err("unverified map element {ty}")
+    }
+
+    pair_layout(name: Text) -> Result<MapPair> {
+        pair = "{name}_pair"
+        if not layouts.contains(pair) or not declarations.members.contains("{pair}.key") or not declarations.members.contains("{pair}.value") {
+            return Err("unverified map layout {pair}")
+        }
+        key = declarations.members["{pair}.key"].ty
+        value = declarations.members["{pair}.value"].ty
+        if line(layouts[pair]) != "typedef struct {pair} \{ {key} key; {value} value; } {pair}" {
+            return Err("wrong map field order")
+        }
+        Ok(MapPair { name: name.clone() key: key.clone() value: value.clone()
+                drop_key: map_release(key, name)? drop_value: map_release(value, name)? })
+    }
+}
+
+Analysis {
+    map_put(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        name = function.part(6, function.size - 1).clone()
+        shape = unit.pair_layout(name)?
+        if not proof.functions.contains("h_find_{name}") {
+            return Err("missing lookup for {name}")
+        }
+        program = shape.update("\n" + unit.raw(id) + "\n")?
+        proof.records.append(tools.prove_function(function.clone(), "map-put", program)?)
+        calls = ["h_find_{name}"]
+        for helper in [shape.drop_key.clone() shape.drop_value.clone()] {
+            if not helper.is_empty {
+                calls.append(helper.replace("h_drop_text", "Text_drop").replace("Text_drops", "h_drop_texts"))
+            }
+        }
+        calls.append("Array_push")
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "map update", calls)
+    }
+}

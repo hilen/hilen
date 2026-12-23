@@ -1,0 +1,9 @@
+before h_retain_text => open shared_view(v, ?id);
+before h_retain_text => close shared_view(v, id);
+before h_retain_text => close shared_view(word, id);
+before h_retain_text => owner_present(left.keys, all, nil, i);
+before h_retain_text => owner_length(all, nil);
+before h_retain_text => mul_mono_l(2, sizeof(Text), n);
+before h_retain_text => uses_bounds(word.owner, owners_of(all, nil));
+before h_retain_text => uses_bounds(word.owner, left.outside);
+before h_retain_text => same_frees(left.keys, word.owner, owners_of(all, nil), left.outside);

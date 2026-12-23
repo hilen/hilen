@@ -115,6 +115,49 @@ Coverage {
     inventory: Inventory = Inventory {}
 }
 
+size_operand(name: Text, argument: Text, children: I64, kind: Text) -> Bool {
+    if name != "sizeof" {
+        return false
+    }
+    if children == 0 {
+        return argument != ""
+    }
+    children == 1 and argument == "" and (kind == "ParenExpr" or kind == "DeclRefExpr")
+}
+
+array_element(input: Text) -> Result<Text> {
+    parts = groups(input, `([[:alpha:]_][[:alnum:]_]*( \*+)?)\[[1-9][0-9]*\]`)?
+    if parts.is_empty {
+        return Err("unsupported fixed array type {input}")
+    }
+    Ok(parts[1].clone())
+}
+
+array_decay(input: Text, output: Text) -> Result<Bool> {
+    element = array_element(input)?
+    if element.ends_with("*") {
+        return Ok(output == element + "*")
+    }
+    Ok(output == element + " *")
+}
+
+matching_width(array: Text, measured: Text, element: Text, divisor: Text, width: Text) -> Bool {
+    array != "" and array == measured and element != "" and element == divisor and element == width
+}
+
+null_operand(kind: Text, ty: Text, value: Text, children: I64) -> Bool {
+    kind == "IntegerLiteral" and ty == "int" and value == "0" and children == 0
+}
+
+integer_operand(ty: Text) -> Bool {
+    ty == "bool" or ty == "char" or ty == "int" or ty == "unsigned int" or ty == "long" or
+        ty == "unsigned long" or ty == "long long" or ty == "unsigned long long" or
+        ty == "__int128" or ty == "unsigned __int128" or ty == "size_t" or
+        ty == "int8_t" or ty == "int16_t" or ty == "int32_t" or ty == "int64_t" or
+        ty == "uint8_t" or ty == "uint16_t" or ty == "uint32_t" or ty == "uint64_t" or
+        ty == "Option_Case" or ty == "Result_Case"
+}
+
 conversion_allowed(cast: Text, input: Text, output: Text, children: I64) -> Bool {
     if children != 1 or input == "" or output == "" {
         return false
@@ -132,10 +175,108 @@ conversion_allowed(cast: Text, input: Text, output: Text, children: I64) -> Bool
     if cast == "BitCast" {
         return input == "void *" or output == "void *" or output == "const void *"
     }
-    cast == "ArrayToPointerDecay" or cast == "FunctionToPointerDecay" or cast == "IntegralCast" or cast == "NullToPointer"
+    if cast == "IntegralCast" {
+        return integer_operand(input) and integer_operand(output)
+    }
+    if cast == "NullToPointer" {
+        return input == "int" or input == "void *"
+    }
+    cast == "ArrayToPointerDecay" or cast == "FunctionToPointerDecay"
 }
 
 Unit {
+    check_array_call(id: I64, name: Text) -> Result {
+        args = nodes[id].children
+        if args.count != 4 or nodes[args[3]].kind != "UnaryExprOrTypeTraitExpr" {
+            return Err("missing element size for {name}")
+        }
+        width = nodes[args[3]]
+        if name == "Array_push" {
+            value = descend(args[2], ["ImplicitCastExpr BitCast"])?
+            if nodes[value].kind == "UnaryOperator" {
+                ref = nodes[descend(value, ["UnaryOperator &"])?]
+                if width.children.count != 1 or ref.kind != "DeclRefExpr" or ref.reference_id.is_empty {
+                    return Err("unsupported push address")
+                }
+                measured = nodes[width.children[0]]
+                if measured.kind != "DeclRefExpr" or ref.reference_id != measured.reference_id or ref.ty != measured.ty {
+                    return Err("push size refers to another variable")
+                }
+            } else {
+                item = descend(value, ["ImplicitCastExpr ArrayToPointerDecay"])?
+                if nodes[item].kind != "CompoundLiteralExpr" or nodes[item].ty != width.argument_type + "[1]" {
+                    return Err("wrong push element size")
+                }
+            }
+            return Ok
+        }
+        items = descend(args[1], ["ImplicitCastExpr BitCast" "ImplicitCastExpr ArrayToPointerDecay"])?
+        count = nodes[args[2]]
+        if nodes[items].kind != "CompoundLiteralExpr" or count.kind != "BinaryOperator" or count.operator != "/" or count.children.count != 2 {
+            return Err("unsupported list length")
+        }
+        numerator = nodes[count.children[0]]
+        divisor = nodes[count.children[1]]
+        if numerator.kind != "UnaryExprOrTypeTraitExpr" or numerator.children.count != 1 or
+            divisor.kind != "UnaryExprOrTypeTraitExpr" or divisor.children.count != 0 {
+            return Err("invalid list size operands")
+        }
+        array = nodes[items].ty
+        if not matching_width(array, nodes[numerator.children[0]].ty, array_element(array)?, divisor.argument_type, width.argument_type) {
+            return Err("list length and element size disagree")
+        }
+        Ok
+    }
+
+    check_size(id: I64) -> Result {
+        node = nodes[id]
+        kind = if node.children.is_empty {
+            ""
+        } else {
+            nodes[node.children[0]].kind.clone()
+        }
+        if not size_operand(node.name, node.argument_type, node.children.count, kind) {
+            return Err("unsupported unevaluated operand")
+        }
+        if node.children.is_empty {
+            if node.argument_type.contains("[") {
+                return Err("unsupported array size operand")
+            }
+        } else {
+            child = nodes[node.children[0]]
+            if child.kind == "DeclRefExpr" {
+                if child.reference_kind != "VarDecl" and child.reference_kind != "ParmVarDecl" or not child.children.is_empty {
+                    return Err("unsupported size reference")
+                }
+            } else {
+                if child.children.count != 1 {
+                    return Err("invalid size expression")
+                }
+                value = nodes[child.children[0]]
+                if value.ty != child.ty or value.kind != "StringLiteral" and value.kind != "CompoundLiteralExpr" {
+                    return Err("unsupported size expression")
+                }
+            }
+        }
+        Ok
+    }
+
+    null_source(id: I64) -> Bool {
+        operand = nodes[id]
+        if operand.ty == "void *" {
+            if operand.kind != "ParenExpr" or operand.children.count != 1 {
+                return false
+            }
+            cast = nodes[operand.children[0]]
+            if cast.kind != "CStyleCastExpr" or cast.cast != "NullToPointer" or cast.ty != "void *" or cast.children.count != 1 {
+                return false
+            }
+            literal = nodes[cast.children[0]]
+            return null_operand(literal.kind, literal.ty, literal.literal, literal.children.count)
+        }
+        null_operand(operand.kind, operand.ty, operand.literal, operand.children.count)
+    }
+
     callee(id: I64) -> Result<Text> {
         call = nodes[id]
         if not call.children.is_empty {
@@ -149,6 +290,15 @@ Unit {
                     inputs: [Text] = []
                     for i = 1..call.children.count {
                         ty = nodes[call.children[i]].ty.clone()
+                        if target.reference == "h_find_pair" and i == 5 and ty == "uint64_t (*)(const void *)" {
+                            ty = "HHash"
+                        }
+                        if target.reference == "h_find_pair" and i == 6 and ty == "bool (*)(const void *, const void *)" {
+                            ty = "HSame"
+                        }
+                        if ty == "SocketHandle_value" and native_aliases.contains(ty) {
+                            ty = "HilenSocket *"
+                        }
                         if ty == "struct Array *" and declarations.aliases.get("Array").value_or("") == "struct Array" {
                             ty = "Array *"
                         }
@@ -187,7 +337,11 @@ Unit {
     operation(id: I64) -> Result<Text> {
         node = nodes[id]
         if node.kind == "CallExpr" {
-            return callee(id)
+            name = callee(id)?
+            if name == "h_list_of" or name == "Array_push" {
+                check_array_call(id, name)?
+            }
+            return Ok(name)
         }
         if node.kind == "UnaryOperator" {
             if not ["!" "&" "*" "++" "--"].contains(node.operator) {
@@ -202,15 +356,36 @@ Unit {
             return Ok(node.operator.clone())
         }
         if node.kind == "ImplicitCastExpr" or node.kind == "CStyleCastExpr" {
-            if node.children.is_empty or not conversion_allowed(node.cast, nodes[node.children[0]].ty, node.ty, node.children.count) {
+            if node.children.is_empty {
+                return Err("missing cast operand")
+            }
+            input = nodes[node.children[0]].ty
+            normalized = if node.cast == "IntegralCast" and enums.contains(input) {
+                nodes[unique_decl("EnumDecl", input)?].ty.clone()
+            } else {
+                input.clone()
+            }
+            target = if node.cast == "IntegralCast" and enums.contains(node.ty) {
+                nodes[unique_decl("EnumDecl", node.ty)?].ty.clone()
+            } else {
+                node.ty.clone()
+            }
+            if not conversion_allowed(node.cast, normalized, target, node.children.count) {
                 return Err("unsupported cast {node.cast} to {node.ty}")
+            }
+            if node.cast == "NullToPointer" and (not node.ty.ends_with("*") or not null_source(node.children[0])) {
+                return Err("invalid null pointer conversion")
+            }
+            if node.cast == "BitCast" and (not node.ty.ends_with("*") or not nodes[node.children[0]].ty.ends_with("*")) {
+                return Err("invalid pointer bit cast")
+            }
+            if node.cast == "ArrayToPointerDecay" and not array_decay(nodes[node.children[0]].ty, node.ty)? {
+                return Err("array element and pointer types differ")
             }
             return Ok("{node.cast} {node.ty}")
         }
         if node.kind == "UnaryExprOrTypeTraitExpr" {
-            if node.name != "sizeof" or node.children.count > 1 {
-                return Err("unsupported unevaluated operand")
-            }
+            check_size(id)?
             return Ok("")
         }
         if node.kind == "DeclRefExpr" {
@@ -262,12 +437,25 @@ Coverage {
 
     visit(unit: Unit, id: I64, scope: Text) -> Result {
         node = unit.nodes[id]
+        if scope != "prototype" and scope != "map lookup" and scope != "map update" and not unit.layout_only.is_empty and node.kind != "FieldDecl" and node.kind != "TypedefDecl" and
+            node.kind != "RecordType" and node.kind != "ElaboratedType" and not node.ty.is_empty {
+            ty = node.ty.split(" ")[0]
+            if unit.layout_only.contains(ty) {
+                return Err("missing drop for {ty} at {node.begin.offset}")
+            }
+        }
         if node.kind.is_empty {
             if scope != "loop slot" or not node.children.is_empty {
                 return Err("unexpected empty syntax node")
             }
         } else {
-            detail = if (scope == "byte algorithm" or scope == "scalar") and node.kind == "WhileStmt" {
+            detail = if scope == "builtin declaration" and node.kind.ends_with("Attr") {
+                node.kind.clone()
+            } else if scope == "native alias" and (node.kind == "PointerType" or node.kind == "TypedefType") {
+                node.ty.clone()
+            } else if scope == "tagged declaration" and node.kind == "IndirectFieldDecl" {
+                node.name.clone()
+            } else if (scope == "byte algorithm" or scope == "scalar") and node.kind == "WhileStmt" {
                 ""
             } else if scope == "scalar" and node.kind == "BinaryOperator" and (node.operator == "<=" or node.operator == ">=") {
                 node.operator.clone()

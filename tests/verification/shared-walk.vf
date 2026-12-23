@@ -1,0 +1,111 @@
+/*@
+inductive account = account(int live, list<HStorage *> keys, list<HStorage *> outside);
+
+predicate direct_frame(Array *a, int lenAt, int ownerAt, char *base, int n, int cap, int price, list<Text> words, account left) =
+    a != 0 &*& malloc_block_Array(a) &*& a->refs |-> 1 &*& a->owner |-> 0 &*&
+    a->data |-> base &*& a->count |-> n &*& a->capacity |-> cap &*&
+    0 < n &*& n <= cap &*& cap * sizeof(Text) <= SIZE_MAX &*&
+    base != 0 &*& malloc_block(base, cap * sizeof(Text)) &*&
+    pointer_within_limits(base) == true &*& pointer_within_limits(base + cap * sizeof(Text)) == true &*&
+    chars_(base + n * sizeof(Text), (cap - n) * sizeof(Text), _) &*&
+    field_alignment(base, ownerAt, pointer_alignment()) == true &*&
+    field_alignment(base, lenAt, length_alignment()) == true &*&
+    release_queue(base, n, lenAt, ownerAt, price, words) &*& 0 <= price &*&
+    length(words) == n &*& 2 <= sizeof(Text) &*& 2 * length(left.outside) <= SIZE_MAX &*&
+    counts(left.keys, owners_of(words, nil), left.outside) &*& registered(left.keys, owners_of(words, nil)) == true &*&
+    hilen_live |-> left.live + frees(left.keys, owners_of(words, nil), left.outside) + 2 &*&
+    0 <= left.live &*& left.live + frees(left.keys, owners_of(words, nil), left.outside) + 2 <= INT64_MAX;
+
+predicate direct_cleanup(Array *a, int lenAt, int ownerAt, account left) =
+    a == 0 ? hilen_live |-> left.live &*& counts(left.keys, nil, left.outside) : direct_frame(a, lenAt, ownerAt, _, _, _, _, _, left);
+@*/
+
+void release_direct(Array *list, size_t lenAt, size_t ownerAt)
+    //@ requires direct_cleanup(list, lenAt, ownerAt, ?left);
+    //@ ensures hilen_live |-> left.live &*& counts(left.keys, nil, left.outside);
+{
+    //@ open direct_cleanup(list, lenAt, ownerAt, left);
+    if (!list) return;
+    //@ open direct_frame(list, lenAt, ownerAt, ?base, ?n, ?cap, ?price, ?all, left);
+    //@ list<HStorage *> keys = left.keys;
+    //@ list<HStorage *> outside = left.outside;
+    //@ frees_bounds(keys, owners_of(all, nil), outside);
+    list->refs--;
+    hilen_live--;
+    //@ int pa = pointer_alignment();
+    //@ int la = length_alignment();
+    //@ div_rem_nonneg_unique(0, pa, 0, 0);
+    //@ int w = sizeof(Text);
+    //@ mul_mono_l(1, n, w);
+    //@ mul_mono_l(n, cap, w);
+    //@ close chars_((char *)base, 0, nil);
+    for (int64_t i = 0; i < list->count; i++)
+        /*@ invariant 0 <= i &*& i <= n &*& list->count |-> n &*& list->data |-> base &*&
+            chars_(base, i * w, _) &*& release_queue((char *)base + i * w, n - i, lenAt, ownerAt, ?cost, ?words) &*&
+            counts(keys, owners_of(words, nil), outside) &*& registered(keys, owners_of(words, nil)) == true &*&
+            hilen_live |-> left.live + 1 + frees(keys, owners_of(words, nil), outside); @*/
+        //@ decreases n - i;
+    {
+        //@ mul_mono_l(0, i, w);
+        //@ mul_mono_l(i + 1, n, w);
+        char *slot = (char *)((Text *)list->data + i);
+        //@ open release_queue(slot, n - i, lenAt, ownerAt, cost, words);
+        //@ assert exists<Text>(?value);
+        //@ slot_alignment((uintptr_t)base, w, 0, sizeof(void *), i, n, pa);
+        //@ slot_alignment((uintptr_t)base, w, lenAt, 8, i, n, la);
+        //@ slot_alignment((uintptr_t)base, w, ownerAt, sizeof(void *), i, n, pa);
+        Text word = direct_word(slot, lenAt, ownerAt);
+        //@ open shared_view(value, ?id);
+        //@ close shared_view(word, id);
+        //@ close exists(owners_of(tail(words), nil));
+        release_shared_word(word);
+        //@ chars__join(base);
+    }
+    //@ open release_queue((char *)base + n * w, 0, lenAt, ownerAt, _, _);
+    //@ frees_bounds(keys, nil, outside);
+    //@ chars__join(base);
+    //@ close storage(base, 0, cap * w, nil);
+    Array_free_storage(list);
+    hl_free(list);
+}
+
+@direct_walk@
+
+void resize_and_release_shared(Array *list, const int64_t *sizes, int64_t steps, size_t lenAt, size_t ownerAt,
+                               int64_t skip, int64_t stop, int64_t leave, int64_t fail)
+    /*@ requires 0 < steps &*& [?f]integers_(sizes, 8, true, steps, ?targets) &*& has_type(sizes, &typeid(int64_t)) == true &*&
+        list != 0 &*& malloc_block_Array(list) &*& list->refs |-> 1 &*& list->owner |-> 0 &*&
+        2 <= sizeof(Text) &*&
+        list->data |-> ?old &*& list->capacity |-> ?cap &*& list->count |-> ?n &*&
+        0 < n &*& n <= cap &*& storage(old, n * sizeof(Text), cap * sizeof(Text), ?bytes) &*&
+        slot_rights(text_element(lenAt, ownerAt), sizeof(Text), n, bytes) &*&
+        exists<list<Text> >(?values) &*& encoded(nat_of_int(n), lenAt, ownerAt, values, bytes) == true &*&
+        direct_slots(old, nat_of_int(n), lenAt, ownerAt) == true &*&
+        sizeof(Text) % pointer_alignment() == 0 &*& ownerAt % pointer_alignment() == 0 &*&
+        sizeof(Text) % length_alignment() == 0 &*& lenAt % length_alignment() == 0 &*&
+        counts(?keys, owners_of(values, nil), ?outside) &*& 2 * length(outside) <= SIZE_MAX &*& registered(keys, owners_of(values, nil)) == true &*&
+        hilen_live |-> ?k &*& frees(keys, owners_of(values, nil), outside) + 2 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]integers_(sizes, 8, true, steps, targets) &*&
+        counts(keys, nil, outside) &*& hilen_live |-> k - frees(keys, owners_of(values, nil), outside) - 2; @*/
+{
+    //@ open exists(values);
+    //@ succ_int(n - 1);
+    //@ frees_bounds(keys, owners_of(values, nil), outside);
+    resize_series(list, sizes, steps, lenAt, ownerAt);
+    //@ assert list->data |-> ?base &*& list->capacity |-> ?capacity;
+    //@ int w = sizeof(Text);
+    //@ mul_mono_l(1, n, w);
+    //@ mul_mono_l(n, capacity, w);
+    //@ open storage(base, n * w, capacity * w, bytes);
+    //@ chars__limits(base);
+    //@ close release_queue((char *)base + n * w, 0, lenAt, ownerAt, 0, nil);
+    //@ queue_words(nat_of_int(n), base, n, n, lenAt, ownerAt, values);
+    //@ append_nil(reverse(values));
+    borrow_direct(list, lenAt, ownerAt);
+    //@ int left = k - frees(keys, owners_of(values, nil), outside);
+    //@ forward_counts(values, keys, outside, nil);
+    //@ encoded_length(nat_of_int(n), lenAt, ownerAt, values, bytes);
+    //@ buffer_count(values);
+    //@ close direct_frame(list, lenAt, ownerAt, base, n, capacity, buffers(values), reverse(values), account(left - 2, keys, outside));
+    walk_direct(list, skip, stop, leave, fail, lenAt, ownerAt);
+}

@@ -196,8 +196,8 @@ copy_tree(source: Text, target: Text) -> Result {
 
 import C <hilen_file.h> {
     FolderHandle = HilenFolder *
-    EntryHandle = HilenEntry *
-    hl_folder_open Text -> FolderHandle?
+        EntryHandle = HilenEntry *
+        hl_folder_open Text -> FolderHandle?
     hl_folder_retain FolderHandle
     hl_folder_drop FolderHandle
     hl_folder_next FolderHandle -> CText
@@ -231,6 +231,7 @@ open_folder(path: Text) -> Result<FolderStream> {
 
 FolderStream {
     clone { hl_folder_retain(handle) }
+
     drop { hl_folder_drop(handle) }
 
     next -> Result<Text?> {

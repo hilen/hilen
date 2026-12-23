@@ -48,32 +48,104 @@ MEMBER_HEAD
 MEMBER_BODY
 }
 
+PROTOTYPE_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (
+        name_bytes(decl_2.@node.identity@) == name_bytes(body_2.@node.previous@) &&
+        name_bytes(decl_2.@node.identity@) != name_bytes(body_2.@node.identity@) &&
+        name_bytes(decl_2.@node.kind@) == name_bytes(body_2.@node.kind@) &&
+        name_bytes(decl_2.@node.name@) == name_bytes(body_2.@node.name@) &&
+        name_bytes(decl_2.@node.ty@) == name_bytes(body_2.@node.ty@)); @*/
+{
+PROTOTYPE_BODY
+}
+
 /*@
 fixpoint bool same_index(list<char> counter, list<char> guard, list<char> step, list<char> bound,
                          list<char> base, list<char> offset) {
-    return counter == guard && counter == step && counter == offset && bound == base;
+    return counter != bound && counter == guard && counter == step && counter == offset && bound == base;
 }
 
 lemma void loop_access(list<char> counter, list<char> guard, list<char> step, list<char> bound,
                        list<char> base, list<char> offset, fixpoint(list<char>, int) value,
-                       fixpoint(list<char>, int) count)
+                       fixpoint(list<char>, Array *) array, int width)
     requires same_index(counter, guard, step, bound, base, offset) == true &*&
-        0 <= value(counter) &*& value(guard) < count(bound) &*& count(bound) <= INT64_MAX;
-    ensures 0 <= value(offset) &*& value(offset) < count(base) &*&
-        0 <= value(step) + 1 &*& value(step) + 1 <= count(bound) &*& value(step) + 1 <= INT64_MAX;
+        [?f]array(bound)->count |-> ?n &*& [?g]array(bound)->data |-> ?p &*&
+        0 <= value(counter) &*& value(guard) < n &*& n <= INT64_MAX &*&
+        0 < width &*& n * width <= SIZE_MAX &*& [?r]chars_(p, n * width, ?bytes);
+    ensures [f]array(base)->count |-> n &*& [g]array(base)->data |-> p &*&
+        0 <= value(offset) &*& value(offset) < n &*&
+        0 <= value(step) + 1 &*& value(step) + 1 <= n &*& value(step) + 1 <= INT64_MAX &*&
+        0 <= value(offset) * width &*& value(offset) * width + width <= n * width &*&
+        pointer_within_limits((char *)p + value(offset) * width) == true &*&
+        pointer_within_limits((char *)p + value(offset) * width + width) == true &*&
+        [r]chars_(p, value(offset) * width, take(value(offset) * width, bytes)) &*&
+        [r]chars_((char *)p + value(offset) * width, width, take(width, drop(value(offset) * width, bytes))) &*&
+        [r]chars_((char *)p + value(offset) * width + width, n * width - value(offset) * width - width,
+            drop(width, drop(value(offset) * width, bytes)));
 {
+    int i = value(offset);
+    mul_mono_l(0, i, width);
+    mul_mono_l(i + 1, n, width);
+    chars__limits(p);
+    chars__split(p, i * width);
+    chars__split((char *)p + i * width, width);
 }
 @*/
 
 INDEX_HEAD
     //@ requires true;
-    /*@ ensures (result != 0) == (first_2 == load_2 && same_index(name_bytes(counter_2.@node.identity@), name_bytes(guard_2.@node.reference_id@),
+    /*@ ensures (result != 0) == (first_2 == load_2 && first_2 >= 0 && same_index(name_bytes(counter_2.@node.identity@), name_bytes(guard_2.@node.reference_id@),
         name_bytes(step_2.@node.reference_id@), name_bytes(bound_2.@node.reference_id@), name_bytes(base_2.@node.reference_id@),
         name_bytes(offset_2.@node.reference_id@))); @*/
 {
 INDEX_BODY
 }
 #undef h_compare
+
+ARRAY_SLOT_HEAD
+    /*@ requires [?f]list->data |-> ?p &*& 0 <= index &*& 0 < width &*& index * width <= SIZE_MAX &*&
+        pointer_within_limits((char *)p + index * width) == true; @*/
+    //@ ensures [f]list->data |-> p &*& result == (char *)p + index * width;
+{
+    //@ mul_mono_l(0, index, width);
+    //@ mul_mono_l(1, width, index);
+ARRAY_SLOT_BODY
+}
+
+static void *checked_slot(Node_value counter, Node_value guard, Node_value step, Node_value bound,
+                          Node_value base, Node_value offset, int64_t first, int64_t load,
+                          Array *tested, Array *source, int64_t i, int64_t index, size_t width)
+    /*@ requires exists<fixpoint(list<char>, Array *)>(?arrays) &*& exists<fixpoint(list<char>, int)>(?values) &*&
+        tested == arrays(name_bytes(bound.@node.reference_id@)) &*& source == arrays(name_bytes(base.@node.reference_id@)) &*&
+        i == values(name_bytes(guard.@node.reference_id@)) &*& index == values(name_bytes(offset.@node.reference_id@)) &*&
+        0 <= values(name_bytes(counter.@node.identity@)) &*& [?f]tested->count |-> ?n &*& [?g]tested->data |-> ?p &*&
+        0 <= n &*& n <= INT64_MAX &*& width > 0 &*& n * width <= SIZE_MAX &*& [?r]chars_(p, n * width, ?bytes); @*/
+    /*@ ensures [f]tested->count |-> n &*& [g]tested->data |-> p &*& [r]chars_(p, n * width, bytes) &*&
+        (first == load && first >= 0 && i < n &&
+            same_index(name_bytes(counter.@node.identity@), name_bytes(guard.@node.reference_id@),
+                name_bytes(step.@node.reference_id@), name_bytes(bound.@node.reference_id@),
+                name_bytes(base.@node.reference_id@), name_bytes(offset.@node.reference_id@)) ?
+            source == tested &*& index == i &*& 0 <= index &*& index < n &*&
+            result == (char *)p + index * width &*& pointer_within_limits(result + width) == true :
+            result == 0); @*/
+{
+    //@ open exists(arrays);
+    //@ open exists(values);
+    if (!loop_binding_2(counter, guard, step, bound, base, offset, first, load)) return 0;
+    if (i >= tested->count) return 0;
+    /*@ loop_access(name_bytes(counter.@node.identity@), name_bytes(guard.@node.reference_id@),
+        name_bytes(step.@node.reference_id@), name_bytes(bound.@node.reference_id@),
+        name_bytes(base.@node.reference_id@), name_bytes(offset.@node.reference_id@), values, arrays, width); @*/
+    void *slot = Array_slot(source, index, width);
+    //@ int cut = index * width;
+    //@ assert [r]chars_(slot, width, take(width, drop(cut, bytes)));
+    //@ chars__join(slot);
+    //@ chars__join(p);
+    //@ append_take_drop_n(drop(cut, bytes), width);
+    //@ append_take_drop_n(bytes, cut);
+    return slot;
+}
 
 /*@
 fixpoint int guard_effect(list<char> stmt, list<char> test, list<char> op, list<char> ltype, list<char> rtype,

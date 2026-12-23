@@ -231,16 +231,29 @@ occur for a safe program.
 
 ## Proof boundaries
 
-The [resize model](../tests/verification/text-resize.vf) allocates, copies
-live words and frees the old allocation. The runtime calls `realloc`.
-VeriFast's allocator contract preserves bytes. The proof still needs to
-recover typed fields, alignment and pointer origins in the returned storage.
+The [copy model](../tests/verification/text-resize.vf) allocates, copies
+live words and frees the old allocation. The [direct storage proof](../tests/verification/direct-storage.vf)
+uses the runtime resize body. Its allocator contract preserves the common
+byte prefix and the types of complete fields. It requires aligned storage
+on success and an intact old allocation on failure. For a nonempty array
+and any nonempty series of successful resizes, the proof compares direct
+field reads with a byte copy. It uses the returned allocation for both
+the borrowed and consuming loops. The [shared case](../tests/verification/shared-walk.vf)
+tracks repeated and outside references and requires room for a retain.
 
 The driver record check matches 137 cleanup contracts, including 33 tagged
 releases and 2 socket hooks. Clang checks tag values, field types, alignment
-and offsets on the host. VeriFast checks which resources the selected tag
-releases in a separate model. This leaves the connection to the active
-union member open. Native socket and channel operations rely on contracts.
+and offsets on the host. The checker matches anonymous fields to their
+declarations and guards. VeriFast uses named union members and abstract
+resources for release, retain and copy. Socket proofs model counters on
+one thread. Native allocation, file descriptors and channels rely on contracts.
+
+The checker reads guarded programs one declaration at a time from a single
+Clang dump. It checks prototypes, task arguments, element widths and selected
+conversions. The [dictionary lookup proof](../tests/verification/output/map-find.vf)
+assumes a valid index and callbacks that preserve the keys. The
+[update proof](../tests/verification/output/map-put.vf) checks replacement
+and insertion under contracts for lookup, append and field cleanup.
 
 The Hilen generators insert annotations into selected generated functions.
 Some expressions need a different spelling for VeriFast. For the checked

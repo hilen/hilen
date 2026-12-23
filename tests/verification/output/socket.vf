@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
@@ -49,4 +50,37 @@ NATIVE_HEAD
     //@ open socket_rights(s, n);
 NATIVE_BODY
     //@ close socket_rights(s, n - 1);
+}
+
+static int atomic_fetch_add(int *p, int amount)
+    //@ requires *p |-> ?n &*& n > 0 &*& n < INT_MAX &*& amount == 1;
+    //@ ensures *p |-> n + 1 &*& result == n;
+{
+    int old = *p;
+    *p += amount;
+    return old;
+}
+
+HILEN_CALL void tcp_retain(HilenSocket *s)
+    //@ requires socket_rights(s, ?n) &*& n > 0 &*& n < INT_MAX;
+    //@ ensures socket_rights(s, n + 1);
+{
+    //@ open socket_rights(s, n);
+@retain@
+    //@ close socket_rights(s, n + 1);
+}
+
+size_t *hl_alloc(size_t bytes);
+    //@ requires bytes == sizeof(size_t);
+    //@ ensures result == 0 ? true : malloc_block(result, bytes) &*& *result |-> _;
+
+void hilen_stop(const char *message);
+    //@ requires true;
+    //@ ensures false;
+
+static size_t *h_drop_counter(void)
+    //@ requires hilen_live |-> ?k &*& k < INT64_MAX;
+    //@ ensures result != 0 &*& malloc_block(result, sizeof(size_t)) &*& *result |-> 1 &*& hilen_live |-> k + 1;
+{
+COUNTER_BODY
 }

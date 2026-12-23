@@ -67,6 +67,10 @@ rights_proof -> Result {
     locations = annotate(source, locations, "CONTAINED", "static int32_t contained_child_2(Text parent_2, Text child_2, int64_t position_2, bool root_2, int64_t first_2, int64_t after_2, int64_t start_2, int64_t end_2)")?
     locations = annotate(source, locations, "REF_END", "static int64_t reference_end_2(int64_t total_2, int64_t cursor_2, int64_t stop_2, int64_t start_2, int64_t width_2)")?
     locations = annotate(source, locations, "MACRO", "static int32_t macro_reference_2(Text name_2, int64_t first_2, int64_t last_2, int64_t width_2, int64_t size_2)")?
+    locations = annotate(source, locations, "WIDTH", "static int32_t matching_width_2(Text array_2, Text measured_2, Text element_2, Text divisor_2, Text width_2)")?
+    locations = annotate(source, locations, "SIZE_OPERAND", "static int32_t size_operand_2(Text name_2, Text argument_2, int64_t children_2, Text kind_2)")?
+    locations = annotate(source, locations, "NULL_VALUE", "static int32_t null_operand_2(Text kind_2, Text ty_2, Text value_2, int64_t children_2)")?
+    locations = annotate(source, locations, "INTEGER", "static int32_t integer_operand_2(Text ty_2)")?
     locations = annotate(source, locations, "CAST", "static int32_t conversion_allowed_2(Text cast_2, Text input_2, Text output_2, int64_t children_2)")?
     locations = loop_proof(source, "static int32_t whitespace_2(Array *bytes_2)", locations)?
     directives = annotate(source, read_file("{ROOT}/directives.vf")?, "HEADER", "static int64_t include_kind_2(Text line_2)")?
@@ -167,7 +171,9 @@ binding_proof(source: Text, header: Text) -> Result<Text> {
     template = proof_fields(template, header, "reader", "Declaration", "decl")?
     template = annotate(source, template, "DECL", "static void record_declaration_2(Node_value node_2, Declaration_value *decl_2)")?
     template = annotate(source, template, "MEMBER", "static int32_t member_binding_2(Node_value field_2, Declaration_value decl_2, bool arrow_2)")?
+    template = annotate(source, template, "PROTOTYPE", "static int32_t matching_prototype_2(Node_value decl_2, Node_value body_2)")?
     template = annotate(source, template, "INDEX", "static int32_t loop_binding_2(Node_value counter_2, Node_value guard_2, Node_value step_2, Node_value bound_2, Node_value base_2, Node_value offset_2, int64_t first_2, int64_t load_2)")?
+    template = annotate(read_file("std/array.h")?, template, "ARRAY_SLOT", "static inline void *Array_slot(const Array *list, int64_t index, size_t width)")?
     template = annotate(source, template, "GUARD", "static int64_t guard_action_2(Node_value statement_2, Node_value test_2, Node_value left_2, Node_value right_2, bool taken_2)")?
     template = annotate(source, template, "INITIAL", "static int64_t binding_action_2(Node_value node_2, bool borrow_2, bool index_2, Text callee_2, Text output_2)")?
     annotate(source, template, "BIND", "static int32_t same_binding_2(Node_value ref_2, Declaration_value decl_2)")

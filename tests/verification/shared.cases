@@ -16,3 +16,23 @@ shared-skip-drain shared_sequence /^void shared_sequence(/,/^}/s/drain_shared_te
 shared-leak drain_shared_texts /^void drain_shared_texts(/,/^}/s/release_shared_word(value);/(void)value;/
 shared-lost-header drain_shared_texts /^void drain_shared_texts(/,/^}/s/hl_free(list);/(void)list;/
 shared-start start_shared /^void start_shared(/,/^}/s/shared_sequence(list, steps, type,/shared_sequence(list, 0, type,/
+shared-direct-twice release_direct /^void release_direct(/,/^}/s/release_shared_word(word);/release_shared_word(word); release_shared_word(word);/
+shared-direct-skip release_direct /^void release_direct(/,/^}/s/release_shared_word(word);/(void)word;/
+shared-direct-owner release_direct /^void release_direct(/,/^}/s/release_shared_word(word);/word.owner = 0; release_shared_word(word);/
+shared-direct-first release_direct /^void release_direct(/,/^}/s/list->data + i/list->data + 0/
+shared-direct-outside resize_and_release_shared /^void resize_and_release_shared(/,/^}/s/int left = k - frees(keys, owners_of(values, nil), outside);/int left = k - frees(keys, owners_of(values, nil), nil);/
+shared-direct-last release_direct /^void release_direct(/,/^}/s/Array_free_storage(list);/(void)list;/
+shared-direct-read borrow_direct /^static void borrow_direct(/,/^}/s/words->data + i/words->data + i + 1/
+shared-direct-order forward_counts /^lemma void forward_counts(/,/^}/s/cons(word.owner, suffix)/suffix/
+shared-direct-position release_direct /^void release_direct(/,/^}/s/slot_alignment((uintptr_t)base, w, lenAt, 8, i, n, la);/slot_alignment((uintptr_t)base, w, lenAt, 8, 0, n, la);/
+shared-walk-retain walk_direct /^static Result_2 walk_direct(/,/^}/s/h_retain_text(word);/(void)word;/
+shared-walk-extra walk_direct /^static Result_2 walk_direct(/,/^}/s/h_retain_text(word);/h_retain_text(word); h_retain_text(word);/
+shared-walk-skip walk_direct /== skip) {/,/continue;/s/h_drop_text(word);/(void)word;/
+shared-walk-stop walk_direct /== stop) {/,/break;/s/h_drop_text(word);/(void)word;/
+shared-walk-leave walk_direct /== leave) {/,/return ok;/s/release_direct(v16, lenAt, ownerAt);/(void)v16;/
+shared-walk-failure walk_direct /if (t24.tag == RESULT_ERR)/,/return err;/s/release_direct(v16, lenAt, ownerAt);/(void)v16;/
+shared-walk-move walk_direct /^static Result_2 walk_direct(/,/^}/s/take_word(t26)/take_word(word)/
+shared-walk-drop walk_direct /^static Result_2 walk_direct(/,/^}/s/h_drop_text(received);/(void)received;/
+shared-walk-room walk_direct s/2 \* length(left.outside) <= SIZE_MAX/true/
+shared-walk-clear walk_direct /^static Result_2 walk_direct(/,/^}/s/words = 0;/(void)words;/
+shared-walk-header release_direct /^void release_direct(/,/^}/s/hl_free(list);/(void)list;/

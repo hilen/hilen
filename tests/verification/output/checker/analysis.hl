@@ -240,7 +240,18 @@ Analysis {
                     return Err("unsupported declaration {text}")
                 }
                 value = text.part(prefix.size, text.size - 2)
-                if unit.records.contains(ty) and state.values.contains(value) and i + 1 < statements.count and
+                if ty == "int64_t" and value.starts_with("hilen_channel(") {
+                    kind = unit.channel_kind(at)?
+                    state.put(name.clone(), kind, "o")?
+                } else if ty == "int64_t" and state.values.contains(value) and state.values[value].kind.starts_with("Channel_") {
+                    kind = state.kind(value)?
+                    if i + 1 < statements.count and unit.line(statements[i + 1]) == "h_retain_{kind}({name})" {
+                        state.view(name.clone(), kind, value.clone())?
+                    } else {
+                        state.act(value, "t", kind.clone())?
+                        state.put(name.clone(), kind, "o")?
+                    }
+                } else if unit.records.contains(ty) and state.values.contains(value) and i + 1 < statements.count and
                     retainers.contains("h_retain_{ty}") and unit.line(statements[i + 1]) == "h_retain_{ty}({name})" {
                     state.view(name.clone(), "record:{ty}", value.clone())?
                 } else if unit.records.contains(ty) and value.starts_with("({ty})\{") {
@@ -285,6 +296,20 @@ Analysis {
         if defined.name != function or defined.ty != func.ty or defined.kind != func.kind {
             return Err("changed function declaration {function}")
         }
+        if unit.socket_helpers.contains(function) {
+            calls = unit.socket_helpers[function].clone()
+            if function.starts_with("drop_") {
+                proof.releases.append("{function} hook {calls.last!}")
+            }
+            scan.span(unit.source, func.begin.offset, func.end.offset + func.end.size)?
+            return scan.leaf(unit, id, "socket helper", calls)
+        }
+        if function.starts_with("h_put_") and function.size > 6 {
+            return map_put(id, tools)
+        }
+        if function.starts_with("h_find_") and function.size > 7 {
+            return map_lookup(id, tools)
+        }
         if proof.records.any(a.function == function) {
             return field_helper(id)
         }
@@ -296,6 +321,12 @@ Analysis {
         }
         if function == "h_print_I64_list" or function == "h_print_U8_list" {
             return numeric_printer(id, tools)
+        }
+        if function.starts_with("h_print_") and function.size > 8 {
+            ty = function.part(8, function.size - 1).clone()
+            if unit.enums.contains(ty) {
+                return enum_printer(id, tools, ty)
+            }
         }
         role = byte_role(func.ty, unit.line(id))
         if not role.is_empty {
@@ -499,11 +530,12 @@ Analysis {
 Tools {
     validate(source: Text) -> Result<Certificate> {
         if not source.starts_with(GUARD_START) {
-            return analyze(inspect(source)?)
+            plain = inspect(source)?
+            return analyze(plain)
         }
         plan = checked_header(source.clone())?
-        screen_records(plan.expanded)?
-        cert = analyze(inspect_expanded(plan.expanded, plan.imports)?)?
+        expanded = inspect_expanded(plan.expanded, plan.imports, true)?
+        cert = analyze(expanded)?
         cert.expanded = cert.source.clone()
         cert.source = digest(source)?
         Ok(cert)
@@ -517,9 +549,17 @@ Tools {
             return analysis.check_scalars(self)
         }
         analysis.field_helpers(self)?
+        analysis.proof.records += analysis.unit.native_checks.clone()
+        for checked in analysis.unit.variant_checks {
+            analysis.proof.records.append(checked.clone())
+        }
         top = analysis.unit.nodes[analysis.unit.root].children.clone()
         for id in top {
             node = analysis.unit.nodes[id].clone()
+            if node.kind == "FunctionDecl" and node.implicit {
+                analysis.scan.tree(analysis.unit, id, "builtin declaration")?
+                continue
+            }
             if analysis.unit.prototypes.get(node.name).value_or(-1) == id {
                 after = node.end.offset + node.end.size
                 if after >= analysis.unit.source.size or analysis.unit.source.byte(after) != ';' {
@@ -530,8 +570,29 @@ Tools {
                 continue
             }
             enum_type = analysis.unit.enums.contains(node.name)
+            if node.kind == "VarDecl" and analysis.unit.descriptors.contains(node.name) {
+                analysis.unit.check_descriptor(id)?
+                after = node.end.offset + node.end.size
+                if after >= analysis.unit.source.size or analysis.unit.source.byte(after) != ';' {
+                    return Err("invalid descriptor terminator")
+                }
+                analysis.scan.span(analysis.unit.source, node.begin.offset, after + 1)?
+                analysis.scan.tree(analysis.unit, id, "task descriptor")?
+                continue
+            }
+            if analysis.unit.native_aliases.get(node.name).value_or(-1) == id {
+                after = node.end.offset + node.end.size
+                if after >= analysis.unit.source.size or analysis.unit.source.byte(after) != ';' {
+                    return Err("invalid native alias terminator")
+                }
+                analysis.scan.span(analysis.unit.source, node.begin.offset, after + 1)?
+                analysis.scan.tree(analysis.unit, id, "native alias")?
+                continue
+            }
             if enum_type and (node.kind == "EnumDecl" or node.kind == "TypedefDecl") or
-                analysis.unit.records.contains(node.name) and (node.kind == "RecordDecl" or node.kind == "TypedefDecl") {
+                (analysis.unit.records.contains(node.name) or analysis.unit.layout_only.contains(node.name) or
+                analysis.unit.variants.contains(node.name) or analysis.unit.native_records.contains(node.name)) and
+                (node.kind == "RecordDecl" or node.kind == "TypedefDecl") {
                 if node.kind == "TypedefDecl" {
                     after = node.end.offset + node.end.size
                     if after >= analysis.unit.source.size or analysis.unit.source.byte(after) != ';' {
@@ -541,10 +602,26 @@ Tools {
                 }
                 category = if enum_type {
                     "enum"
+                } else if analysis.unit.variants.contains(node.name) {
+                    "tagged declaration"
                 } else {
                     "record fields"
                 }
                 analysis.scan.tree(analysis.unit, id, category)?
+                continue
+            }
+            if node.kind == "FunctionDecl" and analysis.unit.prototypes.contains(node.name) {
+                analysis.unit.check_prototype(analysis.unit.prototypes[node.name], id)?
+            }
+            if node.kind == "FunctionDecl" and analysis.unit.variant_helpers.contains(node.name) {
+                shape = analysis.unit.variant_helpers[node.name].clone()
+                analysis.unit.check_variant(shape.clone())?
+                if node.name == "drop_{shape.name}" {
+                    analysis.proof.releases.append(shape.row.clone())
+                }
+                analysis.proof.functions.append(node.name.clone())
+                analysis.scan.span(analysis.unit.source, node.begin.offset, node.end.offset + node.end.size)?
+                analysis.scan.tree(analysis.unit, id, "tagged helper")?
                 continue
             }
             if node.kind == "RecordDecl" {

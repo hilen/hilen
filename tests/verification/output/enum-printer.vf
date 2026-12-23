@@ -1,0 +1,16 @@
+#include <stdint.h>
+typedef int HWriter;
+typedef @width@ @type@;
+@members@
+//@ predicate writer(HWriter stream, int calls);
+
+void h_string(const char *text, HWriter stream);
+    //@ requires [_]string(text, _) &*& writer(stream, ?calls);
+    //@ ensures writer(stream, calls + 1);
+
+@signature@
+    //@ requires writer(stream, ?calls) &*& (@valid@);
+    //@ ensures writer(stream, calls + 1);
+{
+@body@
+}

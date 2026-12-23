@@ -1,0 +1,325 @@
+import std.file
+import std.json
+import std.system
+
+Tools {
+    filtered_tree(source: Text, name: Text, selected: Set<Text>) -> Result<Unit> {
+        folder = temp_path(true)?
+        path = "{folder}/program.c"
+        write_file(path, source)?
+        parsed = execute(clang, ["-std=c23" "-pthread" "-Werror" "-x" "c" "-fsyntax-only" "-I" directory.clone()
+                "-Xclang" "-ast-dump=json" "-Xclang" "-ast-dump-filter={name}" path])
+        remove_tree(folder)?
+        reader = JsonReader { text: parsed? at: 0 }
+        unit = Unit { source: source }
+        top: [I64] = []
+        reader.space()
+        while reader.at < reader.text.size {
+            start = reader.at
+            entry = Node {}
+            read_reference(reader, entry)?
+            if selected.contains(entry.reference) {
+                end = reader.at
+                reader.at = start
+                id = read_node(reader, unit.nodes, unit.declarations, 1)?
+                if reader.at != end {
+                    return Err("inconsistent declaration range for {entry.reference}")
+                }
+                if id >= 0 {
+                    top.append(id)
+                }
+            }
+            reader.space()
+        }
+        unit.root = unit.nodes.count
+        unit.nodes.append(Node { kind: "TranslationUnitDecl" children: top })
+        unit.structure?
+        Ok(unit)
+    }
+}
+
+Unit {
+    unique_decl(kind: Text, name: Text) -> Result<I64> {
+        matches = nodes[root].children.filter(nodes[a].kind == kind and nodes[a].name == name)
+        if matches.count != 1 {
+            return Err("expected one {kind} for {name}")
+        }
+        Ok(matches[0])
+    }
+
+    variant_paths(id: I64, shape: Variant, parent: [I64], arm: Text, paths: [Text: [I64]]) -> Result<[Text]> {
+        record = nodes[id]
+        union = record.record_kind == "union"
+        if parent.count == 1 and not union or parent.count != 1 and record.record_kind != "struct" {
+            return Err("wrong record kind in {shape.name}")
+        }
+        names: [Text] = []
+        at = 0
+        branch = 0
+        while at < record.children.count {
+            field = record.children[at]
+            child = nodes[field]
+            at++
+            selected = arm.clone()
+            if union {
+                if branch >= shape.tags.count {
+                    return Err("extra union member in {shape.name}")
+                }
+                selected = shape.tags[branch].clone()
+                branch++
+            }
+            path = parent.clone()
+            if child.kind == "RecordDecl" {
+                if parent.count >= 2 or not child.name.is_empty or at >= record.children.count {
+                    return Err("unexpected anonymous record in {shape.name}")
+                }
+                container = record.children[at]
+                owner = nodes[container]
+                if owner.kind != "FieldDecl" or not owner.implicit or not owner.name.is_empty or owner.identity.is_empty or
+                    owner.begin.offset != child.begin.offset or not owner.children.is_empty {
+                    return Err("unbound anonymous field in {shape.name}")
+                }
+                at++
+                path.append(container)
+                nested = variant_paths(field, shape, path, selected, paths)?
+                for key in nested {
+                    if at >= record.children.count {
+                        return Err("missing promoted field {key}")
+                    }
+                    promoted = nodes[record.children[at]]
+                    if promoted.kind != "IndirectFieldDecl" or not promoted.implicit or promoted.name != key or
+                        not promoted.children.is_empty or promoted.begin.offset != nodes[paths[key].last!].end.offset {
+                        return Err("wrong promoted field {key}")
+                    }
+                    at++
+                    names.append(key.clone())
+                }
+            } else {
+                if child.kind != "FieldDecl" or child.identity.is_empty or child.implicit or not child.children.is_empty or
+                    child.name.is_empty or paths.contains(child.name) {
+                    return Err("invalid tagged field in {shape.name}")
+                }
+                if parent.is_empty and at == 1 {
+                    if child.name != "tag" or child.ty != shape.tag_type {
+                        return Err("incorrect tag field in {shape.name}")
+                    }
+                } else if parent.is_empty and not shape.grouped {
+                    if child.ty != shape.types.get(child.name).value_or("") {
+                        return Err("incorrect payload field in {shape.name}")
+                    }
+                } else if shape.tag.get(child.name).value_or("") != selected or shape.types.get(child.name).value_or("") != child.ty {
+                    return Err("wrong active member {shape.name}.{child.name}")
+                }
+                path.append(field)
+                paths[child.name.clone()] = path
+                names.append(child.name.clone())
+            }
+        }
+        if union and branch != shape.tags.count {
+            return Err("missing union member in {shape.name}")
+        }
+        Ok(names)
+    }
+
+    check_member_path(id: I64, path: [I64], param: I64) -> Result {
+        at = id
+        pointer = nodes[param].ty.ends_with("*")
+        for i = 0..path.count {
+            field = nodes[path[path.count - 1 - i]]
+            member = nodes[at]
+            if member.kind != "MemberExpr" or member.children.count != 1 or member.reference_id != field.identity or
+                member.name != field.name or member.ty != field.ty or member.arrow != (pointer and i == path.count - 1) {
+                return Err("wrong union field binding")
+            }
+            at = member.children[0]
+        }
+        if pointer {
+            at = descend(at, ["ImplicitCastExpr LValueToRValue"])?
+        }
+        ref = nodes[at]
+        if ref.kind != "DeclRefExpr" or ref.reference_kind != "ParmVarDecl" or ref.reference_id != nodes[param].identity or
+            ref.reference != nodes[param].name or ref.ty != nodes[param].ty or not ref.children.is_empty {
+            return Err("wrong tagged release receiver")
+        }
+        Ok
+    }
+
+    check_variant(shape: Variant) -> Result {
+        name = shape.name.clone()
+        record = unique_decl("RecordDecl", name)?
+        tags: [Declaration] = []
+        if declarations.tags.contains(shape.tag_type) {
+            tags = declarations.tags[shape.tag_type].clone()
+        } else {
+            enumeration = unique_decl("EnumDecl", shape.tag_type)?
+            for id in nodes[enumeration].children {
+                decl = Declaration {}
+                record_declaration(nodes[id], decl)
+                tags.append(decl)
+            }
+        }
+        paths: [Text: [I64]] = [:]
+        found = variant_paths(record, shape, [], "", paths)?
+        if found.count != shape.fields.count + 1 or not paths.contains("tag") or tags.count != shape.tags.count {
+            return Err("incomplete tagged declaration {name}")
+        }
+        for i = 0..tags.count {
+            if tags[i].name != shape.tags[i] or tags[i].identity.is_empty or tags[i].kind != "EnumConstantDecl" {
+                return Err("wrong enum declaration for {name}")
+            }
+        }
+        if shape.releases.is_empty {
+            if nodes[root].children.any(nodes[a].name == "drop_{name}") {
+                return Err("unverified release for {name}")
+            }
+            return Ok
+        }
+        for helper in shape.helpers {
+            if not helper.starts_with("h_drop_") and not helper.starts_with("h_copy_") {
+                check_tagged_calls(shape, paths, tags, helper)?
+            }
+        }
+        Ok
+    }
+
+    check_tagged_calls(shape: Variant, paths: [Text: [I64]], tags: [Declaration], function: Text) -> Result {
+        name = shape.name.clone()
+        definitions = nodes[root].children.filter(nodes[a].kind == "FunctionDecl" and nodes[a].name == function and
+            not nodes[a].children.is_empty and nodes[nodes[a].children.last!].kind == "CompoundStmt")
+        if definitions.count != 1 {
+            return Err("missing or duplicate {function}")
+        }
+        func = nodes[definitions[0]]
+        copy = function.starts_with("clone_")
+        retain = function.starts_with("h_retain_")
+        input = if retain {
+            name.clone()
+        } else {
+            "{name} *"
+        }
+        if func.children.count != 2 or nodes[func.children[0]].kind != "ParmVarDecl" or nodes[func.children[0]].ty != input or
+            nodes[func.children[0]].identity.is_empty or nodes[func.children[1]].kind != "CompoundStmt" {
+            return Err("invalid tagged release declaration {name}")
+        }
+        seen = Set<Text>()
+        for id in nodes[func.children[1]].children {
+            stmt = nodes[id]
+            if stmt.kind != "IfStmt" or stmt.children.count != 2 {
+                return Err("unguarded release in {name}")
+            }
+            test = nodes[stmt.children[0]]
+            effect = nodes[stmt.children[1]]
+            if copy and (effect.kind != "BinaryOperator" or effect.operator != "=" or effect.children.count != 2) {
+                return Err("incorrect tagged copy assignment")
+            }
+            call_id = if copy {
+                effect.children[1]
+            } else {
+                stmt.children[1]
+            }
+            call = nodes[call_id]
+            if test.kind != "BinaryOperator" or test.operator != "==" or test.children.count != 2 or
+                call.kind != "CallExpr" or call.children.count != 2 {
+                return Err("unexpected tagged release in {name}")
+            }
+            tag = descend(test.children[0], ["ImplicitCastExpr IntegralCast" "ImplicitCastExpr LValueToRValue"])?
+            check_member_path(tag, paths["tag"], func.children[0])?
+            option = nodes[descend(test.children[1], ["ImplicitCastExpr IntegralCast"])?]
+            field = descend(call.children[1], ["ImplicitCastExpr LValueToRValue"])?
+            key = nodes[field].name
+            if not paths.contains(key) or not shape.releases.contains(key) or not seen.insert(key.clone()) {
+                return Err("unrecognized release field in {name}")
+            }
+            check_member_path(field, paths[key], func.children[0])?
+            if copy {
+                check_member_path(effect.children[0], paths[key], func.children[0])?
+            }
+            expected = shape.tag[key]
+            if option.kind != "DeclRefExpr" or not same_binding(option, tags[shape.tags.index_of(expected)!]) {
+                return Err("wrong release tag for {key}")
+            }
+            helper = nodes[descend(call.children[0], ["ImplicitCastExpr FunctionToPointerDecay"])?]
+            target = if copy {
+                shape.releases[key].replace("h_drop_", "h_copy_")
+            } else if retain and shape.types[key] == "Array *" {
+                "h_retain_list"
+            } else if retain and shape.types[key] == "Text" {
+                "Text_retain"
+            } else if retain {
+                shape.releases[key].replace("h_drop_", "h_retain_")
+            } else if shape.releases[key] == "h_drop_text" {
+                "Text_drop"
+            } else {
+                shape.releases[key].clone()
+            }
+            if helper.kind != "DeclRefExpr" or helper.reference_kind != "FunctionDecl" or helper.reference != target {
+                return Err("incorrect release helper for {key}")
+            }
+        }
+        if seen.count != shape.releases.keys.count {
+            return Err("incomplete tagged releases in {name}")
+        }
+        Ok
+    }
+}
+
+Unit {
+    extended_initializer(id: I64, position: I64, ends: [I64]) -> Result<Bool> {
+        if position < 1 or id + 2 >= nodes.count {
+            return Ok(false)
+        }
+        payload = nodes[id]
+        container = nodes[id + 1]
+        outer = nodes[id + 2]
+        if payload.kind != "InitListExpr" or container.kind != "InitListExpr" or outer.kind != "InitListExpr" or
+            not variants.contains(outer.ty) or container.children.count != 1 or container.children[0] != id or
+            outer.children.count != 2 or outer.children[1] != id + 1 or outer.begin.expanded or outer.end.expanded or
+            payload.begin.offset != container.begin.offset or payload.end.offset != container.end.offset or
+            payload.end.size != container.end.size or container.reference_kind != "FieldDecl" {
+            return Ok(false)
+        }
+        shape = variants[outer.ty]
+        if not shape.grouped or shape.tag_type != "{outer.ty}_Case" {
+            return Ok(false)
+        }
+        after = node_end(source.size, outer.begin.offset, outer.begin.size, outer.end.offset, outer.end.size,
+            outer.begin.included or outer.end.included, false)
+        if after < 0 or outer.begin.size != 1 or outer.end.size != 1 or source.byte(outer.end.offset) != '}' {
+            return Ok(false)
+        }
+        tag = nodes[descend(outer.children[0], ["ImplicitCastExpr IntegralCast"])?]
+        if tag.kind != "DeclRefExpr" or tag.reference_kind != "EnumConstantDecl" or not shape.tags.contains(tag.reference) {
+            return Ok(false)
+        }
+        enumeration = unique_decl("EnumDecl", shape.tag_type)?
+        at = shape.tags.index_of(tag.reference)!
+        if at >= nodes[enumeration].children.count or nodes[nodes[enumeration].children[at]].identity != tag.reference_id {
+            return Ok(false)
+        }
+        active = shape.fields.filter(shape.tag[a] == tag.reference)
+        if active.count != payload.children.count or not source.part(outer.begin.offset, outer.end.offset).starts_with("\{.tag = {tag.reference}, .{active[0]} = ") {
+            return Ok(false)
+        }
+        paths: [Text: [I64]] = [:]
+        _ = variant_paths(unique_decl("RecordDecl", outer.ty)?, shape, [], "", paths)?
+        cursor = outer.begin.offset + "\{.tag = {tag.reference}".size
+        for i = 0..active.count {
+            key = active[i]
+            child = payload.children[i]
+            path = paths[key]
+            if path.count != 3 or nodes[path[0]].ty != container.ty or nodes[path[1]].ty != payload.ty or
+                nodes[path[1]].identity != container.reference_id or nodes[child].ty != shape.types[key] {
+                return Ok(false)
+            }
+            start = nodes[child].begin.offset
+            if start <= cursor or ends[child] > outer.end.offset or source.part(cursor, start - 1) != ", .{key} = " {
+                return Ok(false)
+            }
+            if i == 0 and (payload.begin.offset != cursor + 2 or payload.end.offset + payload.end.size != ends[child]) {
+                return Ok(false)
+            }
+            cursor = ends[child]
+        }
+        Ok(cursor == outer.end.offset)
+    }
+}

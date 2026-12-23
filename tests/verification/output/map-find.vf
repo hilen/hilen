@@ -1,0 +1,125 @@
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+//@ #include <bitops.gh>
+//@ #include <listex.gh>
+
+typedef struct Array {@array@} Array;
+typedef struct HIndex {
+    size_t mask;
+    uint32_t *slots;
+} HIndex;
+
+/*@
+predicate search_keys(void *data, int count, int width, const void *key, int key_size);
+predicate old_index(void *owner, void *data, int count, int width);
+predicate index_state(Array *map, void *data, int n, int w) =
+    map->owner |-> ?owner &*& old_index(owner, data, n, w);
+
+fixpoint bool slot_valid(int n, int slot) {
+    return 0 <= slot && slot <= n;
+}
+
+predicate ready_index(Array *map, void *data, int n, int w, HIndex *index) =
+    map->owner |-> (Array *)index &*& index->mask |-> ?mask &*& index->slots |-> ?slots &*&
+    0 <= mask &*& mask < SIZE_MAX &*& exists<nat>(?bits) &*& mask + 1 == pow_nat(2, bits) &*&
+    integers_(slots, 4, false, mask + 1, ?entries) &*& has_type(slots, &typeid(uint32_t)) == true &*&
+    forall(entries, (slot_valid)(n)) == true &*& old_index(index, data, n, w);
+
+predicate lookup_result(void *result, char *base, int n, int w) =
+    result == 0 ? true :
+        exists<int>(?at) &*& 0 <= at &*& at < n &*& result == base + at * w &*&
+        pointer_within_limits(result) == true &*& pointer_within_limits(result + w) == true;
+
+lemma void pair_bounds(char *p, int n, int w, int i)
+    requires pointer_within_limits(p) == true &*& pointer_within_limits(p + n * w) == true &*&
+        0 <= i &*& i < n &*& 0 < w &*& n * w <= SIZE_MAX;
+    ensures 0 <= i * w &*& i * w + w <= n * w &*& i <= SIZE_MAX &*&
+        pointer_within_limits(p + i * w) == true &*& pointer_within_limits(p + i * w + w) == true;
+{
+    mul_mono_l(0, i, w);
+    mul_mono_l(i + 1, n, w);
+    mul_mono_l(1, w, i);
+}
+@*/
+
+const HIndex *h_index_pairs(Array *map, size_t width, size_t key_size);
+    /*@ requires [?f]map->count |-> ?n &*& [?g]map->data |-> ?p &*& index_state(map, p, n, width) &*&
+        8 < n &*& n < INT32_MAX &*& 0 < key_size &*& key_size <= width &*& n * width <= SIZE_MAX &*&
+        search_keys(p, n, width, ?key, key_size); @*/
+    /*@ ensures [f]map->count |-> n &*& [g]map->data |-> p &*& ready_index(map, p, n, width, result) &*&
+        search_keys(p, n, width, key, key_size); @*/
+
+uint64_t hash(const void *key);
+    //@ requires search_keys(?p, ?n, ?w, key, ?k);
+    //@ ensures search_keys(p, n, w, key, k);
+
+bool same(void *pair, const void *key);
+    /*@ requires search_keys(?p, ?n, ?w, key, ?k) &*& exists<int>(?i) &*& 0 <= i &*& i < n &*&
+        pair == (char *)p + i * w &*& pointer_within_limits(pair + k) == true; @*/
+    //@ ensures search_keys(p, n, w, key, k);
+
+static inline void *h_find_pair(Array *map, const void *key, size_t width, size_t key_size)
+    /*@ requires [?f]map->count |-> ?n &*& [?g]map->data |-> ?p &*& index_state(map, p, n, width) &*&
+        0 <= n &*& n <= INT64_MAX &*& 0 < key_size &*& key_size <= width &*& n * width <= SIZE_MAX &*&
+        [?r]chars_(p, n * width, ?bytes) &*& search_keys(p, n, width, key, key_size); @*/
+    /*@ ensures [f]map->count |-> n &*& [g]map->data |-> p &*& [r]chars_(p, n * width, bytes) &*&
+        search_keys(p, n, width, key, key_size) &*& lookup_result(result, p, n, width) &*&
+        (n <= 8 || INT32_MAX <= n ? index_state(map, p, n, width) : ready_index(map, p, n, width, _)); @*/
+{
+    //@ chars__limits(p);
+@linear@
+            /*@ invariant [f]map->count |-> n &*& [g]map->data |-> p &*& 0 <= i &*& i <= n &*&
+                search_keys(p, n, width, key, key_size) &*& index_state(map, p, n, width); @*/
+            //@ decreases n - i;
+        {
+            //@ pair_bounds(p, n, width, i);
+@pair@
+            //@ close exists<int>(i);
+            bool hit = same(pair, key);
+            if (hit) {
+                //@ if (pair != 0) { close exists<int>(i); }
+                //@ close lookup_result(pair, p, n, width);
+                return pair;
+            }
+        }
+        //@ close lookup_result(0, p, n, width);
+        return 0;
+    }
+    const HIndex *index = h_index_pairs(map, width, key_size);
+    //@ open ready_index(map, p, n, width, index);
+    //@ assert index->mask |-> ?mask &*& index->slots |-> ?slots;
+    //@ assert integers_(slots, 4, false, mask + 1, ?entries);
+    //@ open exists<nat>(?bits);
+    uint64_t code = hash(key);
+    //@ bitand_limits(code, mask, bits);
+    size_t at = (size_t)(code & index->mask);
+    while (true)
+        /*@ invariant [f]map->count |-> n &*& [g]map->data |-> p &*& search_keys(p, n, width, key, key_size) &*&
+            map->owner |-> (Array *)index &*& old_index(index, p, n, width) &*& [r]chars_(p, n * width, bytes) &*&
+            index->slots |-> slots &*& index->mask |-> mask &*& 0 <= at &*& at <= mask &*&
+            integers_(slots, 4, false, mask + 1, entries); @*/
+    {
+        //@ integers__inv();
+        //@ forall_mem(nth(at, entries), entries, (slot_valid)(n));
+        if (!index->slots[at]) break;
+        //@ int i = nth(at, entries) - 1;
+        //@ pair_bounds(p, n, width, i);
+@indexed@
+        //@ close exists<int>(i);
+        bool hit = same(pair, key);
+        if (hit) {
+            //@ if (pair != 0) { close exists<int>(i); }
+            //@ close lookup_result(pair, p, n, width);
+            //@ close exists(bits);
+            //@ close ready_index(map, p, n, width, index);
+            return pair;
+        }
+        //@ bitand_limits(at + 1, mask, bits);
+        at = (at + 1) & index->mask;
+    }
+    //@ close exists(bits);
+    //@ close ready_index(map, p, n, width, index);
+    //@ close lookup_result(0, p, n, width);
+    return 0;
+}

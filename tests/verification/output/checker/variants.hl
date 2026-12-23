@@ -2,13 +2,28 @@ import std.file
 
 Variant {
     name: Text
+    tag_type: Text = ""
     tags: [Text]
     fields: [Text] = []
     tag: [Text: Text] = [:]
     types: [Text: Text] = [:]
+    grouped: Bool = false
+    releases: [Text: Text] = [:]
+    row: Text = ""
+    helpers: [Text] = []
 }
 
 Variant {
+    filter_name -> Text {
+        if tag_type == "Result_Case" {
+            return "Result_"
+        }
+        if tag_type == "Option_Case" {
+            return "Option_"
+        }
+        name.clone()
+    }
+
     payload(layout: [Text]) -> Result {
         if layout.is_empty {
             return Err("missing variant layout {name}")
@@ -42,6 +57,9 @@ Variant {
                 continue
             }
             if nested and line == "        };" {
+                if fields.is_empty or tag[fields.last!] != tags[at] {
+                    return Err("empty payload in {name}")
+                }
                 nested = false
                 at++
                 continue
@@ -69,21 +87,155 @@ Variant {
         }
         Ok
     }
+
+    path(field: Text) -> Text {
+        if not grouped {
+            return field.clone()
+        }
+        "payload.arm{tags.index_of(tag[field])!}.{field}"
+    }
+
+    named_layout(kind: Text, tokens: Bool) -> Text {
+        prefix = "proof_{name}"
+        record = if tokens {
+            name.clone()
+        } else {
+            prefix.clone()
+        }
+        layout = "typedef struct {record} \{\n    {kind} tag;\n"
+        declarations = ""
+        if grouped {
+            for i = 0..tags.count {
+                declarations += "struct {prefix}_arm{i} \{\n"
+                for field in fields {
+                    if tag[field] == tags[i] {
+                        ty = if tokens {
+                            "uintptr_t"
+                        } else {
+                            types[field].clone()
+                        }
+                        declarations += "    {ty} {field};\n"
+                    }
+                }
+                declarations += "};\n"
+            }
+            declarations += "union {prefix}_payload \{\n"
+            for i = 0..tags.count {
+                declarations += "    struct {prefix}_arm{i} arm{i};\n"
+            }
+            declarations += "};\n"
+            layout += "    union {prefix}_payload payload;\n"
+        } else {
+            for field in fields {
+                ty = if tokens {
+                    "uintptr_t"
+                } else {
+                    types[field].clone()
+                }
+                layout += "    {ty} {field};\n"
+            }
+        }
+        "{declarations}{layout}} {record};\n"
+    }
 }
 
 VariantProof {
     assertions: Text = ""
-    declarations: Text = "#include <stdint.h>\n//@ predicate resource(uintptr_t token, int kind);\n"
+    declarations: Text = "#include <stdint.h>\n//@ predicate resource(uintptr_t token, int kind);\n//@ predicate room(uintptr_t token, int kind);\n"
     program: Text = ""
     kinds: [Text: I64] = [:]
     tags: Set<Text> = Set<Text>()
     rows: [Text] = []
     functions: [Text] = []
+    shapes: [Variant] = []
+    duplicates: Set<Text> = Set<Text>()
 }
 
 VariantProof {
+    duplicate(shape: Variant, source: Text, copy: Bool) -> Result {
+        name = shape.name.clone()
+        function = if copy {
+            "clone_{name}"
+        } else {
+            "h_retain_{name}"
+        }
+        signature = if copy {
+            "static void {function}({name} *self)"
+        } else {
+            "static inline void {function}({name} value)"
+        }
+        if not source.contains("\n{signature} \{\n") {
+            return Ok
+        }
+        expected: [Text] = []
+        pre: [Text] = ["self->tag |-> ?tag" "tag < {shape.tags.count}"]
+        post: [Text] = ["self->tag |-> tag"]
+        owner = if copy {
+            "self->"
+        } else {
+            "value."
+        }
+        checked = ""
+        for field in shape.fields {
+            tag = shape.tag[field]
+            path = "self->{shape.path(field)}"
+            if not shape.releases.contains(field) {
+                passive = "(tag == {tag} ? {path} |-> _ : true)"
+                pre.append(passive.clone())
+                post.append(passive)
+                continue
+            }
+            release = shape.releases[field]
+            kind = kinds[release]
+            helper = if copy {
+                release.replace("h_drop_", "h_copy_")
+            } else if shape.types[field] == "Array *" {
+                "h_retain_list"
+            } else {
+                release.replace("h_drop_", "h_retain_")
+            }
+            if duplicates.insert(helper.clone()) {
+                result = if copy {
+                    "uintptr_t"
+                } else {
+                    "void"
+                }
+                token = if copy {
+                    "result"
+                } else {
+                    "token"
+                }
+                declarations += "{result} {helper}(uintptr_t token);\n    //@ requires resource(token, ?k) &*& room(token, k);\n"
+                declarations += "    //@ ensures resource(token, k) &*& resource({token}, k);\n"
+            }
+            expected.append("    if ({owner}tag == {tag})")
+            checked += "    if (self->tag == {tag}) \{\n"
+            old = "old_{field}"
+            pre.append("exists<uintptr_t>(?{old})")
+            pre.append("(tag == {tag} ? {path} |-> {old} &*& resource({old}, {kind}) &*& room({old}, {kind}) : true)")
+            if copy {
+                expected.append("        {owner}{field} = {helper}({owner}{field});")
+                checked += "        uintptr_t fresh = {helper}({path});\n        {path} = fresh;\n"
+                post.append("(tag == {tag} ? {path} |-> ?v{field} &*& resource({old}, {kind}) &*& resource(v{field}, {kind}) : true)")
+            } else {
+                expected.append("        {helper}({owner}{field});")
+                checked += "        {helper}({path});\n"
+                post.append("(tag == {tag} ? {path} |-> {old} &*& resource({old}, {kind}) &*& resource({old}, {kind}) : true)")
+            }
+            checked += "    }\n"
+        }
+        if between(source, "\n{signature} \{\n", "\n}\n")? != expected.join("\n") {
+            return Err("wrong active fields in {function}")
+        }
+        program += "static void {function}({name} *self)\n    //@ requires {pre.join(" &*& ")};\n    //@ ensures {post.join(" &*& ")};\n\{\n{checked}}\n"
+        shape.helpers.append(function)
+        Ok
+    }
+
     check_layout(shape: Variant, kind: Text) -> Void {
-        name = shape.name
+        name = shape.name.clone()
+        assertions += shape.named_layout(kind, false)
+        assertions += "static_assert(sizeof({name}) == sizeof(proof_{name}) && _Alignof({name}) == _Alignof(proof_{name}));\n"
         assertions += "static_assert(sizeof({kind}) == 1 && __builtin_offsetof({name}, tag) == 0);\n"
         assertions += "static_assert(__builtin_types_compatible_p(typeof((({name} *)0)->tag), {kind}));\n"
         for i = 0..shape.tags.count {
@@ -94,6 +246,7 @@ VariantProof {
         for field in shape.fields {
             ty = shape.types[field]
             offset = "__builtin_offsetof({name}, {field})"
+            assertions += "static_assert({offset} == __builtin_offsetof(proof_{name}, {shape.path(field)}));\n"
             assertions += "static_assert(__builtin_types_compatible_p(typeof((({name} *)0)->{field}), {ty}));\n"
             assertions += "static_assert({offset} >= sizeof({kind}) && {offset} % _Alignof({ty}) == 0);\n"
             assertions += "static_assert({offset} + sizeof({ty}) <= sizeof({name}));\n"
@@ -109,7 +262,7 @@ VariantProof {
     }
 
     add(shape: Variant, body: Text, source: Text) -> Result {
-        name = shape.name
+        name = shape.name.clone()
         for i = 0..shape.tags.count {
             tag = shape.tags[i]
             if tags.insert(tag.clone()) {
@@ -125,21 +278,26 @@ VariantProof {
             guard = groups(code[2 * i], `    if \(self->tag == ([[:alnum:]_]+)\)`)?
             call = groups(code[2 * i + 1], `        (h_drop_[[:alnum:]_]+)\(self->(f[0-9]+)\);`)?
             if guard.is_empty or call.is_empty or not shape.tag.contains(call[2]) or calls.contains(call[2]) or
-                not shape.tags.contains(guard[1]) {
+                shape.tag[call[2]] != guard[1] {
                 return Err("invalid tagged release in {name}")
             }
             calls[call[2].clone()] = call[1].clone()
         }
         row = "drop_{name} variant"
-        layout = "typedef struct {name} \{\n    uint8_t tag;\n"
+        checked = body.clone()
         pre: [Text] = ["self->tag |-> ?tag" "tag < {shape.tags.count}"]
         post: [Text] = ["self->tag |-> tag"]
         for field in shape.fields {
             ty = shape.types[field]
+            tag = shape.tag[field]
+            path = shape.path(field)
+            member = "(tag == {tag} ? self->{path} |-> _ : true)"
+            post.append(member.clone())
             if not calls.contains(field) {
                 if ty == "Text" or ty == "Array *" or source.contains("\nstatic inline void h_drop_{ty}({ty} value) \{\n") {
                     return Err("missing release of {name}.{field}")
                 }
+                pre.append(member)
                 continue
             }
             helper = calls[field]
@@ -159,24 +317,73 @@ VariantProof {
                 kinds[helper.clone()] = kind
                 declarations += "void {helper}(uintptr_t token);\n    //@ requires resource(token, {kind});\n    //@ ensures true;\n"
             }
-            tag = shape.tag[field]
             row += " {tag} {field} {helper}"
-            layout += "    uintptr_t {field};\n"
-            pre.append("(tag == {tag} ? self->{field} |-> ?v{field} &*& resource(v{field}, {kinds[helper]}) : true)")
-            post.append("(tag == {tag} ? self->{field} |-> _ : true)")
+            checked = checked.replace("self->{field});", "self->{path});")
+            pre.append("(tag == {tag} ? self->{path} |-> ?v{field} &*& resource(v{field}, {kinds[helper]}) : true)")
         }
         if calls.is_empty {
             return Err("empty tagged release {name}")
         }
-        rows.append(row)
+        rows.append(row.clone())
         functions.append("drop_{name}")
-        program += "{layout}} {name};\nstatic void drop_{name}({name} *self)\n"
-        program += "    //@ requires {pre.join(" &*& ")};\n    //@ ensures {post.join(" &*& ")};\n\{\n{body}\n}\n"
+        program += shape.named_layout("uint8_t", true) + "static void drop_{name}({name} *self)\n"
+        program += "    //@ requires {pre.join(" &*& ")};\n    //@ ensures {post.join(" &*& ")};\n\{\n{checked}\n}\n"
+        if not shape.tag_type.is_empty {
+            shape.releases = calls
+            shape.row = row
+            shape.helpers.append("drop_{name}")
+            duplicate(shape, source, false)?
+            duplicate(shape, source, true)?
+            wrapper = "static inline void h_drop_{name}({name} value)"
+            if source.contains("\n{wrapper} \{\n") {
+                if between(source, "\n{wrapper} \{\n", "\n}\n")? != "    drop_{name}(&value);" {
+                    return Err("unexpected release wrapper for {name}")
+                }
+                shape.helpers.append("h_drop_{name}")
+            }
+            clone = "static {name} h_copy_{name}({name} value)"
+            if source.contains("\n{clone} \{\n") {
+                if not shape.helpers.contains("clone_{name}") or
+                    between(source, "\n{clone} \{\n", "\n}\n")? != "    clone_{name}(&value);\n    return value;" {
+                    return Err("unexpected copy wrapper for {name}")
+                }
+                shape.helpers.append("h_copy_{name}")
+            }
+            shapes.append(shape)
+        }
         Ok
     }
 }
 
 Tools {
+    check_variant_bindings(source: Text, variants: VariantProof) -> Result {
+        check_variant_layouts(source, variants.assertions)?
+        filters = Set<Text>()
+        for shape in variants.shapes {
+            filter = shape.filter_name
+            if filters.insert(filter.clone()) {
+                selected = Set<Text>()
+                for candidate in variants.shapes {
+                    if candidate.filter_name == filter {
+                        _ = selected.insert(candidate.tag_type.clone())
+                        _ = selected.insert(candidate.name.clone())
+                        _ = selected.insert("drop_{candidate.name}")
+                        for helper in candidate.helpers {
+                            _ = selected.insert(helper.clone())
+                        }
+                    }
+                }
+                tree = filtered_tree(source.clone(), filter.clone(), selected)?
+                for candidate in variants.shapes {
+                    if candidate.filter_name == filter {
+                        tree.check_variant(candidate.clone())?
+                    }
+                }
+            }
+        }
+        Ok
+    }
+
     variant_proof(source: Text) -> Result<VariantProof> {
         lines = source.lines.filter(not a.starts_with("#line "))
         plain = "\n" + lines.join("\n") + "\n"
@@ -187,9 +394,6 @@ Tools {
             }
             name = lines[i].words[2]
             header = "static void drop_{name}({name} *self) \{"
-            if not plain.contains("\n{header}\n") {
-                continue
-            }
             kind = lines[i + 1].words[0]
             options: [Text] = []
             if kind == "Result_Case" or kind == "Option_Case" {
@@ -215,11 +419,15 @@ Tools {
             if tags.is_empty or tags.count > 256 {
                 return Err("unexpected case count for {kind}")
             }
-            shape = Variant { name: name.clone() tags: tags }
+            shape = Variant { name: name.clone() tag_type: kind.clone() tags: tags }
             layout = between(plain, "\n{lines[i]}\n{lines[i + 1]}\n", "\n} {name};")?
             shape.payload(layout.lines)?
             result.check_layout(shape.clone(), kind.clone())
-            result.add(shape, between(plain, "\n{header}\n", "\n}\n")?, plain)?
+            if plain.contains("\n{header}\n") {
+                result.add(shape, between(plain, "\n{header}\n", "\n}\n")?, plain)?
+            } else {
+                result.shapes.append(shape)
+            }
         }
         Ok(result)
     }

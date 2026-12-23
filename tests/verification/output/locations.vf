@@ -9,11 +9,14 @@ RANGE_BODY
 
 /*@
 fixpoint bool implicit_position(Text parent, Text child, int position) {
-    return name_bytes(parent) == "ForStmt" && position == 1 && name_bytes(child) == nil ||
+    return name_bytes(parent) == "ForStmt" && 0 <= position && position < 4 && name_bytes(child) == nil ||
         name_bytes(parent) == "InitListExpr" && name_bytes(child) == "ImplicitValueInitExpr" ||
-        position == 0 && name_bytes(parent) == "TypedefDecl" && name_bytes(child) == "ElaboratedType" ||
+        position == 0 && name_bytes(parent) == "TypedefDecl" &&
+            (name_bytes(child) == "ElaboratedType" || name_bytes(child) == "PointerType") ||
+        position == 0 && (name_bytes(parent) == "PointerType" || name_bytes(parent) == "TypedefType") &&
+            name_bytes(child) == "ElaboratedType" ||
         position == 0 && name_bytes(parent) == "ElaboratedType" &&
-            (name_bytes(child) == "RecordType" || name_bytes(child) == "EnumType");
+            (name_bytes(child) == "RecordType" || name_bytes(child) == "EnumType" || name_bytes(child) == "TypedefType");
 }
 @*/
 
@@ -68,19 +71,64 @@ MACRO_BODY
 }
 
 /*@
+fixpoint bool integer_type(list<char> ty) {
+    return ty == "bool" || ty == "char" || ty == "int" || ty == "unsigned int" || ty == "long" ||
+        ty == "unsigned long" || ty == "long long" || ty == "unsigned long long" ||
+        ty == "__int128" || ty == "unsigned __int128" || ty == "size_t" ||
+        ty == "int8_t" || ty == "int16_t" || ty == "int32_t" || ty == "int64_t" ||
+        ty == "uint8_t" || ty == "uint16_t" || ty == "uint32_t" || ty == "uint64_t" ||
+        ty == "Option_Case" || ty == "Result_Case";
+}
+
 fixpoint bool valid_conversion(list<char> cast, list<char> input, list<char> output) {
     return cast == "LValueToRValue" ? input == output :
         cast == "NoOp" ? input == output || input == "char *" && output == "const char *" ||
             input == "HilenPart *" && output == "const HilenPart *" :
         cast == "IntegralToBoolean" ? output == "bool" && (input == "int" || input == "int32_t") :
         cast == "BitCast" ? input == "void *" || output == "void *" || output == "const void *" :
-        cast == "ArrayToPointerDecay" || cast == "FunctionToPointerDecay" || cast == "IntegralCast" || cast == "NullToPointer";
+        cast == "IntegralCast" ? integer_type(input) && integer_type(output) :
+        cast == "NullToPointer" ? input == "int" || input == "void *" :
+        cast == "ArrayToPointerDecay" || cast == "FunctionToPointerDecay";
 }
 @*/
 
 #undef h_text
 #define h_text(s) literal_text(s)
 #define h_compare(a, b) compare_texts(a, b)
+WIDTH_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (name_bytes(array_2) != nil && name_bytes(array_2) == name_bytes(measured_2) &&
+        name_bytes(element_2) != nil && name_bytes(element_2) == name_bytes(divisor_2) &&
+        name_bytes(element_2) == name_bytes(width_2)); @*/
+{
+WIDTH_BODY
+}
+
+SIZE_OPERAND_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (name_bytes(name_2) == "sizeof" &&
+        (children_2 == 0 ? name_bytes(argument_2) != nil :
+            children_2 == 1 && name_bytes(argument_2) == nil &&
+            (name_bytes(kind_2) == "ParenExpr" || name_bytes(kind_2) == "DeclRefExpr"))); @*/
+{
+SIZE_OPERAND_BODY
+}
+
+NULL_VALUE_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (name_bytes(kind_2) == "IntegerLiteral" && name_bytes(ty_2) == "int" &&
+        name_bytes(value_2) == "0" && children_2 == 0); @*/
+{
+NULL_VALUE_BODY
+}
+
+INTEGER_HEAD
+    //@ requires true;
+    //@ ensures (result != 0) == integer_type(name_bytes(ty_2));
+{
+INTEGER_BODY
+}
+
 CAST_HEAD
     //@ requires true;
     /*@ ensures (result != 0) == (children_2 == 1 && name_bytes(input_2) != nil && name_bytes(output_2) != nil &&

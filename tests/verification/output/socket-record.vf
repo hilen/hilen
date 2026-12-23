@@ -39,3 +39,47 @@ WRAP_HEAD
 {
 WRAP_BODY
 }
+
+DUPLICATE_HEAD
+    //@ requires socket_rights(self_2.@field@, ?refs) &*& 0 < refs &*& refs < INT_MAX;
+    //@ ensures socket_rights(self_2.@field@, refs + 1);
+{
+DUPLICATE_BODY
+}
+
+CLONE_HEAD
+    /*@ requires *self |-> ?old &*& counted(old.drop_refs, old.@field@, ?n, ?refs) &*& refs < INT_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures *self |-> ?fresh &*& fresh.@field@ == old.@field@ &*&
+        (n == 0 ? old.drop_refs == 0 &*& refs == 0 &*& fresh.drop_refs == 0 &*& counted(fresh.drop_refs, fresh.@field@, 0, 0) &*& hilen_live |-> k :
+            old.drop_refs != 0 &*& 0 < n &*& n <= SIZE_MAX &*& 0 < refs &*& malloc_block(old.drop_refs, sizeof(size_t)) &*& *old.drop_refs |-> n &*&
+            counted(fresh.drop_refs, fresh.@field@, 1, refs + 1) &*& hilen_live |-> k + 1); @*/
+{
+    //@ open_points_to(self);
+    //@ open counted(old.drop_refs, old.@field@, n, refs);
+CLONE_BODY
+    //@ assert self->drop_refs |-> ?counter;
+    //@ close counted(counter, old.@field@, 1, refs + 1);
+    //@ close_points_to(self);
+}
+
+COPY_HEAD
+    /*@ requires counted(value.drop_refs, value.@field@, ?n, ?refs) &*& refs < INT_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures result.@field@ == value.@field@ &*&
+        (n == 0 ? value.drop_refs == 0 &*& refs == 0 &*& result.drop_refs == 0 &*& counted(result.drop_refs, result.@field@, 0, 0) &*& hilen_live |-> k :
+            value.drop_refs != 0 &*& 0 < n &*& n <= SIZE_MAX &*& 0 < refs &*& malloc_block(value.drop_refs, sizeof(size_t)) &*& *value.drop_refs |-> n &*&
+            counted(result.drop_refs, result.@field@, 1, refs + 1) &*& hilen_live |-> k + 1); @*/
+{
+COPY_BODY
+}
+
+static void copy_release_@name@(@name@ value)
+    /*@ requires counted(value.drop_refs, value.@field@, ?n, ?refs) &*& refs < INT_MAX &*&
+        hilen_live |-> ?k &*& 1 <= k &*& k < INT64_MAX; @*/
+    //@ ensures counted(value.drop_refs, value.@field@, n, refs) &*& hilen_live |-> k;
+{
+    @name@ duplicate = h_copy_@name@(value);
+    h_drop_@name@(duplicate);
+    //@ if (n != 0) { close counted(value.drop_refs, value.@field@, n, refs); }
+}
