@@ -1,0 +1,60 @@
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
+typedef struct HStorage { size_t refs; size_t capacity; } HStorage;
+typedef struct Text {
+    const char *bytes;
+    int64_t size;
+    HStorage *owner;
+} Text;
+
+typedef struct Array {@array@} Array;
+int64_t hilen_live;
+
+/*@
+predicate text_claim(const char *data, int64_t size, HStorage *owner, int cost);
+predicate reference(const char *data, int64_t size, HStorage *owner, int cost) =
+    data == 0 && size == 0 && owner == 0 ? cost == 0 : text_claim(data, size, owner, cost);
+predicate room(HStorage *owner);
+predicate collection(Array *p, int release, int cost);
+predicate list_room(Array *p);
+@*/
+
+void h_drop_text(Text text);
+    //@ requires reference(text.bytes, text.size, text.owner, ?cost) &*& cost >= 0 &*& hilen_live |-> ?live &*& live >= cost;
+    //@ ensures hilen_live |-> live - cost;
+
+void h_retain_text(Text text);
+    //@ requires reference(text.bytes, text.size, text.owner, ?cost) &*& room(text.owner);
+    /*@ ensures reference(text.bytes, text.size, text.owner, cost) &*&
+        reference(text.bytes, text.size, text.owner, 0); @*/
+
+void h_retain_list(Array *value);
+    //@ requires collection(value, ?release, ?cost) &*& list_room(value);
+    //@ ensures collection(value, release, cost) &*& collection(value, release, 0);
+
+void hl_free(Array *ptr);
+    /*@ requires ptr != 0 &*& malloc_block_Array(ptr) &*& ptr->refs |-> 0 &*& ptr->owner |-> _ &*&
+        ptr->count |-> _ &*& ptr->data |-> _ &*& ptr->capacity |-> _; @*/
+    //@ ensures true;
+
+void Array_free_storage(Array *list);
+    /*@ requires list->data |-> ?p &*& list->capacity |-> ?cap &*& hilen_live |-> ?k &*&
+        (cap == 0 ? 0 <= k : 0 < k &*& malloc_block(p, ?size) &*& chars_(p, size, _)); @*/
+    //@ ensures list->data |-> 0 &*& list->capacity |-> 0 &*& hilen_live |-> (cap == 0 ? k : k - 1);
+
+/*@
+predicate shared_handle(int64_t id, int cost);
+predicate handle_room(int64_t id);
+predicate channel(int64_t id, int cost) = id == 0 ? cost == 0 : shared_handle(id, cost);
+predicate channel_room(int64_t id) = id == 0 ? true : handle_room(id);
+@*/
+
+void hilen_shared_clone(int64_t id);
+    //@ requires id != 0 &*& shared_handle(id, ?cost) &*& handle_room(id);
+    //@ ensures shared_handle(id, cost) &*& shared_handle(id, 0);
+
+void hilen_shared_drop(int64_t id);
+    //@ requires id != 0 &*& shared_handle(id, ?cost) &*& cost >= 0 &*& hilen_live |-> ?k &*& cost <= k;
+    //@ ensures hilen_live |-> k - cost;

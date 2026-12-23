@@ -41,7 +41,7 @@ char read_after_drop(Text original, int64_t first, int64_t last, int64_t index)
 void release_split(Array parts, Text source)
     /*@ requires source.owner != 0 &*& references(source.owner, 1) &*& last_owner(source.owner, ?cap) &*&
             0 < parts.count &*& parts.count <= parts.capacity &*& parts.count <= INT64_MAX &*&
-            parts.count + 1 <= SIZE_MAX &*& parts.capacity * sizeof(Text) <= SIZE_MAX &*&
+            2 <= sizeof(Text) &*& parts.capacity * sizeof(Text) <= SIZE_MAX &*&
             pointer_within_limits(parts.data) == true &*&
             pointer_within_limits(parts.data + parts.capacity * sizeof(Text)) == true &*&
             malloc_block(parts.data, parts.capacity * sizeof(Text)) &*&
@@ -51,6 +51,7 @@ void release_split(Array parts, Text source)
 {
     //@ mul_mono_l(0, parts.count, sizeof(Text));
     //@ mul_mono_l(parts.count, parts.capacity, sizeof(Text));
+    //@ mul_mono_l(2, sizeof(Text), parts.count);
     Array *copy = h_share_texts(parts, source);
     Text_drop(source);
     //@ prepare_views(parts.data, parts.count, source.owner);
@@ -75,9 +76,9 @@ void shared_self_append(Text *slot)
     //@ close text_slot(slot, p, n, old);
     //@ close references(old, 2);
     //@ close editable(p, n, old, 0, 2, 0, xs);
-    //@ close addition(p, n, xs, p, n, xs);
+    //@ close addition(p, n, xs, p, n, 0, xs);
     h_add(slot, original);
-    //@ open appended(slot, p, n, old, 0, 2, 0, xs, p, n, xs, 1);
+    //@ open appended(slot, p, n, old, 0, 2, 0, xs, p, n, 0, xs, 1);
     //@ open references(old, 1);
     //@ assert text_slot(slot, ?q, n + n, ?fresh);
     //@ open block(fresh, 1, ?cap);
@@ -145,4 +146,104 @@ void release_cloned_array(Array slots)
     //@ close releasing(slots.data, slots.count, 0, slots.count);
     //@ close pending(list, list, 1, k - 1);
     h_drop_texts(list);
+}
+
+void retain_and_release_items(Item item, size_t copies)
+    /*@ requires held(item.drop_refs, item.name.owner, 1) &*& copies < SIZE_MAX &*&
+        hilen_live |-> ?k &*& k >= (item.name.owner == 0 ? 1 : 2); @*/
+    //@ ensures hilen_live |-> k - (item.name.owner == 0 ? 1 : 2);
+{
+    for (size_t i = 0; i < copies; i++)
+        //@ invariant 0 <= i &*& i <= copies &*& held(item.drop_refs, item.name.owner, i + 1);
+        //@ decreases copies - i;
+    {
+        h_retain_Item(item);
+    }
+    for (size_t i = copies; i > 0; i--)
+        /*@ invariant 0 <= i &*& i <= copies &*& held(item.drop_refs, item.name.owner, i + 1) &*&
+            hilen_live |-> k; @*/
+        //@ decreases i;
+    {
+        Item local = item;
+        //@ close item_fields(&local, item.drop_refs, item.name.owner);
+        drop_Item(&local);
+        //@ open item_fields(&local, item.drop_refs, item.name.owner);
+    }
+    h_drop_Item(item);
+}
+
+void append_own_range(Text *slot, int64_t first, int64_t last)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(slot, ?p, ?n, ?owner) &*&
+        editable(p, n, owner, ?off, ?refs, ?cap, ?xs) &*& n <= INT64_MAX &*&
+        0 <= first &*& first <= last &*& last < n &*& pointer_within_limits(p) == true &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures appended(slot, p, n, owner, off, refs, cap, xs, p + first, last - first + 1,
+        first, take(last - first + 1, drop(first, xs)), k); @*/
+{
+    //@ open text_slot(slot, p, n, owner);
+    //@ open editable(p, n, owner, off, refs, cap, xs);
+    TextView part = Text_part_view(slot->view, first, last);
+    //@ close editable(p, n, owner, off, refs, cap, xs);
+    //@ close text_slot(slot, p, n, owner);
+    //@ close addition(p, n, xs, part.bytes, part.length, first, take(last - first + 1, drop(first, xs)));
+    Text_add_assign(slot, part);
+}
+
+int32_t try_copy_and_release(char *bytes, int64_t length)
+    /*@ requires hilen_empty_text != 0 &*& sizeof(HStorage) < SIZE_MAX &*& 0 <= length &*& length <= SIZE_MAX &*&
+        [?f]chars(bytes, length, ?xs) &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]chars(bytes, length, xs) &*& hilen_live |-> k &*&
+        (result == 1 || result == 0 && length > 0); @*/
+{
+    Text candidate = Text_try_with_length(length);
+    if (!candidate.view.bytes) {
+        //@ close references(0, 0);
+        Text_drop(candidate);
+        //@ open references(0, 0);
+        return 0;
+    }
+    //@ open writable(candidate, length);
+    if (length > 0) {
+        memcpy((char *)candidate.view.bytes, bytes, (size_t)length);
+        //@ retire_text(candidate.owner, length);
+        //@ open last_owner(candidate.owner, length);
+    } else {
+        //@ close references(0, 0);
+    }
+    Text_drop(candidate);
+    //@ if (length == 0) { open references(0, 0); }
+    return 1;
+}
+
+/*@
+lemma void restore_range(char *p, int n, int first, int size, list<char> xs)
+    requires 0 <= first &*& 0 < size &*& first + size <= n &*& length(xs) == n &*&
+        [1/2]chars(p, first, take(first, xs)) &*&
+        [1/2]chars(p + first, size, take(size, drop(first, xs))) &*&
+        [1/2]chars(p + first + size, n - first - size, drop(size, drop(first, xs)));
+    ensures [1/2]chars(p, n, xs);
+{
+    append_take_drop_n(xs, first);
+    append_take_drop_n(drop(first, xs), size);
+    chars_join(p + first);
+    chars_join(p);
+}
+@*/
+
+Text join_own_range(Text original, int64_t first, int64_t last)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& 0 <= first &*& first <= last &*& last < original.view.length &*&
+        original.view.length <= INT64_MAX &*& pointer_within_limits(original.view.bytes) == true &*&
+        chars(original.view.bytes, original.view.length, ?xs) &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures chars(original.view.bytes, original.view.length, xs) &*&
+        owned(result, append(xs, take(last - first + 1, drop(first, xs)))) &*& hilen_live |-> k + 1; @*/
+{
+    TextView view = Text_part_view(original.view, first, last);
+    Text part = {view, 0};
+    //@ split_fraction chars(original.view.bytes, original.view.length, _) by 1/2;
+    //@ chars_split((char *)original.view.bytes, first);
+    //@ chars_split((char *)view.bytes, last - first + 1);
+    Text result = h_join(original, part);
+    //@ restore_range((char *)original.view.bytes, original.view.length, first, last - first + 1, xs);
+    //@ merge_fractions chars(original.view.bytes, original.view.length, _);
+    return result;
 }

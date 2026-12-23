@@ -79,7 +79,11 @@ Tools {
     }
 
     check_read(name: Text, source: Text, expanded: Text) -> Result {
-        key = "read-{name}-{digest(source)?}-{digest(expanded)?}"
+        check_loads([name], source, expanded)
+    }
+
+    check_loads(names: [Text], source: Text, expanded: Text) -> Result {
+        key = "read-{names.join(",")}-{digest(source)?}-{digest(expanded)?}"
         if verified.contains(key) {
             return Ok
         }
@@ -89,8 +93,14 @@ Tools {
         changed = instructions(path, expanded)
         remove_tree(folder)?
         code = original?
-        if not code.lines.any(a.starts_with("define internal ") and a.contains(" @{name}(")) or code != changed? {
-            return Err("different instructions for {name}")
+        if code != changed? {
+            return Err("different instructions for {names.join(",")}")
+        }
+        definitions = code.lines.filter(a.starts_with("define internal "))
+        for name in names {
+            if not definitions.any(a.contains(" @{name}(")) {
+                return Err("missing instructions for {name}")
+            }
         }
         if not verified.insert(key) {
             return Err("duplicate read check")
@@ -100,6 +110,49 @@ Tools {
 }
 
 Unit {
+    text_subscripts(id: I64) -> I64 {
+        node = nodes[id]
+        count = 0
+        if node.kind == "ArraySubscriptExpr" and node.ty == "Text" {
+            count++
+        }
+        for child in node.children {
+            count += text_subscripts(child)
+        }
+        count
+    }
+
+    check_text_loads(id: I64, tools: Tools, loads: [TextLoads]) -> Result {
+        original = raw(id)
+        lines = original.lines
+        expanded: [Text] = []
+        changed = 0
+        for line in lines {
+            if line.trim.starts_with("Text ") and line.contains(" = ((Text*)") {
+                load = groups(line.trim, `Text ([[:alnum:]_]+) = (\(\(Text\*\)[[:alnum:]_]+->data\)\[[[:alnum:]_]+\]);`)?
+                if load.is_empty {
+                    return Err("unsupported text element load")
+                }
+                expanded.append("Text {load[1]}; __builtin_memcpy(&{load[1]}, &{load[2]}, sizeof(Text));")
+                changed++
+            } else {
+                expanded.append(line.clone())
+            }
+        }
+        if changed != text_subscripts(id) {
+            return Err("unaccounted text subscript in {nodes[id].name}")
+        }
+        if changed > 0 {
+            if source.split(original).count != 2 {
+                return Err("ambiguous text element load")
+            }
+            replacement = source.replace(original, expanded.join("\n"))
+            tools.check_read(nodes[id].name, source, replacement)?
+            loads.append(TextLoads { function: nodes[id].name.clone() reads: changed expanded: digest(replacement)? })
+        }
+        Ok
+    }
+
     reader_source(id: I64, tools: Tools) -> Result<Text> {
         func = nodes[id]
         parameter = nodes[func.children[0]].name.clone()

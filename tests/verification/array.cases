@@ -14,3 +14,21 @@ bad-insertion ordered s/h_items\[h_j\] = h_next;/h_items[h_j + 1] = h_next;/
 empty-list-copy h_list_of /^static Array \*h_list_of(/,/^}/s/items, count \* width);/items, 0);/
 lost-list-count h_list_of /^static Array \*h_list_of(/,/^}/s/list->count = (int64_t)count;/list->count = 0;/
 repeated-first-item construct_pushes s/Array_push(a, items + (size_t)i \* width, width);/Array_push(a, items, width);/
+reserve-total Array_reserve s/int64_t capacity = list->count + more;/int64_t capacity = more;/
+reserve-overflow Array_reserve s/more > INT64_MAX - list->count/more > INT64_MAX/
+shrink-keeps-capacity Array_shrink_to_fit s/Array_resize(list, list->count, (size_t)type->size);/Array_resize(list, list->capacity, (size_t)type->size);/
+sequence-read byte_step s/char byte = \*slot;/char byte = slot[1];/
+sequence-removed-bound byte_step s/int64_t at = h_index(index, count, 0, 0);/int64_t at = index;/
+sequence-release byte_sequence /^void byte_sequence(/,/^}/s/h_drop_list(a);/(void)a;/
+slice-borrowed-input append_from_slice /^void append_from_slice(/,/^}/s/Array_append(a, type, snapshot);/Array_append(a, type, a->data);/
+slice-missing-drop append_from_slice /^void append_from_slice(/,/^}/s/h_drop_list(view);/(void)view;/
+slice-wrong-value append_from_slice /^void append_from_slice(/,/^}/s/char copy = saved;/char copy = 0;/
+slice-resize inspect_slice s/char \*direct = h_slot(root,/Array_resize(root, root->count, 1); char *direct = h_slot(root,/
+slice-write inspect_slice s/char value = \*part;/char value = *part; *part = 0;/
+slice-index inspect_slice s/h_slot(view, at, 1, 0, 0)/h_slot(view, 0, 1, 0, 0)/
+callback-count-write matches_first s/Array \*list = (Array \*)closure;/Array *list = (Array *)closure; list->count = 0;/
+callback-data-write matches_first s/int32_t hit = \*first ==/\*first = 0; int32_t hit = *first ==/
+callback-wrong-closure find_in_same_array s/Array_find(a, matches_first, a, type)/Array_find(a, matches_first, 0, type)/
+resize-failed Array_resize /^HILEN_CALL void Array_resize(/,/^}/s/if (!data) hilen_stop("out of memory");/if (!data) return;/
+resize-overflow hilen_array_bytes s/(uint64_t)capacity > SIZE_MAX \/ width/(uint64_t)capacity > SIZE_MAX/
+header-failed h_array /^static Array \*h_array(/,/^}/s/if (!a) hilen_stop("out of memory");/if (!a) return 0;/

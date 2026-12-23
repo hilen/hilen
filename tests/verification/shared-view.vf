@@ -1,0 +1,6 @@
+/*@
+predicate shared_view(Text value, list<char> identity;) =
+    value.view.bytes != 0 &*& 0 <= value.view.length &*&
+    pointer_within_limits(value.view.bytes) == true &*& pointer_within_limits(value.owner) == true &*&
+    identity == chars_of_pointer(value.view.bytes);
+@*/

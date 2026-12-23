@@ -265,3 +265,207 @@ void check_owned_byte_copy(Array *a)
     } @*/
     clone_then_release(a, &type);
 }
+
+char inspect_slice(Array *root, Array *view, int64_t first, int64_t at)
+    /*@ requires [1/2]root->data |-> ?p &*& [1/2]root->count |-> ?n &*& [1/2]root->capacity |-> ?cap &*&
+        [1/2]storage(p, n, cap, ?xs) &*& 0 < n &*& n <= cap &*&
+        view->data |-> (char *)p + first &*& view->count |-> ?len &*& view->owner |-> root &*&
+        0 <= first &*& first + len <= n &*& 0 <= at &*& at < len &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [1/2]root->data |-> p &*& [1/2]root->count |-> n &*& [1/2]root->capacity |-> cap &*&
+        [1/2]storage(p, n, cap, xs) &*& view->data |-> (char *)p + first &*& view->count |-> len &*&
+        view->owner |-> root &*& hilen_live |-> k &*& result == nth(first + at, xs); @*/
+{
+    //@ open [1/2]storage(p, n, cap, xs);
+    char *direct = h_slot(root, first + at, 1, 0, 0);
+    //@ chars_split(p, first);
+    //@ chars_split((char *)p + first, len);
+    char *part = h_slot(view, at, 1, 0, 0);
+    //@ assert direct == part;
+    //@ chars_join((char *)p + first);
+    //@ chars_join(p);
+    //@ chars_split(p, first + at);
+    //@ open [1/2]chars(part, n - first - at, _);
+    char value = *part;
+    //@ close [1/2]chars(part, n - first - at, _);
+    //@ chars_join(p);
+    //@ nth_drop(0, first + at, xs);
+    //@ close [1/2]storage(p, n, cap, xs);
+    return value;
+}
+
+void append_from_slice(Array *a, int64_t index, const hilen_type *type)
+    /*@ requires a != 0 &*& a->owner |-> 0 &*& a->refs |-> 1 &*& array(a, 1, ?n, ?cap, ?xs) &*&
+        [?f]type->size |-> 1 &*& 0 <= index &*& index < n &*& hilen_live |-> ?k &*& 2 <= k &*& k <= INT64_MAX - 3; @*/
+    /*@ ensures a->owner |-> 0 &*& a->refs |-> 1 &*& [f]type->size |-> 1 &*& hilen_live |-> k &*&
+        array(a, 1, n + 1, ?newCap, append(xs, cons(nth(index, xs), nil))) &*& newCap > 0; @*/
+{
+    //@ open array(a, 1, n, cap, xs);
+    //@ open growable(a, 1, n, cap, xs);
+    //@ assert a->data |-> ?p;
+    //@ open storage(p, n, cap, xs);
+    Array *view = h_Array_slice_at(a, index, a->count - 1, 1, 0, 0);
+    //@ close storage(p, n, cap, xs);
+    char saved = inspect_slice(a, view, index, 0);
+    char copy = saved;
+    char *snapshot = &copy;
+    //@ merge_fractions storage(p, n, cap, _);
+    //@ close growable(a, 1, n, cap, xs);
+    //@ close array(a, 1, n, cap, xs);
+    //@ close pending(view, a, 2, k);
+    h_drop_list(view);
+    //@ close chars(snapshot + 1, 0, nil);
+    //@ close chars(snapshot, 1, cons(nth(index, xs), nil));
+    Array_append(a, type, snapshot);
+    //@ open chars(snapshot, 1, _);
+    //@ open chars(snapshot + 1, 0, _);
+}
+
+enum ByteAction { APPEND_BYTE, INSERT_BYTE, REMOVE_BYTE, POP_BYTE, RESERVE_BYTES, SHRINK_BYTES, READ_BYTE, APPEND_SLICE };
+
+struct ByteStep {
+    int op;
+    int64_t index;
+    char value;
+    struct ByteStep *next;
+};
+
+/*@
+predicate byte_steps(struct ByteStep *step, int count) =
+    step == 0 ? count == 0 :
+        step->op |-> ?op &*& step->index |-> ?at &*& step->value |-> ?value &*& step->next |-> ?next &*&
+        byte_steps(next, count - 1) &*& count > 0;
+
+predicate live_bytes(Array *a, int left) =
+    a != 0 &*& malloc_block_Array(a) &*& a->owner |-> 0 &*& a->refs |-> 1 &*&
+    array(a, 1, ?n, ?cap, ?xs) &*& hilen_live |-> left + (cap == 0 ? 1 : 2);
+@*/
+
+void byte_step(Array *a, const hilen_type *type, int op, int64_t index, char *value)
+    /*@ requires live_bytes(a, ?left) &*& 0 <= left &*& left <= INT64_MAX - 5 &*&
+        [?f]type->size |-> 1 &*& [?v]character(value, ?b); @*/
+    //@ ensures live_bytes(a, left) &*& [f]type->size |-> 1 &*& [v]character(value, b);
+{
+    //@ open live_bytes(a, left);
+    //@ assert array(a, 1, ?n, ?cap, ?xs);
+    //@ open array(a, 1, n, cap, xs);
+    //@ open growable(a, 1, n, cap, xs);
+    //@ close growable(a, 1, n, cap, xs);
+    //@ close array(a, 1, n, cap, xs);
+    if (op == APPEND_BYTE || op == INSERT_BYTE) {
+        //@ close [v]chars(value + 1, 0, nil);
+        //@ close [v]chars(value, 1, cons(b, nil));
+        if (op == APPEND_BYTE) {
+            Array_append(a, type, value);
+        } else {
+            Array_insert(a, index, type, value);
+            //@ open array(a, 1, n + 1, ?newCap, ?newBytes);
+            //@ close array(a, 1, n + 1, newCap, newBytes);
+        }
+        //@ open [v]chars(value, 1, _);
+        //@ open [v]chars(value + 1, 0, _);
+    } else if (op == RESERVE_BYTES) {
+        Array_reserve(a, index, type);
+    } else if (op == SHRINK_BYTES) {
+        Array_shrink_to_fit(a, type);
+    } else {
+        //@ open array(a, 1, n, cap, xs);
+        //@ open growable(a, 1, n, cap, xs);
+        int64_t count = a->count;
+        //@ close growable(a, 1, n, cap, xs);
+        //@ close array(a, 1, n, cap, xs);
+        if (op == POP_BYTE) {
+            if (count > 0) {
+                read_popped_byte(a, type, 0);
+            } else {
+                Option empty = Array_pop(a, type);
+                //@ assert empty.tag == OPTION_NONE;
+            }
+        } else if (op == APPEND_SLICE) {
+            int64_t at = h_index(index, count, 0, 0);
+            append_from_slice(a, at, type);
+        } else if (op == REMOVE_BYTE) {
+            int64_t at = h_index(index, count, 0, 0);
+            Array_remove_at(a, at, 1);
+        } else if (op == READ_BYTE && count > 0) {
+            //@ open array(a, 1, n, cap, xs);
+            //@ open growable(a, 1, n, cap, xs);
+            //@ assert a->data |-> ?p;
+            //@ open storage(p, n, cap, xs);
+            char *slot = Array_index(a, index, type);
+            //@ chars_split(p, index);
+            //@ open chars(slot, n - index, _);
+            char byte = *slot;
+            //@ close chars(slot, n - index, _);
+            //@ chars_join(p);
+            //@ nth_drop(0, index, xs);
+            //@ assert byte == nth(index, xs);
+            //@ close storage(p, n, cap, xs);
+            //@ close growable(a, 1, n, cap, xs);
+            //@ close array(a, 1, n, cap, xs);
+        }
+    }
+    //@ close live_bytes(a, left);
+}
+
+void byte_sequence(struct ByteStep *steps, const hilen_type *type)
+    /*@ requires [_]byte_steps(steps, ?count) &*& [?f]type->size |-> 1 &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k <= INT64_MAX - 5; @*/
+    //@ ensures [f]type->size |-> 1 &*& hilen_live |-> k;
+{
+    Array *a = h_array();
+    //@ close storage(0, 0, 0, nil);
+    //@ close growable(a, 1, 0, 0, nil);
+    //@ close array(a, 1, 0, 0, nil);
+    //@ close live_bytes(a, k);
+    while (steps != 0)
+        //@ invariant [_]byte_steps(steps, ?remaining) &*& [f]type->size |-> 1 &*& live_bytes(a, k);
+    {
+        //@ open [_]byte_steps(steps, remaining);
+        byte_step(a, type, steps->op, steps->index, &steps->value);
+        steps = steps->next;
+    }
+    //@ open live_bytes(a, k);
+    //@ open array(a, 1, ?n, ?cap, ?xs);
+    //@ open growable(a, 1, n, cap, xs);
+    //@ close pending(a, a, 1, k);
+    h_drop_list(a);
+}
+
+/*@
+predicate_ctor borrowed_bytes(Array *a, char *p, int n, list<char> xs)() =
+    [1/2]a->data |-> p &*& [1/2]a->count |-> n &*& 0 < n &*& n <= SIZE_MAX &*& [1/2]chars(p, n, xs);
+@*/
+
+int32_t matches_first(const void *closure, const void *item)
+    /*@ requires [1/2]((Array *)closure)->data |-> ?p &*& [1/2]((Array *)closure)->count |-> ?n &*&
+        0 < n &*& n <= SIZE_MAX &*& [1/2]chars(p, n, ?xs) &*& [?f]chars(item, 1, ?one); @*/
+    /*@ ensures [1/2]((Array *)closure)->data |-> p &*& [1/2]((Array *)closure)->count |-> n &*&
+        [1/2]chars(p, n, xs) &*& [f]chars(item, 1, one); @*/
+{
+    Array *list = (Array *)closure;
+    char *first = h_slot(list, 0, 1, 0, 0);
+    //@ open [1/2]chars(p, n, xs);
+    //@ open [f]chars(item, 1, one);
+    int32_t hit = *first == *(const char *)item;
+    //@ close [f]chars(item, 1, one);
+    //@ close [1/2]chars(p, n, xs);
+    return hit;
+}
+
+void find_in_same_array(Array *a, const hilen_type *type)
+    /*@ requires matches_first != 0 &*& a->data |-> ?p &*& a->count |-> ?n &*& 0 < n &*& n <= SIZE_MAX &*&
+        chars(p, n, ?xs) &*& [?t]type->size |-> 1; @*/
+    //@ ensures a->data |-> p &*& a->count |-> n &*& chars(p, n, xs) &*& [t]type->size |-> 1;
+{
+    /*@ produce_function_pointer_chunk match_item(matches_first)(1, a, borrowed_bytes(a, p, n, xs))(closure, item) {
+        open borrowed_bytes(a, p, n, xs)();
+        call();
+        close borrowed_bytes(a, p, n, xs)();
+    } @*/
+    //@ close borrowed_bytes(a, p, n, xs)();
+    Option found = Array_find(a, matches_first, a, type);
+    //@ if (found.tag != OPTION_NONE) { open exists<int>(_); }
+    //@ open borrowed_bytes(a, p, n, xs)();
+    //@ merge_fractions chars(p, n, _);
+}

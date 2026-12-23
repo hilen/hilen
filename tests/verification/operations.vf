@@ -5,14 +5,6 @@ typedef struct Option_I64 {
     int64_t index;
 } Option_I64;
 
-typedef struct Option_I64_2 {
-INDEX_FIELDS
-} Option_I64_2;
-
-typedef struct SearchByte {
-MATCH_FIELDS
-} SearchByte;
-
 typedef int32_t match_item/*@(int w, void *context, predicate() state)@*/(const void *closure, const void *item);
     //@ requires closure == context &*& state() &*& [?f]chars(item, w, ?xs);
     //@ ensures state() &*& [f]chars(item, w, xs);
@@ -507,6 +499,14 @@ before return made; => close owned_result(made, n, w, d, ctx);
 
 @@declarations
 #define h_append Array_push
+typedef struct Option_I64_2 {
+INDEX_FIELDS
+} Option_I64_2;
+
+typedef struct SearchByte {
+MATCH_FIELDS
+} SearchByte;
+
 /*@
 predicate input_bytes(Array *a; void *p, int n, list<unsigned char> xs) =
     a == 0 ? p == 0 &*& n == 0 &*& xs == nil :
@@ -525,8 +525,8 @@ after h_i++) => 0 <= h_i &*& h_i <= n &*& at6 == -1;
     /*@ requires [?f]items->data |-> ?p &*& [?g]items->count |-> ?n &*&
             0 <= n &*& n <= INT64_MAX &*& [?r]uchars(p, n, ?xs); @*/
     /*@ ensures [f]items->data |-> p &*& [g]items->count |-> n &*& [r]uchars(p, n, xs) &*&
-            (result.tag == OPTION_NONE || (result.tag == OPTION_SOME && 0 <= result.f10 &&
-                result.f10 < n && nth(result.f10, xs) == x)); @*/
+            (result.tag == OPTION_NONE || (result.tag == OPTION_SOME && 0 <= result.INDEX_PAYLOAD &&
+                result.INDEX_PAYLOAD < n && nth(result.INDEX_PAYLOAD, xs) == x)); @*/
 after h_i++) => invariant [f]items->data |-> p &*& [g]items->count |-> n &*& [r]uchars(p, n, xs) &*&
 after h_i++) => 0 <= h_i &*& h_i <= n &*& at9 == -1;
 
@@ -534,7 +534,7 @@ after h_i++) => 0 <= h_i &*& h_i <= n &*& at9 == -1;
     /*@ requires [?f]items->data |-> ?p &*& [?g]items->count |-> ?n &*&
             0 <= n &*& n <= INT64_MAX &*& [?r]uchars(p, n, ?xs); @*/
     /*@ ensures [f]items->data |-> p &*& [g]items->count |-> n &*& [r]uchars(p, n, xs) &*&
-            (result.tag == OPTION_NONE || (result.tag == OPTION_SOME && result.f12 > x)); @*/
+            (result.tag == OPTION_NONE || (result.tag == OPTION_SOME && result.MATCH_PAYLOAD > x)); @*/
 after h_i++) => invariant [f]items->data |-> p &*& [g]items->count |-> n &*& [r]uchars(p, n, xs) &*&
 after h_i++) => 0 <= h_i &*& h_i <= n &*& t14.tag == OPTION_NONE;
 

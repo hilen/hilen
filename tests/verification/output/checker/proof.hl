@@ -40,28 +40,39 @@ rights_proof -> Result {
     folder = parent_folder(resolve_path("{ROOT}/checker/target/checker")?)
     source = read_file("{folder}/program.c")?
     template = read_file("{ROOT}/rights.vf")?.replace("ARRAY_FIELDS", array_fields(folder)?)
-    rights = loop_proof(source, "static int32_t check_rights_2(Array *events_2)", template)?
+    rights = loop_proof(source, "static int32_t check_rights_2(Array *events_2, int64_t caller_2)", template)?
     ranges = loop_proof(source, "static int32_t complete_ranges_2(int64_t total_2, Array *bounds_2)", read_file("{ROOT}/coverage.vf")?)?
     signature = "static int64_t call_action_2(Text callee_2, int64_t position_2, int64_t direct_2)"
     body = between(source, "\n{signature} \{\n", "\n}\n")?.lines.filter(not a.starts_with("#line ")).join("\n")
-    actions = read_file("{ROOT}/events.vf")?.replace("SIGNATURE", signature).replace("BODY", body)
+    actions = read_file("{ROOT}/events.vf")?.replace("SIGNATURE", signature).replace("CALL_CODE", body)
     head = "static int64_t node_action_2(Text kind_2, bool read_2)"
     code = between(source, "\n{head} \{\n", "\n}\n")?.lines.filter(not a.starts_with("#line ")).join("\n")
     actions = actions.replace("NODE_HEAD", head).replace("NODE_CODE", code)
+    actions = annotate(source, actions, "PARAM", "static int64_t parameter_action_2(Text kind_2, bool borrow_2)")?
     header = read_file("{folder}/program.h")?
     refs = reference_proof(source, header)?
     arguments = argument_proof(source)?
     bindings = binding_proof(source, header)?
     history = history_proof(source, header)?
     loops = event_loop(source, read_file("{ROOT}/loop.vf")?, "LOOP", "static int32_t loop_reads_2(Array *prior_2, Array *current_2)")?
+    loops = annotate(source, loops, "JOIN", "static int64_t join_reads_2(Array *prior_2, Array *left_2, Array *right_2, bool use_left_2, bool use_right_2)")?
+    loops = event_loop(source, loops, "RELEASE", "static int64_t branch_release_2(Array *prior_2, Array *current_2)")?
     tree = event_loop(source, read_file("{ROOT}/tree.vf")?, "TREE", "static int64_t subtree_start_2(Array *children_2, Array *starts_2)")?
     tree = event_loop(source, tree, "VALID", "static int32_t valid_structure_2(Array *nodes_2, Array **starts_2)")?
     tree = tree.replace("        h_push(int64_t, (*starts_2), start_2);", "        //@ certify_node(nodes_2, i_2, starts, links);\n        h_push(int64_t, (*starts_2), start_2);")
     locations = annotate(source, read_file("{ROOT}/locations.vf")?, "RANGE", "static int64_t range_end_2(int64_t total_2, int64_t first_2, int64_t width_2, int64_t last_2, int64_t size_2)")?
     locations = annotate(source, locations, "IMPLICIT", "static int32_t implicit_child_2(Text parent_2, Text child_2, int64_t position_2)")?
+    locations = annotate(source, locations, "OMIT", "static int32_t omitted_declaration_2(int64_t depth_2, bool included_2, int64_t offset_2, bool implicit_2, Text kind_2)")?
+    locations = annotate(source, locations, "NODE_END", "static int64_t node_end_2(int64_t total_2, int64_t first_2, int64_t width_2, int64_t last_2, int64_t size_2, bool included_2, bool root_2)")?
+    locations = annotate(source, locations, "CONTAINED", "static int32_t contained_child_2(Text parent_2, Text child_2, int64_t position_2, bool root_2, int64_t first_2, int64_t after_2, int64_t start_2, int64_t end_2)")?
+    locations = annotate(source, locations, "REF_END", "static int64_t reference_end_2(int64_t total_2, int64_t cursor_2, int64_t stop_2, int64_t start_2, int64_t width_2)")?
+    locations = annotate(source, locations, "MACRO", "static int32_t macro_reference_2(Text name_2, int64_t first_2, int64_t last_2, int64_t width_2, int64_t size_2)")?
+    locations = annotate(source, locations, "CAST", "static int32_t conversion_allowed_2(Text cast_2, Text input_2, Text output_2, int64_t children_2)")?
     locations = loop_proof(source, "static int32_t whitespace_2(Array *bytes_2)", locations)?
     directives = annotate(source, read_file("{ROOT}/directives.vf")?, "HEADER", "static int64_t include_kind_2(Text line_2)")?
     directives = loop_proof(source, "static int32_t line_directive_2(Array *bytes_2)", directives)?
+    directives += loop_proof(source, "static int32_t plain_source_2(Array *bytes_2)", read_file("{ROOT}/source.vf")?)?
+    directives += loop_proof(source, "static int32_t header_order_2(Array *events_2)", read_file("{ROOT}/header-order.vf")?)?
     comparison_proof(folder)?
     write_file("{OUTPUT}/output.c", rights + ranges + actions + refs + arguments + bindings + history + loops + tree + locations + directives)
 }
@@ -114,13 +125,20 @@ proof_fields(template: Text, header: Text, file: Text, kind: Text, prefix: Text)
 }
 
 event_loop(source: Text, template: Text, key: Text, signature: Text) -> Result<Text> {
+    indexed_loop(source, template, key, signature, "i_2")
+}
+
+indexed_loop(source: Text, template: Text, key: Text, signature: Text, index: Text) -> Result<Text> {
     body = between(source, "\n{signature} \{\n", "\n}\n")?.lines.filter(not a.starts_with("#line "))
-    loops = body.filter(a.starts_with("    for (int64_t i_2 = 0; ") and a.ends_with("; i_2++) \{"))
+    loops = body.filter(a.starts_with("    for (int64_t {index} = 0; ") and a.ends_with("; {index}++) \{"))
     if loops.count != 1 {
         return Err("unexpected event loop {signature}")
     }
     at = body.index_of(loops[0])!
-    start = body.slice(0, at - 1).join("\n") + "\n" + loops[0].part(0, loops[0].size - 3)
+    start = loops[0].part(0, loops[0].size - 3).clone()
+    if at > 0 {
+        start = body.slice(0, at - 1).join("\n") + "\n" + start
+    }
     proof = template.replace("{key}_HEAD", signature).replace("{key}_START", start)
     Ok(proof.replace("{key}_REST", body.slice(at + 1, body.count - 1).join("\n")))
 }
@@ -134,6 +152,8 @@ history_proof(source: Text, header: Text) -> Result<Text> {
     slot = "typedef struct Slot_value " + between(header, "typedef struct Slot_value ", "} Slot_value;")? + "} Slot_value;"
     template = template.replace("SLOT_FIELDS", slot.lines.filter(not a.starts_with("#line ")).join("\n"))
     template = proof_fields(template, header, "state", "Slot", "slot")?
+    template = proof_fields(template, header, "reader", "Declaration", "decl")?
+    template = annotate(source, template, "OUTER", "static int32_t same_outer_2(Slot_value prior_2, Slot_value current_2)")?
     template = annotate(source, template, "RECORD", "static void record_change_2(Array **changes_2, Slot_value *slot_2, Text name_2, Text event_2)")?
     template = annotate(source, template, "PREDICT", "static int32_t predict_changes_2(Array *values_2, Effect_value event_2, int64_t remaining_2, Array **events_2)")?
     template = event_loop(source, template, "HISTORY", "static int32_t matches_history_2(Text name_2, Text prior_2, Array *events_2, Text observed_2)")?
@@ -147,7 +167,7 @@ binding_proof(source: Text, header: Text) -> Result<Text> {
     template = proof_fields(template, header, "reader", "Declaration", "decl")?
     template = annotate(source, template, "DECL", "static void record_declaration_2(Node_value node_2, Declaration_value *decl_2)")?
     template = annotate(source, template, "MEMBER", "static int32_t member_binding_2(Node_value field_2, Declaration_value decl_2, bool arrow_2)")?
-    template = annotate(source, template, "INDEX", "static int32_t loop_binding_2(Node_value counter_2, Node_value guard_2, Node_value step_2, Node_value bound_2, Node_value base_2, Node_value offset_2)")?
+    template = annotate(source, template, "INDEX", "static int32_t loop_binding_2(Node_value counter_2, Node_value guard_2, Node_value step_2, Node_value bound_2, Node_value base_2, Node_value offset_2, int64_t first_2, int64_t load_2)")?
     template = annotate(source, template, "GUARD", "static int64_t guard_action_2(Node_value statement_2, Node_value test_2, Node_value left_2, Node_value right_2, bool taken_2)")?
     template = annotate(source, template, "INITIAL", "static int64_t binding_action_2(Node_value node_2, bool borrow_2, bool index_2, Text callee_2, Text output_2)")?
     annotate(source, template, "BIND", "static int32_t same_binding_2(Node_value ref_2, Declaration_value decl_2)")
@@ -178,4 +198,20 @@ reference_proof(source: Text, header: Text) -> Result<Text> {
     template = template.replace("SIGNATURE", signature).replace("START", body.slice(0, at - 1).join("\n"))
     template = template.replace("LOOP", loops[0].part(0, loops[0].size - 3))
     Ok(template.replace("BODY", body.slice(at + 1, body.count - 2).join("\n")))
+}
+
+Tools {
+    generated_proof(name: Text, kind: Text, source: Text) -> Result<FunctionProof> {
+        folder = temp_path(true)?
+        path = "{folder}/input.c"
+        write_file(path, source)?
+        program = capture_with(compiler, ["tests/verification/array.hl" kind.clone() path.clone()],
+            current_folder?, ["HILEN_TEST_COMPILER": compiler.clone()])
+        remove_tree(folder)?
+        checked = program?
+        if checked.code != 0 {
+            return Err(checked.errors)
+        }
+        prove_function(name, kind, checked.output)
+    }
 }

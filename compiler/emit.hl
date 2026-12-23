@@ -2,6 +2,7 @@ STANDARD_HEADER = "#include \"std/std.h\"\n"
 PROGRAM_HEADER = "#include \"program.h\"\n\n"
 
 GeneratedC {
+    ownership_rows: [Text] = []
     portable_arguments: Bool = false
     specializations: Text = ""
     network: Bool = false
@@ -19,6 +20,8 @@ CTemporary {
 }
 
 CEmitter {
+    certify: Bool = false
+    ownership_rows: [Text] = []
     portable_arguments: Bool = false
     split_templates: Bool = false
     specializations: Text = ""
@@ -623,6 +626,9 @@ CEmitter {
             }
             separate = stands_apart(id)
             source = ""
+            if certify {
+                certify_parameters(id)
+            }
             block(program.functions[id].body)?
             text = "{line}{head} \{\n" + tidy_body(source) + "}\n\n"
             if separate {
@@ -702,10 +708,17 @@ with_standard(rest: Text) -> Text {
 
 generate_c(program: TypedProgram) -> Result<GeneratedC> = generate_project(program, "")
 
+generate_certified_c(program: TypedProgram) -> Result<GeneratedC> = emit_build(program, "", false, true)
+
 generate_project(program: TypedProgram, name: Text) -> Result<GeneratedC> = generate_build(program, name, false)
 
 generate_build(program: TypedProgram, name: Text, split_templates: Bool) -> Result<GeneratedC> {
+    emit_build(program, name, split_templates, false)
+}
+
+emit_build(program: TypedProgram, name: Text, split_templates: Bool, certify: Bool) -> Result<GeneratedC> {
     emitter = CEmitter { program: program header: "" source: "" defined: Set<I64>() owning: Set<I64>() pending: [] }
+    emitter.certify = certify
     single = emitter.program.module.is_empty
     for i = 1..emitter.program.files.count {
         if emitter.program.files[i].package != "std" {
@@ -735,5 +748,5 @@ generate_build(program: TypedProgram, name: Text, split_templates: Bool) -> Resu
             emitter.specializations = PROGRAM_HEADER + emitter.specializations
         }
     }
-    Ok(GeneratedC { portable_arguments: emitter.portable_arguments specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries header: emitter.header source: emitter.source })
+    Ok(GeneratedC { ownership_rows: emitter.ownership_rows portable_arguments: emitter.portable_arguments specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries header: emitter.header source: emitter.source })
 }

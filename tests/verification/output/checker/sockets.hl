@@ -1,0 +1,45 @@
+import std.file
+
+SocketProof {
+    program: Text = ""
+    rows: [Text] = []
+}
+
+Tools {
+    socket_proof(input: Text) -> Result<SocketProof> {
+        proof = SocketProof {}
+        if not input.contains("\ntypedef HilenSocket * SocketHandle_value;\n") {
+            return Ok(proof)
+        }
+        source = "\n" + input.lines.filter(not a.starts_with("#line ")).join("\n") + "\n"
+        header = read_file("{directory}/std/hilen_net.h")?
+        if header != read_file("std/hilen_net.h")? {
+            return Err("different socket header")
+        }
+        layout = between(header, "typedef struct HilenSocket \{", "} HilenSocket;")?
+        template = read_file("{ROOT}/socket.vf")?.replace("@layout@", layout.replace("_Atomic ", ""))
+        proof.program = annotate(read_file("std/net.c")?, template, "NATIVE", "HILEN_CALL void tcp_release(HilenSocket *s)")?
+        for name in ["TcpStream_value" "TcpListener_value"] {
+            signature = "static void drop_{name}({name} *self)"
+            if not source.contains("\n{signature} \{\n") {
+                continue
+            }
+            fields = between(source, "\ntypedef struct {name} \{", "} {name};")?
+            field = groups(fields, `\n    _Atomic size_t \*drop_refs;\n    SocketHandle_value (f[0-9]+);\n`)?
+            if field.is_empty {
+                return Err("unknown socket fields in {name}")
+            }
+            hook = "{name}_drop_2"
+            code = read_file("{ROOT}/socket-record.vf")?.replace("@fields@", fields.replace("_Atomic ", ""))
+            code = code.replace("@name@", name).replace("@field@", field[1])
+            code = annotate(source, code, "HOOK", "static void {hook}({name} self_2)")?
+            code = annotate(source, code, "KEEP", "static inline void h_retain_{name}({name} value)")?
+            code = annotate(source, code, "DROP", signature)?
+            code = code.replace("!--*self->drop_refs", "!--(*self->drop_refs)")
+            code = annotate(source, code, "WRAP", "static inline void h_drop_{name}({name} value)")?
+            proof.program += code
+            proof.rows.append("drop_{name} hook {hook}")
+        }
+        Ok(proof)
+    }
+}

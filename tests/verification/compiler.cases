@@ -167,3 +167,7 @@ input-invalid-mode statement_uses /^void statement_uses(/,/^}/ { s/dest1, Access
 input-overwrite-parent child_uses /^void child_uses(/,/^}/ { s/dest3 = child_id(i_2, at_2)/dest3 = i_2/; }
 input-overwrite-call child_uses /^void child_uses(/,/^}/ { s/dest12 = child_id(i_2, at_2_2)/dest12 = i_2/; }
 input-wrong-slot write_use /^void write_use(/,/^}/ { s/uses\[dest\] =/uses[0] =/; }
+cert-change hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certificate_mode(/,/^}/s/if (changes_2)/if (false)/
+cert-resource hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certificate_mode(/,/^}/s/if (resource_2)/if (true)/
+cert-member hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certificate_mode(/,/^}/s/owner_2 == param_2/owner_2 != param_2/
+cert-index hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certificate_mode(/,/^}/s/takes_2->data)\[i\]/takes_2->data)[i + 1]/

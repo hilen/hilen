@@ -1,0 +1,226 @@
+import std.file
+
+Variant {
+    name: Text
+    tags: [Text]
+    fields: [Text] = []
+    tag: [Text: Text] = [:]
+    types: [Text: Text] = [:]
+}
+
+Variant {
+    payload(layout: [Text]) -> Result {
+        if layout.is_empty {
+            return Err("missing variant layout {name}")
+        }
+        grouped = layout[0] == "    union \{"
+        start = if grouped {
+            1
+        } else {
+            0
+        }
+        end = layout.count - start
+        if grouped and layout.last! != "    };" {
+            return Err("incomplete variant union {name}")
+        }
+        if not grouped and (layout.count != 1 or not ["OPTION_SOME" "RESULT_OK"].contains(tags[0])) {
+            return Err("ambiguous variant layout {name}")
+        }
+        at = if not grouped and tags[0] == "RESULT_OK" {
+            1
+        } else {
+            0
+        }
+        nested = false
+        for i = start..end {
+            line = layout[i]
+            if at >= tags.count {
+                return Err("too many payloads in {name}")
+            }
+            if grouped and not nested and line == "        struct \{" {
+                nested = true
+                continue
+            }
+            if nested and line == "        };" {
+                nested = false
+                at++
+                continue
+            }
+            indent = if nested {
+                "            "
+            } else if grouped {
+                "        "
+            } else {
+                "    "
+            }
+            pair = groups(line, indent + `(Array \*|[A-Za-z_][A-Za-z0-9_]*) (f[0-9]+);`)?
+            if pair.is_empty or tag.contains(pair[2]) {
+                return Err("unsupported variant field in {name}")
+            }
+            fields.append(pair[2].clone())
+            tag[pair[2].clone()] = tags[at].clone()
+            types[pair[2].clone()] = pair[1].clone()
+            if not nested {
+                at++
+            }
+        }
+        if nested or grouped and at != tags.count {
+            return Err("incomplete payloads for {name}")
+        }
+        Ok
+    }
+}
+
+VariantProof {
+    assertions: Text = ""
+    declarations: Text = "#include <stdint.h>\n//@ predicate resource(uintptr_t token, int kind);\n"
+    program: Text = ""
+    kinds: [Text: I64] = [:]
+    tags: Set<Text> = Set<Text>()
+    rows: [Text] = []
+    functions: [Text] = []
+}
+
+VariantProof {
+    check_layout(shape: Variant, kind: Text) -> Void {
+        name = shape.name
+        assertions += "static_assert(sizeof({kind}) == 1 && __builtin_offsetof({name}, tag) == 0);\n"
+        assertions += "static_assert(__builtin_types_compatible_p(typeof((({name} *)0)->tag), {kind}));\n"
+        for i = 0..shape.tags.count {
+            assertions += "static_assert({shape.tags[i]} == {i});\n"
+        }
+        first = ""
+        prior = ""
+        for field in shape.fields {
+            ty = shape.types[field]
+            offset = "__builtin_offsetof({name}, {field})"
+            assertions += "static_assert(__builtin_types_compatible_p(typeof((({name} *)0)->{field}), {ty}));\n"
+            assertions += "static_assert({offset} >= sizeof({kind}) && {offset} % _Alignof({ty}) == 0);\n"
+            assertions += "static_assert({offset} + sizeof({ty}) <= sizeof({name}));\n"
+            if first.is_empty {
+                first = offset.clone()
+            } else if shape.tag[field] != shape.tag[prior] {
+                assertions += "static_assert({offset} == {first});\n"
+            } else {
+                assertions += "static_assert({offset} >= __builtin_offsetof({name}, {prior}) + sizeof({shape.types[prior]}));\n"
+            }
+            prior = field.clone()
+        }
+    }
+
+    add(shape: Variant, body: Text, source: Text) -> Result {
+        name = shape.name
+        for i = 0..shape.tags.count {
+            tag = shape.tags[i]
+            if tags.insert(tag.clone()) {
+                declarations += "#define {tag} {i}\n"
+            }
+        }
+        calls: [Text: Text] = [:]
+        code = body.lines
+        if code.count % 2 != 0 {
+            return Err("unguarded field release in {name}")
+        }
+        for i = 0..code.count / 2 {
+            guard = groups(code[2 * i], `    if \(self->tag == ([[:alnum:]_]+)\)`)?
+            call = groups(code[2 * i + 1], `        (h_drop_[[:alnum:]_]+)\(self->(f[0-9]+)\);`)?
+            if guard.is_empty or call.is_empty or not shape.tag.contains(call[2]) or calls.contains(call[2]) or
+                not shape.tags.contains(guard[1]) {
+                return Err("invalid tagged release in {name}")
+            }
+            calls[call[2].clone()] = call[1].clone()
+        }
+        row = "drop_{name} variant"
+        layout = "typedef struct {name} \{\n    uint8_t tag;\n"
+        pre: [Text] = ["self->tag |-> ?tag" "tag < {shape.tags.count}"]
+        post: [Text] = ["self->tag |-> tag"]
+        for field in shape.fields {
+            ty = shape.types[field]
+            if not calls.contains(field) {
+                if ty == "Text" or ty == "Array *" or source.contains("\nstatic inline void h_drop_{ty}({ty} value) \{\n") {
+                    return Err("missing release of {name}.{field}")
+                }
+                continue
+            }
+            helper = calls[field]
+            if ty == "Array *" {
+                if not ["h_drop_list" "h_drop_texts"].contains(helper) and not source.contains("\nstatic inline void {helper}(Array * value) \{\n") {
+                    return Err("unknown variant collection {helper}")
+                }
+            } else if ty == "Text" {
+                if helper != "h_drop_text" {
+                    return Err("wrong text release in {name}")
+                }
+            } else if helper != "h_drop_{ty}" or not source.contains("\nstatic inline void {helper}({ty} value) \{\n") {
+                return Err("wrong nested release in {name}")
+            }
+            if not kinds.contains(helper) {
+                kind = kinds.keys.count
+                kinds[helper.clone()] = kind
+                declarations += "void {helper}(uintptr_t token);\n    //@ requires resource(token, {kind});\n    //@ ensures true;\n"
+            }
+            tag = shape.tag[field]
+            row += " {tag} {field} {helper}"
+            layout += "    uintptr_t {field};\n"
+            pre.append("(tag == {tag} ? self->{field} |-> ?v{field} &*& resource(v{field}, {kinds[helper]}) : true)")
+            post.append("(tag == {tag} ? self->{field} |-> _ : true)")
+        }
+        if calls.is_empty {
+            return Err("empty tagged release {name}")
+        }
+        rows.append(row)
+        functions.append("drop_{name}")
+        program += "{layout}} {name};\nstatic void drop_{name}({name} *self)\n"
+        program += "    //@ requires {pre.join(" &*& ")};\n    //@ ensures {post.join(" &*& ")};\n\{\n{body}\n}\n"
+        Ok
+    }
+}
+
+Tools {
+    variant_proof(source: Text) -> Result<VariantProof> {
+        lines = source.lines.filter(not a.starts_with("#line "))
+        plain = "\n" + lines.join("\n") + "\n"
+        result = VariantProof {}
+        for i = 0..lines.count {
+            if not lines[i].starts_with("typedef struct ") or i + 1 >= lines.count or not lines[i + 1].ends_with("_Case tag;") {
+                continue
+            }
+            name = lines[i].words[2]
+            header = "static void drop_{name}({name} *self) \{"
+            if not plain.contains("\n{header}\n") {
+                continue
+            }
+            kind = lines[i + 1].words[0]
+            options: [Text] = []
+            if kind == "Result_Case" or kind == "Option_Case" {
+                file = if kind == "Result_Case" {
+                    "result"
+                } else {
+                    "option"
+                }
+                options = between(read_file("{directory}/std/{file}.h")?, "typedef enum {kind} : uint8_t \{\n", "\n} {kind};")?.lines
+            } else if kind == "{name}_Case" {
+                options = between(plain, "\ntypedef enum {kind} : uint8_t \{\n", "\n} {kind};")?.lines
+            } else {
+                return Err("unsupported tag type {kind}")
+            }
+            tags: [Text] = []
+            for option in options {
+                matched = groups(option, `    ([[:alpha:]_][[:alnum:]_]*),?`)?
+                if matched.is_empty or tags.contains(matched[1]) {
+                    return Err("invalid case for {kind}")
+                }
+                tags.append(matched[1].clone())
+            }
+            if tags.is_empty or tags.count > 256 {
+                return Err("unexpected case count for {kind}")
+            }
+            shape = Variant { name: name.clone() tags: tags }
+            layout = between(plain, "\n{lines[i]}\n{lines[i + 1]}\n", "\n} {name};")?
+            shape.payload(layout.lines)?
+            result.check_layout(shape.clone(), kind.clone())
+            result.add(shape, between(plain, "\n{header}\n", "\n}\n")?, plain)?
+        }
+        Ok(result)
+    }
+}

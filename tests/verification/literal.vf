@@ -1,0 +1,88 @@
+
+@@declarations
+#define h_reserve(a, n, w) h_reserve_at(a, n, w, 0, 0)
+
+@@static size_t hilen_array_bytes(int64_t capacity, size_t width)
+    //@ requires 0 <= capacity;
+    //@ ensures result == capacity * width;
+before return (size_t)capacity => div_rem_nonneg(SIZE_MAX, width);
+before return (size_t)capacity => mul_mono_l(0, capacity, width);
+before return (size_t)capacity => mul_mono_l(capacity, SIZE_MAX / width, width);
+
+@@HILEN_CALL void Array_resize(Array *list, int64_t capacity, size_t width)
+    /*@ requires header(list, 0, 0, 0, 0) &*& width == sizeof(Text) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures capacity >= 0 &*& header(list, 0, capacity, ?p, 0) &*&
+        (capacity == 0 ? p == 0 &*& hilen_live |-> k :
+            p != 0 &*& malloc_block(p, capacity * width) &*& chars_(p, capacity * width, _) &*&
+            has_type(p, &typeid(Text)) == true &*& pointer_within_limits(p) == true &*& pointer_within_limits(p + capacity * width) == true &*&
+            hilen_live |-> k + 1); @*/
+before if (capacity < => open header(list, 0, 0, 0, 0);
+before void *data = fresh_texts => mul_mono_l(1, capacity, width);
+before void *data = fresh_texts => mul_mono_l(1, width, capacity);
+finish close header(list, 0, capacity, data, 0);
+
+@@[[maybe_unused]] static void h_reserve_at(Array *array, int64_t count, size_t width, const char *file, int line)
+    /*@ requires header(array, 0, 0, 0, 0) &*& width == sizeof(Text) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures count >= 0 &*& header(array, 0, count, ?p, 0) &*&
+        (count == 0 ? p == 0 &*& hilen_live |-> k :
+            p != 0 &*& malloc_block(p, count * width) &*& chars_(p, count * width, _) &*&
+            has_type(p, &typeid(Text)) == true &*& pointer_within_limits(p) == true &*& pointer_within_limits(p + count * width) == true &*&
+            hilen_live |-> k + 1); @*/
+before if (count > => open header(array, 0, 0, 0, 0);
+
+@@declarations
+void copy_words(Text *dest, Text *src, size_t bytes, size_t count)
+    /*@ requires 0 < count &*& count <= INT64_MAX &*& bytes == count * sizeof(Text) &*&
+        chars_((char *)dest, bytes, _) &*& has_type(dest, &typeid(Text)) == true &*&
+        pointer_within_limits(dest) == true &*& pointer_within_limits(dest + count) == true &*&
+        readable(src, count, ?values) &*& pointer_within_limits(src) == true &*&
+        pointer_within_limits(src + count) == true; @*/
+    //@ ensures readable(dest, count, values) &*& chars_((char *)src, bytes, _);
+{
+    //@ close visited(dest, 0, values, values);
+    //@ close chars_((char *)src, 0, nil);
+    for (size_t i = 0; i < count; i++)
+        /*@ invariant 0 <= i &*& i <= count &*& visited(dest, i, values, ?rest) &*&
+            readable(src + i, count - i, rest) &*& chars_((char *)src, i * sizeof(Text), _) &*&
+            chars_((char *)(dest + i), (count - i) * sizeof(Text), _); @*/
+        //@ decreases count - i;
+    {
+        //@ mul_mono_l(0, i, sizeof(Text));
+        //@ mul_mono_l(i + 1, count, sizeof(Text));
+        Text *from = src + i;
+        Text *to = dest + i;
+        //@ open readable(from, count - i, rest);
+        //@ text_field_origins(src, i);
+        //@ open text_slot(from, ?b, ?len, ?owner);
+        //@ assert readable(from + 1, count - i - 1, ?tail);
+        //@ chars__split((char *)to, sizeof(Text));
+        store_word(to, *from);
+        //@ close visited(dest, i + 1, values, tail);
+        //@ open_struct(from);
+        //@ chars__join((char *)src);
+    }
+    //@ open chars_((char *)(dest + count), 0, _);
+    //@ open readable(src + count, 0, _);
+    //@ close readable(dest + count, 0, nil);
+    //@ reunite(dest, count, count);
+}
+
+@@[[maybe_unused]] static Array *h_list_of(const void *items, size_t count, size_t width)
+    /*@ requires 0 < count &*& count <= INT64_MAX &*& width == sizeof(Text) &*& count * width <= SIZE_MAX &*&
+        readable(items, count, ?values) &*& pointer_within_limits(items) == true &*&
+        pointer_within_limits((Text *)items + count) == true &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 2 <= INT64_MAX; @*/
+    /*@ ensures result != 0 &*& result->refs |-> 1 &*& header(result, 0, count, ?p, count) &*&
+        p != 0 &*& malloc_block(p, count * width) &*& pointer_within_limits(p) == true &*&
+        pointer_within_limits(p + count * width) == true &*& hilen_live |-> k + 2 &*&
+        readable(p, count, values) &*& chars_(items, count * width, _); @*/
+before copy_words => open header(list, 0, count, ?p, 0);
+before return list => close header(list, 0, count, p, count);
+
+@@static Result_2 consume_words(void)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& WORD_COUNT * sizeof(Text) <= SIZE_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 3 <= INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c + WORD_COUNT <= INT64_MAX; @*/
+    //@ ensures result.f2.owner == 0 &*& hilen_live |-> k &*& hilen_clones |-> c + WORD_COUNT;

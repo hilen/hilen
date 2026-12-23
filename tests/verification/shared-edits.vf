@@ -1,0 +1,122 @@
+/*@
+predicate shared_steps(struct TextStep *step, int n, int lenAt, int ownerAt, list<HStorage *> pending) =
+    0 <= n &*& (step == 0 ? pending == nil :
+        step->op |-> ?op &*& step->argument |-> ?arg &*& step->item |-> ?item &*& step->next |-> ?next &*&
+        (op == PUSH_TEXT || op == INSERT_TEXT ?
+            (op == PUSH_TEXT || 0 <= arg && arg <= n) &*&
+            text_cells(item, lenAt, ownerAt, ?value) &*& shared_view(value, ?id) &*&
+            shared_steps(next, n + 1, lenAt, ownerAt, ?rest) &*& pending == cons(value.owner, rest) :
+        op == REPEAT_TEXT ? 0 <= arg && arg < n &*& shared_steps(next, n + 1, lenAt, ownerAt, pending) :
+        op == POP_TEXT || op == REMOVE_TEXT ?
+            (op == POP_TEXT || 0 <= arg && arg < n) &*& shared_steps(next, n == 0 ? 0 : n - 1, lenAt, ownerAt, pending) :
+            (op == READ_TEXT ? 0 <= arg && arg < n :
+                op == RESIZE_TEXTS && n <= arg || op == RESERVE_TEXTS && 0 <= arg && n + arg <= INT64_MAX || op == SHRINK_TEXTS) &*&
+            shared_steps(next, n, lenAt, ownerAt, pending)));
+
+predicate finished_shared(struct TextStep *start, struct TextStep *end, int count) =
+    count == 0 ? start == end : count > 0 &*&
+        exists<struct TextStep *>(?last) &*& finished_shared(start, last, count - 1) &*&
+        last->op |-> ?op &*& last->argument |-> ?arg &*& last->item |-> ?item &*& last->next |-> end &*&
+        (op == PUSH_TEXT || op == INSERT_TEXT ? chars_(item, sizeof(Text), _) : true);
+@*/
+
+void shared_sequence(Array *list, struct TextStep *steps, const hilen_type *type,
+                     size_t length_offset, size_t owner_offset)
+    /*@ requires text_buffer(list, ?n, ?cap, length_offset, owner_offset, ?values) &*&
+        shared_steps(steps, n, length_offset, owner_offset, ?incoming) &*& [?f]type->size |-> sizeof(Text) &*&
+        counts(?keys, owners_of(values, incoming), ?outside) &*& registered(keys, owners_of(values, incoming)) == true &*&
+        2 <= sizeof(Text) &*& 2 * (length(incoming) + length(outside)) <= SIZE_MAX &*&
+        hilen_live |-> ?k &*& k >= frees(keys, owners_of(values, incoming), outside) + array_cost(cap) &*&
+        k - array_cost(cap) + 2 < INT64_MAX; @*/
+    /*@ ensures finished_shared(steps, 0, _) &*& [f]type->size |-> sizeof(Text) &*& counts(keys, nil, outside) &*&
+        hilen_live |-> k - frees(keys, owners_of(values, incoming), outside) - array_cost(cap); @*/
+{
+    //@ int left = k - frees(keys, owners_of(values, incoming), outside) - array_cost(cap);
+    //@ struct TextStep *start = steps;
+    //@ close finished_shared(start, steps, 0);
+    while (steps != 0)
+        /*@ invariant finished_shared(start, steps, ?done) &*& done >= 0 &*&
+            shared_steps(steps, ?size, length_offset, owner_offset, ?pending) &*&
+            text_buffer(list, size, ?capacity, length_offset, owner_offset, ?words) &*& [f]type->size |-> sizeof(Text) &*&
+            counts(keys, owners_of(words, pending), outside) &*& registered(keys, owners_of(words, pending)) == true &*&
+            2 * (length(pending) + length(outside)) <= SIZE_MAX &*&
+            hilen_live |-> left + frees(keys, owners_of(words, pending), outside) + array_cost(capacity) &*&
+            left + frees(keys, owners_of(words, pending), outside) + 2 < INT64_MAX; @*/
+    {
+        //@ open shared_steps(steps, size, length_offset, owner_offset, pending);
+        //@ size_of_buffer(list);
+        //@ frees_bounds(keys, owners_of(words, pending), outside);
+        if (steps->op == PUSH_TEXT || steps->op == INSERT_TEXT) {
+            //@ assert steps->item |-> ?item &*& steps->next |-> ?next;
+            //@ assert text_cells(item, length_offset, owner_offset, ?added);
+            //@ assert shared_steps(next, size + 1, length_offset, owner_offset, ?rest);
+            if (steps->op == PUSH_TEXT) {
+                push_owned_text(list, steps->item);
+                //@ move_in(keys, outside, words, added, rest, 0);
+            } else {
+                //@ assert steps->argument |-> ?at;
+                insert_owned_text(list, steps->argument, steps->item);
+                //@ move_in(keys, outside, words, added, rest, size - at);
+            }
+        } else if (steps->op == REPEAT_TEXT) {
+            //@ close exists(pending);
+            repeat_text(list, steps->argument, length_offset, owner_offset);
+        } else if (steps->op == REMOVE_TEXT) {
+            //@ assert steps->argument |-> ?at;
+            Text removed = remove_owned_text(list, steps->argument, length_offset, owner_offset);
+            //@ move_out(keys, outside, words, pending, size - at - 1);
+            //@ assert text_buffer(list, size - 1, capacity, length_offset, owner_offset, ?rest);
+            //@ close exists(owners_of(rest, pending));
+            release_shared_word(removed);
+        } else if (steps->op == POP_TEXT) {
+            //@ open text_buffer(list, size, capacity, length_offset, owner_offset, words);
+            //@ open array(list, sizeof(Text), size, capacity, ?bytes);
+            //@ open growable(list, sizeof(Text), size, capacity, bytes);
+            int64_t count = list->count;
+            //@ close growable(list, sizeof(Text), size, capacity, bytes);
+            //@ close array(list, sizeof(Text), size, capacity, bytes);
+            //@ close text_buffer(list, size, capacity, length_offset, owner_offset, words);
+            if (count == 0) {
+                pop_empty_texts(list, type);
+            } else {
+                Text word = pop_owned_text(list, type, length_offset, owner_offset);
+                //@ switch (words) { case nil: case cons(v, rest): }
+                //@ close exists(owners_of(tail(words), pending));
+                release_shared_word(word);
+            }
+        } else if (steps->op == READ_TEXT) {
+            read_list_text(list, steps->argument, length_offset, owner_offset);
+        } else if (steps->op == RESERVE_TEXTS) {
+            reserve_texts(list, type, steps->argument);
+        } else if (steps->op == SHRINK_TEXTS) {
+            shrink_texts(list, type);
+        } else {
+            resize_text_list(list, steps->argument);
+        }
+        struct TextStep *next = steps->next;
+        //@ close exists(steps);
+        //@ close finished_shared(start, next, done + 1);
+        steps = next;
+    }
+    //@ open shared_steps(steps, size, length_offset, owner_offset, pending);
+    drain_shared_texts(list, type, length_offset, owner_offset);
+}
+
+void start_shared(struct TextStep *steps, const hilen_type *type, size_t length_offset, size_t owner_offset)
+    /*@ requires shared_steps(steps, 0, length_offset, owner_offset, ?incoming) &*&
+        counts(?keys, incoming, ?outside) &*& registered(keys, incoming) == true &*&
+        2 <= sizeof(Text) &*& 2 * (length(incoming) + length(outside)) <= SIZE_MAX &*&
+        [?f]type->size |-> sizeof(Text) &*& hilen_live |-> ?k &*&
+        k >= frees(keys, incoming, outside) &*& k + 2 < INT64_MAX; @*/
+    /*@ ensures finished_shared(steps, 0, _) &*& [f]type->size |-> sizeof(Text) &*&
+        counts(keys, nil, outside) &*& hilen_live |-> k - frees(keys, incoming, outside); @*/
+{
+    //@ frees_bounds(keys, incoming, outside);
+    Array *list = h_array();
+    //@ close storage(0, 0, 0, nil);
+    //@ close growable(list, sizeof(Text), 0, 0, nil);
+    //@ close array(list, sizeof(Text), 0, 0, nil);
+    //@ close slot_rights(text_element(length_offset, owner_offset), sizeof(Text), 0, nil);
+    //@ close text_buffer(list, 0, 0, length_offset, owner_offset, nil);
+    shared_sequence(list, steps, type, length_offset, owner_offset);
+}

@@ -1,0 +1,21 @@
+take(text: Text) = text
+
+visit(words: [Text], limit: I64) -> Result {
+    for word in words {
+        if word.size == limit {
+            copy = take(word)
+            print(copy.size)
+        } else {
+            other = take(word)
+            print(limit)
+            print(other.size)
+        }
+        print(limit)
+    }
+    Ok
+}
+
+main {
+    values = ["one" "ab"]
+    print(visit(values, 3))
+}

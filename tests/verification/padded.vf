@@ -41,6 +41,8 @@ typedef struct Text {
 
 @owned@
 
+@references@
+
 predicate storage(void *p, int used, int size; list<option<char> > bytes) =
     0 <= used &*& used <= size &*& size <= SIZE_MAX &*&
     (size == 0 ? p == 0 &*& bytes == nil :
@@ -75,6 +77,10 @@ lemma void transfer_element(predicate(list<option<char> >) element, int w, int n
 }
 @*/
 
+int snprintf(char *buffer, size_t size, const char *format, long long value);
+    //@ requires chars_(buffer, size, _) &*& [_]string(format, _);
+    //@ ensures chars_(buffer, size, _);
+
 void hilen_stop(const char *message);
     //@ requires true;
     //@ ensures false;
@@ -91,6 +97,16 @@ void free(void *ptr);
     //@ requires storage(ptr, ?used, ?size, ?bytes);
     //@ ensures true;
 
+void text_free(HStorage *s);
+    /*@ requires s->refs |-> 0 &*& s->capacity |-> ?cap &*& malloc_block(s, sizeof(HStorage) + cap + 1) &*&
+        chars_((char *)(s + 1), cap + 1, _); @*/
+    //@ ensures true;
+
+void hl_free(Array *list);
+    /*@ requires malloc_block_Array(list) &*& list->refs |-> 0 &*& list->owner |-> 0 &*&
+        list->data |-> 0 &*& list->capacity |-> 0 &*& list->count |-> 0; @*/
+    //@ ensures true;
+
 Array *hl_alloc_zero(size_t count, size_t size);
     //@ requires count == 1 &*& size == sizeof(Array);
     /*@ ensures result == 0 ? true : malloc_block_Array(result) &*& result->owner |-> 0 &*&
@@ -100,3 +116,10 @@ Array *hl_alloc_zero(size_t count, size_t size);
 void __builtin_memcpy(void *dest, const void *source, size_t count);
     //@ requires chars_(dest, count, _) &*& [?f]chars_(source, count, ?bytes);
     //@ ensures chars_(dest, count, bytes) &*& [f]chars_(source, count, bytes);
+
+#define memcpy __builtin_memcpy
+void memmove(void *dest, void *src, size_t count);
+    /*@ requires chars_(src, count, ?bytes) &*&
+        (dest <= src ? chars_(dest, src - dest, _) : chars_(src + count, dest - src, _)); @*/
+    /*@ ensures chars_(dest, count, bytes) &*&
+        (dest <= src ? chars_(dest + count, src - dest, _) : chars_(src, dest - src, _)); @*/

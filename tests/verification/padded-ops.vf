@@ -49,3 +49,40 @@ before return list => close chars_((char *)p + count * width, 0, nil);
 before return list => close storage(p, count * width, count * width, xs);
 before return list => close growable(list, width, count, count, xs);
 before return list => close array(list, width, count, count, xs);
+
+@@HILEN_CALL void Array_insert_at(Array *list, int64_t index, size_t width, const void *value)
+    /*@ requires array(list, width, ?n, ?cap, ?xs) &*& 0 <= index &*& index <= n &*&
+        [?r]chars_(value, width, ?v) &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures array(list, width, n + 1, ?c, append(take(index * width, xs), append(v, drop(index * width, xs)))) &*&
+        [r]chars_(value, width, v) &*& hilen_live |-> (cap == 0 ? k + 1 : k); @*/
+before unsigned char *slot => assert list->data |-> ?p &*& list->capacity |-> ?c;
+before unsigned char *slot => open storage(p, n * width, c * width, xs);
+before unsigned char *slot => mul_mono_l(0, index, width);
+before unsigned char *slot => mul_mono_l(index, n, width);
+before unsigned char *slot => mul_mono_l(n + 1, c, width);
+before memmove => mul_mono_l(1, width, n);
+before memmove => if (index > 0) { chars__split(p, index * width); }
+before memmove => if (index == n && n > 0) { open chars_((char *)slot, 0, _); }
+before memmove => chars__split((char *)p + n * width, width);
+before memmove => if (index == n) { close chars_((char *)slot, 0, nil); }
+finish if (index == n) { open chars_((char *)slot + width, 0, _); drop_length(xs); } else { chars__join((char *)slot); }
+finish if (index > 0) { chars__join(p); }
+finish close storage(p, (n + 1) * width, c * width, append(take(index * width, xs), append(v, drop(index * width, xs))));
+
+@@HILEN_CALL void Array_remove_at(Array *list, int64_t index, size_t width)
+    //@ requires array(list, width, ?n, ?cap, ?xs) &*& 0 <= index &*& index < n;
+    /*@ ensures array(list, width, n - 1, cap,
+        append(take(index * width, xs), drop(width, drop(index * width, xs)))); @*/
+before unsigned char *slot => open array(list, width, n, cap, xs);
+before unsigned char *slot => open growable(list, width, n, cap, xs);
+before unsigned char *slot => assert list->data |-> ?p;
+before unsigned char *slot => mul_mono_l(0, index, width);
+before unsigned char *slot => mul_mono_l(index + 1, n, width);
+before unsigned char *slot => open storage(p, n * width, cap * width, xs);
+before memmove => mul_mono_l(1, width, n);
+before memmove => if (index > 0) { chars__split(p, index * width); }
+before memmove => chars__split((char *)slot, width);
+finish if (index > 0) { chars__join(p); }
+finish if (n == 1) { open chars_((char *)p, 0, _); }
+finish chars__join((char *)p + (n - 1) * width);
+finish close storage(p, (n - 1) * width, cap * width, append(take(index * width, xs), drop(width, drop(index * width, xs))));

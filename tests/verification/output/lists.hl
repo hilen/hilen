@@ -1,0 +1,12 @@
+Parcel {
+    title: Text
+    labels: [Text]
+    counts: [I64]
+}
+
+main {
+    labels = ["first" "second"]
+    counts = [2 3]
+    parcel = Parcel { title: "box" labels: labels counts: counts }
+    print(parcel.title)
+}

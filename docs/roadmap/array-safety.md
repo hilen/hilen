@@ -25,14 +25,47 @@ element into an array, taking the last element out and making its slot
 available again. The text proofs also cover repeated owners in any order
 and references held outside an array. The proofs use a single thread.
 
+The [byte client](../../tests/verification/client.vf) and [text client](../../tests/verification/padded-client.vf)
+check arbitrary finite sequences of the operations listed in the
+[verification guide](../verification.md). The independent and
+[shared](../../tests/verification/shared-edits.vf) text sequences cover
+empty arrays, growth, shifts, removal and final cleanup. The shared
+sequence accounts for repeated references and external owners.
+
+The [literal caller](../../tests/verification/literal.vf) follows the
+two words in `consume.hl` through the two readers and the consuming call.
+The [storage client](../../tests/verification/padded-client.vf) compares
+the typed writes with the copied bytes. Its `move_resize_drain` proof
+starts with any positive number of independently owned texts. It moves
+them into an array, resizes the storage, checks the same index before
+and after, then pops and drops every value. It reads fields by copying
+their bytes into typed locals.
+
+## Coverage
+
+The ownership checker accepts 13 of the 39 programs under
+`examples/basics` and `examples/memory`. These include `clone_drop.hl`,
+`move_borrow.hl` and `text/methods.hl`. A rejection can mean that the
+checker lacks a rule. The count measures examples, not proof completeness.
+
+The driver passes the header and record checks. The record check matches
+137 cleanup contracts. Whole-program checking stops at `PageEvent_value`,
+which contains an anonymous union. The checker accepts fixed-width enum
+declarations with consecutive implicit values.
+
+On m5, median times in seconds for three fresh checked builds and three
+separate rechecks are 0.446 and 0.363 for `owned.hl`, 1.585 and 1.485 for
+`consume.hl`, and 1.020 and 0.937 for `operations.hl`. Each command uses
+the native verifier, a prepared driver and runtime, and all three layouts.
+The times exclude builder startup and synchronization. Other builds can
+run on the same machine.
+
 ## Next steps
 
-1. **Connect the caller to storage.** Start at the text list in
-   [consume.hl](../../tests/verification/consume.hl). Carry the layout,
-   initialized fields and ownership of each value through construction,
-   a loop read and release. Prove the field types and alignment after
-   allocation and resize. Check that the pointer to a field belongs to
-   the same allocation. Keep padding separate from field values.
+1. **Connect direct reads to storage.** Bridge the allocate, copy and free
+   model to the runtime's `realloc`. Recover field types, pointer origins,
+   alignment and values from the same allocation despite padding. Connect
+   the generated reads and release loop to that storage.
 2. **Connect the checker rules.** Prove that the reader gives the checked
    tree and source ranges to the analysis. Cover skipped headers, macros,
    implicit conversions and expressions that do not run. Derive each
@@ -46,10 +79,12 @@ and references held outside an array. The proofs use a single thread.
    failure, callbacks that call back into the array and reference count
    limits. Show when a slice prevents a buffer from moving. Prove that
    the last release runs each required destructor exactly once.
-5. **Measure coverage.** Extend the checker to nested byte array copies
-   and the search and sorting operations. Run it on larger programs and
-   the compiler itself. Record unsupported constructs, false rejections,
-   added rules and the time for fresh and unchanged builds.
+5. **Check the whole driver.** Match anonymous unions to their active tags,
+   declarations to definitions and native calls to contracts. Read the
+   syntax tree in parts while checking every source range and declaration
+   identity. Cover integer expressions alongside owners in `variables.hl`,
+   result propagation in `early_return.hl`, collection iteration in
+   `iteration.hl` and weak references in `heap_weak.hl`.
 6. **Check the whole build.** Include all headers, flags, generated
    helpers, templates, native objects, cached files, mobile entry points
    and the linker. Tie the evidence to the exact executable. Decide when

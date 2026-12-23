@@ -67,9 +67,9 @@ lemma void loop_access(list<char> counter, list<char> guard, list<char> step, li
 
 INDEX_HEAD
     //@ requires true;
-    /*@ ensures (result != 0) == same_index(name_bytes(counter_2.@node.identity@), name_bytes(guard_2.@node.reference_id@),
+    /*@ ensures (result != 0) == (first_2 == load_2 && same_index(name_bytes(counter_2.@node.identity@), name_bytes(guard_2.@node.reference_id@),
         name_bytes(step_2.@node.reference_id@), name_bytes(bound_2.@node.reference_id@), name_bytes(base_2.@node.reference_id@),
-        name_bytes(offset_2.@node.reference_id@)); @*/
+        name_bytes(offset_2.@node.reference_id@))); @*/
 {
 INDEX_BODY
 }
@@ -101,7 +101,7 @@ INITIAL_HEAD
     /*@ ensures result == (name_bytes(node_2.@node.kind@) == "ParmVarDecl" ?
         (borrow_2 || name_bytes(node_2.@node.ty@) == "int64_t" ? 'b' : 'o') :
         name_bytes(node_2.@node.kind@) == "VarDecl" ?
-        (index_2 || name_bytes(callee_2) == "h_slot" || name_bytes(output_2) == "option" ? 'b' : 'o') : 0); @*/
+        (index_2 || name_bytes(callee_2) == "h_slot" || name_bytes(output_2) == "option" || name_bytes(output_2) == "view" ? 'b' : 'o') : 0); @*/
 {
 INITIAL_BODY
 }

@@ -26,7 +26,7 @@ verification-tools:
 	nix build --impure --file tests/verification/verifast.nix -o $(PROOF_DIR)/tools
 endif
 
-VERIFY_JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null | awk '{print $$1 < 8 ? $$1 : 8}')
+VERIFY_JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null | awk '{print ($$1 < 8 ? $$1 : 8)}')
 
 # Keep the parent make's job limit across all verification targets.
 define verify-proofs
@@ -35,18 +35,35 @@ define verify-proofs
 		SUITE=$(1) PROOF_DIR="$(PROOF_DIR)" VERIFAST="$(VERIFAST)"
 endef
 
+.PHONY: verify-layout
+verify-layout:
+	$(CC) -std=c23 -iquote std -fsyntax-only tests/verification/layout.c
+	@set -e; for target in wasm32-wasip1-threads x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu \
+		x86_64-w64-windows-gnu aarch64-w64-windows-gnu arm64-apple-macos x86_64-apple-macos \
+		arm64-apple-ios16.0 arm64-apple-ios16.0-simulator aarch64-linux-android35; do \
+		case "$$target" in \
+			wasm32-*) sizes="-DPROOF_POINTER=4 -DPROOF_LONG=4" ;; \
+			*-windows-*) sizes="-DPROOF_POINTER=8 -DPROOF_LONG=4" ;; \
+			*) sizes="-DPROOF_POINTER=8 -DPROOF_LONG=8" ;; \
+		esac; \
+		echo "layout: $$target"; \
+		"$(or $(HILEN_NATIVE_CLANG),$(HILEN_CLANG),$(OUTPUT_CLANG))" --target="$$target" -isysroot / \
+			-ffreestanding -std=c23 -iquote std $$sizes -fsyntax-only tests/verification/layout.c; \
+	done
+
+verify-array verify-text verify-output: verify-layout
+
 .PHONY: verify-array
 verify-array:
-	$(CC) -std=c23 -iquote std -fsyntax-only tests/verification/layout.c
-	hl tests/verification/array.hl
+	"$(or $(HILEN_TEST_COMPILER),hl)" tests/verification/array.hl
 	+$(call verify-proofs,array)
 	+$(call verify-proofs,padded)
+	+$(call verify-proofs,shared)
 
 .PHONY: verify-text
 verify-text:
-	$(CC) -std=c23 -iquote std -fsyntax-only tests/verification/layout.c
 	"$(or $(HILEN_TEST_COMPILER),hl)" test compiler --filter ownership_rewrites
-	hl tests/verification/array.hl text
+	"$(or $(HILEN_TEST_COMPILER),hl)" tests/verification/array.hl text
 	+$(call verify-proofs,text)
 	+$(call verify-proofs,mixed)
 
@@ -54,7 +71,7 @@ verify-text:
 verify-compiler:
 	mkdir -p $(PROOF_DIR)
 	"$(or $(HILEN_TEST_COMPILER),hl)" c driver > $(PROOF_DIR)/driver.c
-	hl tests/verification/array.hl compiler
+	"$(or $(HILEN_TEST_COMPILER),hl)" tests/verification/array.hl compiler
 	+$(call verify-proofs,compiler)
 
 OUTPUT_CLANG ?= $(shell command -v clang || nix shell nixpkgs\#clang --command which clang)
@@ -69,7 +86,6 @@ ifeq ($(strip $(HILEN_TEST_COMPILER)),)
 endif
 	"$(or $(HILEN_TEST_COMPILER),driver/target/driver)" -O1 $(OUTPUT_CHECKER)
 	$(OUTPUT_PROGRAM) proof
-	$(CC) -std=c23 -iquote std -fsyntax-only tests/verification/layout.c
 	+$(call verify-proofs,comparison)
 	+$(call verify-proofs,output)
 	$(OUTPUT_PROGRAM) proof-edits

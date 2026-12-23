@@ -1,0 +1,72 @@
+import std.file
+
+parameter_type(kind: Text, ty: Text) -> Text {
+    if kind == "words" {
+        return "[Text]"
+    }
+    if kind == "rows" {
+        return "[[Text]]"
+    }
+    if kind == "items" {
+        return "[Item]"
+    }
+    if kind == "numbers" {
+        return "[int64_t]"
+    }
+    if kind == "bytes" or kind == "bytes_ref" {
+        return "[uint8_t]"
+    }
+    ty.clone()
+}
+
+Analysis {
+    parameters(id: I64, sig: Signature) -> Result {
+        node = unit.nodes[id]
+        if node.children.count != sig.inputs.count + 1 {
+            return Err("wrong ownership arity")
+        }
+        row = node.name.clone()
+        for i = 0..sig.inputs.count {
+            param = unit.nodes[node.children[i]]
+            kind = sig.inputs[i]
+            mode = if kind == "bytes_ref" {
+                "change"
+            } else if parameter_action(kind, sig.borrow) == I64('u') {
+                "read"
+            } else {
+                "take"
+            }
+            row += " {mode} {parameter_type(kind, param.ty)} {param.name}"
+        }
+        proof.parameters.append(row)
+        Ok
+    }
+}
+
+ownership_parts(input: Text) -> Result<[Text]> {
+    parts = input.split("\nend ownership\n")
+    if parts.count != 2 or not parts[0].starts_with("ownership 2\n") {
+        return Err("expected ownership version 2 and generated C")
+    }
+    Ok(parts)
+}
+
+Tools {
+    ownership_input(file: Text) -> Result<Text> {
+        if file.ends_with(".hl") or folder_exists(file) {
+            return execute(compiler, ["c" "--ownership" file])
+        }
+        read_file(file)
+    }
+
+    check_ownership(input: Text) -> Result<Certificate> {
+        parts = ownership_parts(input)?
+        cert = validate(parts[1].clone())?
+        rows = cert.parameters.clone()
+        rows += cert.releases.clone()
+        if cert.parameters.is_empty or parts[0] != "ownership 2\n" + rows.sorted.join("\n") {
+            return Err("ownership certificate differs from checked parameters or fields")
+        }
+        Ok(cert)
+    }
+}

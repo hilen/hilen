@@ -1,0 +1,240 @@
+import std.file
+
+Unit {
+    copy_loop(id: I64, template: Text, key: Text) -> Result<Text> {
+        nested = key == "ROWS"
+        name = if nested {
+            "h_copy_U8_list_list"
+        } else {
+            "h_copy_U8_list"
+        }
+        head = "static Array * {name}(Array * value)"
+        read = if nested {
+            "Array * next = ((Array **)value->data)[i];"
+        } else {
+            "uint8_t next = ((uint8_t*)value->data)[i];"
+        }
+        body = if nested {
+            "{read} next = h_copy_U8_list(next);"
+        } else {
+            read.clone()
+        }
+        expected = "{head} \{ if (!value) return NULL; if (value->data) hilen_clones++; Array *out = h_array(); " +
+            "for (int64_t i = 0; i < value->count; i++) \{ {body} h_append(out, &next, sizeof next); } return out; }"
+        code = line(id)
+        if code != expected or raw(id).contains("#") {
+            return Err("unsupported byte copy {name}")
+        }
+        parts = code.split(" \{ ")
+        start = parts[1].replace("NULL", "0")
+        statements = parts[2].split(" } return out;")[0]
+        result = template.replace("{key}_HEAD", head).replace("{key}_START", start)
+        Ok(result.replace("{key}_BODY", statements))
+    }
+}
+
+Analysis {
+    numeric_printer(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        signed = function == "h_print_I64_list"
+        head = "static void {function}(HWriter stream, Array * value)"
+        code = unit.raw(id)
+        if not code.starts_with("{head} \{\n") or code.contains("#") {
+            return Err("unsupported numeric printer")
+        }
+        program = numeric_loop(tools, code, head, "value", "i", signed)?
+        proof.printers.append(tools.prove_function(function.clone(), "numeric", program)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "numeric printer", ["h_char" "h_char" "h_whole" "h_char"])
+    }
+
+    byte_copy(id: I64, tools: Tools) -> Result {
+        if function == "h_copy_U8_list" {
+            byte_helper = id
+        } else {
+            if byte_helper < 0 {
+                return Err("missing byte copy")
+            }
+            template = read_file("{ROOT}/byte-rows.vf")?.replace("@array@", array_fields(tools.directory)?)
+            program = unit.copy_loop(byte_helper, template, "BYTE")?
+            program = unit.copy_loop(id, program, "ROWS")?
+            proof.copies.append(tools.prove_function(function.clone(), "byte-rows", program)?)
+            signatures[function.clone()] = Signature { inputs: ["byte_rows"] output: "byte_rows" borrow: true }
+        }
+        node = unit.nodes[id].clone()
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.tree(unit, id, "byte copy")
+    }
+}
+
+byte_role(ty: Text, body: Text) -> Text {
+    if ty == "Array *(Array *)" and body.contains("h_copy_U8_list(") {
+        if body.contains("while (h_j > 0") {
+            return "ordered"
+        }
+        return "backwards"
+    }
+    if ty == "Array *(Array *, Array *)" and body.contains("h_append(") {
+        return "combined"
+    }
+    if ty == "int32_t (Array *, uint8_t)" {
+        return "includes"
+    }
+    if ty == "Option_I64_2 (Array *, uint8_t)" {
+        return "position"
+    }
+    if ty == "Option_U8 (Array *, uint8_t)" {
+        return "above"
+    }
+    ""
+}
+
+rename_algorithm(code: Text, names: [Text: Text]) -> Result<Text> {
+    if code.contains("\"") or code.contains("'") or code.contains("#") {
+        return Err("unsupported token in byte algorithm")
+    }
+    pattern = regex.compile(`(\.|->)?[[:alpha:]_][[:alnum:]_]*`)?
+    result = ""
+    used: [Text: Text] = [:]
+    at = 0
+    for hit in pattern.find_all(code)? {
+        token = hit.groups[0].value_or("")
+        replacement = names.get(token).value_or(token.clone())
+        if used.contains(replacement) and used[replacement] != token {
+            return Err("ambiguous algorithm name {replacement}")
+        }
+        used[replacement.clone()] = token.clone()
+        if at < hit.start {
+            result += code.part(at, hit.start - 1)
+        }
+        result += replacement
+        at = hit.end
+    }
+    if at < code.size {
+        result += code.part(at, code.size - 1)
+    }
+    Ok(result)
+}
+
+Unit {
+    algorithm_source(id: I64, role: Text) -> Result<Text> {
+        func = nodes[id]
+        names = [func.name.clone(): role.clone() nodes[func.children[0]].name.clone(): "items"]
+        if func.children.count == 3 {
+            names[nodes[func.children[1]].name.clone()] = if role == "combined" {
+                "more"
+            } else {
+                "x"
+            }
+        }
+        block = nodes[func.children.last!]
+        index = if role == "includes" or role == "position" {
+            1
+        } else {
+            0
+        }
+        if block.children.count <= index {
+            return Err("missing algorithm local")
+        }
+        local = descend(block.children[index], ["DeclStmt"])?
+        name = nodes[local].name
+        if nodes[local].kind != "VarDecl" or not regex.compile("(at|t)[0-9]+")?.matches(name)? {
+            return Err("expected generated algorithm local")
+        }
+        if index == 1 {
+            first = descend(block.children[0], ["DeclStmt"])?
+            temp = nodes[first].name
+            if nodes[first].kind != "VarDecl" or not regex.compile("t[0-9]+")?.matches(temp)? {
+                return Err("expected byte search temporary")
+            }
+            names[temp.clone()] = "search_value"
+        }
+        expected = ["ordered": "t1" "backwards": "t3" "includes": "at6" "position": "at9" "above": "t14" "combined": "t17"]
+        names[name.clone()] = expected[role].clone()
+        if names.keys.count != func.children.count + index + 1 {
+            return Err("ambiguous byte algorithm bindings")
+        }
+        code = raw(id).lines.filter(not a.starts_with("#line ")).join("\n")
+        rename_algorithm(code, names)
+    }
+}
+
+Analysis {
+    byte_algorithm(id: I64, role: Text) -> Result {
+        node = unit.nodes[id].clone()
+        if function.starts_with("h_") or not unit.line(id).starts_with("static ") {
+            return Err("unsupported byte algorithm declaration")
+        }
+        sig = Signature { inputs: ["bytes"] output: "bytes" borrow: true }
+        if role == "combined" {
+            sig.inputs.append("bytes")
+        } else if role != "ordered" and role != "backwards" {
+            sig.inputs.append("int")
+            results = ["includes": "bool" "position": "position" "above": "option"]
+            sig.output = results[role].clone()
+        }
+        if node.children.count != sig.inputs.count + 1 {
+            return Err("wrong byte algorithm signature")
+        }
+        parameters(id, sig)?
+        signatures[function.clone()] = sig
+        if not algorithms.contains(role) {
+            algorithms[role.clone()] = []
+        }
+        algorithms[role].append(id)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.tree(unit, id, "byte algorithm")
+    }
+
+    prove_algorithms(tools: Tools) -> Result {
+        lines: [Text] = []
+        if algorithms.contains("above") {
+            if not unit.layouts.contains("Option_U8") {
+                return Err("missing byte option layout")
+            }
+            lines.append(unit.raw(unit.layouts["Option_U8"]) + ";")
+        }
+        if algorithms.contains("position") {
+            if not unit.layouts.contains("Option_I64_2") {
+                return Err("missing index option layout")
+            }
+            lines.append(unit.raw(unit.layouts["Option_I64_2"]) + ";")
+        }
+        if byte_helper >= 0 {
+            lines.append(unit.raw(byte_helper))
+        } else if algorithms.contains("ordered") or algorithms.contains("backwards") {
+            return Err("missing byte copy")
+        }
+        roles = algorithms.keys.sorted
+        for role in roles {
+            ids = algorithms[role]
+            body = unit.algorithm_source(ids[0], role)?
+            for i = 1..ids.count {
+                if unit.algorithm_source(ids[i], role)? != body {
+                    return Err("different implementations for {role}")
+                }
+            }
+            lines.append(body)
+        }
+        verified = tools.generated_proof(unit.nodes[algorithms[roles[0]][0]].name.clone(), "operations", lines.join("\n"))?
+        for role in roles {
+            for id in algorithms[role] {
+                entry = verified.clone()
+                entry.function = unit.nodes[id].name.clone()
+                proof.algorithms.append(entry)
+            }
+        }
+        Ok
+    }
+}
+
+numeric_loop(tools: Tools, code: Text, head: Text, list: Text, index: Text, signed: Bool) -> Result<Text> {
+    template = read_file("{ROOT}/numeric.vf")?.replace("@array@", array_fields(tools.directory)?)
+    template = if signed {
+        template.replace("@type@", "int64_t").replace("@width@", "8").replace("@signed@", "true")
+    } else {
+        template.replace("@type@", "uint8_t").replace("@width@", "1").replace("@signed@", "false")
+    }
+    template = template.replace("@list@", list).replace("@index@", index)
+    indexed_loop("\n{code}\n", template, "PRINT", head, index)
+}

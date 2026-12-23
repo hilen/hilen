@@ -209,6 +209,10 @@ read_children(reader: JsonReader, nodes: [Node], declarations: Declarations, dep
     Ok(children)
 }
 
+omitted_declaration(depth: I64, included: Bool, offset: I64, implicit: Bool, kind: Text) -> Bool {
+    depth == 1 and (included or offset < 0 and implicit and kind == "TypedefDecl")
+}
+
 read_node(reader: JsonReader, nodes: [Node], declarations: Declarations, depth: I64) -> Result<I64> {
     open_object(reader)?
     node = Node {}
@@ -237,7 +241,7 @@ read_node(reader: JsonReader, nodes: [Node], declarations: Declarations, depth: 
             }
         } else if depth == 1 and loc.included and (key != "type" or node.kind != "FunctionDecl" and node.kind != "TypedefDecl") {
             reader.skip?
-        } else if depth == 1 and key == "inner" and loc.offset < 0 and implicit and node.kind == "TypedefDecl" {
+        } else if key == "inner" and omitted_declaration(depth, loc.included, loc.offset, implicit, node.kind) {
             reader.skip?
         } else if key == "range" {
             read_range(reader, node)?
@@ -245,7 +249,7 @@ read_node(reader: JsonReader, nodes: [Node], declarations: Declarations, depth: 
             node.operator = reader.quoted?
         } else if key == "castKind" {
             node.cast = reader.quoted?
-        } else if key == "referencedDecl" {
+        } else if key == "referencedDecl" or key == "field" and node.kind == "InitListExpr" {
             read_reference(reader, node)?
         } else if key == "previousDecl" {
             node.previous = reader.quoted?
@@ -257,8 +261,10 @@ read_node(reader: JsonReader, nodes: [Node], declarations: Declarations, depth: 
         } else if key == "isPostfix" {
             node.postfix = reader.peek == 't'
             reader.skip?
-        } else if key == "value" and node.kind == "IntegerLiteral" {
+        } else if key == "value" and (node.kind == "IntegerLiteral" or node.kind == "StringLiteral") {
             node.literal = reader.quoted?
+        } else if key == "fixedUnderlyingType" and node.kind == "EnumDecl" {
+            node.ty = read_type(reader)?
         } else if key == "type" {
             node.ty = read_type(reader)?
         } else if key == "inner" {
@@ -275,13 +281,14 @@ read_node(reader: JsonReader, nodes: [Node], declarations: Declarations, depth: 
             decl = Declaration {}
             record_declaration(node, decl)
             declarations.functions[node.identity.clone()] = decl
-        } else if loc.included and node.kind == "TypedefDecl" and (node.name == "size_t" or node.name == "Array") {
+        } else if loc.included and node.kind == "TypedefDecl" and
+            ["size_t" "Array" "int32_t" "__int32_t"].contains(node.name) {
             if node.ty.is_empty or declarations.aliases.contains(node.name) and declarations.aliases[node.name] != node.ty {
                 return Err("invalid header alias {node.name}")
             }
             declarations.aliases[node.name.clone()] = node.ty.clone()
         }
-        if loc.included or loc.offset < 0 and implicit and node.kind == "TypedefDecl" {
+        if omitted_declaration(depth, loc.included, loc.offset, implicit, node.kind) {
             return Ok(-1)
         }
         if loc.offset < 0 {
@@ -342,7 +349,32 @@ implicit_child(parent: Text, child: Text, position: I64) -> Bool {
     if position != 0 {
         return false
     }
-    parent == "TypedefDecl" and child == "ElaboratedType" or parent == "ElaboratedType" and child == "RecordType"
+    parent == "TypedefDecl" and child == "ElaboratedType" or
+        parent == "ElaboratedType" and (child == "RecordType" or child == "EnumType")
+}
+
+node_end(total: I64, first: I64, width: I64, last: I64, size: I64, included: Bool, root: Bool) -> I64 {
+    if included {
+        return -2
+    }
+    if first == -1 and width == 0 and last == -1 and size == 0 {
+        return -1
+    }
+    if root {
+        return -2
+    }
+    after = range_end(total, first, width, last, size)
+    if after < 0 {
+        return -2
+    }
+    after
+}
+
+contained_child(parent: Text, child: Text, position: I64, root: Bool, first: I64, after: I64, start: I64, end: I64) -> Bool {
+    if end == -1 {
+        return implicit_child(parent, child, position)
+    }
+    end >= 0 and (root or start >= first and end <= after)
 }
 
 valid_structure(nodes: [Node], starts: [I64]) -> Bool {
@@ -366,8 +398,10 @@ Unit {
     declarations: Declarations = Declarations {}
     fields: [Text: Text] = [:]
     layouts: [Text: I64] = [:]
+    records: [Text: FieldRecord] = [:]
+    enums: [Text: I64] = [:]
     trusted: [Text] = []
-    drop_prototype: I64 = -1
+    prototypes: [Text: I64] = [:]
 }
 
 Unit {
@@ -382,21 +416,18 @@ Unit {
         ends: [I64] = []
         for id = 0..nodes.count {
             node = nodes[id]
-            unlocated = node.begin.offset == -1 and node.begin.size == 0 and node.end.offset == -1 and node.end.size == 0
-            after = -1
-            if not unlocated {
-                after = range_end(source.size, node.begin.offset, node.begin.size, node.end.offset, node.end.size)
-                if after < 0 or node.begin.included or node.end.included or id == root {
-                    return Err("invalid source range for {node.kind} at node {id}")
-                }
+            after = node_end(source.size, node.begin.offset, node.begin.size, node.end.offset, node.end.size,
+                node.begin.included or node.end.included, id == root)
+            if after < -1 {
+                return Err("invalid source range for {node.kind} at node {id}")
             }
             for position = 0..node.children.count {
                 child = node.children[position]
-                if ends[child] < 0 {
-                    if not implicit_child(node.kind, nodes[child].kind, position) {
+                if not contained_child(node.kind, nodes[child].kind, position, id == root, node.begin.offset,
+                    after, nodes[child].begin.offset, ends[child]) {
+                    if ends[child] < 0 {
                         return Err("unlocated child of {node.kind} at node {child}")
                     }
-                } else if id != root and (nodes[child].begin.offset < node.begin.offset or ends[child] > after) {
                     return Err("child outside source range at node {id}")
                 }
             }
@@ -419,6 +450,39 @@ Unit {
         value.lines.filter(not a.starts_with("#line ")).map(a.trim.clone()).filter(not a.is_empty).join(" ")
     }
 
+    check_enum(id: I64, alias: I64) -> Result {
+        node = nodes[id].clone()
+        name = node.name
+        width = node.ty
+        decl = nodes[alias]
+        if name.is_empty or enums.contains(name) or not ["uint8_t" "uint32_t"].contains(width) or
+            node.children.is_empty or width == "uint8_t" and node.children.count > 256 or
+            decl.kind != "TypedefDecl" or decl.name != name or decl.ty != "enum {name}" or
+            decl.begin.offset + 8 != node.begin.offset or decl.children.count != 1 {
+            return Err("unsupported enum {name}")
+        }
+        tag = nodes[decl.children[0]]
+        if tag.kind != "ElaboratedType" or tag.children.count != 1 or
+            nodes[tag.children[0]].kind != "EnumType" or nodes[tag.children[0]].ty != decl.ty {
+            return Err("incorrect enum alias {name}")
+        }
+        members: [Text] = []
+        for child in node.children {
+            item = nodes[child]
+            if item.kind != "EnumConstantDecl" or item.ty != width or not item.children.is_empty or
+                item.name.is_empty or members.contains(item.name) {
+                return Err("unsupported enum member in {name}")
+            }
+            members.append(item.name.clone())
+        }
+        layout = raw(alias).lines.filter(not a.starts_with("#line ")).join("\n")
+        if layout != "typedef enum {name} : {width} \{\n    {members.join(",\n    ")}\n} {name}" {
+            return Err("incorrect enum layout {name}")
+        }
+        enums[name.clone()] = alias
+        Ok
+    }
+
     parse(dump: Text) -> Result {
         reader = JsonReader { text: dump at: 0 }
         root = read_node(reader, nodes, declarations, 0)?
@@ -428,12 +492,23 @@ Unit {
         }
         structure?
         known = contracts
+        shapes: [Text: FieldRecord] = [:]
+        for shape in field_records(source.lines.filter(not a.starts_with("#line ")))? {
+            shapes[shape.name.clone()] = shape.clone()
+        }
         names = Set<Text>()
         top = nodes[root].children.clone()
         for i = 0..top.count {
             id = top[i]
             node = nodes[id].clone()
             name = node.name.clone()
+            if node.kind == "EnumDecl" {
+                if i + 1 >= top.count {
+                    return Err("incomplete enum")
+                }
+                check_enum(id, top[i + 1])?
+                continue
+            }
             if node.kind == "RecordDecl" {
                 if i + 1 >= top.count or node.children.is_empty {
                     return Err("incomplete record")
@@ -445,26 +520,45 @@ Unit {
                 for field in node.children {
                     declarations.member(name, nodes[field])?
                 }
+                if not known.contains(name) {
+                    layout = (raw(alias) + ";").lines.filter(not a.starts_with("#line ")).join("\n")
+                    if not shapes.contains(name) or shapes[name].layout != layout or shapes[name].members.keys.count != node.children.count {
+                        return Err("unsupported record {name}")
+                    }
+                    for field in node.children {
+                        member = nodes[field]
+                        if shapes[name].members.get(member.name).value_or("") != member.ty {
+                            return Err("incorrect field type in {name}")
+                        }
+                    }
+                    records[name.clone()] = shapes[name].clone()
+                    layouts[name] = alias
+                    continue
+                }
                 payload = nodes[node.children.last!].clone()
                 if payload.kind != "FieldDecl" or not regex.compile("f[0-9]+")?.matches(payload.name)? and
-                    not (name == "Item" and payload.name == "name") {
+                    not (name == "Item" and payload.name == "name" or name == "Note" and payload.name == "text") {
                     return Err("unsupported payload")
                 }
                 fields[name.clone()] = payload.name.clone()
                 layouts[name] = alias
                 continue
             }
-            if name == "Item_drop" and node.kind == "FunctionDecl" {
-                if drop_prototype < 0 and line(id) == "static void Item_drop(Item self)" and node.ty == "void (Item)" {
-                    drop_prototype = id
+            if ["Item_drop" "Note_clone" "Note_drop"].contains(name) and node.kind == "FunctionDecl" {
+                record = name.split("_")[0]
+                if not prototypes.contains(name) and line(id) == "static void {name}({record} self)" and node.ty == "void ({record})" {
+                    prototypes[name.clone()] = id
                     continue
                 }
-                if drop_prototype < 0 or nodes[drop_prototype].identity != node.previous or node.ty != "void (Item)" {
-                    return Err("unmatched item drop declaration")
+                if not prototypes.contains(name) or nodes[prototypes[name]].identity != node.previous or node.ty != "void ({record})" {
+                    return Err("unmatched hook declaration {name}")
                 }
             }
             if not names.insert(name.clone()) {
                 return Err("duplicate declaration {name}")
+            }
+            if records.contains(name) and layouts[name] == id or enums.get(name).value_or(-1) == id {
+                continue
             }
             if known.contains(name) {
                 expected = known[name].clone()
@@ -482,8 +576,10 @@ Unit {
         if not names.contains("main") or not names.contains("hilen_main") {
             return Err("missing entry")
         }
-        if drop_prototype >= 0 and not names.contains("Item_drop") {
-            return Err("missing item drop definition")
+        for hook in prototypes.keys {
+            if not names.contains(hook) {
+                return Err("missing hook definition {hook}")
+            }
         }
         Ok
     }

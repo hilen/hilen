@@ -1,0 +1,29 @@
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+
+void h_stop(const char *file, int line, const char *format, const char *message, int64_t a, int64_t b, int64_t c);
+    //@ requires true;
+    //@ ensures false;
+
+@arithmetic@
+
+static int64_t scalar_input(int64_t value)
+    //@ requires true;
+    //@ ensures true;
+{
+    return value;
+}
+
+void hilen_print_int64_line(int64_t value);
+    //@ requires true;
+    //@ ensures true;
+void hilen_print_bool_line(int32_t value);
+    //@ requires true;
+    //@ ensures true;
+
+#define h_text(s) (s)
+#define h_view(s) (s)
+void hilen_print_text_line(const char *text);
+    //@ requires [_]string(text, ?data);
+    //@ ensures true;

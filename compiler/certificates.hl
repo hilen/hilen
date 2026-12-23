@@ -1,0 +1,73 @@
+certificate_mode(changes: Bool, resource: Bool, param: I64, takes: [I64]) -> AccessMode {
+    if changes {
+        return AccessMode.Change
+    }
+    if resource {
+        for owner in takes {
+            if owner == param {
+                return AccessMode.Take
+            }
+        }
+    }
+    AccessMode.Read
+}
+
+CEmitter {
+    certificate_type(ty: I64) -> Text {
+        item = program.types[ty].element
+        if item >= 0 and program.types[ty].family != "Set" {
+            return "[{certificate_type(item)}]"
+        }
+        type_name(ty)
+    }
+
+    certify_parameters(id: I64) {
+        row = symbol_name(id)
+        for param in program.functions[id].params {
+            ty = program.locals[param].ty
+            access = certificate_mode(changed(param), owning.contains(ty), param, program.ownership.takes)
+            mode = access {
+                Change "change"
+                Take "take"
+                Read "read"
+            }
+            row += " {mode} {certificate_type(ty)} {local_symbol(param)}"
+        }
+        ownership_rows.append(row)
+    }
+}
+
+CEmitter {
+    certify_fields(ty: I64) {
+        item = program.types[ty].clone()
+        if item.parent >= 0 or item.c_options.contains("drop") {
+            return
+        }
+        name = "drop_{type_name(ty)}"
+        if not item.payloads.is_empty {
+            row = "{name} variant"
+            for tag = 0..item.payloads.count {
+                for field in item.payloads[tag] {
+                    inner = program.locals[field].ty
+                    if owning.contains(inner) {
+                        row += " {case_name(ty, tag)} f{field} {helper("drop", inner)}"
+                    }
+                }
+            }
+            ownership_rows.append(row)
+            return
+        }
+        row = if item.destructor >= 0 {
+            "{name} hook {symbol_name(item.destructor)}"
+        } else {
+            "{name} fields"
+        }
+        for field in item.fields {
+            inner = program.locals[field].ty
+            if owning.contains(inner) {
+                row += " {member_name(field)} {helper("drop", inner)}"
+            }
+        }
+        ownership_rows.append(row)
+    }
+}

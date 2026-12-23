@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <string.h>
 //@ #include <listex.gh>
+//@ #include <nat.gh>
 //@ #include <ghost_cells.gh>
 
 #define HILEN_CALL
@@ -35,15 +36,9 @@ static char hilen_empty_text[1] = {0};
 int64_t hilen_live;
 int64_t hilen_clones;
 
-/*@
-predicate text_slot(void *slot; char *p, int n, HStorage *owner) =
-    struct_Text_padding(slot) &*& struct_TextView_padding(&((Text *)slot)->view) &*&
-    ((Text *)slot)->view.bytes |-> p &*& ((Text *)slot)->view.length |-> n &*&
-    ((Text *)slot)->owner |-> owner;
+@text_list@
 
-predicate last_owner(HStorage *s; int cap) =
-    s->capacity |-> cap &*& malloc_block(s, sizeof(HStorage) + cap + 1) &*&
-    chars_((char *)(s + 1), cap + 1, _);
+/*@
 
 predicate references(HStorage *s; int n) =
     s == 0 ? n == 0 : s->refs |-> n &*& 0 < n &*& n <= SIZE_MAX;
@@ -67,17 +62,19 @@ predicate editable(char *p, int n, HStorage *s, int offset; int refs, int cap, l
         chars_(p + n, cap + 1 - n - offset, _)
     : offset == 0 &*& cap == 0);
 
-predicate addition(char *p, int n, list<char> xs, char *bytes, int added; list<char> ys) =
-    added == 0 ? ys == nil : bytes == p ? added == n &*& ys == xs : chars(bytes, added, ys);
+predicate addition(char *p, int n, list<char> xs, char *bytes, int added, int start; list<char> ys) =
+    added == 0 ? ys == nil :
+    start == -1 ? chars(bytes, added, ys) :
+    0 <= start &*& start + added <= n &*& bytes == p + start &*& ys == take(added, drop(start, xs));
 
 predicate appended(Text *text, char *p, int n, HStorage *old, int off, int r, int cap,
-                   list<char> xs, char *bytes, int added, list<char> ys, int k;) =
+                   list<char> xs, char *bytes, int added, int start, list<char> ys, int k;) =
     (added == 0 ? text_slot(text, p, n, old) &*& editable(p, n, old, off, r, cap, xs) &*&
-                hilen_live |-> k &*& addition(p, n, xs, bytes, added, ys) :
+                hilen_live |-> k &*& addition(p, n, xs, bytes, added, start, ys) :
             text_slot(text, ?q, n + added, ?s) &*& block(s, 1, ?size) &*& q == (char *)(s + 1) &*&
             n + added <= size &*& chars(q, n + added, append(xs, ys)) &*&
             character((char *)q + n + added, 0) &*& chars_((char *)q + n + added + 1, size - n - added, _) &*&
-            (p == bytes ? true : chars(bytes, added, ys)) &*&
+            (start == -1 ? chars(bytes, added, ys) : true) &*&
             (r == 1 ? hilen_live |-> k :
                 hilen_live |-> k + 1 &*& chars(p, n, xs) &*& references(old, r == 0 ? 0 : r - 1)));
 
@@ -92,16 +89,6 @@ predicate owned(Text text, list<char> xs;) =
     (text.view.length == 0 ? text.owner == 0 :
         block(text.owner, 1, text.view.length) &*& text.view.bytes == (char *)(text.owner + 1) &*&
         chars(text.view.bytes, text.view.length, xs) &*& character((char *)text.view.bytes + text.view.length, 0));
-
-// A split can give every slot a reference to the same storage.
-predicate texts(Text *p, int n, HStorage *shared; int cost) =
-    0 <= n &*&
-    (n == 0 ? cost == 0 :
-        text_slot(p, _, _, ?s) &*&
-        (shared != 0 ? s == shared :
-            s == 0 ? true : s->refs |-> 1 &*& last_owner(s, _)) &*&
-        texts(p + 1, n - 1, shared, ?rest) &*& rest >= 0 &*&
-        cost == rest + (s == 0 || (shared != 0 && n > 1) ? 0 : 1));
 
 predicate releasing(Text *p, int n, HStorage *shared, int cost) =
     texts(p, n, shared, cost) &*& cost >= 0 &*&
@@ -127,10 +114,6 @@ lemma void prepare_views(Text *p, int n, HStorage *owner)
     }
     close texts(p, n, owner, owner == 0 || n == 0 ? 0 : 1);
 }
-
-predicate header(Array *a; Array *parent, int capacity, void *data, int count) =
-    malloc_block_Array(a) &*& a->owner |-> parent &*& a->count |-> count &*&
-    a->data |-> data &*& a->capacity |-> capacity;
 
 predicate pending(Array *a, Array *root, int refs, int left) =
     root != 0 &*& refs > 0 &*& 0 <= left &*& left < INT64_MAX &*&
@@ -201,6 +184,7 @@ void free(void *data);
     /*@ requires sizeof(HStorage) < SIZE_MAX &*& length >= 0 &*&
             hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
     /*@ ensures result.view.bytes == 0 ?
+            (length > 0 || result.view.bytes == hilen_empty_text) &*&
             result.owner == 0 &*& result.view.length == 0 &*& hilen_live |-> k :
             writable(result, length) &*& hilen_live |-> (length == 0 ? k : k + 1); @*/
 before payload(storage)[length] => open block(storage, 1, length);
@@ -334,6 +318,7 @@ before h_drop_text(*slot) => assert texts(slot + 1, n - i - 1, shared, ?rest);
 before h_drop_text(*slot) => int count = shared != 0 ? n - i : s == 0 ? 0 : 1;
 before h_drop_text(*slot) => close references(s, count);
 before h_drop_text(*slot) => if (count == 1) { open last_owner(s, _); }
+before h_drop_text(*slot) => text_field_origins(p, i);
 before h_drop_text(*slot) => open text_slot(slot, data, len, s);
 after h_drop_text(*slot); => {
 after h_drop_text(*slot); =>     close text_slot(slot, data, len, s);
@@ -409,18 +394,20 @@ before Text t6 => if (t5.view.bytes == 0) { chars_zero(); }
 @@HILEN_CALL void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added)
     /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(text, ?p, ?n, ?old) &*&
             editable(p, n, old, ?off, ?r, ?cap, ?xs) &*& 0 <= added &*&
-            addition(p, n, xs, bytes, added, ?ys) &*&
+            addition(p, n, xs, bytes, added, ?start, ?ys) &*&
             hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
-    //@ ensures appended(text, p, n, old, off, r, cap, xs, bytes, added, ys, k);
+    //@ ensures appended(text, p, n, old, off, r, cap, xs, bytes, added, start, ys, k);
 before if (added < 0 => open text_slot(text, p, n, old);
 before if (added < 0 => open editable(p, n, old, off, r, cap, xs);
 before if (added < 0 => open references(old, r);
-before if (added < 0 => open addition(p, n, xs, bytes, added, ys);
+before if (added < 0 => open addition(p, n, xs, bytes, added, start, ys);
 before if (text->view.length) => open block(storage, 1, capacity < 32 ? 32 : capacity);
 before if (text->view.length) => chars__split((char *)(storage + 1), n);
 before if (text->view.length) => if (n == 0) { switch (xs) { case nil: case cons(x, tail): } open chars_((char *)(storage + 1), 0, _); }
-before payload(storage)[length] => if (n > 0) { chars_join((char *)(storage + 1)); }
 before memmove => if (n == 0 && storage == old) { open chars(p, 0, xs); }
+before memmove => if (start >= 0) { if (start > 0) { chars_split(p, start); } if (start + added < n) { chars_split((char *)bytes, added); } else { take_length(drop(start, xs)); } }
+before payload(storage)[length] => if (start >= 0) { if (start + added < n) { chars_join((char *)bytes); } if (start > 0) { chars_join(p); } }
+before payload(storage)[length] => if (n > 0) { chars_join((char *)(storage + 1)); }
 before if (storage != text->owner) => if (r == 1 && off != 0) { chars_chars__join((char *)p); chars__join((char *)(old + 1)); }
 
 @@HILEN_CALL Text Text_add(TextView first, TextView second)
@@ -448,16 +435,16 @@ after memcpy(into + first.length, second.bytes, (size_t)second.length); => if (f
 @@HILEN_CALL void Text_add_assign(Text *text, TextView piece)
     /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(text, ?p, ?n, ?old) &*&
             editable(p, n, old, ?off, ?r, ?cap, ?xs) &*& 0 <= piece.length &*&
-            addition(p, n, xs, piece.bytes, piece.length, ?ys) &*&
+            addition(p, n, xs, piece.bytes, piece.length, ?start, ?ys) &*&
             hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
-    //@ ensures appended(text, p, n, old, off, r, cap, xs, piece.bytes, piece.length, ys, k);
+    //@ ensures appended(text, p, n, old, off, r, cap, xs, piece.bytes, piece.length, start, ys, k);
 
 @@static inline void h_add(Text *dest, Text text)
     /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(dest, ?p, ?n, ?old) &*&
             editable(p, n, old, ?off, ?r, ?cap, ?xs) &*& 0 <= text.view.length &*&
-            addition(p, n, xs, text.view.bytes, text.view.length, ?ys) &*&
+            addition(p, n, xs, text.view.bytes, text.view.length, ?start, ?ys) &*&
             hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
-    //@ ensures appended(dest, p, n, old, off, r, cap, xs, text.view.bytes, text.view.length, ys, k);
+    //@ ensures appended(dest, p, n, old, off, r, cap, xs, text.view.bytes, text.view.length, start, ys, k);
 
 @@HILEN_CALL TextView Text_part_view(TextView text, int64_t from, int64_t to)
     /*@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= text.length &*&

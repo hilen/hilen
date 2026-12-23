@@ -1,3 +1,29 @@
+plain_source(bytes: [U8]) -> Bool {
+    quote = 0
+    escaped = false
+    previous = 0
+    for byte in bytes {
+        if quote != 0 {
+            if byte == 10 {
+                return false
+            }
+            if escaped {
+                escaped = false
+            } else if byte == 92 {
+                escaped = true
+            } else if I64(byte) == quote {
+                quote = 0
+            }
+        } else if byte == 34 or byte == 39 {
+            quote = I64(byte)
+        } else if previous == '/' and (byte == '/' or byte == '*') or previous == '%' and byte == ':' {
+            return false
+        }
+        previous = I64(byte)
+    }
+    quote == 0
+}
+
 whitespace(bytes: [U8]) -> Bool {
     for byte in bytes {
         if byte != 9 and byte != 10 and byte != 32 {
@@ -89,6 +115,26 @@ Coverage {
     inventory: Inventory = Inventory {}
 }
 
+conversion_allowed(cast: Text, input: Text, output: Text, children: I64) -> Bool {
+    if children != 1 or input == "" or output == "" {
+        return false
+    }
+    if cast == "LValueToRValue" {
+        return input == output
+    }
+    if cast == "NoOp" {
+        return input == output or input == "char *" and output == "const char *" or
+            input == "HilenPart *" and output == "const HilenPart *"
+    }
+    if cast == "IntegralToBoolean" {
+        return output == "bool" and (input == "int" or input == "int32_t")
+    }
+    if cast == "BitCast" {
+        return input == "void *" or output == "void *" or output == "const void *"
+    }
+    cast == "ArrayToPointerDecay" or cast == "FunctionToPointerDecay" or cast == "IntegralCast" or cast == "NullToPointer"
+}
+
 Unit {
     callee(id: I64) -> Result<Text> {
         call = nodes[id]
@@ -105,6 +151,12 @@ Unit {
                         ty = nodes[call.children[i]].ty.clone()
                         if ty == "struct Array *" and declarations.aliases.get("Array").value_or("") == "struct Array" {
                             ty = "Array *"
+                        }
+                        if target.reference == "hilen_print_bool_line" and ty == "int" {
+                            alias = declarations.aliases.get("int32_t").value_or("")
+                            if alias == "int" or alias == "__int32_t" and declarations.aliases.get(alias).value_or("") == "int" {
+                                ty = "int32_t"
+                            }
                         }
                         inputs.append(ty)
                     }
@@ -150,11 +202,16 @@ Unit {
             return Ok(node.operator.clone())
         }
         if node.kind == "ImplicitCastExpr" or node.kind == "CStyleCastExpr" {
-            if not ["ArrayToPointerDecay" "BitCast" "FunctionToPointerDecay" "IntegralCast"
-                "LValueToRValue" "NoOp" "NullToPointer" "IntegralToBoolean"].contains(node.cast) {
-                return Err("unsupported cast {node.cast}")
+            if node.children.is_empty or not conversion_allowed(node.cast, nodes[node.children[0]].ty, node.ty, node.children.count) {
+                return Err("unsupported cast {node.cast} to {node.ty}")
             }
             return Ok("{node.cast} {node.ty}")
+        }
+        if node.kind == "UnaryExprOrTypeTraitExpr" {
+            if node.name != "sizeof" or node.children.count > 1 {
+                return Err("unsupported unevaluated operand")
+            }
+            return Ok("")
         }
         if node.kind == "DeclRefExpr" {
             return Ok("{node.reference_kind} {node.reference}")
@@ -164,9 +221,10 @@ Unit {
             return Ok("{node.name} {node.ty}".trim.clone())
         }
         if ["TranslationUnitDecl" "RecordDecl" "TypedefDecl" "ElaboratedType" "RecordType" "FieldDecl"
+            "EnumDecl" "EnumConstantDecl" "EnumType"
             "FunctionDecl" "CompoundStmt" "IntegerLiteral" "CharacterLiteral" "CXXBoolLiteralExpr"
             "ConstantExpr" "ParenExpr" "IfStmt" "ForStmt" "DeclStmt" "SwitchStmt" "CaseStmt"
-            "UnaryExprOrTypeTraitExpr" "BreakStmt" "ContinueStmt"].contains(node.kind) {
+            "BreakStmt" "ContinueStmt"].contains(node.kind) {
             return Ok("")
         }
         Err("unsupported syntax node {node.kind} at {node.begin.offset}")
@@ -180,7 +238,7 @@ Coverage {
         }
         if stop > next {
             for line in source.part(next, stop - 1).lines {
-                if not whitespace(line.bytes) and include_kind(line) == 0 and not line_directive(line.bytes) {
+                if not whitespace(line.bytes) and include_kind(line) == 0 and not line_directive(line.bytes) and not driver_imports.contains(line) {
                     return Err("unaccounted source at {next}: {line}")
                 }
             }
@@ -209,7 +267,16 @@ Coverage {
                 return Err("unexpected empty syntax node")
             }
         } else {
-            detail = unit.operation(id)?
+            detail = if (scope == "byte algorithm" or scope == "scalar") and node.kind == "WhileStmt" {
+                ""
+            } else if scope == "scalar" and node.kind == "BinaryOperator" and (node.operator == "<=" or node.operator == ">=") {
+                node.operator.clone()
+            } else if scope == "byte algorithm" and (node.kind == "BinaryOperator" and node.operator == ">=" or
+                    node.kind == "UnaryOperator" and node.operator == "-") {
+                node.operator.clone()
+            } else {
+                unit.operation(id)?
+            }
             if not detail.is_empty {
                 inventory.operations.append(Operation { node: id offset: node.begin.offset kind: node.kind.clone() detail: detail scope: scope.clone() })
             }
@@ -260,17 +327,22 @@ Coverage {
         value = text.clone()
         expected: [Text] = []
         if node.kind == "DeclStmt" {
-            value = text.split(" = ")[1].clone()
+            parts = text.split(" = ")
+            value = parts.slice(1, parts.count - 1).join(" = ")
         }
         if node.kind == "ReturnStmt" and value.starts_with("return h_copy_text(") {
             expected = ["h_copy_text"]
         }
         if node.kind == "CallExpr" or node.kind == "DeclStmt" {
             head = value.split("(")[0]
-            if head == "h_push" {
+            if value.starts_with(`(Note){.drop_refs = h_drop_counter()`) {
+                expected = ["h_drop_counter"]
+            } else if head == "h_push" {
                 expected = ["Array_push"]
                 if value.starts_with("h_push(Item, ") {
                     expected = ["h_drop_counter" "h_copy_text" "Array_push"]
+                } else if value.starts_with("h_push(Array *, ") and value.contains(", h_take_array(") {
+                    expected = ["h_view" "Text_bytes" "h_take_array" "Array_push"]
                 }
                 after = node.begin.offset + text.size
             } else if head == "h_list" {
@@ -281,6 +353,8 @@ Coverage {
                 expected = ["h_Text_part_at"]
             } else if head == "hilen_print_text_line" {
                 expected = ["h_view" "hilen_print_text_line"]
+            } else if head == "hilen_print_parts" {
+                expected = ["h_view" "h_count" "hilen_print_parts"]
             } else if head == "h_item" {
                 expected = ["h_slot"]
             } else if head == "h_take_array" {
@@ -289,8 +363,10 @@ Coverage {
                 expected = ["Text_drop"]
             } else if head == "h_retain_text" {
                 expected = ["Text_retain"]
-            } else if head == "hilen_print_bool_line" {
+            } else if head == "hilen_print_bool_line" and value.split("(").count == 3 {
                 expected = [value.split("(")[1].clone() head.clone()]
+            } else if (head == "h_print_Option_I64_2" or head == "h_print_Option_U8") and value.split("(").count == 3 {
+                expected = [value.split("(")[1].split(", ")[1].clone() head.clone()]
             } else if value.contains("(") and not head.is_empty {
                 expected = [head.clone()]
             }

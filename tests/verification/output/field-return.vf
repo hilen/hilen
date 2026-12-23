@@ -1,0 +1,18 @@
+
+@head@
+    /*@ requires reference(@arg@.@field@.bytes, @arg@.@field@.size, @arg@.@field@.owner, ?@cost@) &*&
+        0 <= @cost@ &*& hilen_live |-> ?@k@ &*& 0 <= @k@; @*/
+    /*@ ensures reference(result.bytes, result.size, result.owner, @cost@) &*& hilen_live |-> @k@ &*&
+        result.bytes == @arg@.@field@.bytes &*& result.size == @arg@.@field@.size &*&
+        result.owner == @arg@.@field@.owner; @*/
+{
+    @type@ *@address@ = &@arg@;
+    //@ open_points_to(@address@);
+@read@
+    Text @empty_text@ = {0, 0, 0};
+@clear@
+    //@ close_points_to(@address@);
+    //@ close reference(0, 0, 0, 0);
+@drop@
+@return@
+}

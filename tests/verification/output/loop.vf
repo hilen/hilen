@@ -20,7 +20,7 @@ lemma void preserve_reads(int state, list<int> prior, list<int> current, list<in
                 case cons(p, ps):
                     if (e == 'o' || e == 'r') { preserve_reads(OWNED, ps, rest, after); }
                     else if (e == 'b') { preserve_reads(VIEW, ps, rest, after); }
-                    else if (e == 'u') { preserve_reads(state, ps, rest, after); }
+                    else if (e == 'u' || e == 'm') { preserve_reads(state, ps, rest, after); }
                     else if (e == 'z' || state == CLEARED) { preserve_reads(CLEARED, ps, rest, after); }
                     else { preserve_reads(SPENT, ps, rest, after); }
             }
@@ -107,6 +107,32 @@ lemma void replay_loop(list<int> prior, list<list<int> > paths, list<int> after)
     conserve(EMPTY, append(prior, append(iterations(prior, paths), after)));
 }
 
+lemma void allow_read_before_exit(int state, list<int> prior, list<int> normal, list<int> exit)
+    requires balanced(state, append(prior, cons('u', normal))) && balanced(state, append(prior, exit));
+    ensures balanced(state, append(prior, cons('u', exit))) == true;
+{
+    switch (prior) {
+        case nil:
+        case cons(e, rest):
+            if (e == 'o' || e == 'r') { allow_read_before_exit(OWNED, rest, normal, exit); }
+            else if (e == 'b') { allow_read_before_exit(VIEW, rest, normal, exit); }
+            else if (e == 'u' || e == 'm') { allow_read_before_exit(state, rest, normal, exit); }
+            else if (e == 'z' || state == CLEARED) { allow_read_before_exit(CLEARED, rest, normal, exit); }
+            else { allow_read_before_exit(SPENT, rest, normal, exit); }
+    }
+}
+
+lemma void replay_early_exit(list<int> prior, list<list<int> > paths, list<int> normal, list<int> exit)
+    requires checked_exits(prior, paths) && balanced(EMPTY, append(prior, cons('u', normal))) &&
+        balanced(EMPTY, append(prior, exit));
+    ensures balanced(EMPTY, append(prior, append(iterations(prior, paths), exit))) == true &*&
+        acquisitions(append(prior, append(iterations(prior, paths), exit))) ==
+            releases_before_clear(append(prior, append(iterations(prior, paths), exit)));
+{
+    allow_read_before_exit(EMPTY, prior, normal, exit);
+    replay_loop(prior, paths, exit);
+}
+
 predicate event_bytes(Array *a, list<int> events) =
     [_]a->data |-> ?data &*& [_]a->count |-> length(events) &*&
     [_]integers_(data, 1, false, length(events), events) &*&
@@ -134,4 +160,145 @@ LOOP_START
         //@ drop_n_plus_one(i_2, current);
         //@ if (i_2 < length(prior)) { drop_n_plus_one(i_2, prior); }
 LOOP_REST
+}
+
+/*@
+lemma void unchanged_reads(list<int> prior, list<int> path)
+    requires read_extension(prior, path) && length(prior) == length(path);
+    ensures path == prior;
+{
+    switch (path) {
+        case nil:
+        case cons(e, rest):
+            switch (prior) {
+                case nil:
+                case cons(p, ps): unchanged_reads(ps, rest);
+            }
+    }
+}
+
+lemma void reflexive_reads(list<int> prior)
+    requires true;
+    ensures read_extension(prior, prior) == true;
+{
+    switch (prior) {
+        case nil:
+        case cons(e, rest): reflexive_reads(rest);
+    }
+}
+
+fixpoint int join_decision(list<int> prior, list<int> left, list<int> right) {
+    return !read_extension(prior, left) || !read_extension(prior, right) ? -1 :
+        length(prior) == length(left) && length(prior) == length(right) ? 0 : 1;
+}
+
+lemma void replay_branch(list<int> prior, list<int> left, list<int> right, list<int> after)
+    requires join_decision(prior, left, right) >= 0 &*&
+        balanced(EMPTY, append(prior, join_decision(prior, left, right) == 0 ? after : cons('u', after))) == true;
+    ensures balanced(EMPTY, append(left, after)) == true &*& balanced(EMPTY, append(right, after)) == true &*&
+        acquisitions(append(left, after)) == releases_before_clear(append(left, after)) &*&
+        acquisitions(append(right, after)) == releases_before_clear(append(right, after));
+{
+    if (join_decision(prior, left, right) == 0) {
+        unchanged_reads(prior, left);
+        unchanged_reads(prior, right);
+    } else {
+        preserve_reads(EMPTY, prior, left, after);
+        preserve_reads(EMPTY, prior, right, after);
+    }
+    conserve(EMPTY, append(left, after));
+    conserve(EMPTY, append(right, after));
+}
+@*/
+
+JOIN_HEAD
+    /*@ requires [_]event_bytes(prior_2, ?prior) &*& [_]prior_2->count |-> length(prior) &*&
+        [_]event_bytes(left_2, ?left) &*& [_]left_2->count |-> length(left) &*&
+        [_]event_bytes(right_2, ?right) &*& [_]right_2->count |-> length(right); @*/
+    //@ ensures result == join_decision(prior, use_left_2 ? left : prior, use_right_2 ? right : prior);
+{
+    //@ reflexive_reads(prior);
+JOIN_BODY
+}
+
+/*@
+fixpoint int release_state(list<int> prior, list<int> path, int stage) {
+    switch (path) {
+        case nil: return stage == 1 ? 0 : stage;
+        case cons(e, rest):
+            return prior != nil ? (e == head(prior) ? release_state(tail(prior), rest, stage) : 0) :
+                stage == 0 ? (e == 't' ? release_state(nil, rest, 1) :
+                    e == 'd' ? release_state(nil, rest, 3) : e == 'u' ? release_state(nil, rest, 0) : 0) :
+                stage == 1 && e == 'z' ? release_state(nil, rest, 2) : 0;
+    }
+}
+
+fixpoint list<int> release_summary(int outcome, list<int> after) {
+    return cons('u', outcome == 2 ? cons('t', cons('z', after)) : cons('d', after));
+}
+
+lemma void end_release(list<int> path, int stage)
+    requires (stage == 1 || stage == 2 || stage == 3) && release_state(nil, path, stage) != 0;
+    ensures path == (stage == 1 ? cons('z', nil) : nil) &*& release_state(nil, path, stage) == (stage == 3 ? 3 : 2);
+{
+    switch (path) {
+        case nil:
+        case cons(e, rest): end_release(rest, 2);
+    }
+}
+
+lemma void replay_release(int state, list<int> prior, list<int> path, list<int> after, int outcome)
+    requires outcome != 0 && release_state(prior, path, 0) == outcome &&
+        balanced(state, append(prior, release_summary(outcome, after)));
+    ensures balanced(state, append(path, after)) == true;
+{
+    switch (path) {
+        case nil:
+        case cons(e, rest):
+            switch (prior) {
+                case nil:
+                    if (e == 't') { end_release(rest, 1); }
+                    else if (e == 'd') { end_release(rest, 3); }
+                    else { replay_release(state, nil, rest, after, outcome); }
+                case cons(p, ps):
+                    if (p == 'o' || p == 'r') { replay_release(OWNED, ps, rest, after, outcome); }
+                    else if (p == 'b') { replay_release(VIEW, ps, rest, after, outcome); }
+                    else if (p == 'u' || p == 'm') { replay_release(state, ps, rest, after, outcome); }
+                    else if (p == 'z' || state == CLEARED) { replay_release(CLEARED, ps, rest, after, outcome); }
+                    else { replay_release(SPENT, ps, rest, after, outcome); }
+            }
+    }
+}
+
+lemma void join_released(list<int> prior, list<int> left, list<int> right, list<int> after, int outcome)
+    requires outcome != 0 && release_state(prior, left, 0) == outcome && release_state(prior, right, 0) == outcome &&
+        balanced(EMPTY, append(prior, release_summary(outcome, after)));
+    ensures balanced(EMPTY, append(left, after)) == true &*& balanced(EMPTY, append(right, after)) == true &*&
+        acquisitions(append(left, after)) == releases_before_clear(append(left, after)) &*&
+        acquisitions(append(right, after)) == releases_before_clear(append(right, after));
+{
+    replay_release(EMPTY, prior, left, after, outcome);
+    replay_release(EMPTY, prior, right, after, outcome);
+    conserve(EMPTY, append(left, after));
+    conserve(EMPTY, append(right, after));
+}
+@*/
+
+RELEASE_HEAD
+    /*@ requires [_]event_bytes(prior_2, ?prior) &*& [_]prior_2->count |-> length(prior) &*&
+        [_]event_bytes(current_2, ?current) &*& [_]current_2->count |-> length(current); @*/
+    //@ ensures result == release_state(prior, current, 0) &*& (result == 0 || result == 2 || result == 3);
+{
+    //@ if (length(prior) == 0) { switch (prior) { case nil: case cons(p, ps): } }
+RELEASE_START
+        /*@ invariant [_]event_bytes(prior_2, prior) &*& [_]prior_2->count |-> length(prior) &*&
+            [_]event_bytes(current_2, current) &*& [_]current_2->count |-> length(current) &*&
+            0 <= i_2 &*& i_2 <= length(current) &*& (stage_2 == 0 || stage_2 == 1 || stage_2 == 2 || stage_2 == 3) &*&
+            release_state(prior, current, 0) ==
+            release_state(i_2 < length(prior) ? drop(i_2, prior) : nil, drop(i_2, current), stage_2); @*/
+        //@ decreases length(current) - i_2;
+    {
+        //@ drop_n_plus_one(i_2, current);
+        //@ if (i_2 < length(prior)) { drop_n_plus_one(i_2, prior); }
+RELEASE_REST
 }

@@ -7,16 +7,90 @@ RANGE_HEAD
 RANGE_BODY
 }
 
+/*@
+fixpoint bool implicit_position(Text parent, Text child, int position) {
+    return name_bytes(parent) == "ForStmt" && position == 1 && name_bytes(child) == nil ||
+        name_bytes(parent) == "InitListExpr" && name_bytes(child) == "ImplicitValueInitExpr" ||
+        position == 0 && name_bytes(parent) == "TypedefDecl" && name_bytes(child) == "ElaboratedType" ||
+        position == 0 && name_bytes(parent) == "ElaboratedType" &&
+            (name_bytes(child) == "RecordType" || name_bytes(child) == "EnumType");
+}
+@*/
+
 IMPLICIT_HEAD
     //@ requires true;
-    /*@ ensures (result != 0) == (
-        name_bytes(parent_2) == "ForStmt" && position_2 == 1 && name_bytes(child_2) == nil ||
-        name_bytes(parent_2) == "InitListExpr" && name_bytes(child_2) == "ImplicitValueInitExpr" ||
-        position_2 == 0 && name_bytes(parent_2) == "TypedefDecl" && name_bytes(child_2) == "ElaboratedType" ||
-        position_2 == 0 && name_bytes(parent_2) == "ElaboratedType" && name_bytes(child_2) == "RecordType"); @*/
+    //@ ensures (result != 0) == implicit_position(parent_2, child_2, position_2);
 {
 IMPLICIT_BODY
 }
+
+OMIT_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (depth_2 == 1 && (included_2 ||
+        implicit_2 && offset_2 < 0 && name_bytes(kind_2) == "TypedefDecl")); @*/
+{
+OMIT_BODY
+}
+
+NODE_END_HEAD
+    //@ requires true;
+    /*@ ensures result == (included_2 ? -2 :
+        first_2 == -1 && last_2 == -1 && width_2 == 0 && size_2 == 0 ? -1 :
+        !root_2 && 0 <= first_2 && first_2 <= last_2 && 0 < width_2 && 0 < size_2 &&
+        first_2 + width_2 <= last_2 + size_2 && last_2 + size_2 <= total_2 ? last_2 + size_2 : -2); @*/
+{
+NODE_END_BODY
+}
+
+CONTAINED_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (end_2 == -1 ? implicit_position(parent_2, child_2, position_2) :
+        0 <= end_2 && (root_2 || first_2 <= start_2 && end_2 <= after_2)); @*/
+{
+CONTAINED_BODY
+}
+
+REF_END_HEAD
+    //@ requires true;
+    /*@ ensures result == (0 <= start_2 && cursor_2 <= start_2 && 0 < width_2 &&
+        start_2 + width_2 <= total_2 && start_2 + width_2 <= stop_2 ? start_2 + width_2 : -1); @*/
+{
+REF_END_BODY
+}
+
+MACRO_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (last_2 == first_2 && size_2 == width_2 &&
+        (name_bytes(name_2) == "h_item" || name_bytes(name_2) == "h_push" ||
+            name_bytes(name_2) == "h_Text_part_view")); @*/
+{
+MACRO_BODY
+}
+
+/*@
+fixpoint bool valid_conversion(list<char> cast, list<char> input, list<char> output) {
+    return cast == "LValueToRValue" ? input == output :
+        cast == "NoOp" ? input == output || input == "char *" && output == "const char *" ||
+            input == "HilenPart *" && output == "const HilenPart *" :
+        cast == "IntegralToBoolean" ? output == "bool" && (input == "int" || input == "int32_t") :
+        cast == "BitCast" ? input == "void *" || output == "void *" || output == "const void *" :
+        cast == "ArrayToPointerDecay" || cast == "FunctionToPointerDecay" || cast == "IntegralCast" || cast == "NullToPointer";
+}
+@*/
+
+#undef h_text
+#define h_text(s) literal_text(s)
+#define h_compare(a, b) compare_texts(a, b)
+CAST_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (children_2 == 1 && name_bytes(input_2) != nil && name_bytes(output_2) != nil &&
+        valid_conversion(name_bytes(cast_2), name_bytes(input_2), name_bytes(output_2))); @*/
+{
+CAST_BODY
+}
+#undef h_compare
+#undef h_text
+#define h_text(s) (s)
 
 /*@
 fixpoint bool blank(list<int> bytes) {

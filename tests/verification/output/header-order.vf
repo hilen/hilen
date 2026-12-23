@@ -1,0 +1,51 @@
+
+/*@
+fixpoint bool header_sequence(int stage, list<int> events) {
+    switch (events) {
+        case nil: return stage == 3;
+        case cons(e, rest):
+            return e == 'a' ? stage == 0 && header_sequence(0, rest) :
+                   e == 'i' ? stage <= 1 && header_sequence(1, rest) :
+                   e == 'd' ? header_sequence(stage == 3 ? 3 : 2, rest) :
+                   e == 'e' && stage != 3 && header_sequence(3, rest);
+    }
+}
+
+fixpoint int closing_guards(list<int> events) {
+    switch (events) {
+        case nil: return 0;
+        case cons(e, rest): return (e == 'e' ? 1 : 0) + closing_guards(rest);
+    }
+}
+
+lemma void one_guard(int stage, list<int> events)
+    requires 0 <= stage && stage <= 3 && header_sequence(stage, events);
+    ensures closing_guards(events) == (stage == 3 ? 0 : 1);
+{
+    switch (events) {
+        case nil:
+        case cons(e, rest):
+            if (e == 'a') { one_guard(0, rest); }
+            else if (e == 'i') { one_guard(1, rest); }
+            else if (e == 'd') { one_guard(stage == 3 ? 3 : 2, rest); }
+            else { one_guard(3, rest); }
+    }
+}
+@*/
+
+SIGNATURE
+    /*@ requires [?f]events_2->data |-> ?p &*& [?g]events_2->count |-> ?n &*&
+        [?r]integers_(p, 1, false, n, ?xs) &*& (n == 0 || has_type(p, &typeid(uint8_t))); @*/
+    /*@ ensures [f]events_2->data |-> p &*& [g]events_2->count |-> n &*& [r]integers_(p, 1, false, n, xs) &*&
+        (result != 0) == header_sequence(0, xs) &*& (result == 0 || closing_guards(xs) == 1); @*/
+{
+START
+        /*@ invariant [f]events_2->data |-> p &*& [g]events_2->count |-> n &*&
+            [r]integers_(p, 1, false, n, xs) &*& 0 <= i &*& i <= n &*& 0 <= stage_2 &*& stage_2 <= 3 &*&
+            header_sequence(0, xs) == header_sequence(stage_2, drop(i, xs)); @*/
+        //@ decreases n - i;
+    {
+        //@ drop_n_plus_one(i, xs);
+BODY
+    //@ if (stage_2 == 3) { one_guard(0, xs); }
+END

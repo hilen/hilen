@@ -1,0 +1,50 @@
+
+/*@
+predicate slots_@type@(@type@ *p, int n, int cost) =
+    0 <= n &*& (n == 0 ? cost == 0 :
+        *p |-> ?record &*& @resources@ &*& slots_@type@(p + 1, n - 1, ?rest) &*&
+        rest >= 0 &*& cost == rest + @cost@);
+
+predicate list_@type@(Array *a, int live, int left, Array *survivor, int count) =
+    0 <= left &*& left <= live &*& live <= INT64_MAX &*&
+    (a == 0 ? live == left &*& survivor == 0 :
+        a->refs |-> ?r &*& r > 0 &*&
+        (r > 1 ? survivor == a &*& count == r - 1 &*& live == left :
+            malloc_block_Array(a) &*& a->owner |-> ?parent &*& a->data |-> ?p &*&
+            a->count |-> ?n &*& a->capacity |-> ?cap &*&
+            (parent != 0 ? list_@type@(parent, live - 1, left, survivor, count) :
+                survivor == 0 &*& 0 <= n &*& n <= cap &*& cap * sizeof(@type@) <= SIZE_MAX &*&
+                slots_@type@(p, n, ?cost) &*& cost >= 0 &*&
+                live == left + cost + (cap == 0 ? 1 : 2) &*&
+                (cap == 0 ? p == 0 :
+                    p != 0 &*& pointer_within_limits(p) == true &*& malloc_block(p, cap * sizeof(@type@)) &*&
+                    pointer_within_limits(p + cap * sizeof(@type@)) == true &*&
+                    chars_((char *)p + n * sizeof(@type@), (cap - n) * sizeof(@type@), _)))));
+@*/
+
+static inline void drain_@type@(Array * value)
+    //@ requires list_@type@(value, ?live, ?left, ?survivor, ?count) &*& hilen_live |-> live;
+    //@ ensures hilen_live |-> left &*& (survivor == 0 ? true : survivor->refs |-> count);
+{
+    //@ open list_@type@(value, live, left, survivor, count);
+@start@
+    //@ assert value->count |-> ?n &*& value->capacity |-> ?cap &*& value->data |-> ?p;
+    //@ close chars_((char *)p, 0, nil);
+@guard@
+        /*@ invariant value->data |-> p &*& value->count |-> n &*& 0 <= i &*& i <= n &*&
+            chars_((char *)p, i * sizeof(@type@), _) &*& slots_@type@((@type@ *)p + i, n - i, ?cost) &*&
+            cost >= 0 &*& hilen_live |-> left + cost + (cap == 0 ? 0 : 1) &*& left + cost + (cap == 0 ? 0 : 1) < live; @*/
+        //@ decreases n - i;
+    {
+        //@ mul_mono_l(0, i, sizeof(@type@));
+        //@ mul_mono_l(i + 1, cap, sizeof(@type@));
+        //@ open slots_@type@((@type@ *)p + i, n - i, cost);
+        //@ open_points_to((@type@ *)p + i);
+        @release@
+        //@ open_struct((@type@ *)p + i);
+        //@ chars__join((char *)p);
+    }
+    //@ open slots_@type@((@type@ *)p + n, 0, _);
+    //@ if (cap == 0) { open chars_((char *)p, 0, _); } else { chars__join((char *)p); }
+@end@
+}

@@ -56,6 +56,9 @@ CEmitter {
         mapped = program.types[ty].mapped
         record_drop = drop and ty > LAST_BUILTIN and item < 0 and mapped < 0 and program.types[ty].shared < 0 and program.types[ty].heap < 0 and program.types[ty].family != "Function"
         if record_drop {
+            if certify {
+                certify_fields(ty)
+            }
             name = type_name(ty)
             source += "static void drop_{name}({name} *self) \{\n"
         } else {

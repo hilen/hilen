@@ -390,6 +390,15 @@ CEmitter {
             }
         }
         parts.mark(roots)
+        if certify {
+            kept = Set<Text>()
+            for part in parts.parts {
+                if part.used and part.bodied {
+                    kept.insert(part.names[0].clone())
+                }
+            }
+            ownership_rows = ownership_rows.filter(kept.contains(a.split(" ")[0])).sorted
+        }
         if whole {
             header = ""
             source = parts.text(0, parts.parts.count)

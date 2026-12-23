@@ -1,0 +1,54 @@
+import std.file
+
+Analysis {
+    note_helper(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        helpers = ["drop_Note" "clone_Note" "h_copy_Note"]
+        if note_parts.count >= helpers.count or function != helpers[note_parts.count] or not unit.trusted.contains("Note") {
+            return Err("unsupported record helper")
+        }
+        note_parts.append(id)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        if function == "drop_Note" {
+            return scan.leaf(unit, id, "record drop", ["hl_free" "Note_drop" "Text_drop"])
+        }
+        if function == "clone_Note" {
+            return scan.leaf(unit, id, "record clone", ["Note_clone" "h_drop_counter" "h_copy_text"])
+        }
+        scan.leaf(unit, id, "record copy", ["clone_Note"])?
+        if unit.line(id) != "static Note h_copy_Note(Note value) \{ clone_Note(&value); return value; }" or
+            not unit.trusted.contains("Note_clone") or not unit.trusted.contains("Note_drop") {
+            return Err("unsupported record copy")
+        }
+        proof.releases.append("drop_Note hook Note_drop text h_drop_text")
+        program = unit.note_source(tools)?
+        proof.records.append(tools.prove_function(function.clone(), "record", program)?)
+        signatures[function.clone()] = Signature { inputs: ["note"] output: "note" borrow: true }
+        note_parts = []
+        Ok
+    }
+}
+
+Unit {
+    note_source(tools: Tools) -> Result<Text> {
+        shared = read_file("{ROOT}/reader.vf")?.split("@head@")[0].clone()
+        template = "//@ #include <ghost_cells.gh>\n" + shared.replace("@array@", array_fields(tools.directory)?) + read_file("{ROOT}/record.vf")?
+        template = annotate(source, template, "CLONE", "static void clone_Note(Note *self)")?
+        template = annotate(source, template, "DROP", "static void drop_Note(Note *self)")?
+        template = template.replace("COPY_HEAD", "static Note h_copy_Note(Note value)")
+        template = template.replace("self->text = h_copy_text(self->text);", "Text duplicate = h_copy_text(self->text); self->text = duplicate;")
+        template = template.replace("if (!self->drop_refs) return;", `if (!self->drop_refs) {
+            //@ close note_fields(self, old, text);
+            return;
+        }
+        //@ int hook = create_ghost_cell<int>(0);
+        `)
+        template = template.replace("if (self->drop_refs && !--*self->drop_refs) \{", "(*self->drop_refs)--; if (*self->drop_refs == 0) \{")
+        template = template.replace("self->drop_refs = NULL;", "self->drop_refs = 0;")
+        template = template.replace("h_drop_text(self->text);", `if (self->text.owner) {
+            //@ close copied(text, data);
+            h_drop_text(self->text);
+        }`)
+        Ok(template)
+    }
+}

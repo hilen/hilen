@@ -5,6 +5,8 @@
 
 typedef struct Array {ARRAY_FIELDS} Array;
 
+#define int64_from_int128(x) (x)
+
 enum State { EMPTY, VIEW, OWNED, SPENT, CLEARED };
 
 /*@
@@ -16,9 +18,17 @@ fixpoint bool balanced(int state, list<int> events) {
                    e == 'b' ? state == EMPTY && balanced(VIEW, rest) :
                    e == 'r' ? state == VIEW && balanced(OWNED, rest) :
                    e == 'u' ? (state == VIEW || state == OWNED) && balanced(state, rest) :
+                   e == 'm' ? state == OWNED && balanced(state, rest) :
                    e == 'z' ? state == SPENT && balanced(CLEARED, rest) :
                    e == 'd' && state == CLEARED ? balanced(CLEARED, rest) :
                    (e == 't' || e == 'd') && state == OWNED && balanced(SPENT, rest);
+    }
+}
+
+fixpoint bool input_matches(int caller, list<int> events) {
+    switch (events) {
+        case nil: return caller == 0;
+        case cons(e, rest): return caller == 0 || caller == 't' && e == 'o' || caller == 'u' && e == 'b';
     }
 }
 
@@ -46,9 +56,23 @@ lemma void conserve(int state, list<int> events)
         case cons(e, rest):
             if (e == 'o' || e == 'r') { conserve(OWNED, rest); }
             else if (e == 'b') { conserve(VIEW, rest); }
-            else if (e == 'u') { conserve(state, rest); }
+            else if (e == 'u' || e == 'm') { conserve(state, rest); }
             else if (e == 'z' || state == CLEARED) { conserve(CLEARED, rest); }
             else { conserve(SPENT, rest); }
+    }
+}
+
+lemma void parameter_balance(int caller, list<int> events)
+    requires input_matches(caller, events) && balanced(EMPTY, events);
+    ensures acquisitions(events) <= 1 &*& releases_before_clear(events) == acquisitions(events) &*&
+        (caller != 't' || acquisitions(events) == 1 && balanced(OWNED, tail(events))) &*&
+        (caller != 'u' || balanced(VIEW, tail(events)));
+{
+    conserve(EMPTY, events);
+    switch (events) {
+        case nil:
+        case cons(e, rest):
+            if (caller == 't') { conserve(OWNED, rest); }
     }
 }
 @*/
@@ -57,15 +81,20 @@ SIGNATURE
     /*@ requires [?f]events_2->data |-> ?p &*& [?g]events_2->count |-> ?n &*&
         [?r]integers_(p, 1, false, n, ?xs) &*& (n == 0 || has_type(p, &typeid(uint8_t))); @*/
     /*@ ensures [f]events_2->data |-> p &*& [g]events_2->count |-> n &*& [r]integers_(p, 1, false, n, xs) &*&
-        (result != 0) == balanced(EMPTY, xs) &*&
-        (result == 0 || acquisitions(xs) <= 1 && releases_before_clear(xs) == acquisitions(xs)); @*/
+        (result != 0) == (input_matches(caller_2, xs) && balanced(EMPTY, xs)) &*&
+        (result == 0 || acquisitions(xs) <= 1 && releases_before_clear(xs) == acquisitions(xs) &&
+            (caller_2 != 't' || acquisitions(xs) == 1 && balanced(OWNED, tail(xs))) &&
+            (caller_2 != 'u' || balanced(VIEW, tail(xs)))); @*/
 {
+    //@ if (n == 0) { switch (xs) { case nil: case cons(e, rest): } }
 START
         /*@ invariant [f]events_2->data |-> p &*& [g]events_2->count |-> n &*& [r]integers_(p, 1, false, n, xs) &*&
-            0 <= i &*& i <= n &*& balanced(EMPTY, xs) == balanced(state_2, drop(i, xs)); @*/
+            0 <= i &*& i <= n &*& (i == 0 ? state_2 == EMPTY : state_2 != EMPTY && input_matches(caller_2, xs)) &*&
+            (n != 0 || input_matches(caller_2, xs)) &*& balanced(EMPTY, xs) == balanced(state_2, drop(i, xs)); @*/
         //@ decreases n - i;
     {
         //@ drop_n_plus_one(i, xs);
+        //@ if (i == 0) { switch (xs) { case nil: case cons(e, rest): } }
 BODY
-    //@ if (state_2 != OWNED) { conserve(EMPTY, xs); }
+    //@ if (state_2 != OWNED) { parameter_balance(caller_2, xs); }
 END

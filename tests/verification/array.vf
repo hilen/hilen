@@ -246,6 +246,28 @@ before __builtin_memcpy => mul_mono_l(n + 1, c, width);
     /*@ ensures [f]type->size |-> w &*& array(list, w, n + 1, ?c, append(xs, v)) &*& c > 0 &*&
             [r]chars(value, w, v) &*& hilen_live |-> (cap == 0 ? k + 1 : k); @*/
 
+@@declarations
+int snprintf(char *buffer, size_t size, const char *format, long long value);
+    //@ requires chars_(buffer, size, _) &*& [_]string(format, _);
+    //@ ensures chars_(buffer, size, _);
+
+@@HILEN_CALL void Array_reserve(Array *list, int64_t more, const hilen_type *type)
+    /*@ requires [?f]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+        array(list, w, ?n, ?cap, ?xs) &*& hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]type->size |-> w &*& 0 <= more &*& n + more <= INT64_MAX &*&
+        array(list, w, n, n + more > cap ? n + more : cap, xs) &*&
+        hilen_live |-> (cap == 0 && n + more > 0 ? k + 1 : k); @*/
+before if (more > INT64_MAX => open array(list, w, n, cap, xs);
+before if (more > INT64_MAX => open growable(list, w, n, cap, xs);
+
+@@HILEN_CALL void Array_shrink_to_fit(Array *list, const hilen_type *type)
+    /*@ requires [?f]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*&
+        array(list, w, ?n, ?cap, ?xs) &*& hilen_live |-> ?k &*& 0 < k &*& k < INT64_MAX; @*/
+    /*@ ensures [f]type->size |-> w &*& array(list, w, n, n, xs) &*&
+        hilen_live |-> (n == 0 && cap > 0 ? k - 1 : k); @*/
+before if (list->capacity => open array(list, w, n, cap, xs);
+before if (list->capacity => open growable(list, w, n, cap, xs);
+
 @@static Array hilen_make(int64_t capacity, const hilen_type *type)
     /*@ requires [?f]type->size |-> ?w &*& 0 < w &*& w <= SIZE_MAX &*& 0 <= capacity &*&
             hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/

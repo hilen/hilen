@@ -23,3 +23,60 @@ padded-view h_Array_slice_at s/view->owner->refs++;/view->owner->refs += 0;/
 padded-view-data h_Array_slice_at s/view->data = range.data;/view->data = base->data;/
 padded-slice-index slice_field s/field_bytes(p, n, first + i, w, offset, size);/field_bytes(p, n, i, w, offset, size);/
 padded-misaligned slot_alignment s/aligned_sum(base + i \* width, offset, alignment);/aligned_sum(base + i * width, offset + 1, alignment);/
+padded-wrong-text-layout unpack_text_list s/unpack_texts(p, nat_of_int(n), lenAt, ownerAt, values);/unpack_texts(p, nat_of_int(n), lenAt, ownerAt + 1, values);/
+padded-literal-order copy_literal_list s/decode_text(items + w, lenAt, ownerAt, second);/decode_text(items + w, lenAt, ownerAt, first);/
+padded-swap-typed copy_literal_list s/copy_pair(typed, first, second,/copy_pair(typed, second, first,/
+padded-wrong-read read_matching_literal s/Text read = \*slot;/Text read = *slot; read.view.length = 0;/
+padded-repeat-read copy_literal_list s/read_matching_literal(typed + 1)/read_matching_literal(typed)/
+padded-move-width move_text_list s/h_list_of(items, count, sizeof(Text))/h_list_of(items, count, 1)/
+padded-resize-width resize_text_list s/Array_resize(list, capacity, sizeof(Text))/Array_resize(list, capacity, 1)/
+padded-resize-index text_list_slot s/return Array_slot(list, index, sizeof(Text));/return Array_slot(list, 0, sizeof(Text));/
+padded-length-offset unpack_word s/__builtin_memcpy(\&length, slot + offset,/__builtin_memcpy(\&length, slot,/
+padded-length-size unpack_word s/slot + offset, sizeof(int64_t)/slot + offset, 1/
+padded-resize-skipped resize_and_read /resize_text_list(list, capacity);/d
+padded-resize-first resize_and_read s/Text after = read_list_text(list, index,/Text after = read_list_text(list, 0,/
+padded-read-owner unpack_word s/copy_pointer_field(slot, owner_offset)/copy_pointer_field(slot, 0)/
+padded-read-data unpack_word s/copy_pointer_field(slot, 0)/copy_pointer_field(slot, owner_offset)/
+padded-read-pointer-size copy_pointer_field s/slot + offset, sizeof(void \*));/slot + offset, 1);/
+padded-pop-first pop_owned_text s/read_list_text(list, last,/read_list_text(list, 0,/
+padded-release-missing release_word /Text_drop(word);/d
+padded-release-twice release_word s/Text_drop(word);/Text_drop(word); Text_drop(word);/
+padded-drain-skip drain_text_list /release_word(word);/d
+padded-drain-header drain_text_list /hl_free(list);/d
+padded-leaked-list move_resize_drain /drain_text_list(list, type,/d
+padded-snapshot-first snapshot_texts s/read_list_text(list, i, length_offset/read_list_text(list, 0, length_offset/
+padded-snapshot-owner snapshot_texts s/\*slot = value;/value.owner = 0; *slot = value;/
+padded-snapshot-read compare_resized_texts s/Text original = \*slot;/Text original = *slot; original.view.length = 0;/
+padded-snapshot-index compare_resized_texts s/read_list_text(list, i - 1,/read_list_text(list, 0,/
+padded-snapshot-free compare_resized_texts /free((void \*)base);/d
+padded-wrong-transfer transfer_snapshot s/close last_owner(v.owner, v.view.length);/close last_owner(v.owner, v.view.length + 1);/
+padded-transfer-count transfer_snapshot s/cost + (v.owner == 0 ? 0 : 1)/cost + 1/
+padded-stale-data prepare_walk /list->data = base;/d
+padded-leaked-data prepare_walk /free(list->data);/d
+padded-short-snapshot prepare_walk s/snapshot_texts(list, base, count,/snapshot_texts(list, base, count - 1,/
+padded-sequence-width push_owned_text s/Array_push(list, item, sizeof(Text));/Array_push(list, item, 1);/
+padded-sequence-push text_sequence /^void text_sequence(/,/^}/s/push_owned_text(list, steps->item);/(void)list;/
+padded-sequence-pop text_sequence /^void text_sequence(/,/^}/s/release_word(word);/(void)word;/
+padded-sequence-read text_sequence /^void text_sequence(/,/^}/s/read_list_text(list, steps->argument,/read_list_text(list, steps->argument + 1,/
+padded-sequence-owner text_sequence /^void text_sequence(/,/^}/s/steps->argument, length_offset, owner_offset/steps->argument, length_offset, 0/
+padded-sequence-drain text_sequence /^void text_sequence(/,/^}/s/drain_text_list(list, type, length_offset, owner_offset);/(void)list;/
+padded-start-empty empty_text_sequence /^void empty_text_sequence(/,/^}/s/text_sequence(list, steps, type,/text_sequence(list, 0, type,/
+padded-read-truncated read_list_text s/__builtin_memcpy(\&local, slot, sizeof(Text));/__builtin_memcpy(\&local, slot, sizeof(void *));/
+padded-read-shifted read_list_text s/__builtin_memcpy(\&local, slot, sizeof(Text));/__builtin_memcpy(\&local, slot + 1, sizeof(Text));/
+padded-insert-shift Array_insert_at s/memmove(slot + width, slot, .*);/memmove(slot + width, slot, 0);/
+padded-insert-width Array_insert_at s/memcpy(slot, value, width);/memcpy(slot, value, 1);/
+padded-remove-shift Array_remove_at s/memmove(slot, slot + width, .*);/memmove(slot, slot + width, 0);/
+padded-insert-index insert_owned_text s/Array_insert_at(list, index, sizeof(Text), item);/Array_insert_at(list, 0, sizeof(Text), item);/
+padded-remove-index remove_owned_text s/Array_remove_at(list, index, sizeof(Text));/Array_remove_at(list, 0, sizeof(Text));/
+padded-remove-read remove_owned_text s/Text taken = read_list_text(list, index,/Text taken = read_list_text(list, 0,/
+padded-remove-leak text_sequence s/release_word(removed);/(void)removed;/
+padded-remove-twice text_sequence s/release_word(removed);/release_word(removed); release_word(removed);/
+padded-insert-past text_sequence s/insert_owned_text(list, steps->argument,/insert_owned_text(list, steps->argument + 1,/
+padded-reserve-size reserve_texts /^void reserve_texts(/,/^}/s/Array_reserve(list, more, type);/Array_reserve(list, 0, type);/
+padded-shrink-empty shrink_texts /^void shrink_texts(/,/^}/s/Array_shrink_to_fit(list, type);/(void)list;/
+padded-pop-empty Array_pop /^HILEN_CALL Option Array_pop(/,/^}/s/OPTION_NONE, 0/OPTION_SOME, 0/
+padded-reallocate Array_resize /^HILEN_CALL void Array_resize(/,/^}/s/if (!list->capacity) hilen_live++;/hilen_live++;/
+padded-cycle-release recycle_text_storage /^void recycle_text_storage(/,/^}/s/release_word(removed);/(void)removed;/
+padded-cycle-regrow recycle_text_storage /^void recycle_text_storage(/,/^}/s/insert_owned_text(list, 0, second);/(void)list;/
+padded-cycle-shrink recycle_text_storage /^void recycle_text_storage(/,/^}/s/shrink_texts(list, type);/(void)list;/
+padded-cycle-end recycle_text_storage /^void recycle_text_storage(/,/^}/s/resize_text_list(list, 0);/resize_text_list(list, 1);/

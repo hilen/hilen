@@ -1,0 +1,9 @@
+has_byte(data: [U8], needle: U8) = data.contains(needle)
+
+present(buffer: [U8], value: U8) = buffer.contains(value)
+
+main {
+    data = "cab".bytes
+    print(has_byte(data, 97))
+    print(present(data, 120))
+}

@@ -1,0 +1,19 @@
+
+CLONE_HEAD
+    //@ requires channel(value, ?cost) &*& channel_room(value);
+    //@ ensures channel(value, cost) &*& channel(value, 0);
+{
+    //@ open channel(value, cost);
+    //@ open channel_room(value);
+CLONE_BODY
+    //@ close channel(value, 0);
+    //@ close channel(value, cost);
+}
+
+RELEASE_HEAD
+    //@ requires channel(value, ?cost) &*& cost >= 0 &*& hilen_live |-> ?k &*& cost <= k;
+    //@ ensures hilen_live |-> k - cost;
+{
+    //@ open channel(value, cost);
+RELEASE_BODY
+}

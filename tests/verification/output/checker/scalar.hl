@@ -1,0 +1,148 @@
+import std.file
+
+Unit {
+    scalar_program -> Bool {
+        for id in nodes[root].children {
+            func = nodes[id]
+            if func.kind != "FunctionDecl" or func.name != "main" and not func.ty.starts_with("int64_t (") and func.ty != "void (void)" {
+                return false
+            }
+        }
+        for node in nodes {
+            if (node.kind == "VarDecl" or node.kind == "ParmVarDecl") and node.ty != "int64_t" and node.ty != "bool" {
+                return false
+            }
+        }
+        true
+    }
+
+    scalar_source(id: I64) -> Result<Text> {
+        code = raw(id).lines.filter(not a.starts_with("#line "))
+        if code.count < 2 or not code[0].ends_with(" \{") or code.last! != "}" {
+            return Err("unsupported scalar body")
+        }
+        result = code[0].part(0, code[0].size - 3) + "\n    //@ requires true;\n    //@ ensures true;\n\{\n"
+        for i = 1..code.count {
+            line = code[i]
+            if line.contains("#") {
+                return Err("unexpected directive in scalar function")
+            }
+            if line.contains("h_text(") or line.contains("h_view(") or line.contains("hilen_print_text_line(") {
+                literal = groups(line.trim, `hilen_print_text_line\(h_view\(h_text\("[^"\\]*"\)\)\);`)?
+                if literal.is_empty {
+                    return Err("unsupported scalar text operation")
+                }
+            }
+            if line.trim.starts_with("int64_t ") {
+                constant = groups(line, `( +int64_t [[:alnum:]_]+ = )([0-9]+);`)?
+                if not constant.is_empty {
+                    result += "{constant[1]}scalar_input({constant[2]});\n"
+                    continue
+                }
+            }
+            if line.trim.starts_with("for (") or line.trim.starts_with("while (") {
+                if not line.ends_with(" \{") {
+                    return Err("expected braced scalar loop")
+                }
+                result += line.part(0, line.size - 3) + "\n        //@ invariant true;\n    \{\n"
+            } else {
+                result += line + "\n"
+            }
+        }
+        Ok(result)
+    }
+}
+
+Analysis {
+    check_scalars(tools: Tools) -> Result<Certificate> {
+        program = tools.scalar_template?
+        helpers = ["int64_add_at" "int64_sub_at" "int64_mul_at" "hilen_print_int64_line"
+            "hilen_print_bool_line" "hilen_print_text_line" "h_view"]
+        permitted = Set<Text>()
+        for helper in helpers {
+            permitted.insert(helper.clone());
+        }
+        for id in unit.nodes[unit.root].children.clone() {
+            node = unit.nodes[id].clone()
+            name = node.name.clone()
+            proof.functions.append(name.clone())
+            scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+            if name == "main" {
+                if unit.line(id) != `int main() { hilen_main(); return 0; }` or not permitted.contains("hilen_main") {
+                    return Err("invalid scalar entry point")
+                }
+                scan.leaf(unit, id, "entry", ["hilen_main"])?
+                continue
+            }
+            if name == "scalar_input" or not permitted.insert(name.clone()) or name.starts_with("h_") or name.starts_with("hilen_") and name != "hilen_main" {
+                return Err("reserved scalar name")
+            }
+            args = node.children.clone()
+            body = args.pop!
+            sig = Signature { borrow: true }
+            params: [Text] = []
+            for param in args {
+                input = unit.nodes[param]
+                if input.kind != "ParmVarDecl" or input.ty != "int64_t" or unit.line(param) != "int64_t {input.name}" {
+                    return Err("expected scalar parameter")
+                }
+                params.append(unit.line(param))
+                sig.inputs.append("int")
+            }
+            result = if node.ty == "void (void)" {
+                "void"
+            } else {
+                "int64_t"
+            }
+            if name == "hilen_main" and result != "void" or unit.nodes[body].kind != "CompoundStmt" or
+                unit.raw(id).lines[0] != "static {result} {name}({params.join(", ")}) \{" {
+                return Err("unexpected scalar function header")
+            }
+            parameters(id, sig)?
+            scan.tree(unit, id, "scalar")?
+            program += "\n" + unit.scalar_source(id)?
+        }
+        for operation in scan.inventory.operations {
+            if operation.kind == "CallExpr" and not permitted.contains(operation.detail) {
+                return Err("unsupported scalar call {operation.detail}")
+            }
+        }
+        scan.finish(unit)?
+        proof.loops = unit.nodes.filter(a.kind == "WhileStmt" or a.kind == "ForStmt").count
+        proof.coverage = scan.inventory.clone()
+        proof.scalars.append(tools.prove_function("hilen_main", "scalar", program)?)
+        Ok(proof.clone())
+    }
+}
+
+Tools {
+    scalar_template -> Result<Text> {
+        folder = temp_path(true)?
+        checked = preprocess("{folder}/number.c", "#include \"std/std.h\"\n")
+        remove_tree(folder)?
+        expanded = checked?
+        header = read_file("{directory}/std/number.h")?
+        values = read_file("{directory}/std/values.h")?
+        if not values.contains(`#define h_text(letters) ((Text){.bytes = letters, .size = sizeof(letters) - 1})`) or
+            not values.contains("static inline TextView h_view(Text text) \{\n    return hilen_view(text.bytes, text.size);\n}") {
+            return Err("unsupported literal or view helper")
+        }
+        math = ""
+        names = ["add" "sub" "mul"]
+        signs = ["+" "-" "*"]
+        template = read_file("{ROOT}/checked-int.vf")?
+        for i = 0..names.count {
+            op = names[i]
+            if not header.contains("#define int64_{op}(a, b) int64_{op}_at(a, b, __FILE__, __LINE__)\n") {
+                return Err("changed integer macro {op}")
+            }
+            head = "static inline int64_t int64_{op}_at(int64_t a, int64_t b, const char *file, int line)"
+            body = between(expanded, head + " \{ ", " } static inline ")?
+            if not body.contains("__builtin_{op}_overflow") or body.contains("#") {
+                return Err("unsupported overflow check {op}")
+            }
+            math += template.replace("@op@", op).replace("@operator@", signs[i]).replace("@signature@", head).replace("@body@", body) + "\n"
+        }
+        Ok(read_file("{ROOT}/scalar.vf")?.replace("@arithmetic@", math))
+    }
+}

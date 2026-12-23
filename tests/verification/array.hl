@@ -318,11 +318,77 @@ generated_source(name: Text) -> Result<Text> {
     Ok("\n" + generated.output.lines.filter(not a.starts_with("#line ")).join("\n") + "\n")
 }
 
-generate_text -> Result {
+proof_input(name: Text, file: Text) -> Result<Text> {
+    if file.is_empty {
+        return generated_source(name)
+    }
+    Ok("\n" + read_file(file)?.lines.filter(not a.starts_with("#line ")).join("\n") + "\n")
+}
+
+runtime_contracts(template: Text, names: [Text]) -> Result<Text> {
+    blocks = template.split("\n@@")
+    result = blocks[0].clone()
+    for name in names {
+        found = blocks.filter(a.lines[0].contains(" {name}(") or a.lines[0].contains("*{name}("))
+        if found.count != 1 {
+            return Err("expected one contract for {name}")
+        }
+        result += "\n@@{found[0]}"
+    }
+    Ok(result)
+}
+
+literal_caller(words: [Text], calls: Text) -> Result<Text> {
+    count = words.count
+    code = "\nstatic Result_2 consume_words(void) \{\n"
+    code += "    Text *input = fresh_texts(0, {count} * sizeof(Text), {count});\n"
+    code += "    if (!input) hilen_stop(\"out of memory\");\n"
+    for i = 0..count {
+        size = words[i].size
+        code += "    char data{i}[{size + 1}] = \"{words[i]}\";\n"
+        code += "    Text value{i} = \{\{data{i}, {size}}, 0};\n"
+        code += "    //@ chars_split(data{i}, {size});\n"
+        code += "    //@ assert chars(data{i}, {size}, ?bytes{i});\n"
+        code += "    //@ chars__split((char *)(input + {i}), sizeof(Text));\n"
+        code += "    store_word(input + {i}, value{i});\n"
+    }
+    code += "    //@ open chars_((char *)(input + {count}), 0, _);\n"
+    code += "    //@ list<entry> tail{count} = nil;\n"
+    code += "    //@ close readable(input + {count}, 0, nil);\n"
+    for at = 0..count {
+        i = count - at - 1
+        code += "    //@ list<entry> tail{i} = cons(entry(data{i}, {words[i].size}, 0, bytes{i}), tail{i + 1});\n"
+        code += "    //@ close readable(input + {i}, {at + 1}, tail{i});\n"
+    }
+    code += "    Array *words = h_list_of(input, {count}, sizeof(Text));\n"
+    code += "    free((void *)input);\n"
+    code += "    //@ open header(words, 0, {count}, ?p, {count});\n"
+    code += "    //@ Text *base = p;\n"
+    release = ""
+    for i = 0..count {
+        release += "    //@ open readable(base + {i}, {count - i}, tail{i});\n"
+        release += "    //@ chars_join(data{i});\n"
+    }
+    release += "    //@ open readable(base + {count}, 0, nil);\n"
+    for i = 0..count + 1 {
+        release += "    //@ close texts(base + {count - i}, {i}, 0, 0);\n"
+    }
+    release += "    //@ close chars_((char *)p + {count} * sizeof(Text), 0, nil);\n"
+    release += "    //@ close header(words, 0, {count}, p, {count});\n"
+    moved = calls.split("    Array *")
+    returned = calls.lines.last!.trim.words
+    if moved.count != 2 or returned.count < 4 or returned[0] != "Result_2" or returned[2] != "=" or
+        not returned[3].starts_with("walk(") or not moved[1].contains(" = words;\n    words = (Array *)\{0};") {
+        return Err("update the text list caller proof")
+    }
+    tail = moved[1].replace("    words = (Array *)\{0};", "    words = 0;")
+    Ok(code + moved[0] + release + "    Array *" + tail + "    return {returned[1]};\n}\n")
+}
+
+generate_text(consume_file: Text) -> Result {
     header = read_file("std/text.h")?
     source = header + "\n" + read_file("std/text.c")? + "\n" + read_file("std/values.h")?
-    source += generated_source("words")?
-    consume = generated_source("consume")?
+    consume = proof_input("consume", consume_file)?
     result_fields = definition(consume, `typedef struct Result_2 {`, "} Result_2;")?
     if result_fields != "    Result_Case tag;\n    Text f2;" or
         not source.contains("#define h_retain_text Text_retain") or
@@ -330,6 +396,70 @@ generate_text -> Result {
         return Err("update the consuming loop model")
     }
     source += consume
+    entry = definition(consume, "static void hilen_main() \{", "}")?
+    literals = entry.lines.filter(a.trim.starts_with("Array *words = h_list(Text, "))
+    if literals.count != 1 {
+        return Err("expected one text list in the consuming caller")
+    }
+    literal = literals[0].trim
+    literal_parts = literal.split("\"")
+    if literal_parts.count < 3 or literal_parts.count % 2 != 1 or literal_parts[0] != `Array *words = h_list(Text, h_text(` or
+        literal_parts.last! != "));" or literal.contains("\\") {
+        return Err("expected unescaped text literals")
+    }
+    words: [Text] = []
+    for i = 1..literal_parts.count - 1 {
+        if i % 2 == 1 {
+            words.append(literal_parts[i].clone())
+        } else if literal_parts[i] != "), h_text(" {
+            return Err("unexpected text list element")
+        }
+    }
+    parts = entry.split(literal)
+    if parts.count != 2 or not source.contains(`#define h_list(type, ...) h_list_of((type[]){__VA_ARGS__}, sizeof((type[]){__VA_ARGS__}) / sizeof(type), sizeof(type))`) or
+        not source.contains("#define h_reserve(array, count, width) h_reserve_at(array, count, width, __FILE__, __LINE__)") {
+        return Err("update the text list constructor proof")
+    }
+    calls = parts[1].split("    h_print_Result_2(H_OUT, ")
+    if calls.count != 2 or calls[0].trim.is_empty {
+        return Err("update the text list caller proof")
+    }
+    source += literal_caller(words, calls[0])?
+    if not source.contains(`static char hilen_empty_text[1] = "";`) or not source.contains("#define h_drop_text Text_drop") {
+        return Err("update the text storage model")
+    }
+    source += "\n" + read_file("std/array.c")?
+    view = definition(header, `typedef struct TextView {`, "} TextView;")?
+    storage = definition(header, `typedef struct HStorage {`, "} HStorage;")?
+    fields = definition(header, `typedef struct Text {`, "} Text;")?
+    if not fields.contains("TextView view;") or not fields.ends_with("HStorage *owner;") or
+        not storage.ends_with("char bytes[];") {
+        return Err("update the text layout model")
+    }
+    template = read_file("tests/verification/text.vf")?
+    template = template.replace("@text_list@", read_file("tests/verification/text-list.vf")?)
+    template = template.replace("VIEW_FIELDS", view)
+    template = template.replace("STORAGE_FIELDS", storage.replace("_Atomic ", "").replace("    char bytes[];", ""))
+    if not consume_file.is_empty {
+        template = runtime_contracts(template, ["hilen_text_storage" "Text_try_with_length" "Text_with_length"
+                "Text_new" "Text_clone" "h_copy_text" "Text_retain" "Text_drop" "Array_free_storage" "h_drop_texts" "h_array"])?
+    }
+    template += read_file("tests/verification/consume.vf")?
+    template += read_file("tests/verification/literal.vf")?.replace("WORD_COUNT", "{words.count}")
+    resize = definition(source, "HILEN_CALL void Array_resize(Array *list, int64_t capacity, size_t width) \{", "}")?
+    call = "realloc(list->data, bytes)"
+    if resize.split(call).count != 2 {
+        return Err("expected one resize allocation")
+    }
+    model = resize.replace(call, "relocate_words(list->data, bytes, list->count, list->capacity, capacity)")
+    source += "\nstatic void resize_live_words(Array *list, int64_t capacity, size_t width) \{\n{model}\n}\n"
+    template += read_file("tests/verification/text-resize.vf")?
+    template += read_file("tests/verification/nested.vf")?
+    if not consume_file.is_empty {
+        print(proof_source(source, template, "text", "")?)
+        return Ok
+    }
+    source += generated_source("words")?
     items = generated_source("items")?
     item_fields = definition(items, `typedef struct Item {`, "} Item;")?
     item_result = definition(items, `typedef struct Result_2 {`, "} Result_2;")?
@@ -367,23 +497,6 @@ generate_text -> Result {
             }
         }
     }
-    if not source.contains(`static char hilen_empty_text[1] = "";`) {
-        return Err("update the empty text model")
-    }
-    if not source.contains("#define h_drop_text Text_drop") {
-        return Err("expected Text_drop for array elements")
-    }
-    source += "\n" + read_file("std/array.c")?
-    view = definition(header, `typedef struct TextView {`, "} TextView;")?
-    storage = definition(header, `typedef struct HStorage {`, "} HStorage;")?
-    fields = definition(header, `typedef struct Text {`, "} Text;")?
-    if not fields.contains("TextView view;") or not fields.ends_with("HStorage *owner;") or
-        not storage.ends_with("char bytes[];") {
-        return Err("update the text layout model")
-    }
-    template = read_file("tests/verification/text.vf")?
-    template += read_file("tests/verification/consume.vf")?
-    template += read_file("tests/verification/nested.vf")?
     template += read_file("tests/verification/items.vf")?
     template += read_file("tests/verification/callback.vf")?
     template += read_file("tests/verification/operands.vf")?
@@ -437,23 +550,13 @@ generate_text -> Result {
         template += chain.replace("STAGE", stage).replace("FIRST", first).replace("RETAIN", retain)
     }
     template = template.replace("ITEM_FIELDS", item_fields.replace("_Atomic ", ""))
-    template = template.replace("VIEW_FIELDS", view)
-    template = template.replace("STORAGE_FIELDS", storage.replace("_Atomic ", "").replace("    char bytes[];", ""))
-    sections = template.split("\n@@")
-    mixed = sections[0].clone()
-    for name in ["Text_drop" "Array_free_storage"] {
-        found = sections.filter(a.lines[0].contains(" {name}("))
-        if found.count != 1 {
-            return Err("expected one contract for {name}")
-        }
-        mixed += "\n@@{found[0]}"
-    }
+    mixed = runtime_contracts(template, ["Text_drop" "Array_free_storage"])?
     mixed += read_file("tests/verification/mixed.vf")?
     write_proof(source, mixed, "mixed", "")?
     write_proof(source, template, "text", "text-client")
 }
 
-generate_array -> Result {
+generate_array(operation_file: Text) -> Result {
     header = read_file("std/array.h")?
     source = header + "\n" + read_file("std/array.c")? + "\n" + read_file("std/values.h")?
     for name in ["pop" "owned"] {
@@ -479,7 +582,7 @@ generate_array -> Result {
         indent = "                                ".part(0, spaces - 1)
         source = source.replace(",\n{indent}const ", ", const ")
     }
-    operations = generated_source("operations")?
+    operations = proof_input("operations", operation_file)?
     operations = operations.replace("Option_U8", "SearchByte").replace("h_copy_U8_list", "copy_bytes")
     if not source.contains("#define h_append Array_push") {
         return Err("update the array append proof")
@@ -489,16 +592,66 @@ generate_array -> Result {
         not source.contains("#define h_reserve(array, count, width) h_reserve_at(array, count, width, __FILE__, __LINE__)") {
         return Err("update the array construction proof")
     }
-    template += read_file("tests/verification/construction.vf")?
-    padded_array(source, template)?
+    if operation_file.is_empty {
+        template += read_file("tests/verification/construction.vf")?
+        padded_array(source, template)?
+    } else {
+        template = runtime_contracts(template, ["hilen_array_bytes" "Array_free_storage" "Array_resize"
+                "Array_slot" "Array_grow" "Array_push" "h_array"])?
+    }
     operations = operations.replace("uint8_t", "unsigned char")
     source += operations
     order = definition(source, `typedef struct hilen_order {`, "} hilen_order;")?
-    template += "\n" + read_file("tests/verification/operations.vf")?
+    algorithms = read_file("tests/verification/operations.vf")?
+    if not operation_file.is_empty {
+        algorithms = selected_operations(algorithms, operations)?
+    }
+    template += "\n" + algorithms
     template = template.replace("ORDER_FIELDS", order)
-    template = template.replace("INDEX_FIELDS", definition(operations, `typedef struct Option_I64_2 {`, "} Option_I64_2;")?)
-    template = template.replace("MATCH_FIELDS", definition(operations, `typedef struct SearchByte {`, "} SearchByte;")?)
+    if template.contains("INDEX_FIELDS") {
+        index_fields = definition(operations, `typedef struct Option_I64_2 {`, "} Option_I64_2;")?
+        template = template.replace("INDEX_FIELDS", index_fields.clone()).replace("INDEX_PAYLOAD", index_fields.words.last!.replace(";", ""))
+    }
+    if template.contains("MATCH_FIELDS") {
+        match_fields = definition(operations, `typedef struct SearchByte {`, "} SearchByte;")?
+        template = template.replace("MATCH_FIELDS", match_fields.clone()).replace("MATCH_PAYLOAD", match_fields.words.last!.replace(";", ""))
+    }
+    if not operation_file.is_empty {
+        print(proof_source(source, template, "array", "")?)
+        return Ok
+    }
     write_proof(source, template, "array", "client")
+}
+
+selected_operations(template: Text, source: Text) -> Result<Text> {
+    signatures = source.lines.filter(a.starts_with("static "))
+    sections = template.split("\n@@")
+    selected = ""
+    matched = 0
+    for section in sections {
+        if section.starts_with("declarations\n#define h_append Array_push\n") {
+            selected = "\n@@{section}"
+            continue
+        }
+        if selected.is_empty {
+            continue
+        }
+        signature = section.lines[0]
+        if signatures.contains(signature + " \{") {
+            matched++
+            selected += "\n@@{section}"
+        }
+    }
+    if matched == 0 or matched != signatures.count {
+        return Err("unmatched byte algorithm contract")
+    }
+    if not source.contains("typedef struct Option_I64_2 ") {
+        selected = selected.replace("typedef struct Option_I64_2 \{\nINDEX_FIELDS\n} Option_I64_2;", "")
+    }
+    if not source.contains("typedef struct SearchByte ") {
+        selected = selected.replace("typedef struct SearchByte \{\nMATCH_FIELDS\n} SearchByte;", "")
+    }
+    Ok(selected)
 }
 
 padded_array(source: Text, template: Text) -> Result {
@@ -512,14 +665,14 @@ padded_array(source: Text, template: Text) -> Result {
     storage = definition(header, "typedef struct HStorage \{", "} HStorage;")?
     padded = padded.replace("STORAGE_FIELDS", storage.replace("_Atomic ", "").replace("    char bytes[];", ""))
     text = read_file("tests/verification/text.vf")?.split("\n\n")
-    for predicate in ["block" "owned"] {
+    for predicate in ["block" "owned" "references"] {
         found = text.filter(a.starts_with("predicate {predicate}("))
         if found.count != 1 {
             return Err("missing text predicate {predicate}")
         }
         padded = padded.replace("@{predicate}@", found[0])
     }
-    for name in ["hilen_array_bytes" "Array_free_storage" "Array_resize" "Array_slot" "Array_grow" "h_array" "h_reserve_at"
+    for name in ["hilen_array_bytes" "Array_free_storage" "Array_resize" "Array_reserve" "Array_shrink_to_fit" "Array_slot" "Array_grow" "h_array" "h_reserve_at"
         "h_index" "h_slot" "Array_index" "Array_index_mut" "Array_range" "Array_slice_view" "h_Array_slice_at"] {
         found = blocks.filter(a.lines[0].contains(" {name}(") or a.lines[0].contains("*{name}("))
         if found.count != 1 {
@@ -531,7 +684,25 @@ padded_array(source: Text, template: Text) -> Result {
         padded += "\n@@{block}"
     }
     padded += read_file("tests/verification/padded-ops.vf")?
-    write_proof(source, padded, "padded", "padded-client")
+    release = read_file("tests/verification/text.vf")?.split("\n@@").filter(a.starts_with("HILEN_CALL void Text_drop("))
+    if release.count != 1 {
+        return Err("expected one Text_drop contract")
+    }
+    padded += "\n@@{release[0]}"
+    padded += "\n@@declarations\n" + read_file("tests/verification/text-list.vf")?
+    runtime = source + "\n" + read_file("std/text.c")?
+    write_proof(runtime.clone(), padded.clone(), "padded", "padded-client")?
+    mixed = read_file("tests/verification/mixed.vf")?.split("\n@@declarations\n")
+    if mixed.count < 3 or not mixed[1].starts_with("/*@\nfixpoint int uses(") or not mixed[1].ends_with("@*/\n") {
+        return Err("expected the shared owner predicates")
+    }
+    shared = padded + "\n@@declarations\n" + mixed[1] + read_file("tests/verification/shared-view.vf")?
+    retain = mixed[2].split("\n@@").filter(a.starts_with("static inline void Text_retain("))
+    if retain.count != 1 {
+        return Err("expected one shared retain contract")
+    }
+    shared += "\n@@{retain[0]}"
+    write_proof(runtime + "\n" + header, shared, "shared", "padded-client")
 }
 
 resolve_source(source: Text, lines: [Text]) -> Result<Text> {
@@ -2009,6 +2180,38 @@ helper_source(source: Text, template: Text) -> Result<[Text]> {
     Ok([out proof])
 }
 
+compact_source(body: Text, input: Text, separators: [Text]) -> Result<Text> {
+    lines = body.lines
+    starts: [I64] = []
+    for i = 0..lines.count {
+        if lines[i].contains(" = h_share_texts(Text_split_views(") {
+            starts.append(i)
+        }
+    }
+    if starts.is_empty or starts.count != separators.count {
+        return Err("unexpected number of normalization steps")
+    }
+    last = input.clone()
+    for i = 0..separators.count {
+        at = starts[i]
+        if at != starts[0] + 2 * i or at + 1 >= lines.count or not lines[at].starts_with("    Array *t") or
+            not lines[at + 1].starts_with("    Text ") {
+            return Err("unexpected normalization sequence")
+        }
+        parts = lines[at].words[1].replace("*", "")
+        next = lines[at + 1].words[1]
+        if lines[at] != "    Array *{parts} = h_share_texts(Text_split_views(h_view({last}), h_view(h_text(\"{separators[i]}\"))), {last});" or
+            lines[at + 1] != "    Text {next} = Array_join({parts}, h_view(h_text(\"\")));" {
+            return Err("unexpected normalization step {i}")
+        }
+        last = next.clone()
+    }
+    if last != "compact_2" {
+        return Err("unexpected normalization result")
+    }
+    Ok(body.replace(lines.slice(starts[0], starts.last! + 1).join("\n"), ""))
+}
+
 classification_source(source: Text, methods: [Text: Text], text: Text, words: Text, spelling: Text, offset: Text) -> Result<Text> {
     table = "self_2.{words}"
     result = ""
@@ -2039,8 +2242,9 @@ classification_source(source: Text, methods: [Text: Text], text: Text, words: Te
                 body = body.replace("hilen_fn_compiler_{group}_function(word_2.{spelling})", "lex_{group}(s, tokens, i)")
             }
             body = body.replace("{methods["after"]}(self_2, word_2)", "lex_after(s, word_2.start, word_2.width, size)").replace("uint8_t ", "int32_t ")
-            compact = "Text compact_2 = Text_replace(h_view(self_2.{text}), " + `h_view(h_text(" ")), h_view(h_text("")));`
-            body = body.replace(compact, "")
+            if method == "wild" {
+                body = compact_source(body, "self_2.{text}", [" "])?
+            }
             body = body.replace(`h_contains(compact_2, h_text(")("))`, "computed_call(s, true)")
             body = body.replace(`h_contains(compact_2, h_text("]("))`, "computed_call(s, false)")
         }
@@ -2228,8 +2432,7 @@ address_source(source: Text, methods: [Text: Text]) -> Result<Text> {
     body = body.replace(format, "name_2").replace("h_compare(body_2, ", "compare_drop(self_2, ")
     body = body.replace(`h_starts_with(body_2, h_text("h_add(&"))`, "add_target(self_2)")
     view = body.lines.filter(a.ends_with(" = h_Text_part_view(body_2, 7, int64_sub((int64_t)body_2.size, 1));"))
-    steps = body.lines.filter(a.contains(" = Text_replace("))
-    if view.count != 1 or steps.count != 3 {
+    if view.count != 1 {
         return Err("expected the nonescaping add target and address normalization")
     }
     copied = body.lines.filter(a.ends_with(" = h_copy_text({view[0].words[1]});"))
@@ -2237,17 +2440,9 @@ address_source(source: Text, methods: [Text: Text]) -> Result<Text> {
         return Err("expected the remaining add arguments")
     }
     body = body.replace(view[0], "").replace(copied[0], "").replace("body_2 = {copied[0].words[1]};", "body_2 = true;")
-    last = "body_2"
-    for i = 0..3 {
-        pattern = [" " "&&" "("][i]
-        if not steps[i].ends_with(" = Text_replace(h_view({last}), h_view(h_text(\"{pattern}\")), h_view(h_text(\"\")));") {
-            return Err("unexpected address normalization step {i}")
-        }
-        last = steps[i].words[1].clone()
-        body = body.replace(steps[i], "")
-    }
+    body = compact_source(body, "body_2", [" " "&&" "("])?
     body = body.replace(`h_format("&%t", (HilenPart[]){{.text = h_view(name_2)}})`, "name_2")
-    body = body.replace("h_contains({last}, ", "compact_address(self_2, body_2, ").replace("Text ", "int64_t ")
+    body = body.replace("h_contains(compact_2, ", "compact_address(self_2, body_2, ").replace("Text ", "int64_t ")
     Ok("\nbool saved_address(int64_t self_2, int64_t name_2) \{\n{body}\n}\n")
 }
 
@@ -2432,7 +2627,7 @@ compiler_body(signature: Text, body: Text) -> Text {
     out
 }
 
-write_proof(source: Text, template: Text, name: Text, client: Text) -> Result {
+proof_source(source: Text, template: Text, name: Text, client: Text) -> Result<Text> {
     header = read_file("std/array.h")?
     layout = definition(header, `typedef struct Array {`, "} Array;")?
     body_template = template.replace("ARRAY_FIELDS", layout.replace("_Atomic size_t refs;", "size_t refs;"))
@@ -2456,7 +2651,15 @@ write_proof(source: Text, template: Text, name: Text, client: Text) -> Result {
             }
             body = if name == "mixed" {
                 text_body(signature, body).replace("pending(list, root, refs, left)", "mixed_pending(list, root, refs, left, keys, outside)")
-            } else if name == "text" {
+            } else if signature == "static Result_2 consume_words(void)" {
+                body.clone()
+            } else if name == "text" or signature == "HILEN_CALL void Text_drop(Text text)" {
+                if signature.starts_with("HILEN_CALL void Array_resize(") {
+                    body = body.replace("realloc(list->data, bytes)", "fresh_texts(list->data, bytes, (size_t)capacity)")
+                }
+                if signature.starts_with("static Array *h_list_of(") {
+                    body = body.replace("__builtin_memcpy(list->data, items, count * width);", "copy_words(list->data, items, count * width, count);")
+                }
                 text_body(signature, body)
             } else if name == "compiler" {
                 compiler_body(signature, body)
@@ -2504,22 +2707,50 @@ write_proof(source: Text, template: Text, name: Text, client: Text) -> Result {
         }
     }
     if not client.is_empty {
-        output += read_file("tests/verification/{client}.vf")?
+        content = read_file("tests/verification/{client}.vf")?
+        if client == "padded-client" {
+            edits = read_file("tests/verification/text-edits.vf")?
+            if name == "shared" {
+                first = content.split("\nvoid release_word(")
+                last = content.split("\nvoid push_owned_text(")
+                operations = edits.split("\n/*@\npredicate text_steps(")
+                if first.count != 2 or last.count != 2 or operations.count != 2 {
+                    return Err("expected the text storage and edit helpers")
+                }
+                common = first[0] + "\nvoid push_owned_text(" + last[1] + operations[0]
+                output += common.replace("@slot_payload@", "shared_view")
+                output += read_file("tests/verification/shared-owners.vf")?
+                output += read_file("tests/verification/shared-repeat.vf")?
+                output += read_file("tests/verification/shared-edits.vf")?
+            } else {
+                output += (content + edits).replace("@slot_payload@", "owned")
+            }
+        } else {
+            output += content
+        }
     }
+    Ok(output)
+}
+
+write_proof(source: Text, template: Text, name: Text, client: Text) -> Result {
+    output = proof_source(source, template, name, client)?
     make_folder("target/verification")?
-    write_file("target/verification/{name}.c", output)?
-    Ok
+    write_file("target/verification/{name}.c", output)
 }
 
 main -> U8 {
     if args.is_empty {
-        generate_array?
+        generate_array("")?
+    } else if args.count == 2 and args[0] == "operations" {
+        generate_array(args[1].clone())?
     } else if args.count == 1 and args[0] == "text" {
-        generate_text?
+        generate_text("")?
+    } else if args.count == 2 and args[0] == "consume" {
+        generate_text(args[1].clone())?
     } else if args.count == 1 and args[0] == "compiler" {
         generate_compiler?
     } else {
-        eprint("expected no arguments, text or compiler")
+        eprint("expected no arguments, text, compiler or operations and a C file")
         return U8(1)
     }
     U8(0)

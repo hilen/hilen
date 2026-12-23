@@ -1,0 +1,30 @@
+
+/*@
+fixpoint bool plain(int quote, bool escaped, int previous, list<int> bytes) {
+    switch (bytes) {
+        case nil: return quote == 0;
+        case cons(b, rest):
+            return quote == 0 ?
+                !(previous == 47 && (b == 47 || b == 42) || previous == 37 && b == 58) &&
+                plain(b == 34 || b == 39 ? b : 0, false, b, rest) :
+                b != 10 && plain(!escaped && b == quote ? 0 : quote, !escaped && b == 92, b, rest);
+    }
+}
+@*/
+
+SIGNATURE
+    /*@ requires [?f]bytes_2->data |-> ?p &*& [?g]bytes_2->count |-> ?n &*&
+        [?r]integers_(p, 1, false, n, ?xs) &*& (n == 0 || has_type(p, &typeid(uint8_t))); @*/
+    /*@ ensures [f]bytes_2->data |-> p &*& [g]bytes_2->count |-> n &*&
+        [r]integers_(p, 1, false, n, xs) &*& (result != 0) == plain(0, false, 0, xs); @*/
+{
+START
+        /*@ invariant [f]bytes_2->data |-> p &*& [g]bytes_2->count |-> n &*&
+            [r]integers_(p, 1, false, n, xs) &*& 0 <= i &*& i <= n &*&
+            (quote_2 == 0 ? !escaped_2 : quote_2 == 34 || quote_2 == 39) &*&
+            plain(0, false, 0, xs) == plain(quote_2, escaped_2, previous_2, drop(i, xs)); @*/
+        //@ decreases n - i;
+    {
+        //@ drop_n_plus_one(i, xs);
+BODY
+END

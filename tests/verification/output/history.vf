@@ -81,11 +81,22 @@ ORDER_REST
 #undef h_compare
 
 SLOT_FIELDS
+#define h_compare(a, b) compare_texts(a, b)
+
+OUTER_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (
+        name_bytes(prior_2.@slot.kind@) == name_bytes(current_2.@slot.kind@) &&
+        name_bytes(prior_2.@slot.declaration@.@decl.identity@) == name_bytes(current_2.@slot.declaration@.@decl.identity@) &&
+        name_bytes(prior_2.@slot.origin@) == name_bytes(current_2.@slot.origin@) &&
+        prior_2.@slot.building@ == current_2.@slot.building@); @*/
+{
+OUTER_BODY
+}
 #undef h_push
 #define h_push(type, array, value) append_text(&(array), value)
 #undef h_text
 #define h_text(s) literal_text(s)
-#define h_compare(a, b) compare_texts(a, b)
 
 Text literal_text(char *s);
     //@ requires [_]string(s, ?cs);

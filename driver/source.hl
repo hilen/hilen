@@ -58,10 +58,11 @@ source_command(words: [Text]) -> Result<U8> {
         }
         return Ok(0)
     }
-    if words.count != 2 {
+    certify = words.count == 3 and words[0] == "c" and words[1] == "--ownership"
+    if words.count != 2 and not certify {
         return Err("expected a source file")
     }
-    project = load_project(words[1].clone())?
+    project = load_project(words.last!.clone())?
     project.add_readers?
     start = if words[0] == "c" and (project.has_main or not project.has_manifest and editor_has_main(project.files[0].tree)) {
         "main"
@@ -70,7 +71,18 @@ source_command(words: [Text]) -> Result<U8> {
     }
     program = compiler.check_entry(project.files, start)?
     if words[0] == "c" {
-        generated = compiler.generate_c(program)?
+        generated = if certify {
+            compiler.generate_certified_c(program)?
+        } else {
+            compiler.generate_c(program)?
+        }
+        if certify {
+            print("ownership 2")
+            for row in generated.ownership_rows {
+                print(row)
+            }
+            print("end ownership")
+        }
         write_source(generated.source.split("#include \"program.h\"").join(generated.header))
         return Ok(0)
     }

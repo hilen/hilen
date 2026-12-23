@@ -1,0 +1,247 @@
+
+@@declarations
+/*@
+predicate word_allocation(Text *p, int n, int cap, list<entry> values) =
+    0 <= n &*& n <= cap &*& cap * sizeof(Text) <= SIZE_MAX &*&
+    pointer_within_limits(p) == true &*& pointer_within_limits(p + cap) == true &*& readable(p, n, values) &*&
+    (cap == 0 ? p == 0 : p != 0 &*& malloc_block(p, cap * sizeof(Text)) &*&
+        chars_((char *)(p + n), (cap - n) * sizeof(Text), _));
+@*/
+
+Text *relocate_words(Text *old, size_t bytes, int64_t n, int64_t cap, int64_t target)
+    /*@ requires word_allocation(old, n, cap, ?values) &*& 0 < target &*& n <= target &*& bytes == target * sizeof(Text); @*/
+    /*@ ensures result == 0 ? word_allocation(old, n, cap, values) :
+        word_allocation(result, n, target, values); @*/
+{
+    //@ open word_allocation(old, n, cap, values);
+    //@ mul_mono_l(1, target, sizeof(Text));
+    //@ mul_mono_l(1, sizeof(Text), target);
+    Text *fresh = fresh_texts(0, bytes, (size_t)target);
+    if (!fresh) {
+        //@ close word_allocation(old, n, cap, values);
+        return 0;
+    }
+    //@ mul_mono_l(0, n, sizeof(Text));
+    //@ mul_mono_l(n, target, sizeof(Text));
+    //@ mul_mono_l(n, cap, sizeof(Text));
+    if (n != 0) {
+        //@ chars__split((char *)fresh, n * sizeof(Text));
+        copy_words(fresh, old, (size_t)n * sizeof(Text), (size_t)n);
+        //@ chars__join((char *)old);
+    } else {
+        //@ open readable(old, n, values);
+        //@ close readable(fresh, 0, nil);
+    }
+    if (old) free((void *)old);
+    //@ close word_allocation(fresh, n, target, values);
+    return fresh;
+}
+
+@@static void resize_live_words(Array *list, int64_t capacity, size_t width)
+    /*@ requires header(list, 0, ?cap, ?p, ?n) &*& width == sizeof(Text) &*& word_allocation(p, n, cap, ?values) &*&
+        hilen_live |-> ?k &*& 1 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures header(list, 0, capacity, ?base, n) &*& word_allocation(base, n, capacity, values) &*&
+        hilen_live |-> k - (cap == 0 ? 0 : 1) + (capacity == 0 ? 0 : 1); @*/
+before if (capacity < => open header(list, 0, cap, p, n);
+before if (capacity < => open word_allocation(p, n, cap, values);
+before return; => close header(list, 0, 0, 0, 0);
+before return; => open readable(p, n, values);
+before return; => close readable(0, 0, nil);
+before return; => close word_allocation(0, 0, 0, nil);
+before void *data = relocate_words => close word_allocation(p, n, cap, values);
+finish close header(list, 0, capacity, data, n);
+
+@@declarations
+/*@
+predicate entry_owners(list<entry> values, int cost) =
+    switch (values) {
+        case nil: return cost == 0;
+        case cons(e, rest): return
+            switch (e) {
+                case entry(b, len, owner, data): return
+                    (owner == 0 ? true :
+                        block(owner, 1, len) &*& b == (char *)(owner + 1) &*& character(b + len, 0)) &*&
+                    entry_owners(rest, ?next) &*& next >= 0 &*& cost == next + (owner == 0 ? 0 : 1);
+            };
+    };
+
+predicate literal_data(list<entry> values) =
+    switch (values) {
+        case nil: return true;
+        case cons(e, rest): return
+            switch (e) {
+                case entry(b, len, owner, data): return
+                    (owner == 0 ? chars(b, len, data) : true) &*& literal_data(rest);
+            };
+    };
+
+lemma void give_words(Text *p, int n, list<entry> values)
+    requires readable(p, n, values) &*& entry_owners(values, ?cost);
+    ensures texts(p, n, 0, cost) &*& literal_data(values) &*& 0 <= cost;
+{
+    open readable(p, n, values);
+    open entry_owners(values, cost);
+    if (n > 0) {
+        assert text_slot(p, ?b, ?len, ?owner);
+        assert readable(p + 1, n - 1, ?rest);
+        give_words(p + 1, n - 1, rest);
+        if (owner != 0) {
+            retire_text(owner, len);
+            open references(owner, 1);
+        }
+    }
+    close texts(p, n, 0, cost);
+    close literal_data(values);
+}
+@*/
+
+Result_2 resize_and_consume(Array *words, int64_t target, int64_t skip, int64_t stop, int64_t leave, int64_t fail)
+    /*@ requires words != 0 &*& words->refs |-> 1 &*& header(words, 0, ?cap, ?p, ?n) &*&
+        word_allocation(p, n, cap, ?values) &*& entry_owners(values, ?cost) &*&
+        hilen_live |-> ?k &*& 0 <= cost &*& cost + (cap == 0 ? 1 : 2) <= k &*& k < INT64_MAX; @*/
+    /*@ ensures result.f2.owner == 0 &*& hilen_live |-> k - cost - (cap == 0 ? 1 : 2) &*& literal_data(values); @*/
+{
+    resize_live_words(words, target, sizeof(Text));
+    //@ open header(words, 0, target, ?base, n);
+    //@ open word_allocation(base, n, target, values);
+    //@ mul_mono_l(0, n, sizeof(Text));
+    //@ mul_mono_l(n, target, sizeof(Text));
+    borrow_words(words);
+    //@ give_words(base, n, values);
+    //@ close header(words, 0, target, base, n);
+    //@ close walk_input(words, target, base, n, cost, k - (cap == 0 ? 0 : 1) + (target == 0 ? 0 : 1));
+    return walk(words, skip, stop, leave, fail);
+}
+
+/*@
+fixpoint bool same_entry(entry e, Text t) {
+    switch (e) {
+        case entry(p, len, owner, data): return p == t.view.bytes && len == t.view.length && owner == t.owner;
+    }
+}
+
+lemma void expose_entry(Text *p, int n, int i, nat depth)
+    requires readable(p, n, ?values) &*& 0 <= i &*& i < n &*& int_of_nat(depth) == i;
+    ensures visited(p, i, values, drop(i, values)) &*& readable(p + i, n - i, drop(i, values)) &*&
+        i < length(values);
+{
+    switch (depth) {
+    case zero:
+        open readable(p, n, values);
+        close readable(p, n, values);
+        close visited(p, 0, values, values);
+    case succ(prev):
+        expose_entry(p, n, i - 1, prev);
+        open readable(p + (i - 1), n - (i - 1), drop(i - 1, values));
+        assert readable(p + i, n - i, ?rest);
+        drop_n_plus_one(i - 1, values);
+        close visited(p, i, values, rest);
+        open readable(p + i, n - i, rest);
+        length_drop(i, values);
+        close readable(p + i, n - i, rest);
+    }
+}
+@*/
+
+Text read_typed_word(Array *list, int64_t index)
+    /*@ requires header(list, 0, ?cap, ?base, ?n) &*& word_allocation(base, n, cap, ?values) &*&
+        0 <= index &*& index < n; @*/
+    /*@ ensures header(list, 0, cap, base, n) &*& word_allocation(base, n, cap, values) &*&
+        same_entry(nth(index, values), result) == true; @*/
+{
+    //@ open header(list, 0, cap, base, n);
+    //@ open word_allocation(base, n, cap, values);
+    //@ mul_mono_l(0, index, sizeof(Text));
+    //@ mul_mono_l(index + 1, cap, sizeof(Text));
+    Text *slot = (Text *)list->data + index;
+    //@ expose_entry(base, n, index, nat_of_int(index));
+    //@ open readable(slot, n - index, drop(index, values));
+    //@ text_field_origins(base, index);
+    //@ open text_slot(slot, ?bytes, ?len, ?owner);
+    Text result = *slot;
+    //@ close text_slot(slot, bytes, len, owner);
+    //@ assert chars(bytes, len, ?data);
+    //@ drop_n_plus_one(index, values);
+    //@ close readable(slot, n - index, drop(index, values));
+    //@ reunite(base, n, index);
+    //@ close word_allocation(base, n, cap, values);
+    //@ close header(list, 0, cap, base, n);
+    return result;
+}
+
+Text compare_live_word(Array *list, int64_t capacity, int64_t index)
+    /*@ requires header(list, 0, ?cap, ?p, ?n) &*& word_allocation(p, n, cap, ?values) &*&
+        0 <= index &*& index < n &*& hilen_live |-> ?k &*& 1 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures header(list, 0, capacity, ?base, n) &*& word_allocation(base, n, capacity, values) &*&
+        hilen_live |-> k &*& same_entry(nth(index, values), result) == true; @*/
+{
+    //@ open word_allocation(p, n, cap, values);
+    //@ close word_allocation(p, n, cap, values);
+    Text original = read_typed_word(list, index);
+    resize_live_words(list, capacity, sizeof(Text));
+    Text current = read_typed_word(list, index);
+    //@ assert header(list, 0, capacity, ?base, n);
+    //@ open word_allocation(base, n, capacity, values);
+    //@ close word_allocation(base, n, capacity, values);
+    //@ switch (nth(index, values)) { case entry(ptr, len, owner, bytes): }
+    //@ assert original.view.bytes == current.view.bytes;
+    //@ assert original.view.length == current.view.length;
+    //@ assert original.owner == current.owner;
+    return current;
+}
+
+Result_2 build_resize_walk(Text *items, size_t count, int64_t index, int64_t *sizes, int64_t steps,
+                           int64_t skip, int64_t stop, int64_t leave, int64_t fail)
+    /*@ requires 0 < count &*& count <= INT64_MAX &*& count * sizeof(Text) <= SIZE_MAX &*&
+        readable(items, count, ?values) &*& entry_owners(values, ?cost) &*&
+        pointer_within_limits(items) == true &*& pointer_within_limits(items + count) == true &*&
+        0 <= index &*& index < count &*& 0 <= steps &*&
+        [?f]integers_(sizes, 8, true, steps, ?requested) &*& (steps == 0 || has_type(sizes, &typeid(int64_t))) &*&
+        hilen_live |-> ?k &*& 0 <= cost &*& cost <= k &*& k + 2 < INT64_MAX; @*/
+    /*@ ensures result.f2.owner == 0 &*& hilen_live |-> k - cost &*& literal_data(values) &*&
+        chars_((char *)items, count * sizeof(Text), _) &*& [f]integers_(sizes, 8, true, steps, requested); @*/
+{
+    Array *list = h_list_of(items, count, sizeof(Text));
+    //@ assert header(list, 0, count, ?base, count);
+    //@ close chars_((char *)base + count * sizeof(Text), 0, nil);
+    //@ close word_allocation(base, count, count, values);
+    for (int64_t i = 0; i < steps; i++)
+        /*@ invariant 0 <= i &*& i <= steps &*& [f]integers_(sizes, 8, true, steps, requested) &*&
+            header(list, 0, ?cap, ?p, count) &*& word_allocation(p, count, cap, values) &*& hilen_live |-> k + 2; @*/
+        //@ decreases steps - i;
+    {
+        compare_live_word(list, sizes[i], index);
+    }
+    //@ assert header(list, 0, ?cap, ?p, count);
+    //@ open word_allocation(p, count, cap, values);
+    //@ close word_allocation(p, count, cap, values);
+    return resize_and_consume(list, (int64_t)count, skip, stop, leave, fail);
+}
+
+Result_2 own_resize_walk(char *bytes, int64_t length, int64_t *sizes, int64_t steps,
+                         int64_t skip, int64_t stop, int64_t leave, int64_t fail)
+    /*@ requires 0 < length &*& [?f]chars(bytes, length, ?data) &*& sizeof(HStorage) < SIZE_MAX &*&
+        0 <= steps &*& [?g]integers_(sizes, 8, true, steps, ?requested) &*&
+        (steps == 0 || has_type(sizes, &typeid(int64_t))) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 3 < INT64_MAX; @*/
+    /*@ ensures [f]chars(bytes, length, data) &*& [g]integers_(sizes, 8, true, steps, requested) &*&
+        result.f2.owner == 0 &*& hilen_live |-> k; @*/
+{
+    Text original = Text_new(bytes, length);
+    Text *item = fresh_texts(0, sizeof(Text), 1);
+    if (!item) hilen_stop("out of memory");
+    store_word(item, original);
+    //@ open owned(original, data);
+    //@ open block(original.owner, 1, length);
+    //@ close block(original.owner, 1, length);
+    //@ list<entry> values = cons(entry(original.view.bytes, length, original.owner, data), nil);
+    //@ close readable(item + 1, 0, nil);
+    //@ close readable(item, 1, values);
+    //@ close entry_owners(nil, 0);
+    //@ close entry_owners(values, 1);
+    Result_2 result = build_resize_walk(item, 1, 0, sizes, steps, skip, stop, leave, fail);
+    //@ open literal_data(values);
+    //@ open literal_data(nil);
+    free((void *)item);
+    return result;
+}

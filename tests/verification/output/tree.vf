@@ -202,3 +202,72 @@ VALID_START
         //@ assert [_]entry(nodes_2, i_2, ?kind, ?ref, ?links);
 VALID_REST
 }
+
+/*@
+fixpoint int ref_count(list<int> ids, int pos) {
+    switch (ids) {
+        case nil: return 0;
+        case cons(id, rest): return (id == pos ? 1 : 0) + ref_count(rest, pos);
+    }
+}
+
+fixpoint bool local_at(forest f, int pos) {
+    switch (f) {
+        case empty_nodes: return false;
+        case branch(id, k, r, kids, siblings):
+            return id == pos && k == "DeclRefExpr" && (r == "VarDecl" || r == "ParmVarDecl") ||
+                local_at(kids, pos) || local_at(siblings, pos);
+    }
+}
+
+lemma void count_append_refs(list<int> a, list<int> b, int pos)
+    requires true;
+    ensures ref_count(append(a, b), pos) == ref_count(a, pos) + ref_count(b, pos);
+{
+    switch (a) {
+        case nil:
+        case cons(id, rest): count_append_refs(rest, b, pos);
+    }
+}
+
+lemma void exact_references(forest f, int first, int end, int pos)
+    requires postorder(f, first, end) == true;
+    ensures ref_count(references(f), pos) == (local_at(f, pos) ? 1 : 0) &*&
+        (local_at(f, pos) ? first <= pos && pos < end : true);
+{
+    switch (f) {
+        case empty_nodes:
+        case branch(id, k, r, kids, siblings):
+            exact_references(kids, first, id, pos);
+            exact_references(siblings, id + 1, end, pos);
+            count_append_refs(local_refs(id, k, r), references(kids), pos);
+            count_append_refs(append(local_refs(id, k, r), references(kids)), references(siblings), pos);
+    }
+}
+@*/
+
+static int32_t checked_references(Array *nodes, Array **starts, Array **refs, int64_t id)
+    /*@ requires [_]nodes->count |-> ?n &*& 0 <= id &*& id < n &*& [_]rows(nodes, 0, n) &*&
+        *starts |-> ?initial &*& child_ids(initial, nil) &*& initial->count |-> 0 &*&
+        output_ids(refs, nil) &*& exists<int>(?pos); @*/
+    /*@ ensures *starts |-> ?out &*& child_ids(out, ?ids) &*& out->count |-> length(ids) &*&
+        (result == 0 ? output_ids(refs, nil) :
+            [_]checked_nodes(nodes, nat_of_int(n), ids) &*&
+            [_]entry(nodes, id, ?k, ?r, ?children) &*& exists<forest>(?kids) &*& roots(kids) == children &*&
+            postorder(kids, nth(id, ids), id) == true &*& output_ids(refs, ?found) &*&
+            found == append(local_refs(id, k, r), references(kids)) &*&
+            ref_count(found, pos) == (local_at(branch(id, k, r, kids, empty_nodes), pos) ? 1 : 0)); @*/
+{
+    //@ open exists(pos);
+    if (!valid_structure_2(nodes, starts)) return 0;
+    //@ assert [_]checked_nodes(nodes, nat_of_int(n), ?ids);
+    //@ checked_entry(nodes, nat_of_int(n), id);
+    //@ assert [_]entry(nodes, id, ?k, ?r, ?children);
+    //@ assert trees(nodes, ?kids);
+    //@ switch (kids) { case empty_nodes: case branch(child, kind, ref, sub, rest): }
+    //@ exact_references(branch(id, k, r, kids, empty_nodes), nth(id, ids), id + 1, pos);
+    //@ append_nil(append(local_refs(id, k, r), references(kids)));
+    collect_refs_2(nodes, id, refs);
+    //@ close exists(kids);
+    return 1;
+}

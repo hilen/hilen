@@ -1,0 +1,31 @@
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef struct Array {@array@} Array;
+typedef int HWriter;
+#define H_OUT 0
+
+void hilen_print_int64_line(int64_t value);
+    //@ requires true;
+    //@ ensures true;
+
+void h_char(int c, HWriter stream);
+    //@ requires true;
+    //@ ensures true;
+void h_whole(HWriter stream, int64_t value, bool negative);
+    //@ requires true;
+    //@ ensures true;
+
+PRINT_HEAD
+    /*@ requires [?f]@list@->count |-> ?n &*& [?g]@list@->data |-> ?p &*& 0 <= n &*& n <= INT64_MAX &*&
+        [?r]integers_(p, @width@, @signed@, n, ?xs) &*& (n == 0 || has_type(p, &typeid(@type@))); @*/
+    /*@ ensures [f]@list@->count |-> n &*& [g]@list@->data |-> p &*& [r]integers_(p, @width@, @signed@, n, xs); @*/
+{
+PRINT_START
+        /*@ invariant 0 <= @index@ &*& @index@ <= n &*& [f]@list@->count |-> n &*& [g]@list@->data |-> p &*&
+            [r]integers_(p, @width@, @signed@, n, xs); @*/
+        //@ decreases n - @index@;
+    {
+PRINT_REST
+}

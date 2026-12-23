@@ -1,0 +1,19 @@
+visit(numbers: [I64]) {
+    for number in numbers {
+        print(number)
+    }
+}
+
+main {
+    bytes = "ab".bytes
+    visit_bytes(bytes)
+    numbers = [2 3 5]
+    visit(numbers)
+    visit(numbers)
+}
+
+visit_bytes(bytes: [U8]) {
+    for byte in bytes {
+        print(byte)
+    }
+}

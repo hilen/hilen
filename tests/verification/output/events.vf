@@ -1,22 +1,25 @@
 
 typedef int Text;
 #define h_text(s) (s)
-#define int64_from_int128(x) (x)
 
 /*@
 fixpoint list<char> name_bytes(Text t);
 
 fixpoint int argument_action(list<char> name, int at, int direct) {
     return name == "Text_drop" || name == "h_drop_texts" || name == "h_drop_list" ||
-        name == "h_drop_Result_2" || name == "h_drop_Text_list_list" ||
+        name == "h_drop_Result_2" || name == "h_drop_Text_list_list" || name == "h_drop_U8_list_list" ||
         name == "h_drop_Base_value_list" || name == "h_drop_Child_value" ||
-        name == "drop_Item" || name == "h_drop_Item_list" ? (at == 0 ? 'd' : 0) :
+        name == "drop_Item" || name == "drop_Note" || name == "h_drop_Item_list" ? (at == 0 ? 'd' : 0) :
         name == "Text_retain" || name == "h_retain_list" || name == "h_retain_Base_value" ||
         name == "h_retain_Item" ? (at == 0 ? 'r' : 0) :
+        name == "h_add" && at == 0 ? 'm' :
         name == "Array_push" ? (at == 0 ? 'u' : at == 1 ? 't' : 0) :
         name == "h_Text_part_at" ? (0 <= at && at < 3 ? 'u' : 0) :
-        name == "h_copy_text" || name == "h_slot" || name == "hilen_print_int64_line" || name == "h_view" ? (at == 0 ? 'u' : 0) :
-        name == "h_print_Text_list" || name == "h_print_Result_2" || name == "h_print_Option_U8" ? (at == 1 ? 'u' : 0) :
+        name == "h_join" ? (0 <= at && at < 2 ? 'u' : 0) :
+        name == "h_copy_text" || name == "h_count" || name == "h_slot" || name == "hilen_print_int64_line" || name == "h_view" ||
+        name == "hilen_print_bool_line" ? (at == 0 ? 'u' : 0) :
+        name == "h_whole" || name == "h_print_Text_list" || name == "h_print_Result_2" || name == "h_print_Option_U8" ||
+        name == "h_print_U8_list_list" || name == "h_print_U8_list" || name == "h_print_I64_list" ? (at == 1 ? 'u' : 0) :
         direct == 1 ? 'u' : direct == 2 ? 't' : 0;
 }
 @*/
@@ -29,7 +32,7 @@ SIGNATURE
     //@ requires true;
     //@ ensures result == argument_action(name_bytes(callee_2), position_2, direct_2);
 {
-BODY
+CALL_CODE
 }
 
 /*@
@@ -46,4 +49,29 @@ NODE_HEAD
     //@ ensures result == syntax_action(name_bytes(kind_2), read_2);
 {
 NODE_CODE
+}
+
+/*@
+fixpoint int parameter_event(bool borrow, list<char> kind) {
+    return borrow || kind == "int" ? 'u' : 't';
+}
+
+lemma void direct_call(int state, bool borrow, list<char> kind, int op, list<int> rest, list<int> parameter)
+    requires op == parameter_event(borrow, kind) &*& balanced(state, cons(op, rest)) == true &*&
+        input_matches(op, parameter) == true &*& balanced(EMPTY, parameter) == true;
+    ensures releases_before_clear(parameter) == acquisitions(parameter) &*&
+        (borrow || kind == "int" ?
+            (state == VIEW || state == OWNED) && balanced(state, rest) && balanced(VIEW, tail(parameter)) :
+            state == OWNED && balanced(SPENT, rest) && balanced(OWNED, tail(parameter)) &&
+            acquisitions(parameter) == 1 && releases_before_clear(parameter) == 1);
+{
+    parameter_balance(op, parameter);
+}
+@*/
+
+PARAM_HEAD
+    //@ requires true;
+    //@ ensures result == parameter_event(borrow_2, name_bytes(kind_2));
+{
+PARAM_BODY
 }

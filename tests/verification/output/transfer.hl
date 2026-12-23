@@ -1,0 +1,13 @@
+take_value(value: Text) = value
+
+drain(words: [Text]) {
+    for word in words {
+        used = take_value(word)
+        print(used.size)
+    }
+}
+
+main {
+    words = ["abc" "d"]
+    drain(words)
+}

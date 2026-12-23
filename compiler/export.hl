@@ -121,6 +121,7 @@ check_entry
 ProgramOwnership
 GeneratedC
 generate_c
+generate_certified_c
 format_source
 export_tokens
 method_spelling

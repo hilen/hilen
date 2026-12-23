@@ -1,0 +1,95 @@
+#include <stdint.h>
+#include <stddef.h>
+//@ #include <listex.gh>
+
+typedef struct Array {@array@} Array;
+int64_t hilen_clones;
+
+/*@
+predicate bytes_input(Array *a; void *p, int n) =
+    a == 0 ? p == 0 &*& n == 0 : a->data |-> p &*& a->count |-> n &*&
+        0 <= n &*& n <= INT64_MAX &*& integers_(p, 1, false, n, _) &*& (n == 0 || has_type(p, &typeid(uint8_t)));
+
+predicate byte_inputs(list<void *> rows;) =
+    switch (rows) {
+        case nil: return true;
+        case cons(row, rest): return row != 0 &*& [_]bytes_input(row, _, _) &*& byte_inputs(rest);
+    };
+
+lemma void row_at(list<void *> rows, int i)
+    requires [_]byte_inputs(rows) &*& 0 <= i &*& i < length(rows);
+    ensures nth(i, rows) != 0 &*& [_]bytes_input(nth(i, rows), _, _);
+{
+    open [_]byte_inputs(rows);
+    switch (rows) {
+        case nil:
+        case cons(row, rest): if (i > 0) { row_at(rest, i - 1); }
+    }
+}
+
+predicate rows_input(Array *a; int n, void *p, list<void *> rows) =
+    a == 0 ? n == 0 &*& p == 0 &*& rows == nil : a->data |-> p &*& a->count |-> n &*&
+        0 <= n &*& n <= INT64_MAX &*& pointers(p, n, rows) &*& byte_inputs(rows);
+
+predicate building(Array *a, int width, int count);
+predicate byte_copy(Array *a) = building(a, 1, ?n) &*& 0 <= n;
+@*/
+
+Array *new_bytes(void);
+    //@ requires true;
+    //@ ensures result != 0 &*& building(result, 1, 0);
+
+void append_byte(Array *out, uint8_t *item, size_t width);
+    //@ requires building(out, 1, ?i) &*& *item |-> ?b &*& width == 1 &*& 0 <= i &*& i < INT64_MAX;
+    //@ ensures building(out, 1, i + 1) &*& *item |-> b;
+
+#define h_array new_bytes
+#define h_append append_byte
+BYTE_HEAD
+    //@ requires [_]bytes_input(value, ?p, ?n) &*& hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX;
+    /*@ ensures hilen_clones |-> ?end &*& c <= end &*& end <= c + 1 &*&
+        (value == 0 ? result == 0 : result != 0 &*& byte_copy(result)); @*/
+{
+    //@ open [_]bytes_input(value, p, n);
+BYTE_START
+        /*@ invariant 0 <= i &*& i <= n &*& [_]value->count |-> n &*& [_]value->data |-> p &*&
+            [_]integers_(p, 1, false, n, _) &*& building(out, 1, i); @*/
+        //@ decreases n - i;
+    {
+BYTE_BODY
+    }
+    //@ close byte_copy(out);
+    return out;
+}
+#undef h_array
+#undef h_append
+
+Array *new_rows(void);
+    //@ requires true;
+    //@ ensures result != 0 &*& building(result, sizeof(void *), 0);
+
+void append_row(Array *out, Array **item, size_t width);
+    /*@ requires building(out, sizeof(void *), ?i) &*& *item |-> ?row &*& row != 0 &*&
+        byte_copy(row) &*& width == sizeof(void *) &*& 0 <= i &*& i < INT64_MAX; @*/
+    //@ ensures building(out, sizeof(void *), i + 1) &*& *item |-> row;
+
+#define h_array new_rows
+#define h_append append_row
+ROWS_HEAD
+    /*@ requires [_]rows_input(value, ?count, ?p, ?rows) &*& hilen_clones |-> ?c &*& 0 <= c &*&
+        c + count < INT64_MAX; @*/
+    /*@ ensures hilen_clones |-> ?end &*& c <= end &*&
+        (value == 0 ? result == 0 : result != 0 &*& building(result, sizeof(void *), count) &*& end <= c + count + 1); @*/
+{
+    //@ open [_]rows_input(value, count, p, rows);
+ROWS_START
+        /*@ invariant 0 <= i &*& i <= count &*& [_]value->count |-> count &*& [_]value->data |-> p &*&
+            [_]pointers(p, count, rows) &*& [_]byte_inputs(rows) &*& building(out, sizeof(void *), i) &*&
+            hilen_clones |-> ?now &*& c <= now &*& now <= c + i + 1; @*/
+        //@ decreases count - i;
+    {
+        //@ row_at(rows, i);
+ROWS_BODY
+    }
+    return out;
+}

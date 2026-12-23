@@ -59,13 +59,9 @@ lemma void restore_slot(Text *p, int n, int i, int cost)
     //@ ensures result == word;
 
 @@static Result_2 walk(Array *words, int64_t skip, int64_t stop, int64_t leave, int64_t fail)
-    /*@ requires words != 0 &*& words->refs |-> 1 &*& header(words, 0, ?cap, ?p, ?n) &*&
-        0 <= n &*& n <= cap &*& cap * sizeof(Text) <= SIZE_MAX &*& texts(p, n, 0, ?cost) &*& cost >= 0 &*&
-        pointer_within_limits(p) == true &*& pointer_within_limits(p + cap * sizeof(Text)) == true &*&
-        (cap == 0 ? p == 0 : malloc_block(p, cap * sizeof(Text)) &*&
-            chars_((char *)p + n * sizeof(Text), (cap - n) * sizeof(Text), _)) &*&
-        hilen_live |-> ?k &*& k <= INT64_MAX &*& k >= cost + (cap == 0 ? 1 : 2); @*/
+    //@ requires walk_input(words, ?cap, ?p, ?n, ?cost, ?k);
     //@ ensures result.f2.owner == 0 &*& hilen_live |-> k - cost - (cap == 0 ? 1 : 2);
+before for (int64_t => open walk_input(v16, cap, p, n, cost, k);
 before for (int64_t => open header(v16, 0, cap, p, n);
 before for (int64_t => int left = k - cost - (cap == 0 ? 1 : 2);
 after i++) => invariant 0 <= i &*& i <= n &*& v16->count |-> n &*& v16->data |-> p &*&
@@ -76,6 +72,7 @@ after i++) => texts(p, n, 0, cost) &*& hilen_live |-> k;
 before Text *slot => mul_mono_l(0, i, sizeof(Text));
 before Text *slot => mul_mono_l(i + 1, cap, sizeof(Text));
 before Text *slot => select_slot(p, n, i);
+before Text word = => text_field_origins(p, i);
 before Text word = => open text_slot(slot, ?data, ?len, ?owner);
 before h_retain_text => close text_slot(slot, data, len, owner);
 after h_drop_text(received); => restore_slot(p, n, i, cost);
@@ -138,6 +135,7 @@ after i++) => visited(p, i, values, ?rest) &*& readable((Text *)p + i, n - i, re
 before Text *slot => mul_mono_l(0, i, sizeof(Text));
 before Text *slot => mul_mono_l(i + 1, n, sizeof(Text));
 before Text word = => open readable(slot, n - i, rest);
+before Text word = => text_field_origins(p, i);
 before Text word = => open text_slot(slot, ?b, ?len, ?owner);
 before Text word = => assert readable(slot + 1, n - i - 1, ?tail);
 after Text word = *slot; => close text_slot(slot, b, len, owner);
@@ -158,6 +156,7 @@ after i++) => hilen_live |-> k &*& hilen_clones |-> c + i;
 before Text *slot => mul_mono_l(0, i, sizeof(Text));
 before Text *slot => mul_mono_l(i + 1, n, sizeof(Text));
 before Text word = => open readable(slot, n - i, rest);
+before Text word = => text_field_origins(p, i);
 before Text word = => open text_slot(slot, ?b, ?len, ?owner);
 before Text word = => assert readable(slot + 1, n - i - 1, ?tail);
 after Text word = *slot; => close text_slot(slot, b, len, owner);

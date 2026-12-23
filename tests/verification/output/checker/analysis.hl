@@ -38,7 +38,8 @@ Analysis {
         if init.is_empty or test.is_empty or init[1] != test[1] or unit.line(parts[3]) != "{init[1]}++" or state.values.contains(init[1]) {
             return Err("unsupported iteration bounds")
         }
-        if not ["words" "rows" "items"].contains(state.kind(test[2])?) {
+        array_kind = state.kind(test[2])?
+        if not ["words" "rows" "items" "numbers" "bytes"].contains(array_kind) and not array_kind.starts_with("rows:") {
             return Err("untyped array iteration")
         }
         header = "for ({unit.line(parts[0])} {unit.line(parts[2])}; {unit.line(parts[3])}) "
@@ -80,7 +81,11 @@ Analysis {
         }
         summary = Effects { statement: id path: "loop exit" }
         summary.add(entry, bound, unit.nodes[bound].reference.clone(), "u")?
-        next = Frame { start: state.clone() array: test[2].clone() index: init[1].clone() step: parts[3]
+        contents = unit.nodes[parts[4]].children
+        if contents.is_empty {
+            return Err("missing guarded element")
+        }
+        next = Frame { first: contents[0] start: state.clone() array: test[2].clone() index: init[1].clone() step: parts[3]
             counter: counter guard: guard bound: bound }
         finish(inner, "condition false", next)?
         proof.loops++
@@ -126,10 +131,10 @@ Analysis {
         scan.span(unit.source, first, after)
     }
 
-    branch(id: I64, state: State, frame: Frame) -> Result {
+    branch(id: I64, state: State, frame: Frame) -> Result<Bool> {
         parts = unit.nodes[id].children.clone()
-        if parts.count != 2 {
-            return Err("unsupported else branch")
+        if parts.count != 2 and parts.count != 3 {
+            return Err("unsupported branch structure")
         }
         before = state.clone()
         fork = state.clone()
@@ -156,13 +161,29 @@ Analysis {
         scan.leaf(unit, parts[0], "branch guard", [])?
         guard_effects(id, before, fork, true)?
         guard_effects(id, before, state, false)?
-        if not block(parts[1], fork, frame)? {
-            return Err("branch without a checked exit")
+        exited = block(parts[1], fork, frame)?
+        if not exited and not failure.is_empty {
+            return Err("error branch without a checked exit")
         }
+        other = state.clone()
+        other_exited = false
         if not failure.is_empty {
             error = ""
         }
-        scan.visit(unit, id, "branch")
+        if parts.count == 3 {
+            start = unit.nodes[parts[1]].end.offset + 1
+            stop = unit.nodes[parts[2]].begin.offset
+            if stop <= start or unit.source.part(start, stop - 1) != " else " {
+                return Err("invalid else boundary")
+            }
+            scan.span(unit.source, start, stop)?
+            other_exited = block(parts[2], other, frame)?
+        }
+        if not exited or parts.count == 3 and not other_exited {
+            join_branches(state, fork, other, not exited, parts.count == 3 and not other_exited)?
+        }
+        scan.visit(unit, id, "branch")?
+        Ok(exited and other_exited)
     }
 
     block(id: I64, state: State, frame: Frame) -> Result<Bool> {
@@ -185,11 +206,8 @@ Analysis {
             if node.kind == "ForStmt" {
                 iteration(at, state)?
             } else if node.kind == "IfStmt" {
-                branch(at, state, frame)?
+                exited = branch(at, state, frame)?
             } else if ["BreakStmt" "ContinueStmt" "ReturnStmt"].contains(node.kind) {
-                if i != statements.count - 1 {
-                    return Err("unreachable suffix")
-                }
                 if node.kind == "ReturnStmt" {
                     return_value(state, text)?
                     reason = if error.is_empty {
@@ -221,7 +239,16 @@ Analysis {
                 if not text.starts_with(prefix) or not text.ends_with(";") {
                     return Err("unsupported declaration {text}")
                 }
-                initialize(state, name.clone(), text.part(prefix.size, text.size - 2), frame)?
+                value = text.part(prefix.size, text.size - 2)
+                if unit.records.contains(ty) and state.values.contains(value) and i + 1 < statements.count and
+                    retainers.contains("h_retain_{ty}") and unit.line(statements[i + 1]) == "h_retain_{ty}({name})" {
+                    state.view(name.clone(), "record:{ty}", value.clone())?
+                } else if unit.records.contains(ty) and value.starts_with("({ty})\{") {
+                    unit.records[ty].literal(value, state)?
+                    state.put(name.clone(), "record:{ty}", "o")?
+                } else {
+                    initialize(state, name.clone(), value, frame)?
+                }
                 if spelling(state.kind(name)?) != ty {
                     return Err("incorrect variable type")
                 }
@@ -235,6 +262,9 @@ Analysis {
                 call_statement(state, text, at)?
             } else {
                 return Err("unsupported instruction {text}")
+            }
+            if exited and i != statements.count - 1 {
+                return Err("unreachable suffix")
             }
             if node.kind != "ForStmt" and node.kind != "IfStmt" {
                 scan.statement(unit, at, text)?
@@ -254,6 +284,22 @@ Analysis {
         defined = unit.declarations.functions[func.identity]
         if defined.name != function or defined.ty != func.ty or defined.kind != func.kind {
             return Err("changed function declaration {function}")
+        }
+        if proof.records.any(a.function == function) {
+            return field_helper(id)
+        }
+        if function == "h_copy_U8_list" or function == "h_copy_U8_list_list" {
+            return byte_copy(id, tools)
+        }
+        if ["drop_Note" "clone_Note" "h_copy_Note"].contains(function) {
+            return note_helper(id, tools)
+        }
+        if function == "h_print_I64_list" or function == "h_print_U8_list" {
+            return numeric_printer(id, tools)
+        }
+        role = byte_role(func.ty, unit.line(id))
+        if not role.is_empty {
+            return byte_algorithm(id, role)
         }
         body = func.children.last!
         args = func.children.clone()
@@ -297,10 +343,10 @@ Analysis {
             name = unit.nodes[args[0]].name.clone()
             proof.paths.append(Path { function: function.clone() exit: "empty" slots: [[name.clone() "bu"]] })
             proof.paths.append(Path { function: function.clone() exit: "last byte" slots: [[name "buu"]] })
-            signatures[function.clone()] = Signature { inputs: ["bytes"] output: "option" borrow: true }
-            return Ok
+            signatures[function.clone()] = Signature { inputs: ["bytes_ref"] output: "option" borrow: true }
+            return parameters(id, signatures[function])
         } else if function == "Item_drop" {
-            if func.ty != "void (Item)" or unit.drop_prototype < 0 or func.previous != unit.nodes[unit.drop_prototype].identity or
+            if func.ty != "void (Item)" or not unit.prototypes.contains(function) or func.previous != unit.nodes[unit.prototypes[function]].identity or
                 unit.line(body) != `{ hilen_print_int64_line((int64_t)self.name.size); }` {
                 return Err("unsupported item drop effect")
             }
@@ -312,6 +358,8 @@ Analysis {
         } else if func.ty == "Array *(Base_value)" {
             sig.inputs = ["base"]
             sig.output = "bases"
+        } else if args.count == 1 and unit.records.contains(unit.nodes[args[0]].ty) and func.ty == "Text ({unit.nodes[args[0]].ty})" {
+            return return_field(id, tools)
         } else if func.ty == "Text (Text)" {
             sig.inputs = ["text"]
             sig.output = "text"
@@ -323,6 +371,10 @@ Analysis {
         } else if func.ty == "Result_2 (int64_t, int64_t)" {
             sig.inputs = ["int" "int"]
             sig.output = "result"
+        } else if func.ty == "void (Array *)" and args.count == 1 and
+            unit.line(body).starts_with("\{ h_print_I64_list(H_OUT, {unit.nodes[args[0]].name}); ") {
+            sig.inputs = ["numbers"]
+            sig.borrow = true
         } else if func.ty == "void (Array *)" or regex.compile(`Result_2 \(Array \*(, int64_t)*\)`)?.matches(func.ty)? {
             loops = unit.nodes[body].children.filter(unit.nodes[a].kind == "ForStmt")
             if loops.is_empty or unit.nodes[loops[0]].children.count != 5 {
@@ -333,23 +385,41 @@ Analysis {
                 return Err("missing iteration binding")
             }
             binding = unit.nodes[unit.nodes[statements[0]].children[0]].ty
-            if binding != "Array *" and binding != "Text" and binding != "Item" {
+            if not ["Array *" "Text" "Item" "int64_t" "uint8_t"].contains(binding) {
                 return Err("unsupported iteration element type")
             }
-            list = if binding == "Array *" {
+            list = if binding == "int64_t" {
+                "numbers"
+            } else if binding == "uint8_t" {
+                "bytes"
+            } else if binding == "Array *" {
                 "rows"
             } else if binding == "Item" {
                 "items"
             } else {
                 "words"
             }
-            sig.inputs.append(list)
+            sig.inputs.append(list.clone())
             for i = 1..args.count {
                 sig.inputs.append("int")
             }
-            sig.borrow = func.ty.starts_with("void ")
-            if not sig.borrow {
+            if func.ty.starts_with("void ") {
+                first = unit.nodes[body].children[0]
+                sig.borrow = first == loops[0]
+                if not sig.borrow {
+                    steps = unit.nodes[body].children
+                    if steps.count < 3 or steps[2] != loops[0] or unit.nodes[first].kind != "DeclStmt" or
+                        args.count != 1 or unit.line(steps[1]) != "{unit.nodes[args[0]].name} = (Array *)\{0}" {
+                        return Err("unsupported array transfer")
+                    }
+                }
+            } else {
                 sig.output = "result"
+            }
+            if list == "numbers" or list == "bytes" {
+                if not sig.borrow or loops.count != 1 or unit.nodes[body].children.count != 1 {
+                    return Err("expected one borrowed numeric loop")
+                }
             }
         } else {
             return Err("unsupported signature {func.ty}")
@@ -380,6 +450,7 @@ Analysis {
         for param in args {
             scan.leaf(unit, param, "parameter", [])?
         }
+        parameters(id, sig)?
         returns = sig.output.clone()
         state = State {}
         plan = Effects { statement: id path: "parameters" }
@@ -392,6 +463,7 @@ Analysis {
             } else {
                 "o"
             }
+            state.inputs[unit.nodes[args[i]].name.clone()] = parameter_action(sig.inputs[i], sig.borrow)
             state.put(unit.nodes[args[i]].name.clone(), sig.inputs[i].clone(), event)?
             bind(args[i], state, plan, binding_action(unit.nodes[args[i]], sig.borrow, false, "", ""))?
         }
@@ -401,6 +473,15 @@ Analysis {
                 return Err("missing return")
             }
             finish(state, "fallthrough", Frame {})?
+        }
+        if sig.inputs.contains("words") or sig.inputs.contains("rows") {
+            unit.check_text_loads(id, tools, proof.loads)?
+        }
+        if sig.borrow and (sig.inputs[0] == "numbers" or sig.inputs[0] == "bytes") and unit.nodes[unit.nodes[body].children[0]].kind == "ForStmt" {
+            loop = unit.nodes[unit.nodes[body].children[0]]
+            index = unit.descend(loop.children[0], ["DeclStmt"])?
+            program = numeric_loop(tools, unit.raw(id), header.trim, unit.nodes[args[0]].name, unit.nodes[index].name, sig.inputs[0] == "numbers")?
+            proof.readers.append(tools.prove_function(function.clone(), "numeric", program)?)
         }
         if sig.borrow and sig.inputs[0] == "words" {
             program = unit.reader_source(id, tools)?
@@ -417,18 +498,29 @@ Analysis {
 
 Tools {
     validate(source: Text) -> Result<Certificate> {
-        unit = inspect(source)?
-        analyze(unit)
+        if not source.starts_with(GUARD_START) {
+            return analyze(inspect(source)?)
+        }
+        plan = checked_header(source.clone())?
+        screen_records(plan.expanded)?
+        cert = analyze(inspect_expanded(plan.expanded, plan.imports)?)?
+        cert.expanded = cert.source.clone()
+        cert.source = digest(source)?
+        Ok(cert)
     }
 
     analyze(unit: Unit) -> Result<Certificate> {
         unit.structure?
         cert = Certificate { source: digest(unit.source)? profile: profile.clone() trusted: unit.trusted.clone() }
         analysis = Analysis { unit: unit proof: cert }
+        if analysis.unit.scalar_program {
+            return analysis.check_scalars(self)
+        }
+        analysis.field_helpers(self)?
         top = analysis.unit.nodes[analysis.unit.root].children.clone()
         for id in top {
             node = analysis.unit.nodes[id].clone()
-            if id == analysis.unit.drop_prototype {
+            if analysis.unit.prototypes.get(node.name).value_or(-1) == id {
                 after = node.end.offset + node.end.size
                 if after >= analysis.unit.source.size or analysis.unit.source.byte(after) != ';' {
                     return Err("invalid prototype terminator")
@@ -437,11 +529,44 @@ Tools {
                 analysis.scan.tree(analysis.unit, id, "prototype")?
                 continue
             }
+            enum_type = analysis.unit.enums.contains(node.name)
+            if enum_type and (node.kind == "EnumDecl" or node.kind == "TypedefDecl") or
+                analysis.unit.records.contains(node.name) and (node.kind == "RecordDecl" or node.kind == "TypedefDecl") {
+                if node.kind == "TypedefDecl" {
+                    after = node.end.offset + node.end.size
+                    if after >= analysis.unit.source.size or analysis.unit.source.byte(after) != ';' {
+                        return Err("invalid type terminator")
+                    }
+                    analysis.scan.span(analysis.unit.source, node.begin.offset, after + 1)?
+                }
+                category = if enum_type {
+                    "enum"
+                } else {
+                    "record fields"
+                }
+                analysis.scan.tree(analysis.unit, id, category)?
+                continue
+            }
             if node.kind == "RecordDecl" {
                 analysis.scan.tree(analysis.unit, id, "trusted")?
                 continue
             }
             if analysis.unit.trusted.contains(node.name) {
+                if node.name == "drop_Item" {
+                    analysis.proof.releases.append("drop_Item hook Item_drop name h_drop_text")
+                }
+                if node.name == "drop_Result_2" {
+                    analysis.proof.releases.append("drop_Result_2 variant RESULT_ERR {analysis.unit.fields["Result_2"]} h_drop_text")
+                }
+                if node.name == "drop_Base_value" {
+                    analysis.proof.releases.append("drop_Base_value fields {analysis.unit.fields["Base_value"]} h_drop_texts")
+                }
+                if node.name == "Note_clone" or node.name == "Note_drop" {
+                    analysis.parameters(id, Signature { inputs: ["note"] borrow: true })?
+                }
+                if analysis.unit.prototypes.contains(node.name) and analysis.unit.nodes[analysis.unit.prototypes[node.name]].identity != node.previous {
+                    return Err("detached hook {node.name}")
+                }
                 after = node.end.offset + node.end.size
                 if node.kind == "TypedefDecl" {
                     if after >= analysis.unit.source.size or analysis.unit.source.byte(after) != ';' {
@@ -462,8 +587,20 @@ Tools {
             }
         }
         analysis.scan.finish(analysis.unit)?
+        if not analysis.algorithms.is_empty {
+            analysis.prove_algorithms(self)?
+        } else if analysis.byte_helper >= 0 and analysis.proof.copies.is_empty {
+            return Err("incomplete nested byte copy")
+        }
         if not analysis.callback_parts.is_empty {
             return Err("incomplete callback proof")
+        }
+        if not analysis.note_parts.is_empty {
+            return Err("incomplete record proof")
+        }
+        if analysis.signatures.contains("walk") and analysis.signatures.contains("walk_rows") and
+            analysis.signatures.contains("borrow_words") and analysis.signatures.contains("clone_words_2") {
+            analysis.proof.consumers.append(generated_proof("walk", "consume", analysis.unit.source.clone())?)
         }
         analysis.proof.coverage = analysis.scan.inventory
         if analysis.proof.paths.is_empty {

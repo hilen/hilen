@@ -1,0 +1,123 @@
+
+/*@
+lemma void shared_at(nat count, int i, int offset, int owner_offset, list<Text> words)
+    requires 0 <= i &*& i < int_of_nat(count) &*&
+        slot_rights(text_element(offset, owner_offset), sizeof(Text), int_of_nat(count), ?xs) &*&
+        encoded(count, offset, owner_offset, words, xs) == true;
+    ensures slot_rights(text_element(offset, owner_offset), sizeof(Text), int_of_nat(count), xs) &*&
+        nth(i, words).view.bytes != 0 &*& nth(i, words).view.length >= 0;
+{
+    switch (count) {
+        case zero:
+        case succ(prev):
+            int w = sizeof(Text);
+            open slot_rights(text_element(offset, owner_offset), w, int_of_nat(count), xs);
+            switch (words) { case nil: case cons(word, rest): }
+            if (i == 0) {
+                int cut = int_of_nat(prev) * w;
+                open text_element(offset, owner_offset)(drop(cut, xs));
+                open exists<Text>(?v);
+                same_text(v, head(words), offset, owner_offset, drop(cut, xs));
+                open shared_view(v, ?id);
+                close shared_view(v, id);
+                close exists(v);
+                close text_element(offset, owner_offset)(drop(cut, xs));
+            } else {
+                shared_at(prev, i - 1, offset, owner_offset, tail(words));
+            }
+            close slot_rights(text_element(offset, owner_offset), w, int_of_nat(count), xs);
+    }
+}
+
+lemma void owner_present(list<HStorage *> keys, list<Text> words, list<HStorage *> rest, int index)
+    requires registered(keys, owners_of(words, rest)) && 0 <= index && index < length(words);
+    ensures nth(index, words).owner == 0 ||
+        mem(nth(index, words).owner, keys) && uses(nth(index, words).owner, owners_of(words, rest)) > 0;
+{
+    switch (words) {
+        case nil:
+        case cons(v, vs):
+            if (index != 0) { owner_present(keys, vs, rest, index - 1); }
+            else { uses_bounds(v.owner, owners_of(vs, rest)); }
+    }
+}
+
+lemma void owner_length(list<Text> words, list<HStorage *> rest)
+    requires true;
+    ensures length(owners_of(words, rest)) == length(words) + length(rest);
+{
+    switch (words) {
+        case nil:
+        case cons(v, vs): owner_length(vs, rest);
+    }
+}
+
+lemma void same_frees(list<HStorage *> keys, HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
+    requires s == 0 || uses(s, owners) > 0;
+    ensures frees(keys, cons(s, owners), outside) == frees(keys, owners, outside);
+{
+    switch (keys) {
+        case nil:
+        case cons(k, rest): same_frees(rest, s, owners, outside);
+    }
+}
+@*/
+
+void repeat_text(Array *list, int64_t index, size_t offset, size_t owner_offset)
+    /*@ requires text_buffer(list, ?n, ?cap, offset, owner_offset, ?values) &*& 0 <= index &*& index < n &*&
+        exists<list<HStorage *> >(?pending) &*& counts(?keys, owners_of(values, pending), ?outside) &*&
+        registered(keys, owners_of(values, pending)) == true &*& 2 <= sizeof(Text) &*&
+        2 * (length(pending) + length(outside)) <= SIZE_MAX &*&
+        hilen_live |-> ?k &*& 2 <= k &*& k < INT64_MAX; @*/
+    /*@ ensures text_buffer(list, n + 1, ?next, offset, owner_offset, cons(nth(n - index - 1, values), values)) &*&
+        next > 0 &*& counts(keys, cons(nth(n - index - 1, values).owner, owners_of(values, pending)), outside) &*&
+        registered(keys, cons(nth(n - index - 1, values).owner, owners_of(values, pending))) == true &*&
+        frees(keys, cons(nth(n - index - 1, values).owner, owners_of(values, pending)), outside) ==
+            frees(keys, owners_of(values, pending), outside) &*& hilen_live |-> k; @*/
+{
+    //@ open exists(pending);
+    //@ size_of_buffer(list);
+    char *slot = text_list_slot(list, index);
+    //@ int w = sizeof(Text);
+    //@ int cut = index * w;
+    //@ int at = n - index - 1;
+    //@ Text selected = nth(at, values);
+    //@ shared_at(nat_of_int(n), at, offset, owner_offset, values);
+    //@ mul_mono_l(0, index, w);
+    //@ mul_mono_l(index + 1, n, w);
+    //@ mul_mono_l(1, n, w);
+    //@ mul_mono_l(n, cap, w);
+    //@ mul_mono_l(2, w, n);
+    //@ assert list->data |-> ?p;
+    //@ open storage(p, n * w, cap * w, ?xs);
+    //@ if (index != 0) { chars__split(p, cut); }
+    //@ if (index + 1 < n) { chars__split(slot, w); }
+    //@ assert chars_(slot, w, ?item);
+    Text local;
+    //@ open_struct(&local);
+    __builtin_memcpy(&local, slot, sizeof(Text));
+    //@ if (index + 1 < n) { chars__join(slot); }
+    //@ if (index != 0) { chars__join(p); }
+    //@ close storage(p, n * w, cap * w, xs);
+    //@ close growable(list, w, n, cap, xs);
+    //@ close array(list, w, n, cap, xs);
+    //@ close exists(selected);
+    Text copy = unpack_word((char *)&local, offset, owner_offset);
+    //@ owner_present(keys, values, pending, at);
+    //@ owner_length(values, pending);
+    //@ uses_bounds(copy.owner, owners_of(values, pending));
+    //@ uses_bounds(copy.owner, outside);
+    //@ same_frees(keys, copy.owner, owners_of(values, pending), outside);
+    Text_retain(copy);
+    //@ close shared_view(selected, chars_of_pointer(selected.view.bytes));
+    //@ close exists(selected);
+    //@ close text_element(offset, owner_offset)(item);
+    Array_push(list, &local, sizeof(Text));
+    //@ close_struct(&local);
+    //@ take_append(n * w, xs, item);
+    //@ drop_append(n * w, xs, item);
+    //@ succ_int(n);
+    //@ close packed(n + 1, offset, owner_offset, cons(selected, values), append(xs, item));
+    //@ assert array(list, w, n + 1, ?next, _);
+    //@ seal_buffer(list, n + 1, next, offset, owner_offset, cons(selected, values));
+}

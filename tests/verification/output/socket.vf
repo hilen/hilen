@@ -1,0 +1,52 @@
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#define HILEN_CALL
+#define NULL 0
+
+int64_t hilen_live;
+typedef struct HilenSocket {@layout@} HilenSocket;
+typedef HilenSocket * SocketHandle_value;
+
+/*@
+predicate descriptor(int fd);
+
+predicate socket_rights(HilenSocket *s, int refs) =
+    refs == 0 ? true :
+        refs > 0 &*& s != 0 &*& malloc_block_HilenSocket(s) &*& s->refs |-> refs &*&
+        s->stopped |-> _ &*& s->fd |-> ?fd &*& descriptor(fd);
+
+predicate counted(size_t *p, HilenSocket *s, int owners, int refs) =
+    p == 0 ? owners == 0 &*& refs == 0 :
+        owners > 0 &*& owners <= SIZE_MAX &*& malloc_block(p, sizeof(size_t)) &*& *p |-> owners &*&
+        refs > 0 &*& socket_rights(s, refs);
+@*/
+
+void hl_free(size_t *p);
+    //@ requires malloc_block(p, sizeof(size_t)) &*& *p |-> 0;
+    //@ ensures true;
+int close(int fd);
+    //@ requires descriptor(fd);
+    //@ ensures true;
+void free(HilenSocket *s);
+    /*@ requires malloc_block_HilenSocket(s) &*& s->refs |-> 0 &*& s->stopped |-> _ &*&
+        s->fd |-> _; @*/
+    //@ ensures true;
+
+static int atomic_fetch_sub(int *p, int amount)
+    //@ requires *p |-> ?n &*& n > 0 &*& amount == 1;
+    //@ ensures *p |-> n - 1 &*& result == n;
+{
+    int old = *p;
+    *p -= amount;
+    return old;
+}
+
+NATIVE_HEAD
+    //@ requires socket_rights(s, ?n) &*& n > 0;
+    //@ ensures socket_rights(s, n - 1);
+{
+    //@ open socket_rights(s, n);
+NATIVE_BODY
+    //@ close socket_rights(s, n - 1);
+}

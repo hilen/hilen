@@ -1,3 +1,9 @@
+literal-short-allocation fresh_texts s/malloc(count \* sizeof(Text))/malloc(sizeof(Text))/
+literal-repeated-word copy_words s/Text \*from = src + i;/Text *from = src;/
+literal-short-copy h_list_of s/copy_words(list->data, items, count \* width, count);/copy_words(list->data, items, width, count);/
+literal-lost-input consume_words /free((void \*)input);/d
+literal-skip-clones consume_words /clone_words_2(words);/d
+literal-cleared-owner consume_words s/walk(t96, 1, 2, 3, 4)/walk(words, 1, 2, 3, 4)/
 bad-terminator Text_try_with_length s/payload(storage)\[length\] = 0;/payload(storage)[length] = 1;/
 unretained-text h_share s/Text_retain(text);/(void)text;/
 aliased-text Text_clone_callback s/\*value = copy;/(void)copy;/
@@ -35,3 +41,34 @@ lost-invoke plain_after /^static HFunction plain_after(/,/^}/s/{0, h_invoke6}/{0
 chain-leak copy_named /^static Text copy_named(/,/^}/ { /h_drop_text(word);/d; }
 wrong-retry-result retry_after /^static bool retry_after(/,/^}/ { /^    return first_test(/s/ \&\& / || /; }
 lost-loop-limit repeated_after /^static void repeated_after(/,/^}/s/while (more_steps(checks, limit))/while (more_steps(checks, 0))/
+item-alias-retain retain_and_release_items /^void retain_and_release_items(/,/^}/s/h_retain_Item(item);/(void)item;/
+item-alias-early retain_and_release_items /^void retain_and_release_items(/,/^}/s/i > 0; i--/i > 1; i--/
+item-alias-last retain_and_release_items /^void retain_and_release_items(/,/^}/s/h_drop_Item(item);/(void)item;/
+append-range-start append_own_range s/Text_part_view(slot->view, first, last)/Text_part_view(slot->view, 0, last)/
+append-range-end append_own_range s/Text_part_view(slot->view, first, last)/Text_part_view(slot->view, first, first)/
+append-range-offset Text_add_assign_bytes s/memmove(payload(storage) + text->view.length, bytes,/memmove(payload(storage) + text->view.length, text->view.bytes,/
+try-null-write try_copy_and_release s/if (!candidate.view.bytes) {/if (!candidate.view.bytes) { *(char *)candidate.view.bytes = 0;/
+try-leaked-copy try_copy_and_release s/^    Text_drop(candidate);/    (void)candidate;/
+try-empty-failure try_copy_and_release s/return 1;/return 0;/
+try-storage-failure Text_try_with_length s/if (!storage) { Text none/if (storage) { Text none/
+allocation-failure hilen_text_storage /^static HStorage \*hilen_text_storage(/,/^}/s/if (!storage) return nullptr;/if (storage) return nullptr;/
+join-range-order join_own_range s/Text result = h_join(original, part);/Text result = h_join(part, original);/
+join-range-prefix join_own_range s/Text_part_view(original.view, first, last)/Text_part_view(original.view, 0, last)/
+relocate-lost-old relocate_words /^Text \*relocate_words(/,/^}/s/if (old) free((void \*)old);/(void)old;/
+relocate-short-copy relocate_words /^Text \*relocate_words(/,/^}/s/copy_words(fresh, old, (size_t)n \* sizeof(Text),/copy_words(fresh, old, sizeof(Text),/
+relocate-wrong-base relocate_words /^Text \*relocate_words(/,/^}/s/return fresh;/return old;/
+relocate-on-failure relocate_words /^Text \*relocate_words(/,/^}/s/return 0;/return old;/
+relocate-stale-store resize_live_words /^static void resize_live_words(/,/^}/s/list->data = data;/(void)data;/
+relocate-check-count resize_live_words /^static void resize_live_words(/,/^}/s/capacity < list->count/capacity < 0/
+relocate-skip-read read_typed_word /^Text read_typed_word(/,/^}/s/\*)list->data + index;/\*)list->data;/
+relocate-owner read_typed_word /^Text read_typed_word(/,/^}/s/Text result = \*slot;/Text result = *slot; result.owner = 0;/
+relocate-index compare_live_word /^Text compare_live_word(/,/^}/s/current = read_typed_word(list, index);/current = read_typed_word(list, 0);/
+relocate-skip-resize compare_live_word /^Text compare_live_word(/,/^}/s/resize_live_words(list, capacity, sizeof(Text));/(void)list;/
+relocate-leak resize_and_consume /^Result_2 resize_and_consume(/,/^}/s/return walk(words, skip, stop, leave, fail);/return walk(0, skip, stop, leave, fail);/
+relocate-wrong-width build_resize_walk /^Result_2 build_resize_walk(/,/^}/s/h_list_of(items, count, sizeof(Text))/h_list_of(items, count, 1)/
+relocate-steps build_resize_walk /^Result_2 build_resize_walk(/,/^}/s/sizes\[i\]/sizes[i + 1]/
+relocate-last-index build_resize_walk /^Result_2 build_resize_walk(/,/^}/s/sizes\[i\], index/sizes[i], index + 1/
+relocate-own-free own_resize_walk /^Result_2 own_resize_walk(/,/^}/s/free((void \*)item);/(void)item;/
+relocate-own-twice own_resize_walk /^Result_2 own_resize_walk(/,/^}/s/free((void \*)item);/free((void *)item); Text_drop(original);/
+append-piece Text_add_assign s/Text_add_assign_bytes(text, piece.bytes, piece.length);/Text_add_assign_bytes(text, piece.bytes, 0);/
+append-field h_add s/Text_add_assign(dest, text.view);/Text_add_assign(dest, dest->view);/

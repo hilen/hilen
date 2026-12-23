@@ -1,0 +1,11 @@
+Line {
+    label: Text
+    note: Text
+}
+
+main {
+    lines = [Line { label: "a" note: "first" } Line { label: "b" note: "second" }]
+    for line in lines {
+        print(line.label)
+    }
+}

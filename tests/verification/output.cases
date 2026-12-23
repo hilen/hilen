@@ -1,6 +1,6 @@
 rights-leak check_rights_2 s/return state_2 != 2;/return true;/
 rights-stale check_rights_2 s/state_2 != 2 && state_2 != 1/state_2 == 0/
-rights-borrow check_rights_2 s/if (state_2 != 2) {/if (state_2 == 0) {/
+rights-borrow check_rights_2 /if (op_2 == 100 /,/state_2 = 3;/s/if (state_2 != 2) {/if (state_2 == 0) {/
 rights-clear check_rights_2 s/if (state_2 != 3) {/if (state_2 == 0) {/
 rights-overwrite check_rights_2 s/if (state_2 != 0) {/if (state_2 == 2) {/
 range-gap complete_ranges_2 s/point_2 != next_2/point_2 < next_2/
@@ -83,3 +83,61 @@ line-quote line_directive_2 /^static int32_t line_directive_2(/,/^}/s/return sta
 action-item call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("drop_Item")/h_text("Item_drop")/
 action-items call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_drop_Item_list")/h_text("h_drop_Items")/
 action-item-retain call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_retain_Item")/h_text("h_drop_Item")/
+omit-nested omitted_declaration_2 /^static int32_t omitted_declaration_2(/,/^}/s/= depth_2 == 1/= depth_2 >= 1/
+omit-explicit omitted_declaration_2 /^static int32_t omitted_declaration_2(/,/^}/s/implicit_2 \&\& h_compare/true \&\& h_compare/
+omit-location omitted_declaration_2 /^static int32_t omitted_declaration_2(/,/^}/s/(offset_2 < 0/(offset_2 <= 0/
+node-included node_end_2 /^static int64_t node_end_2(/,/^}/s/if (included_2)/if (!included_2)/
+node-root node_end_2 /^static int64_t node_end_2(/,/^}/s/if (root_2)/if (!root_2)/
+node-missing node_end_2 /^static int64_t node_end_2(/,/^}/s/first_2 == (-1)/first_2 <= 0/
+child-start contained_child_2 /^static int32_t contained_child_2(/,/^}/s/start_2 >= first_2/start_2 <= first_2/
+child-end contained_child_2 /^static int32_t contained_child_2(/,/^}/s/^    return \(.*\)end_2 <= after_2/    return \1end_2 >= after_2/
+child-implicit contained_child_2 /^static int32_t contained_child_2(/,/^}/s/return implicit_child_2(parent_2, child_2, position_2);/return 1;/
+reference-order reference_end_2 /^static int64_t reference_end_2(/,/^}/s/start_2 < cursor_2/start_2 < 0/
+reference-limit reference_end_2 /^static int64_t reference_end_2(/,/^}/s/after_2 > stop_2/after_2 > total_2/
+reference-overflow reference_end_2 /^static int64_t reference_end_2(/,/^}/s/int64_sub(total_2, width_2)/total_2/
+macro-token macro_reference_2 /^static int32_t macro_reference_2(/,/^}/s/width_2 == size_2/width_2 >= size_2/
+macro-offset macro_reference_2 /^static int32_t macro_reference_2(/,/^}/s/first_2 == last_2/first_2 <= last_2/
+macro-name macro_reference_2 /^static int32_t macro_reference_2(/,/^}/s/h_text("h_item")/h_text("h_other")/
+checked-skip-tree checked_references /^static int32_t checked_references(/,/^}/s/if (!valid_structure_2(nodes, starts))/if (false)/
+checked-wrong-root checked_references /^static int32_t checked_references(/,/^}/s/collect_refs_2(nodes, id, refs);/collect_refs_2(nodes, 0, refs);/
+checked-lost-refs checked_references /^static int32_t checked_references(/,/^}/s/collect_refs_2(nodes, id, refs);/(void)refs;/
+outer-building same_outer_2 /^static int32_t same_outer_2(/,/^}/s/ == prior_2\./ != prior_2./
+outer-origin same_outer_2 /^static int32_t same_outer_2(/,/^}/s/, prior_2\.\(f[0-9]*\)) == 0;$/, current_2.\1) == 0;/
+outer-declaration same_outer_2 /^static int32_t same_outer_2(/,/^}/s/, prior_2\.\(f[0-9]*\.f[0-9]*\))/, current_2.\1)/
+source-open plain_source_2 /^static int32_t plain_source_2(/,/^}/s/byte_2 == 34/byte_2 == 35/
+source-close plain_source_2 /^static int32_t plain_source_2(/,/^}/s/return quote_2 == 0;/return true;/
+source-escape plain_source_2 /^static int32_t plain_source_2(/,/^}/s/byte_2 == 92/byte_2 == 93/
+source-block plain_source_2 /^static int32_t plain_source_2(/,/^}/s/byte_2 == 42/byte_2 == 43/
+source-digraph plain_source_2 /^static int32_t plain_source_2(/,/^}/s/byte_2 == 58/byte_2 == 59/
+cast-children conversion_allowed_2 /^static int32_t conversion_allowed_2(/,/^}/s/children_2 != 1/children_2 < 1/
+cast-value conversion_allowed_2 /^static int32_t conversion_allowed_2(/,/^}/s/return h_compare(input_2, output_2) == 0;/return true;/
+cast-boolean conversion_allowed_2 /^static int32_t conversion_allowed_2(/,/^}/s/h_text("bool")/h_text("int")/
+cast-bit conversion_allowed_2 /^static int32_t conversion_allowed_2(/,/^}/s/h_text("const void \*")/h_text("Text *")/
+action-note call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("drop_Note")/h_text("Note_drop")/
+action-int-list call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_print_I64_list")/h_text("h_print_I32_list")/
+action-byte-rows call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_drop_U8_list_list")/h_text("h_drop_U8_list")/
+action-empty call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("hilen_print_bool_line")/h_text("hilen_print_bool")/
+action-join call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_join")/h_text("h_add")/
+action-count call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_count")/h_text("h_size")/
+join-right join_reads_2 s/!loop_reads_2(prior_2, right_2)/false/
+join-left join_reads_2 s/!loop_reads_2(prior_2, left_2)/false/
+join-summary join_reads_2 s/left_2->count == prior_2->count/true/
+rights-input-empty check_rights_2 s/caller_2 != 0 \&\& events_2->count == 0/false/
+rights-input-own check_rights_2 s/op_2 != 111/op_2 != 98/
+rights-input-view check_rights_2 s/op_2 != 98/op_2 != 111/
+rights-input-mode check_rights_2 s/caller_2 != int64_from_int128(117)/false/
+parameter-scalar parameter_action_2 s/borrow_2 || h_compare(kind_2, h_text("int")) == 0/borrow_2/
+join-exit-left join_reads_2 s/!use_left_2 || left_2->count/left_2->count/
+join-exit-right join_reads_2 s/!use_right_2 || right_2->count/right_2->count/
+index-first loop_binding_2 /^static int32_t loop_binding_2(/,/^}/s/= first_2 == load_2/= true/
+guard-alias header_order_2 /^static int32_t header_order_2(/,/^}/s/if (stage_2 != 0)/if (stage_2 == 2)/
+guard-include header_order_2 /^static int32_t header_order_2(/,/^}/s/if (stage_2 > 1)/if (stage_2 > 2)/
+guard-second header_order_2 /^static int32_t header_order_2(/,/^}/s/^                        if (stage_2 == 3)/                        if (false)/
+guard-unclosed header_order_2 /^static int32_t header_order_2(/,/^}/s/return stage_2 == 3;/return true;/
+release-prefix branch_release_2 /^static int64_t branch_release_2(/,/^}/s/h_item(uint8_t, prior_2, i_2)/h_item(uint8_t, current_2, i_2)/
+release-clear branch_release_2 /^static int64_t branch_release_2(/,/^}/s/op_2 == 122/op_2 == 117/
+release-drop branch_release_2 /^static int64_t branch_release_2(/,/^}/s/stage_2 = 3;/stage_2 = 2;/
+release-move branch_release_2 /^static int64_t branch_release_2(/,/^}/s/op_2 == 116/op_2 == 100/
+rights-mutate check_rights_2 /if (op_2 == 109)/,/return false;/s/state_2 != 2/state_2 == 0/
+action-mutate call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_add")/h_text("h_update")/
+initial-view-kind binding_action_2 /^static int64_t binding_action_2(/,/^}/s/h_text("view")/h_text("void")/

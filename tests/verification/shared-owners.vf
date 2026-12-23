@@ -1,0 +1,161 @@
+
+/*@
+fixpoint list<HStorage *> owners_of(list<Text> values, list<HStorage *> rest) {
+    switch (values) {
+        case nil: return rest;
+        case cons(value, tail): return cons(value.owner, owners_of(tail, rest));
+    }
+}
+
+lemma void owners_append(list<Text> first, list<Text> second, list<HStorage *> rest)
+    requires true;
+    ensures owners_of(append(first, second), rest) == owners_of(first, owners_of(second, rest));
+{
+    switch (first) {
+        case nil:
+        case cons(v, vs): owners_append(vs, second, rest);
+    }
+}
+
+lemma void move_uses(HStorage *key, HStorage *s, list<Text> before, list<HStorage *> after)
+    requires true;
+    ensures uses(key, owners_of(before, cons(s, after))) == uses(key, cons(s, owners_of(before, after)));
+{
+    switch (before) {
+        case nil:
+        case cons(v, vs): move_uses(key, s, vs, after);
+    }
+}
+
+lemma void move_registered(list<HStorage *> keys, HStorage *s, list<Text> before, list<HStorage *> after)
+    requires true;
+    ensures registered(keys, owners_of(before, cons(s, after))) == registered(keys, cons(s, owners_of(before, after)));
+{
+    switch (before) {
+        case nil:
+        case cons(v, vs): move_registered(keys, s, vs, after);
+    }
+}
+
+lemma void move_count(list<HStorage *> keys, HStorage *s, list<Text> before, list<HStorage *> after,
+                      list<HStorage *> outside, bool to_front)
+    requires counts(keys, to_front ? owners_of(before, cons(s, after)) : cons(s, owners_of(before, after)), outside);
+    ensures counts(keys, to_front ? cons(s, owners_of(before, after)) : owners_of(before, cons(s, after)), outside) &*&
+        frees(keys, owners_of(before, cons(s, after)), outside) == frees(keys, cons(s, owners_of(before, after)), outside);
+{
+    open counts(keys, _, outside);
+    switch (keys) {
+        case nil:
+        case cons(k, rest):
+            move_uses(k, s, before, after);
+            move_count(rest, s, before, after, outside, to_front);
+    }
+    close counts(keys, to_front ? cons(s, owners_of(before, after)) : owners_of(before, cons(s, after)), outside);
+}
+@*/
+
+/*@
+lemma void move_in(list<HStorage *> keys, list<HStorage *> outside, list<Text> words, Text added,
+                   list<HStorage *> rest, int index)
+    requires counts(keys, owners_of(words, cons(added.owner, rest)), outside) &*&
+        registered(keys, owners_of(words, cons(added.owner, rest))) == true &*& 0 <= index &*& index <= length(words);
+    ensures counts(keys, owners_of(append(take(index, words), cons(added, drop(index, words))), rest), outside) &*&
+        registered(keys, owners_of(append(take(index, words), cons(added, drop(index, words))), rest)) == true &*&
+        frees(keys, owners_of(words, cons(added.owner, rest)), outside) ==
+            frees(keys, owners_of(append(take(index, words), cons(added, drop(index, words))), rest), outside);
+{
+    HStorage *s = added.owner;
+    list<Text> front = take(index, words);
+    list<Text> back = drop(index, words);
+    append_take_drop_n(words, index);
+    owners_append(front, back, rest);
+    owners_append(front, cons(added, back), rest);
+    move_registered(keys, s, words, rest);
+    move_count(keys, s, words, rest, outside, true);
+    move_registered(keys, s, front, owners_of(back, rest));
+    move_count(keys, s, front, owners_of(back, rest), outside, false);
+}
+
+lemma void move_out(list<HStorage *> keys, list<HStorage *> outside, list<Text> words, list<HStorage *> rest, int index)
+    requires counts(keys, owners_of(words, rest), outside) &*& registered(keys, owners_of(words, rest)) == true &*&
+        0 <= index &*& index < length(words);
+    ensures counts(keys, cons(nth(index, words).owner, owners_of(append(take(index, words), drop(index + 1, words)), rest)), outside) &*&
+        registered(keys, cons(nth(index, words).owner, owners_of(append(take(index, words), drop(index + 1, words)), rest))) == true &*&
+        frees(keys, owners_of(words, rest), outside) ==
+            frees(keys, cons(nth(index, words).owner, owners_of(append(take(index, words), drop(index + 1, words)), rest)), outside);
+{
+    list<Text> front = take(index, words);
+    list<Text> back = drop(index + 1, words);
+    HStorage *s = nth(index, words).owner;
+    append_take_drop_n(words, index);
+    drop_n_plus_one(index, words);
+    owners_append(front, drop(index, words), rest);
+    owners_append(front, back, rest);
+    move_registered(keys, s, front, owners_of(back, rest));
+    move_count(keys, s, front, owners_of(back, rest), outside, true);
+}
+
+lemma void size_of_buffer(Array *list)
+    requires text_buffer(list, ?n, ?cap, ?lenAt, ?ownerAt, ?values);
+    ensures text_buffer(list, n, cap, lenAt, ownerAt, values) &*& 0 <= n &*& n <= cap &*& length(values) == n;
+{
+    open text_buffer(list, n, cap, lenAt, ownerAt, values);
+    assert array(list, sizeof(Text), n, cap, ?bytes);
+    encoded_length(nat_of_int(n), lenAt, ownerAt, values, bytes);
+    close text_buffer(list, n, cap, lenAt, ownerAt, values);
+}
+@*/
+
+void release_shared_word(Text word)
+    /*@ requires shared_view(word, ?id) &*& exists<list<HStorage *> >(?rest) &*&
+        counts(?keys, cons(word.owner, rest), ?outside) &*& registered(keys, cons(word.owner, rest)) == true &*&
+        hilen_live |-> ?k &*& k >= frees(keys, cons(word.owner, rest), outside); @*/
+    /*@ ensures counts(keys, rest, outside) &*& registered(keys, rest) == true &*&
+        frees(keys, rest, outside) <= frees(keys, cons(word.owner, rest), outside) &*&
+        hilen_live |-> k - frees(keys, cons(word.owner, rest), outside) + frees(keys, rest, outside); @*/
+{
+    //@ open exists(rest);
+    //@ open shared_view(word, id);
+    //@ select_owner(keys, word.owner, rest, outside);
+    //@ assert references(word.owner, ?r);
+    //@ if (r == 1) { open last_owner(word.owner, _); }
+    Text_drop(word);
+    //@ if (word.owner != 0) { close bucket(word.owner, uses(word.owner, rest), uses(word.owner, outside)); }
+    //@ restore_owner(keys, word.owner, rest, outside);
+}
+
+void drain_shared_texts(Array *list, const hilen_type *type, size_t length_offset, size_t owner_offset)
+    /*@ requires text_buffer(list, ?n, ?cap, length_offset, owner_offset, ?values) &*&
+        counts(?keys, owners_of(values, nil), ?outside) &*& registered(keys, owners_of(values, nil)) == true &*&
+        [?f]type->size |-> sizeof(Text) &*& hilen_live |-> ?k &*& k >= frees(keys, owners_of(values, nil), outside) + array_cost(cap); @*/
+    /*@ ensures [f]type->size |-> sizeof(Text) &*& counts(keys, nil, outside) &*&
+        hilen_live |-> k - frees(keys, owners_of(values, nil), outside) - array_cost(cap); @*/
+{
+    //@ int left = k - frees(keys, owners_of(values, nil), outside) - array_cost(cap);
+    for (;;)
+        /*@ invariant text_buffer(list, ?size, cap, length_offset, owner_offset, ?words) &*& [f]type->size |-> sizeof(Text) &*&
+            counts(keys, owners_of(words, nil), outside) &*& registered(keys, owners_of(words, nil)) == true &*&
+            hilen_live |-> left + frees(keys, owners_of(words, nil), outside) + array_cost(cap); @*/
+    {
+        //@ open text_buffer(list, size, cap, length_offset, owner_offset, words);
+        //@ open array(list, sizeof(Text), size, cap, ?bytes);
+        //@ open growable(list, sizeof(Text), size, cap, bytes);
+        if (list->count == 0) {
+            //@ open slot_rights(text_element(length_offset, owner_offset), sizeof(Text), 0, bytes);
+            //@ if (cap > 0) { mul_mono_l(1, cap, sizeof(Text)); }
+            //@ frees_bounds(keys, nil, outside);
+            Array_free_storage(list);
+            list->refs--;
+            hl_free(list);
+            hilen_live--;
+            return;
+        }
+        //@ close growable(list, sizeof(Text), size, cap, bytes);
+        //@ close array(list, sizeof(Text), size, cap, bytes);
+        //@ close text_buffer(list, size, cap, length_offset, owner_offset, words);
+        Text value = pop_owned_text(list, type, length_offset, owner_offset);
+        //@ switch (words) { case nil: case cons(v, rest): }
+        //@ close exists(owners_of(tail(words), nil));
+        release_shared_word(value);
+    }
+}

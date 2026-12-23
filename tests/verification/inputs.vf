@@ -59,3 +59,14 @@ after i_2_2++) => @*/ /*@ decreases m - i_2_2;
 before Array *stmt_inputs => drop_n_plus_one(m - i_2_2 - 1, ss);
 before Array *stmt_inputs => length_drop(m - i_2_2, ss);
 before Array *stmt_inputs => if (checked_rows(false, u, ss)) { checked_row(false, u, ss, i_2_2); }
+
+@@int32_t hilen_fn_compiler_certificate_mode(bool changes_2, bool resource_2, int64_t param_2, Array *takes_2)
+    /*@ requires [?f]takes_2->data |-> ?p &*& [?g]takes_2->count |-> ?n &*&
+        [?r]integers_(p, 8, true, n, ?ids) &*& (n == 0 || has_type(p, &typeid(int64_t))); @*/
+    /*@ ensures [f]takes_2->data |-> p &*& [g]takes_2->count |-> n &*& [r]integers_(p, 8, true, n, ids) &*&
+        result == (changes_2 ? AccessMode_value_CHANGE :
+            resource_2 && mem(param_2, ids) ? AccessMode_value_TAKE : AccessMode_value_READ); @*/
+after i++) => invariant [f]takes_2->data |-> p &*& [g]takes_2->count |-> n &*& [r]integers_(p, 8, true, n, ids) &*&
+after i++) => 0 <= i &*& i <= n &*& mem(param_2, drop(i, ids)) == mem(param_2, ids);
+after i++) => @*/ /*@ decreases n - i;
+before if (owner_2 => drop_n_plus_one(i, ids);

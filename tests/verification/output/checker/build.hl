@@ -1,0 +1,151 @@
+import std.file
+import std.json
+import std.system
+
+BuildEvidence {
+    certificate: Certificate
+    compiler: Text
+    native_version: Text
+    arguments: [Text]
+    executable: Text
+}
+
+native_arguments -> [Text] {
+    flags = ["-std=c23" "-ffunction-sections" "-fdata-sections" "-pthread"]
+    if platform == "macos" {
+        flags.append("-Wl,-stack_size,0x4000000")
+    }
+    flags += ["program.c" "-O0"]
+    if platform == "macos" {
+        flags += ["-Wl,-reproducible" "std/libhilen.a" "-Wl,-dead_strip"]
+    } else {
+        flags += ["std/libhilen.a" "-Wl,--gc-sections"]
+        if platform == "linux" {
+            flags.append("-latomic")
+        }
+    }
+    flags += ["-lm" "-o" "program"]
+    flags
+}
+
+file_digest(path: Text) -> Result<Text> {
+    Ok(crypto.hex(crypto.sha256(read_bytes(path)?)?))
+}
+
+Tools {
+    runtime_files -> Result<[Text]> {
+        files = read_folder("{directory}/std")?.filter(a.ends_with(".h") or a == "libhilen.a").sorted
+        if not files.contains("libhilen.a") or not files.contains("std.h") {
+            return Err("missing runtime archive or headers")
+        }
+        Ok(files)
+    }
+
+    check_files(dir: Text, cert: Certificate) -> Result {
+        if json(read_folder(dir)?.sorted) != json(["program" "program.c" "program.h" "std"]) {
+            return Err("unexpected build files")
+        }
+        for file in ["program" "program.c" "program.h" "std"] {
+            if is_symlink("{dir}/{file}") {
+                return Err("unexpected build link {file}")
+            }
+        }
+        if file_digest("{dir}/program.c")? != cert.source or not read_bytes("{dir}/program.h")?.is_empty {
+            return Err("the build differs from the checked source")
+        }
+        files = runtime_files?
+        if json(read_folder("{dir}/std")?.sorted) != json(files) {
+            return Err("different runtime file list")
+        }
+        for part in files {
+            path = "{dir}/std/{part}"
+            if is_symlink(path) or file_digest(path)? != file_digest("{directory}/std/{part}")? {
+                return Err("different runtime file {part}")
+            }
+        }
+        Ok
+    }
+
+    build_checked(file: Text, dir: Text, cert: Certificate) -> Result<BuildEvidence> {
+        compiler_hash = file_digest(compiler)?
+        version = execute("cc", ["--version"])?
+        flags = ["-O0" "-g0" "-fno-lto"]
+        if platform == "macos" {
+            flags.append("-Wl,-reproducible")
+        }
+        flags += [file dir.clone()]
+        execute(compiler, flags)?
+        check_files(dir, cert)?
+        if compiler_hash != file_digest(compiler)? {
+            return Err("compiler changed during build")
+        }
+        evidence = BuildEvidence { certificate: cert compiler: compiler_hash native_version: version
+            arguments: native_arguments executable: file_digest("{dir}/program")? }
+        replay_build(dir, evidence)?
+        Ok(evidence)
+    }
+
+    link_again(source: Text, folder: Text, executable: Text) -> Result {
+        write_file("{folder}/program.c", source)?
+        write_file("{folder}/program.h", "")?
+        make_folder("{folder}/std")?
+        for part in runtime_files? {
+            copy_file("{directory}/std/{part}", "{folder}/std/{part}")?
+        }
+        linked = capture_with("cc", native_arguments, folder, [:])?
+        if linked.code != 0 {
+            return Err(linked.errors)
+        }
+        if file_digest("{folder}/program")? != executable {
+            return Err("fresh link differs from the checked executable")
+        }
+        Ok
+    }
+
+    replay_build(dir: Text, evidence: BuildEvidence) -> Result {
+        if json(evidence.arguments) != json(native_arguments) or execute("cc", ["--version"])? != evidence.native_version {
+            return Err("native toolchain differs from the checked build")
+        }
+        source = read_file("{dir}/program.c")?
+        if digest(source)? != evidence.certificate.source {
+            return Err("source changed before link")
+        }
+        folder = temp_path(true)?
+        result = link_again(source, folder.clone(), evidence.executable.clone())
+        remove_tree(folder)?
+        result
+    }
+
+    check_build(dir: Text, evidence: BuildEvidence) -> Result {
+        check_files(dir, evidence.certificate)?
+        if file_digest(compiler)? != evidence.compiler or file_digest("{dir}/program")? != evidence.executable {
+            return Err("compiler or executable differs from the checked build")
+        }
+        compare(read_file("{dir}/program.c")?, json(evidence.certificate))?
+        replay_build(dir, evidence)
+    }
+
+    save_build(file: Text, dir: Text, cert: Certificate) -> Result {
+        evidence = build_checked(file, dir.clone(), cert)?
+        write_file("{dir}.json", pretty_json(evidence))
+    }
+
+    build_command(file: Text) -> Result {
+        if not file.ends_with(".hl") {
+            return Err("expected a Hilen file")
+        }
+        cert = check_ownership(ownership_input(file)?)?
+        dir = execute("mktemp", ["-d" "{OUTPUT}/build.XXXXXXXX"])?.trim.clone()
+        save_build(file, dir.clone(), cert) {
+            Err(why) {
+                remove_tree(dir)?
+                if file_exists("{dir}.json") {
+                    remove_file("{dir}.json")?
+                }
+                return Err(why)
+            }
+            Ok { print(dir) }
+        }
+        Ok
+    }
+}

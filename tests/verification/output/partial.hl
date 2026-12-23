@@ -1,0 +1,26 @@
+take(text: Text) = text
+
+visit(words: [Text], limit: I64, skip: I64) -> Result {
+    for word in words {
+        if word.size == limit {
+            return Err("stop")
+        } else {
+            print(word.size)
+        }
+        if word.size == skip {
+            print(skip)
+        } else {
+            continue
+        }
+        copy = take(word)
+        print(copy.size)
+    }
+    Ok
+}
+
+main {
+    first = ["abc" "d" "ef"]
+    print(visit(first, 2, 1))
+    second = ["ok"]
+    print(visit(second, 3, 5))
+}

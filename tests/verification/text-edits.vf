@@ -1,0 +1,378 @@
+
+/*@
+predicate packed(int n, int lenAt, int ownerAt, list<Text> values, list<option<char> > bytes) =
+    0 <= n &*& length(bytes) == n * sizeof(Text) &*& length(values) == n &*&
+    slot_rights(text_element(lenAt, ownerAt), sizeof(Text), n, bytes) &*&
+    encoded(nat_of_int(n), lenAt, ownerAt, values, bytes) == true;
+
+lemma void split_packed(nat count, int n, int m, int lenAt, int ownerAt, list<option<char> > left, list<option<char> > right)
+    requires int_of_nat(count) == m &*& packed(n + m, lenAt, ownerAt, ?values, append(left, right)) &*&
+        0 <= n &*& 0 <= m &*& length(left) == n * sizeof(Text);
+    ensures packed(n, lenAt, ownerAt, drop(m, values), left) &*& packed(m, lenAt, ownerAt, take(m, values), right);
+{
+    switch (count) {
+        case zero:
+            open packed(n + m, lenAt, ownerAt, values, append(left, right));
+            int w = sizeof(Text);
+            switch (right) { case nil: case cons(x, rest): }
+            close slot_rights(text_element(lenAt, ownerAt), w, 0, nil);
+            close packed(n, lenAt, ownerAt, drop(m, values), left);
+            close packed(m, lenAt, ownerAt, take(m, values), right);
+        case succ(prev):
+            open packed(n + m, lenAt, ownerAt, values, append(left, right));
+            int w = sizeof(Text);
+            open slot_rights(text_element(lenAt, ownerAt), w, n + m, append(left, right));
+            int cut = (m - 1) * w;
+            mul_mono_l(0, m - 1, w);
+            mul_mono_l(m - 1, m, w);
+            append_take_drop_n(right, cut);
+            append_assoc(left, take(cut, right), drop(cut, right));
+            take_append(n * w + cut, append(left, take(cut, right)), drop(cut, right));
+            drop_append(n * w + cut, append(left, take(cut, right)), drop(cut, right));
+            succ_int(n + m - 1);
+            succ_int(m - 1);
+            switch (values) { case nil: case cons(v, rest): }
+            close packed(n + m - 1, lenAt, ownerAt, tail(values), append(left, take(cut, right)));
+            split_packed(prev, n, m - 1, lenAt, ownerAt, left, take(cut, right));
+            open packed(n, lenAt, ownerAt, drop(m - 1, tail(values)), left);
+            open packed(m - 1, lenAt, ownerAt, take(m - 1, tail(values)), take(cut, right));
+            close slot_rights(text_element(lenAt, ownerAt), w, m, right);
+            close packed(n, lenAt, ownerAt, drop(m, values), left);
+            close packed(m, lenAt, ownerAt, take(m, values), right);
+    }
+}
+
+lemma void join_packed(nat count, int n, int m, int lenAt, int ownerAt, list<option<char> > left, list<option<char> > right)
+    requires int_of_nat(count) == m &*& 0 <= n &*& packed(n, lenAt, ownerAt, ?front, left) &*& packed(m, lenAt, ownerAt, ?back, right);
+    ensures packed(n + m, lenAt, ownerAt, append(back, front), append(left, right));
+{
+    switch (count) {
+        case zero:
+            open packed(m, lenAt, ownerAt, back, right);
+            int w = sizeof(Text);
+            open slot_rights(text_element(lenAt, ownerAt), w, m, right);
+            switch (right) { case nil: case cons(x, rest): }
+            switch (back) { case nil: case cons(v, tail): }
+            open packed(n, lenAt, ownerAt, front, left);
+            close packed(n + m, lenAt, ownerAt, append(back, front), append(left, right));
+        case succ(prev):
+            open packed(m, lenAt, ownerAt, back, right);
+            int w = sizeof(Text);
+            open slot_rights(text_element(lenAt, ownerAt), w, m, right);
+            succ_int(m - 1);
+            succ_int(n + m - 1);
+            int cut = (m - 1) * w;
+            mul_mono_l(0, m - 1, w);
+            mul_mono_l(m - 1, m, w);
+            append_take_drop_n(right, cut);
+            switch (back) { case nil: case cons(v, rest): }
+            close packed(m - 1, lenAt, ownerAt, tail(back), take(cut, right));
+            join_packed(prev, n, m - 1, lenAt, ownerAt, left, take(cut, right));
+            open packed(n + m - 1, lenAt, ownerAt, append(tail(back), front), append(left, take(cut, right)));
+            append_assoc(left, take(cut, right), drop(cut, right));
+            take_append((n + m - 1) * w, append(left, take(cut, right)), drop(cut, right));
+            drop_append((n + m - 1) * w, append(left, take(cut, right)), drop(cut, right));
+            close slot_rights(text_element(lenAt, ownerAt), w, n + m, append(left, right));
+            close packed(n + m, lenAt, ownerAt, append(back, front), append(left, right));
+    }
+}
+@*/
+
+/*@
+lemma void count_joined(list<Text> left, list<Text> right)
+    requires true;
+    ensures buffers(append(left, right)) == buffers(left) + buffers(right);
+{
+    switch (left) {
+        case nil:
+        case cons(value, rest): count_joined(rest, right);
+    }
+}
+
+lemma void seal_buffer(Array *a, int n, int cap, int lenAt, int ownerAt, list<Text> values)
+    requires a != 0 &*& malloc_block_Array(a) &*& a->owner |-> 0 &*& a->refs |-> 1 &*&
+        array(a, sizeof(Text), n, cap, ?bytes) &*& packed(n, lenAt, ownerAt, values, bytes) &*& cap > 0;
+    ensures text_buffer(a, n, cap, lenAt, ownerAt, values);
+{
+    int w = sizeof(Text);
+    open packed(n, lenAt, ownerAt, values, bytes);
+    open array(a, w, n, cap, bytes);
+    open growable(a, w, n, cap, bytes);
+    assert a->data |-> ?p;
+    open storage(p, n * w, cap * w, bytes);
+    close storage(p, n * w, cap * w, bytes);
+    close growable(a, w, n, cap, bytes);
+    close array(a, w, n, cap, bytes);
+    close text_buffer(a, n, cap, lenAt, ownerAt, values);
+}
+@*/
+
+void insert_owned_text(Array *list, int64_t index, char *item)
+    /*@ requires text_buffer(list, ?n, ?cap, ?lenAt, ?ownerAt, ?values) &*& 0 <= index &*& index <= n &*&
+        text_cells(item, lenAt, ownerAt, ?value) &*& @slot_payload@(value, ?data) &*&
+        hilen_live |-> ?k &*& array_cost(cap) <= k &*& k < INT64_MAX; @*/
+    /*@ ensures text_buffer(list, n + 1, ?capacity, lenAt, ownerAt, ?result) &*&
+        result == append(take(n - index, values), cons(value, drop(n - index, values))) &*&
+        buffers(result) == buffers(values) + (value.owner == 0 ? 0 : 1) &*&
+        chars_(item, sizeof(Text), _) &*& hilen_live |-> k - array_cost(cap) + array_cost(capacity) &*& capacity > 0; @*/
+{
+    //@ int w = sizeof(Text);
+    //@ int cut = index * w;
+    //@ int m = n - index;
+    //@ open text_buffer(list, n, cap, lenAt, ownerAt, values);
+    //@ assert array(list, w, n, cap, ?xs);
+    //@ open slot_rights(text_element(lenAt, ownerAt), w, n, xs);
+    //@ close slot_rights(text_element(lenAt, ownerAt), w, n, xs);
+    //@ encoded_length(nat_of_int(n), lenAt, ownerAt, values, xs);
+    //@ close packed(n, lenAt, ownerAt, values, xs);
+    //@ mul_mono_l(0, index, w);
+    //@ mul_mono_l(index, n, w);
+    //@ append_take_drop_n(xs, cut);
+    //@ split_packed(nat_of_int(m), index, m, lenAt, ownerAt, take(cut, xs), drop(cut, xs));
+    //@ pack_owned_text(item, lenAt, ownerAt, value);
+    //@ assert chars_(item, w, ?v);
+    Array_insert_at(list, index, sizeof(Text), item);
+    //@ open packed(index, lenAt, ownerAt, drop(m, values), take(cut, xs));
+    //@ transfer_element(text_element(lenAt, ownerAt), w, index, take(cut, xs), v);
+    //@ take_append(cut, take(cut, xs), v);
+    //@ drop_append(cut, take(cut, xs), v);
+    //@ succ_int(index);
+    //@ close packed(index + 1, lenAt, ownerAt, cons(value, drop(m, values)), append(take(cut, xs), v));
+    //@ join_packed(nat_of_int(m), index + 1, m, lenAt, ownerAt, append(take(cut, xs), v), drop(cut, xs));
+    //@ append_assoc(take(cut, xs), v, drop(cut, xs));
+    //@ open array(list, w, n + 1, ?capacity, ?result);
+    //@ close array(list, w, n + 1, capacity, result);
+    //@ seal_buffer(list, n + 1, capacity, lenAt, ownerAt, append(take(m, values), cons(value, drop(m, values))));
+    //@ append_take_drop_n(values, m);
+    //@ count_joined(take(m, values), drop(m, values));
+    //@ count_joined(take(m, values), cons(value, drop(m, values)));
+}
+
+Text remove_owned_text(Array *list, int64_t index, size_t length_offset, size_t owner_offset)
+    /*@ requires text_buffer(list, ?n, ?cap, length_offset, owner_offset, ?values) &*& 0 <= index &*& index < n; @*/
+    /*@ ensures text_buffer(list, n - 1, cap, length_offset, owner_offset, ?rest) &*&
+        rest == append(take(n - index - 1, values), drop(n - index, values)) &*&
+        result.view.bytes == nth(n - index - 1, values).view.bytes &*&
+        result.view.length == nth(n - index - 1, values).view.length &*&
+        result.owner == nth(n - index - 1, values).owner &*& @slot_payload@(result, ?data) &*&
+        buffers(values) == buffers(rest) + (result.owner == 0 ? 0 : 1); @*/
+{
+    Text taken = read_list_text(list, index, length_offset, owner_offset);
+    //@ int w = sizeof(Text);
+    //@ int cut = index * w;
+    //@ int m = n - index - 1;
+    //@ open text_buffer(list, n, cap, length_offset, owner_offset, values);
+    //@ assert array(list, w, n, cap, ?xs);
+    //@ open slot_rights(text_element(length_offset, owner_offset), w, n, xs);
+    //@ close slot_rights(text_element(length_offset, owner_offset), w, n, xs);
+    //@ encoded_length(nat_of_int(n), length_offset, owner_offset, values, xs);
+    //@ close packed(n, length_offset, owner_offset, values, xs);
+    //@ mul_mono_l(0, index, w);
+    //@ mul_mono_l(index + 1, n, w);
+    //@ append_take_drop_n(xs, cut + w);
+    //@ list<option<char> > prefix = take(cut + w, xs);
+    //@ list<option<char> > tailBytes = drop(cut + w, xs);
+    //@ split_packed(nat_of_int(m), index + 1, m, length_offset, owner_offset, prefix, tailBytes);
+    //@ open packed(index + 1, length_offset, owner_offset, drop(m, values), prefix);
+    //@ open slot_rights(text_element(length_offset, owner_offset), w, index + 1, prefix);
+    //@ open text_element(length_offset, owner_offset)(drop(cut, prefix));
+    //@ open exists<Text>(?v);
+    //@ succ_int(index);
+    //@ drop_n_plus_one(m, values);
+    //@ same_text(v, nth(m, values), length_offset, owner_offset, drop(cut, prefix));
+    //@ open @slot_payload@(v, ?data);
+    //@ close @slot_payload@(taken, data);
+    //@ append_take_drop_n(prefix, cut);
+    //@ close packed(index, length_offset, owner_offset, drop(m + 1, values), take(cut, prefix));
+    //@ join_packed(nat_of_int(m), index, m, length_offset, owner_offset, take(cut, prefix), tailBytes);
+    Array_remove_at(list, index, sizeof(Text));
+    //@ take_append(cut, prefix, tailBytes);
+    //@ drop_append_le(cut, prefix, tailBytes);
+    //@ drop_append(w, drop(cut, prefix), tailBytes);
+    //@ seal_buffer(list, n - 1, cap, length_offset, owner_offset, append(take(m, values), drop(m + 1, values)));
+    //@ append_take_drop_n(values, m);
+    //@ count_joined(take(m, values), drop(m, values));
+    //@ count_joined(take(m, values), drop(m + 1, values));
+    //@ switch (drop(m, values)) { case nil: case cons(word, rest): }
+    return taken;
+}
+
+void reserve_texts(Array *list, const hilen_type *type, int64_t more)
+    /*@ requires text_buffer(list, ?n, ?cap, ?lenAt, ?ownerAt, ?values) &*&
+        [?f]type->size |-> sizeof(Text) &*& hilen_live |-> ?k &*& array_cost(cap) <= k &*& k < INT64_MAX; @*/
+    /*@ ensures text_buffer(list, n, ?next, lenAt, ownerAt, values) &*& next == (n + more > cap ? n + more : cap) &*&
+        [f]type->size |-> sizeof(Text) &*& hilen_live |-> k - array_cost(cap) + array_cost(next); @*/
+{
+    //@ open text_buffer(list, n, cap, lenAt, ownerAt, values);
+    Array_reserve(list, more, type);
+    //@ assert array(list, sizeof(Text), n, ?next, ?xs);
+    //@ open array(list, sizeof(Text), n, next, xs);
+    //@ open growable(list, sizeof(Text), n, next, xs);
+    //@ assert list->data |-> ?p;
+    //@ open storage(p, n * sizeof(Text), next * sizeof(Text), xs);
+    //@ close storage(p, n * sizeof(Text), next * sizeof(Text), xs);
+    //@ close growable(list, sizeof(Text), n, next, xs);
+    //@ close array(list, sizeof(Text), n, next, xs);
+    //@ close text_buffer(list, n, next, lenAt, ownerAt, values);
+}
+
+void shrink_texts(Array *list, const hilen_type *type)
+    /*@ requires text_buffer(list, ?n, ?cap, ?lenAt, ?ownerAt, ?values) &*&
+        [?f]type->size |-> sizeof(Text) &*& hilen_live |-> ?k &*& array_cost(cap) <= k &*& k < INT64_MAX; @*/
+    /*@ ensures text_buffer(list, n, n, lenAt, ownerAt, values) &*& [f]type->size |-> sizeof(Text) &*&
+        hilen_live |-> k - array_cost(cap) + array_cost(n); @*/
+{
+    //@ open text_buffer(list, n, cap, lenAt, ownerAt, values);
+    Array_shrink_to_fit(list, type);
+    //@ mul_mono_l(n, cap, sizeof(Text));
+    //@ close text_buffer(list, n, n, lenAt, ownerAt, values);
+}
+
+void pop_empty_texts(Array *list, const hilen_type *type)
+    /*@ requires text_buffer(list, 0, ?cap, ?lenAt, ?ownerAt, ?values) &*& [?f]type->size |-> sizeof(Text); @*/
+    /*@ ensures text_buffer(list, 0, cap, lenAt, ownerAt, values) &*& [f]type->size |-> sizeof(Text); @*/
+{
+    //@ open text_buffer(list, 0, cap, lenAt, ownerAt, values);
+    Option result = Array_pop(list, type);
+    //@ assert result.tag == OPTION_NONE && result.value == 0;
+    //@ close text_buffer(list, 0, cap, lenAt, ownerAt, values);
+}
+
+enum TextAction { PUSH_TEXT, POP_TEXT, READ_TEXT, RESIZE_TEXTS, INSERT_TEXT, REMOVE_TEXT, RESERVE_TEXTS, SHRINK_TEXTS, REPEAT_TEXT };
+
+struct TextStep {
+    int op;
+    int64_t argument;
+    char *item;
+    struct TextStep *next;
+};
+
+/*@
+predicate text_steps(struct TextStep *step, int n, int lenAt, int ownerAt, int cost) =
+    0 <= cost &*& 0 <= n &*&
+    (step == 0 ? cost == 0 :
+        step->op |-> ?op &*& step->argument |-> ?arg &*& step->item |-> ?item &*& step->next |-> ?next &*&
+        (op == PUSH_TEXT || op == INSERT_TEXT ?
+            (op == PUSH_TEXT || 0 <= arg && arg <= n) &*&
+            text_cells(item, lenAt, ownerAt, ?value) &*& owned(value, ?data) &*&
+            text_steps(next, n + 1, lenAt, ownerAt, cost - (value.owner == 0 ? 0 : 1)) :
+        op == POP_TEXT || op == REMOVE_TEXT ?
+            (op == POP_TEXT || 0 <= arg && arg < n) &*& text_steps(next, n == 0 ? 0 : n - 1, lenAt, ownerAt, cost) :
+            (op == READ_TEXT ? 0 <= arg && arg < n :
+                op == RESIZE_TEXTS && n <= arg || op == RESERVE_TEXTS && 0 <= arg && n + arg <= INT64_MAX || op == SHRINK_TEXTS) &*&
+            text_steps(next, n, lenAt, ownerAt, cost)));
+
+predicate consumed_steps(struct TextStep *start, struct TextStep *end, int count) =
+    count == 0 ? start == end : count > 0 &*&
+        exists<struct TextStep *>(?last) &*& consumed_steps(start, last, count - 1) &*&
+        last->op |-> ?op &*& last->argument |-> ?arg &*& last->item |-> ?item &*& last->next |-> end &*&
+        (op == PUSH_TEXT || op == INSERT_TEXT ? chars_(item, sizeof(Text), _) : true);
+@*/
+
+void text_sequence(Array *list, struct TextStep *steps, const hilen_type *type,
+                   size_t length_offset, size_t owner_offset)
+    /*@ requires text_buffer(list, ?n, ?cap, length_offset, owner_offset, ?values) &*&
+        text_steps(steps, n, length_offset, owner_offset, ?cost) &*& [?f]type->size |-> sizeof(Text) &*&
+        hilen_live |-> ?k &*& k >= cost + buffers(values) + array_cost(cap) &*& k - array_cost(cap) + 2 < INT64_MAX; @*/
+    /*@ ensures consumed_steps(steps, 0, _) &*& [f]type->size |-> sizeof(Text) &*&
+        hilen_live |-> k - cost - buffers(values) - array_cost(cap); @*/
+{
+    //@ int left = k - cost - buffers(values) - array_cost(cap);
+    //@ struct TextStep *start = steps;
+    //@ close consumed_steps(start, steps, 0);
+    while (steps != 0)
+        /*@ invariant consumed_steps(start, steps, ?done) &*& done >= 0 &*& text_steps(steps, ?size, length_offset, owner_offset, ?pending) &*&
+            text_buffer(list, size, ?capacity, length_offset, owner_offset, ?words) &*& [f]type->size |-> sizeof(Text) &*&
+            hilen_live |-> left + pending + buffers(words) + array_cost(capacity) &*& left + pending + buffers(words) + 2 < INT64_MAX; @*/
+    {
+        //@ open text_steps(steps, size, length_offset, owner_offset, pending);
+        //@ buffer_count(words);
+        if (steps->op == PUSH_TEXT) {
+            push_owned_text(list, steps->item);
+        } else if (steps->op == INSERT_TEXT) {
+            insert_owned_text(list, steps->argument, steps->item);
+        } else if (steps->op == REMOVE_TEXT) {
+            Text removed = remove_owned_text(list, steps->argument, length_offset, owner_offset);
+            //@ assert text_buffer(list, size - 1, capacity, length_offset, owner_offset, ?rest);
+            //@ buffer_count(rest);
+            release_word(removed);
+        } else if (steps->op == POP_TEXT) {
+            //@ open text_buffer(list, size, capacity, length_offset, owner_offset, words);
+            //@ open array(list, sizeof(Text), size, capacity, ?bytes);
+            //@ open growable(list, sizeof(Text), size, capacity, bytes);
+            int64_t count = list->count;
+            //@ close growable(list, sizeof(Text), size, capacity, bytes);
+            //@ close array(list, sizeof(Text), size, capacity, bytes);
+            //@ close text_buffer(list, size, capacity, length_offset, owner_offset, words);
+            if (count == 0) {
+                pop_empty_texts(list, type);
+            } else {
+                Text word = pop_owned_text(list, type, length_offset, owner_offset);
+                //@ switch (words) { case nil: case cons(v, rest): }
+                //@ buffer_count(tail(words));
+                release_word(word);
+            }
+        } else if (steps->op == READ_TEXT) {
+            read_list_text(list, steps->argument, length_offset, owner_offset);
+        } else if (steps->op == RESERVE_TEXTS) {
+            reserve_texts(list, type, steps->argument);
+        } else if (steps->op == SHRINK_TEXTS) {
+            shrink_texts(list, type);
+        } else {
+            resize_text_list(list, steps->argument);
+        }
+        struct TextStep *next = steps->next;
+        //@ close exists(steps);
+        //@ close consumed_steps(start, next, done + 1);
+        steps = next;
+    }
+    //@ open text_steps(steps, size, length_offset, owner_offset, pending);
+    drain_text_list(list, type, length_offset, owner_offset);
+}
+
+void empty_text_sequence(struct TextStep *steps, const hilen_type *type, size_t length_offset, size_t owner_offset)
+    /*@ requires text_steps(steps, 0, length_offset, owner_offset, ?cost) &*& [?f]type->size |-> sizeof(Text) &*&
+        hilen_live |-> ?k &*& 0 <= cost &*& cost <= k &*& k + 2 < INT64_MAX; @*/
+    /*@ ensures consumed_steps(steps, 0, _) &*& [f]type->size |-> sizeof(Text) &*& hilen_live |-> k - cost; @*/
+{
+    Array *list = h_array();
+    //@ close storage(0, 0, 0, nil);
+    //@ close growable(list, sizeof(Text), 0, 0, nil);
+    //@ close array(list, sizeof(Text), 0, 0, nil);
+    //@ close slot_rights(text_element(length_offset, owner_offset), sizeof(Text), 0, nil);
+    //@ close text_buffer(list, 0, 0, length_offset, owner_offset, nil);
+    text_sequence(list, steps, type, length_offset, owner_offset);
+}
+
+void recycle_text_storage(char *first, char *second, const hilen_type *type,
+                          size_t length_offset, size_t owner_offset)
+    /*@ requires text_cells(first, length_offset, owner_offset, ?a) &*& owned(a, ?data) &*&
+        text_cells(second, length_offset, owner_offset, ?b) &*& owned(b, ?more) &*&
+        [?f]type->size |-> sizeof(Text) &*& hilen_live |-> ?k &*&
+        k >= (a.owner == 0 ? 0 : 1) + (b.owner == 0 ? 0 : 1) &*& k + 2 < INT64_MAX; @*/
+    /*@ ensures chars_(first, sizeof(Text), _) &*& chars_(second, sizeof(Text), _) &*&
+        [f]type->size |-> sizeof(Text) &*& hilen_live |-> k - (a.owner == 0 ? 0 : 1) - (b.owner == 0 ? 0 : 1); @*/
+{
+    Array *list = h_array();
+    //@ close storage(0, 0, 0, nil);
+    //@ close growable(list, sizeof(Text), 0, 0, nil);
+    //@ close array(list, sizeof(Text), 0, 0, nil);
+    //@ close slot_rights(text_element(length_offset, owner_offset), sizeof(Text), 0, nil);
+    //@ close text_buffer(list, 0, 0, length_offset, owner_offset, nil);
+    push_owned_text(list, first);
+    Text removed = pop_owned_text(list, type, length_offset, owner_offset);
+    //@ assert removed.owner == a.owner;
+    release_word(removed);
+    shrink_texts(list, type);
+    //@ assert hilen_live |-> k + 1 - (a.owner == 0 ? 0 : 1);
+    pop_empty_texts(list, type);
+    insert_owned_text(list, 0, second);
+    reserve_texts(list, type, 8);
+    shrink_texts(list, type);
+    Text last = remove_owned_text(list, 0, length_offset, owner_offset);
+    //@ assert last.owner == b.owner;
+    release_word(last);
+    resize_text_list(list, 0);
+    //@ assert hilen_live |-> k + 1 - (a.owner == 0 ? 0 : 1) - (b.owner == 0 ? 0 : 1);
+    drain_text_list(list, type, length_offset, owner_offset);
+}

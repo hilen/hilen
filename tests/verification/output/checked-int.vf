@@ -1,0 +1,13 @@
+bool __builtin_@op@_overflow(int64_t a, int64_t b, int64_t *out);
+    //@ requires *out |-> _;
+    /*@ ensures *out |-> ?v &*& result == (a @operator@ b < INT64_MIN || a @operator@ b > INT64_MAX) &*&
+        (result || v == a @operator@ b); @*/
+
+@signature@
+    //@ requires true;
+    //@ ensures result == a @operator@ b;
+{
+    @body@
+}
+
+#define int64_@op@(a,b) int64_@op@_at((a),(b),"",0)

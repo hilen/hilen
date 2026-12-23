@@ -28,12 +28,12 @@ predicate item_fields(Item *p; size_t *counter, HStorage *owner) =
     //@ ensures hilen_live |-> k + 1 &*& result != 0 &*& malloc_block(result, sizeof(size_t)) &*& *result |-> 1;
 
 @@static inline void h_retain_Item(Item value)
-    //@ requires held(value.drop_refs, value.name.owner, 1);
-    //@ ensures held(value.drop_refs, value.name.owner, 2);
-before if (value.drop_refs) => open held(value.drop_refs, value.name.owner, 1);
-before h_retain_text => close references(value.name.owner, value.name.owner == 0 ? 0 : 1);
+    //@ requires held(value.drop_refs, value.name.owner, ?r) &*& 0 < r &*& r < SIZE_MAX;
+    //@ ensures held(value.drop_refs, value.name.owner, r + 1);
+before if (value.drop_refs) => open held(value.drop_refs, value.name.owner, r);
+before h_retain_text => close references(value.name.owner, value.name.owner == 0 ? 0 : r);
 finish open references(value.name.owner, _);
-finish close held(value.drop_refs, value.name.owner, 2);
+finish close held(value.drop_refs, value.name.owner, r + 1);
 
 @@static void Item_drop(Item self)
     //@ requires self.drop_refs == 0 &*& ghost_cell<int>(?id, 0) &*& self.name.view.length <= INT64_MAX &*& INT64_MIN <= self.name.view.length;
@@ -41,10 +41,10 @@ finish close held(value.drop_refs, value.name.owner, 2);
 before hilen_print_int64_line => ghost_cell_mutate(id, 1);
 
 @@static void drop_Item(Item *self)
-    /*@ requires item_fields(self, ?counter, ?owner) &*& held(counter, owner, ?r) &*& (r == 1 || r == 2) &*&
+    /*@ requires item_fields(self, ?counter, ?owner) &*& held(counter, owner, ?r) &*& 0 < r &*& r <= SIZE_MAX &*&
         hilen_live |-> ?k &*& k >= (owner == 0 ? 1 : 2); @*/
     /*@ ensures item_fields(self, r == 1 ? (size_t *)0 : counter, owner) &*&
-        (r == 1 ? hilen_live |-> k - (owner == 0 ? 1 : 2) : held(counter, owner, 1) &*& hilen_live |-> k); @*/
+        (r == 1 ? hilen_live |-> k - (owner == 0 ? 1 : 2) : held(counter, owner, r - 1) &*& hilen_live |-> k); @*/
 before if (self->drop_refs) => open item_fields(self, counter, owner);
 before if (self->drop_refs) => open held(counter, owner, r);
 before if (self->drop_refs) => int id = create_ghost_cell<int>(0);
@@ -53,7 +53,7 @@ before h_drop_text => ghost_cell_leak(id);
 before h_drop_text => close references(owner, owner == 0 ? 0 : r);
 before h_drop_text => if (owner != 0 && r == 1) { open last_owner(owner, _); }
 finish close item_fields(self, r == 1 ? (size_t *)0 : counter, owner);
-finish if (r == 2) { close held(counter, owner, 1); }
+finish if (r > 1) { close held(counter, owner, r - 1); }
 
 @@static inline void h_drop_Item(Item value)
     /*@ requires held(value.drop_refs, value.name.owner, 1) &*& hilen_live |-> ?k &*&

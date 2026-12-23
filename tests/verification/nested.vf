@@ -75,9 +75,16 @@ predicate matrix(Array *a, int live, int left, Array *survivor, int count) =
                     chars_((char *)p + n * sizeof(void *), (cap - n) * sizeof(void *), _)))));
 @*/
 
+@@declarations
+/*@
+predicate list_refs(Array *a; int n) =
+    a == 0 ? n == 0 : a->refs |-> n &*& 0 < n &*& n <= SIZE_MAX;
+@*/
+
 @@static inline void h_retain_list(Array *list)
-    //@ requires list == 0 ? true : list->refs |-> 1;
-    //@ ensures list == 0 ? true : list->refs |-> 2;
+    //@ requires list_refs(list, ?refs) &*& refs < SIZE_MAX;
+    //@ ensures list == 0 ? true : list->refs |-> refs + 1;
+before if (list) => open list_refs(list, refs);
 
 @@static inline void h_drop_Text_list_list(Array * value)
     //@ requires matrix(value, ?live, ?left, ?survivor, ?count) &*& hilen_live |-> live;
@@ -133,6 +140,7 @@ after j++) => v24->count |-> m &*& v24->data |-> base &*& outer_frame(v24, m, ba
 before Text *slot => mul_mono_l(0, j, sizeof(Text));
 before Text *slot => mul_mono_l(j + 1, cap, sizeof(Text));
 before Text *slot => select_slot(p, n, j);
+before Text word = => text_field_origins(p, j);
 before Text word = => open text_slot(slot, ?data, ?len, ?owner);
 before h_retain_text => close text_slot(slot, data, len, owner);
 after h_drop_text(received); => restore_slot(p, n, j, cost);

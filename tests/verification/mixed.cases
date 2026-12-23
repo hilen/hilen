@@ -9,3 +9,8 @@ mixed-index h_drop_texts s/Text \*slot = (Text \*)list->data + i;/Text *slot = (
 mixed-slice h_drop_texts s/if (!owner) {/if (owner) {/
 mixed-root h_drop_texts s/list = owner;/list = 0;/
 mixed-array-count h_drop_texts s/list->refs--;/list->refs -= 0;/
+mixed-share-skipped retain_shared s/Text_retain(\*p);/(void)p;/
+mixed-share-twice retain_shared s/Text_retain(\*p);/Text_retain(*p); Text_retain(*p);/
+mixed-share-stale retain_shared s/retain_shared(p + 1, n - 1);/retain_shared(p, n - 1);/
+mixed-share-short share_then_release s/retain_shared(a->data, a->count);/retain_shared(a->data, a->count - 1);/
+mixed-share-not-released share_then_release s/h_drop_texts(a);/(void)a;/

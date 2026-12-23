@@ -1,0 +1,531 @@
+import std.file
+
+FieldRecord {
+    name: Text
+    layout: Text
+    texts: [Text] = []
+    arrays: [Text] = []
+    nested: [Text: Text] = [:]
+    drops: [Text: Text] = [:]
+    order: [Text] = []
+    declaration_order: [Text] = []
+    members: [Text: Text] = [:]
+}
+
+FieldProof {
+    names: [Text] = []
+    rows: [Text] = []
+    functions: [Text] = []
+    loops: [Text] = []
+    substitutions: [Text: Text] = [:]
+    fields: I64 = 0
+    channels: Set<Text> = Set<Text>()
+    channel_records: Set<Text> = Set<Text>()
+    containers: I64 = 0
+    releases: [Text: I64] = [:]
+    requirements: [Text: [Text: Text]] = [:]
+    program: Text = ""
+}
+
+enum_widths(lines: [Text]) -> Result<[Text: Text]> {
+    widths: [Text: Text] = [:]
+    for line in lines {
+        if line.starts_with("typedef enum ") {
+            parts = groups(line, `typedef enum ([A-Za-z_][A-Za-z0-9_]*) : (uint8_t|uint32_t) \{`)?
+            if parts.is_empty or widths.contains(parts[1]) {
+                return Err("unsupported enum width")
+            }
+            widths[parts[1].clone()] = parts[2].clone()
+        }
+    }
+    Ok(widths)
+}
+
+field_records(lines: [Text]) -> Result<[FieldRecord]> {
+    widths = enum_widths(lines)?
+    records: [FieldRecord] = []
+    names: [Text: I64] = [:]
+    for i = 0..lines.count {
+        line = lines[i]
+        if not line.starts_with("typedef struct ") or not line.ends_with(" \{") {
+            continue
+        }
+        head = groups(line, `typedef struct ([A-Za-z_][A-Za-z0-9_]*) \{`)?
+        if head.is_empty {
+            continue
+        }
+        name = head[1]
+        shape = FieldRecord { name: name.clone() layout: line.clone() }
+        for j = i + 1..lines.count {
+            field = lines[j]
+            shape.layout += "\n" + field
+            if field == "} {name};" {
+                if names.contains(name) {
+                    return Err("duplicate layout {name}")
+                }
+                names[name.clone()] = records.count
+                records.append(shape)
+                break
+            }
+            parts = groups(field, `    (Array \*|unsigned __int128|[A-Za-z_][A-Za-z0-9_]*) ([A-Za-z_][A-Za-z0-9_]*);`)?
+            if parts.is_empty or not names.contains(parts[1]) and not widths.contains(parts[1]) and
+                not ["__int128" "unsigned __int128" "Text" "Array *" "bool" "double" "int64_t" "int32_t" "uint8_t"].contains(parts[1]) {
+                break
+            }
+            if shape.members.contains(parts[2]) {
+                return Err("duplicate field in {name}")
+            }
+            shape.declaration_order.append(parts[2].clone())
+            shape.members[parts[2].clone()] = parts[1].clone()
+            if parts[1] == "Text" {
+                shape.texts.append(parts[2].clone())
+                shape.order.append(parts[2].clone())
+            } else if parts[1] == "Array *" {
+                shape.arrays.append(parts[2].clone())
+                shape.order.append(parts[2].clone())
+            } else if names.contains(parts[1]) {
+                inner = records[names[parts[1]]]
+                member = parts[2]
+                shape.nested[member.clone()] = parts[1].clone()
+                if not inner.order.is_empty {
+                    shape.order.append(member.clone())
+                }
+                for path in inner.arrays {
+                    shape.arrays.append("{member}.{path}")
+                }
+                for path in inner.texts {
+                    shape.texts.append("{member}.{path}")
+                }
+            }
+        }
+    }
+    Ok(records)
+}
+
+FieldProof {
+    include_record(source: Text, shape: FieldRecord) -> Result {
+        name = shape.name
+        drop = "static void drop_{name}({name} *self)"
+        wrapper = "static inline void h_drop_{name}({name} value)"
+        retain = "static inline void h_retain_{name}({name} value)"
+        drops: [Text: Text] = [:]
+        handles: [Text: Text] = [:]
+        for field in shape.nested.keys {
+            child = shape.nested[field]
+            if not requirements.contains(child) or channel_records.contains(child) {
+                return Ok
+            }
+            for path in requirements[child].keys {
+                drops["{field}.{path}"] = requirements[child][path].clone()
+            }
+        }
+        if not source.contains("\n{drop} \{\n") {
+            if shape.order.is_empty {
+                requirements[name.clone()] = drops
+                program += "\n{shape.layout}\n"
+            }
+            return Ok
+        }
+        body = between(source, "\n{drop} \{\n", "\n}\n")?
+        for line in body.lines {
+            if line.trim.is_empty {
+                continue
+            }
+            call = groups(line, `    (h_drop_[[:alnum:]_]+)\(self->([[:alnum:]_]+)\);`)?
+            if call.is_empty or not shape.members.contains(call[2]) {
+                return Err("unrecognized release in {name}")
+            }
+            if shape.arrays.contains(call[2]) {
+                helper = call[1]
+                if not ["h_drop_list" "h_drop_texts"].contains(helper) and
+                    not source.contains("\nstatic inline void {helper}(Array * value) \{\n") {
+                    return Err("unexpected collection release {helper}")
+                }
+                if drops.contains(call[2]) {
+                    return Err("duplicate collection release in {name}")
+                }
+                drops[call[2].clone()] = helper.clone()
+                if not releases.contains(helper) {
+                    kind = releases.keys.count
+                    releases[helper.clone()] = kind
+                    program += "\nvoid {helper}(Array *value);\n    //@ requires collection(value, {kind}, ?cost) &*& cost >= 0 &*& hilen_live |-> ?live &*& live >= cost;\n    //@ ensures hilen_live |-> live - cost;\n"
+                }
+            } else if shape.nested.contains(call[2]) {
+                if call[1] != "h_drop_{shape.nested[call[2]]}" {
+                    return Err("wrong nested release in {name}")
+                }
+            } else if shape.members[call[2]] == "int64_t" and call[1].starts_with("h_drop_Channel_") {
+                if handles.contains(call[2]) {
+                    return Err("duplicate channel release")
+                }
+                handles[call[2].clone()] = call[1].clone()
+                _ = channel_records.insert(name.clone())
+                if channels.insert(call[1].clone()) {
+                    channel_helpers(source, call[1])?
+                }
+            } else if not shape.texts.contains(call[2]) {
+                return Err("unsupported resource in {name}")
+            }
+        }
+        if drops.keys.count != shape.arrays.count {
+            return Err("missing collection release in {name}")
+        }
+        row = "drop_{name} fields"
+        for field in shape.declaration_order {
+            if not shape.order.contains(field) and not handles.contains(field) {
+                continue
+            }
+            helper = if handles.contains(field) {
+                handles[field].clone()
+            } else if shape.nested.contains(field) {
+                "h_drop_{shape.nested[field]}"
+            } else {
+                drops.get(field).value_or("h_drop_text")
+            }
+            row += " {field} {helper}"
+        }
+        rows.append(row)
+        requirements[name.clone()] = drops.clone()
+        containers += shape.arrays.count
+        names.append(name.clone())
+        fields += shape.texts.count
+        costs: [Text] = []
+        duplicates: [Text] = []
+        refs: [Text] = []
+        values: [Text] = []
+        capacity: [Text] = []
+        for i = 0..shape.texts.count {
+            field = shape.texts[i]
+            p = "record.{field}"
+            v = "value.{field}"
+            costs.append("price{i}")
+            refs.append("reference({p}.bytes, {p}.size, {p}.owner, ?price{i}) &*& 0 <= price{i}")
+            values.append("reference({v}.bytes, {v}.size, {v}.owner, ?price{i}) &*& 0 <= price{i}")
+            duplicates.append("reference({v}.bytes, {v}.size, {v}.owner, 0)")
+            capacity.append("room({v}.owner)")
+        }
+        for field in shape.arrays {
+            kind = releases[drops[field]]
+            price = "price{costs.count}"
+            costs.append(price.clone())
+            refs.append("collection(record.{field}, {kind}, ?{price}) &*& 0 <= {price}")
+            values.append("collection(value.{field}, {kind}, ?{price}) &*& 0 <= {price}")
+            duplicates.append("collection(value.{field}, {kind}, 0)")
+            capacity.append("list_room(value.{field})")
+        }
+        for field in handles.keys.sorted {
+            price = "price{costs.count}"
+            costs.append(price.clone())
+            refs.append("channel(record.{field}, ?{price}) &*& 0 <= {price}")
+            values.append("channel(value.{field}, ?{price}) &*& 0 <= {price}")
+            duplicates.append("channel(value.{field}, 0)")
+            capacity.append("channel_room(value.{field})")
+        }
+        inputs = refs.join(" &*& ")
+        owners = values.join(" &*& ")
+        room = capacity.join(" &*& ")
+        sum = costs.join(" + ")
+        live = "hilen_live |-> ?live &*& live >= {sum}"
+        left = "hilen_live |-> live - ({sum})"
+        program += "\n{shape.layout}\n"
+        program += "\n{drop}\n    //@ requires *self |-> ?record &*& {inputs} &*& {live};\n    //@ ensures *self |-> record &*& {left};\n\{\n    //@ open_points_to(self);\n{body}\n    //@ close_points_to(self);\n}\n"
+        functions.append("drop_{name}")
+        if source.contains("\n{wrapper} \{\n") {
+            body = between(source, "\n{wrapper} \{\n", "\n}\n")?
+            program += "\n{wrapper}\n    //@ requires {owners} &*& {live};\n    //@ ensures {left};\n\{\n{body}\n}\n"
+            functions.append("h_drop_{name}")
+            loop = "static inline void h_drop_{name}_list(Array * value)"
+            if source.contains("\n{loop} \{\n") {
+                lines = between(source, "\n{loop} \{\n", "\n}\n")?.lines
+                if lines.count != 6 or not lines[3].starts_with("    for (int64_t ") or not lines[3].contains(") h_drop_") {
+                    return Err("unsupported release loop for {name}")
+                }
+                split = lines[3].split(") h_drop_")
+                if split.count != 2 or not split[1].starts_with("{name}(") {
+                    return Err("wrong element drop for {name}")
+                }
+                template = read_file("{ROOT}/field-loop.vf")?.replace("@type@", name)
+                template = template.replace("@resources@", inputs).replace("@guard@", split[0] + ")")
+                start = lines.slice(0, 2).join("\n").replace("h_drop_{name}_list(", "drain_{name}(")
+                template = template.replace("@cost@", sum).replace("@start@", start).replace("@end@", lines.slice(4, 5).join("\n"))
+                load = "(({name}*)value->data)[i]"
+                pointer = "*(({name}*)value->data + i)"
+                if split[1] != "{name}({load});" or substitutions.contains(lines[3]) {
+                    return Err("unmatched record load for {name}")
+                }
+                substitutions[lines[3].clone()] = lines[3].replace(load, pointer)
+                program += template.replace("@release@", "h_drop_" + split[1].replace(load, pointer))
+                loops.append("h_drop_{name}_list")
+            }
+        }
+        if source.contains("\n{retain} \{\n") {
+            body = between(source, "\n{retain} \{\n", "\n}\n")?
+            program += "\n{retain}\n    //@ requires {owners} &*& {room};\n    //@ ensures {owners.replace("?", "")} &*& {duplicates.join(" &*& ")};\n\{\n{body}\n}\n"
+            functions.append("h_retain_{name}")
+        }
+        Ok
+    }
+}
+
+Tools {
+    field_proof(input: Text) -> Result<FieldProof> {
+        lines = input.lines.filter(not a.starts_with("#line "))
+        source = "\n" + lines.join("\n") + "\n"
+        fields = FieldProof { program: read_file("{ROOT}/fields.vf")?.replace("@array@", array_fields(directory)?) }
+        widths = enum_widths(lines)?
+        for name in widths.keys.sorted {
+            fields.program += "typedef {widths[name]} {name};\n"
+        }
+        known = contracts
+        for shape in field_records(lines)? {
+            if known.contains(shape.name) {
+                continue
+            }
+            fields.include_record(source, shape)?
+        }
+        if fields.names.is_empty {
+            return Err("no supported record drops")
+        }
+        if not fields.loops.is_empty {
+            changed = input.lines
+            for i = 0..changed.count {
+                if fields.substitutions.contains(changed[i]) {
+                    changed[i] = fields.substitutions[changed[i]].clone()
+                }
+            }
+            check_loads(fields.loops, input, changed.join("\n"))?
+        }
+        Ok(fields)
+    }
+
+    check_records(file: Text) -> Result<[Text: FunctionProof]> {
+        parts = ownership_parts(ownership_input(file)?)?
+        plan = checked_header(parts[1].clone())?
+        fields = field_proof(plan.expanded)?
+        variants = variant_proof(plan.expanded)?
+        sockets = socket_proof(plan.expanded)?
+        expected = fields.rows.clone()
+        expected += sockets.rows.clone()
+        expected += variants.rows.clone()
+        supplied: [Text: Text] = [:]
+        for row in parts[0].lines {
+            if row.starts_with("drop_") {
+                name = row.words[0]
+                if supplied.contains(name) {
+                    return Err("duplicate release for {name}")
+                }
+                supplied[name.clone()] = row.clone()
+            }
+        }
+        check_release_set(plan.expanded, expected, supplied)?
+        proof = prove_function(fields.functions[0].clone(), "fields", fields.program)?
+        evidence = ["fields": proof.clone()]
+        if not variants.functions.is_empty {
+            check_variant_layouts(plan.expanded, variants.assertions)?
+            evidence["variants"] = prove_function(variants.functions[0].clone(), "variants", variants.declarations + variants.program)?
+        }
+        if not sockets.rows.is_empty {
+            evidence["sockets"] = prove_function("tcp_release", "sockets", sockets.program)?
+        }
+        print("matched {expected.count} compiler cleanup contracts including {variants.rows.count} tagged releases and {sockets.rows.count} socket hooks")
+        print("checked {fields.functions.count} helpers and {fields.loops.count} release loops for {fields.names.count} records with {fields.fields} text and {fields.containers} collection fields on {proof.layouts.count} layouts")
+        Ok(evidence)
+    }
+}
+
+check_release_set(source: Text, expected: [Text], supplied: [Text: Text]) -> Result {
+    names = Set<Text>()
+    for line in source.lines {
+        if line.starts_with("static void drop_") and not line.ends_with(";") {
+            parts = groups(line, `static void (drop_[[:alnum:]_]+)\([[:alnum:]_]+ \*self\) \{`)?
+            if parts.is_empty or not names.insert(parts[1].clone()) {
+                return Err("ambiguous record destructor")
+            }
+        }
+    }
+    if expected.count != supplied.keys.count or expected.count != names.count {
+        return Err("found {names.count} record destructors, {expected.count} proofs and {supplied.keys.count} contracts")
+    }
+    checked = Set<Text>()
+    for row in expected {
+        name = row.words[0]
+        if not checked.insert(name.clone()) or not names.contains(name) or supplied.get(name).value_or("") != row {
+            return Err("different release contract for {row}")
+        }
+    }
+    Ok
+}
+
+FieldRecord {
+    literal(value: Text, state: State) -> Result {
+        prefix = "({name})\{"
+        if not value.starts_with(prefix) or not value.ends_with("}") or value.size <= prefix.size + 1 {
+            return Err("unsupported record initializer")
+        }
+        seen = Set<Text>()
+        for pair in value.part(prefix.size, value.size - 2).split(", ") {
+            parts = pair.split(" = ")
+            if parts.count != 2 or not parts[0].starts_with(".") or parts[0].size < 2 {
+                return Err("invalid field initializer")
+            }
+            key = parts[0].part(1, parts[0].size - 1)
+            if not members.contains(key) or not seen.insert(key.clone()) {
+                return Err("invalid record field")
+            }
+            ty = members[key]
+            if ty == "Text" {
+                if groups(parts[1], `h_text\("[^"\\]*"\)`)?.is_empty {
+                    return Err("expected text literal field")
+                }
+            } else if ty == "Array *" {
+                arg = parts[1]
+                kind = state.kind(arg)?
+                release = drops[key]
+                if not (release == "h_drop_texts" and kind == "words" or release == "h_drop_list" and
+                    (kind == "bytes" or kind == "numbers")) {
+                    return Err("wrong collection release for {name}.{key}")
+                }
+                state.act(arg, "t", kind)?
+            } else if nested.contains(key) {
+                state.act(parts[1], "t", "record:{ty}")?
+            } else if ty == "bool" {
+                if parts[1] != "true" and parts[1] != "false" {
+                    return Err("expected Boolean field")
+                }
+            } else if groups(parts[1], `[0-9]+`)?.is_empty {
+                return Err("expected integer field")
+            }
+        }
+        if seen.count != members.keys.count {
+            return Err("missing record field")
+        }
+        Ok
+    }
+}
+
+Analysis {
+    field_helpers(tools: Tools) -> Result {
+        if unit.records.is_empty {
+            return Ok
+        }
+        fields = tools.field_proof(unit.source)?
+        if not fields.channel_records.is_empty {
+            return Err("unverified channel construction")
+        }
+        for name in unit.records.keys {
+            if not fields.requirements.contains(name) {
+                return Err("missing drop for {name}")
+            }
+            unit.records[name].drops = fields.requirements[name].clone()
+        }
+        proof.releases += fields.rows.clone()
+        checked = tools.prove_function(fields.functions[0].clone(), "fields", fields.program)?
+        helpers = fields.functions.clone()
+        helpers += fields.loops
+        for helper in helpers {
+            entry = checked.clone()
+            entry.function = helper.clone()
+            proof.records.append(entry)
+        }
+        Ok
+    }
+
+    field_helper(id: I64) -> Result {
+        node = unit.nodes[id].clone()
+        expected: [Text] = []
+        if function.starts_with("drop_") {
+            name = function.part(5, function.size - 1)
+            if not unit.records.contains(name) or node.ty != "void ({name} *)" {
+                return Err("wrong record drop type")
+            }
+            for field in unit.records[name].order {
+                if unit.records[name].nested.contains(field) {
+                    expected.append("h_drop_{unit.records[name].nested[field]}")
+                } else {
+                    expected.append(unit.records[name].drops.get(field).value_or("Text_drop"))
+                }
+            }
+            signatures[function.clone()] = Signature { inputs: ["record:{name}"] }
+        } else if function.starts_with("h_drop_") and function.ends_with("_list") and node.ty == "void (Array *)" {
+            name = function.part(7, function.size - 6)
+            if not unit.records.contains(name) {
+                return Err("unmatched array element {name}")
+            }
+            expected = [function.clone() "hl_free" "h_drop_{name}" "Array_free_storage" "hl_free"]
+            signatures[function.clone()] = Signature { inputs: ["rows:{name}"] }
+        } else if function.starts_with("h_drop_") {
+            expected.append(function.part(2, function.size - 1).clone())
+        } else {
+            name = function.part(9, function.size - 1)
+            if not unit.records.contains(name) {
+                return Err("unknown record retain")
+            }
+            retainers[function.clone()] = "record:{name}"
+            for field in unit.records[name].order {
+                if unit.records[name].nested.contains(field) {
+                    expected.append("h_retain_{unit.records[name].nested[field]}")
+                } else if unit.records[name].arrays.contains(field) {
+                    expected.append("h_retain_list")
+                } else {
+                    expected.append("Text_retain")
+                }
+            }
+        }
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "record fields", expected)
+    }
+}
+
+FieldProof {
+    channel_helpers(source: Text, drop: Text) -> Result {
+        retain = drop.replace("h_drop_", "h_retain_")
+        template = read_file("{ROOT}/channel.vf")?
+        template = annotate(source, template, "CLONE", "static inline void {retain}(int64_t value)")?
+        program += annotate(source, template, "RELEASE", "static inline void {drop}(int64_t value)")?
+        functions.append(retain)
+        functions.append(drop.clone())
+        Ok
+    }
+}
+
+Analysis {
+    return_field(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        param = unit.nodes[node.children[0]].clone()
+        ty = param.ty
+        arg = param.name
+        shape = unit.records[ty]
+        code = unit.raw(id).lines.filter(not a.starts_with("#line "))
+        if shape.texts.count != 1 or shape.members.keys.count != 1 or code.count != 6 or
+            code[0] != "static Text {function}({ty} {arg}) \{" or code.last! != "}" {
+            return Err("unsupported field return")
+        }
+        field = shape.texts[0]
+        read = groups(code[1], `    Text ([[:alnum:]_]+) = ([[:alnum:]_]+)\.([[:alnum:]_]+);`)?
+        if read.is_empty or read[2] != arg or read[3] != field or code[2] != "    {arg}.{field} = (Text)\{0};" or
+            code[3] != "    drop_{ty}(&{arg});" or code[4] != "    return {read[1]};" {
+            return Err("incorrect field transfer")
+        }
+        if not signatures.contains("drop_{ty}") {
+            return Err("missing verified record release")
+        }
+        base = tools.field_proof(unit.source)?
+        template = read_file("{ROOT}/field-return.vf")?.replace("@type@", ty).replace("@arg@", arg).replace("@field@", field)
+        template = template.replace("@head@", code[0].part(0, code[0].size - 3)).replace("@read@", code[1])
+        template = template.replace("@clear@", code[2].replace("(Text)\{0}", "@empty_text@"))
+        template = template.replace("@drop@", code[3]).replace("@return@", code[4])
+        for local in ["address" "empty_text" "cost" "k"] {
+            fresh = local.clone()
+            while fresh == arg or fresh == read[1] or fresh == ty or fresh == function {
+                fresh += "_"
+            }
+            template = template.replace("@{local}@", fresh)
+        }
+        proof.records.append(tools.prove_function(function.clone(), "field-return", base.program + template)?)
+        sig = Signature { inputs: ["record:{ty}"] output: "text" }
+        parameters(id, sig)?
+        signatures[function.clone()] = sig
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "field return", ["drop_{ty}"])
+    }
+}

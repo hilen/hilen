@@ -1,0 +1,88 @@
+/*@
+predicate text_slot(void *slot; char *p, int n, HStorage *owner) =
+    struct_Text_padding(slot) &*& struct_TextView_padding(&((Text *)slot)->view) &*&
+    ((Text *)slot)->view.bytes |-> p &*& ((Text *)slot)->view.length |-> n &*&
+    ((Text *)slot)->owner |-> owner;
+
+fixpoint pointer_provenance origin(void *p) {
+    return ((pointer)p).provenance;
+}
+
+lemma void text_field_origins(Text *base, int index)
+    requires 0 <= index &*& text_slot(base + index, ?p, ?n, ?owner);
+    ensures text_slot(base + index, p, n, owner) &*&
+        pointer_within_limits(&(base + index)->owner) == true &*&
+        pointer_within_limits(&(base + index)->view.bytes) == true &*&
+        pointer_within_limits(&(base + index)->view.length) == true &*&
+        field_ptr_provenance_parent(origin(&(base + index)->owner)) == origin(base) &*&
+        field_ptr_provenance_parent(field_ptr_provenance_parent(origin(&(base + index)->view.bytes))) ==
+            origin(base) &*&
+        field_ptr_provenance_parent(field_ptr_provenance_parent(origin(&(base + index)->view.length))) ==
+            origin(base);
+{
+    open text_slot(base + index, p, n, owner);
+    close text_slot(base + index, p, n, owner);
+}
+
+predicate last_owner(HStorage *s; int cap) =
+    s->capacity |-> cap &*& malloc_block(s, sizeof(HStorage) + cap + 1) &*&
+    chars_((char *)(s + 1), cap + 1, _);
+
+// A split can give every slot a reference to the same storage.
+predicate texts(Text *p, int n, HStorage *shared; int cost) =
+    0 <= n &*&
+    (n == 0 ? cost == 0 :
+        text_slot(p, _, _, ?s) &*&
+        (shared != 0 ? s == shared :
+            s == 0 ? true : s->refs |-> 1 &*& last_owner(s, _)) &*&
+        texts(p + 1, n - 1, shared, ?rest) &*& rest >= 0 &*&
+        cost == rest + (s == 0 || (shared != 0 && n > 1) ? 0 : 1));
+
+predicate header(Array *a; Array *parent, int capacity, void *data, int count) =
+    malloc_block_Array(a) &*& a->owner |-> parent &*& a->count |-> count &*&
+    a->data |-> data &*& a->capacity |-> capacity;
+
+predicate walk_input(Array *words; int cap, void *p, int n, int cost, int k) =
+    words != 0 &*& words->refs |-> 1 &*& header(words, 0, cap, p, n) &*&
+        0 <= n &*& n <= cap &*& cap * sizeof(Text) <= SIZE_MAX &*& texts(p, n, 0, cost) &*& cost >= 0 &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + cap * sizeof(Text)) == true &*&
+        (cap == 0 ? p == 0 : malloc_block(p, cap * sizeof(Text)) &*&
+            chars_((char *)p + n * sizeof(Text), (cap - n) * sizeof(Text), _)) &*&
+        hilen_live |-> k &*& k <= INT64_MAX &*& k >= cost + (cap == 0 ? 1 : 2);
+@*/
+
+void store_word(Text *slot, Text word)
+    /*@ requires chars_((char *)slot, sizeof(Text), _) &*& has_type(slot, &typeid(Text)) == true &*&
+        pointer_within_limits(slot) == true &*& pointer_within_limits(slot + 1) == true; @*/
+    //@ ensures text_slot(slot, word.view.bytes, word.view.length, word.owner);
+{
+    //@ close_struct(slot);
+    *slot = word;
+    //@ close text_slot(slot, word.view.bytes, word.view.length, word.owner);
+}
+
+void copy_pair(Text *p, Text first, Text second, size_t bytes)
+    /*@ requires bytes == 2 * sizeof(Text) &*& chars_((char *)p, bytes, _) &*&
+        has_type(p, &typeid(Text)) == true &*& pointer_within_limits(p) == true &*& pointer_within_limits(p + 2) == true; @*/
+    /*@ ensures text_slot(p, first.view.bytes, first.view.length, first.owner) &*&
+        text_slot(p + 1, second.view.bytes, second.view.length, second.owner); @*/
+{
+    //@ chars__split((char *)p, sizeof(Text));
+    store_word(p, first);
+    store_word(p + 1, second);
+}
+
+void *malloc(size_t size);
+    //@ requires true;
+    /*@ ensures result == 0 ? true : malloc_block(result, size) &*& chars_(result, size, _) &*&
+        pointer_within_limits(result) == true &*& pointer_within_limits(result + size) == true; @*/
+
+Text *fresh_texts(void *old, size_t bytes, size_t count)
+    //@ requires old == 0 &*& bytes == count * sizeof(Text) &*& bytes > 0;
+    /*@ ensures result == 0 ? true : malloc_block(result, bytes) &*& chars_((char *)result, bytes, _) &*&
+        has_type(result, &typeid(Text)) == true &*& pointer_within_limits(result) == true &*&
+        pointer_within_limits(result + count) == true; @*/
+{
+    Text *p = malloc(count * sizeof(Text));
+    return p;
+}

@@ -13,6 +13,7 @@ Path {
 }
 
 State {
+    inputs: [Text: I64] = [:]
     values: [Text: Slot] = [:]
     changes: [Text] = []
 }
@@ -92,6 +93,8 @@ State {
 }
 
 Frame {
+    joining: Bool = false
+    first: I64 = -1
     start: State = State {}
     reads: Set<Text> = Set<Text>()
     array: Text = ""
@@ -114,14 +117,30 @@ FunctionProof {
     layouts: [Text]
 }
 
+TextLoads {
+    function: Text
+    reads: I64
+    expanded: Text
+}
+
 Certificate {
-    version: I64 = 6
+    version: I64 = 13
+    releases: [Text] = []
+    expanded: Text = ""
+    parameters: [Text] = []
     source: Text
     profile: Text
     functions: [Text] = []
     trusted: [Text] = []
     loops: I64 = 0
     pops: [FunctionProof] = []
+    copies: [FunctionProof] = []
+    algorithms: [FunctionProof] = []
+    printers: [FunctionProof] = []
+    scalars: [FunctionProof] = []
+    consumers: [FunctionProof] = []
+    records: [FunctionProof] = []
+    loads: [TextLoads] = []
     readers: [FunctionProof] = []
     callbacks: [FunctionProof] = []
     texts: [FunctionProof] = []
@@ -134,10 +153,19 @@ Analysis {
     scan: Coverage = Coverage {}
     proof: Certificate
     signatures: [Text: Signature] = [:]
+    retainers: [Text: Text] = [:]
     callback_parts: [I64] = []
+    note_parts: [I64] = []
+    byte_helper: I64 = -1
+    algorithms: [Text: [I64]] = [:]
     function: Text = ""
     returns: Text = "void"
     error: Text = ""
+}
+
+same_outer(prior: Slot, current: Slot) -> Bool {
+    current.kind == prior.kind and current.declaration.identity == prior.declaration.identity and
+        current.origin == prior.origin and current.building == prior.building
 }
 
 Analysis {
@@ -152,15 +180,23 @@ Analysis {
             value = state.values[name]
             if frame.start.values.contains(name) {
                 prior = frame.start.values[name]
-                if value.kind != prior.kind or value.declaration.identity != prior.declaration.identity or
-                    value.origin != prior.origin or value.building != prior.building or not loop_reads(prior.events.bytes, value.events.bytes) {
+                if not same_outer(prior, value) {
+                    return Err("changed outer binding {name}")
+                }
+                if frame.joining {
+                    if value.events != prior.events {
+                        path.slots.append([name.clone() value.events.clone()])
+                    }
+                    continue
+                }
+                if not loop_reads(prior.events.bytes, value.events.bytes) {
                     return Err("loop changes outer owner {name}")
                 }
                 if value.events.size > prior.events.size {
                     frame.reads.insert(name.clone());
                 }
             } else {
-                if not check_rights(value.events.bytes) {
+                if not check_rights(value.events.bytes, state.inputs.get(name).value_or(0)) {
                     return Err("{function} {reason}: unbalanced {name} [{value.events}]")
                 }
                 path.slots.append([name.clone() value.events.clone()])
@@ -172,11 +208,20 @@ Analysis {
 }
 
 spelling(kind: Text) -> Text {
+    if kind.starts_with("record:") {
+        return kind.part(7, kind.size - 1).clone()
+    }
+    if kind == "note" {
+        return "Note"
+    }
     if kind == "item" {
         return "Item"
     }
     if kind == "text" {
         return "Text"
+    }
+    if kind == "byte" {
+        return "uint8_t"
     }
     if kind == "int" {
         return "int64_t"
@@ -205,5 +250,38 @@ groups(text: Text, pattern: Text) -> Result<[Text]> {
             }
             Ok(found.groups.map(a.value_or("")))
         }
+    }
+}
+
+Analysis {
+    join_branches(state: State, left: State, right: State, use_left: Bool, use_right: Bool) -> Result {
+        boundary = Frame { start: state.clone() joining: true }
+        if use_left {
+            finish(left, "then join", boundary)?
+        }
+        if use_right {
+            finish(right, "else join", boundary)?
+        }
+        for name in state.values.keys.sorted {
+            decision = join_reads(state.values[name].events.bytes, left.values[name].events.bytes,
+                right.values[name].events.bytes, use_left, use_right)
+            if decision < 0 {
+                prior = state.values[name].events.bytes
+                release = branch_release(prior, left.values[name].events.bytes)
+                if not use_left or not use_right or release == 0 or release != branch_release(prior, right.values[name].events.bytes) {
+                    return Err("branch changes outer owner {name} inconsistently")
+                }
+                record_change(state.changes, state.values[name], name, "u")
+                if release == 2 {
+                    record_change(state.changes, state.values[name], name, "t")
+                    record_change(state.changes, state.values[name], name, "z")
+                } else {
+                    record_change(state.changes, state.values[name], name, "d")
+                }
+            } else if decision > 0 {
+                record_change(state.changes, state.values[name], name, "u")
+            }
+        }
+        Ok
     }
 }

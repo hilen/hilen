@@ -1,0 +1,41 @@
+
+typedef struct @name@ {@fields@} @name@;
+
+HOOK_HEAD
+    //@ requires self_2.drop_refs == 0 &*& socket_rights(self_2.@field@, ?refs) &*& refs > 0;
+    //@ ensures socket_rights(self_2.@field@, refs - 1);
+{
+HOOK_BODY
+}
+
+KEEP_HEAD
+    /*@ requires counted(value.drop_refs, value.@field@, ?n, ?refs) &*& n < SIZE_MAX; @*/
+    //@ ensures counted(value.drop_refs, value.@field@, n == 0 ? 0 : n + 1, refs);
+{
+    //@ open counted(value.drop_refs, value.@field@, n, refs);
+KEEP_BODY
+    //@ close counted(value.drop_refs, value.@field@, n == 0 ? 0 : n + 1, refs);
+}
+
+DROP_HEAD
+    /*@ requires *self |-> ?record &*& counted(record.drop_refs, record.@field@, ?n, ?refs) &*&
+        hilen_live |-> ?k &*& k >= 1; @*/
+    /*@ ensures *self |-> ?after &*& after.@field@ == record.@field@ &*&
+        after.drop_refs == (n == 1 ? (size_t *)0 : record.drop_refs) &*&
+        (n == 1 ? socket_rights(record.@field@, refs - 1) &*& hilen_live |-> k - 1 :
+            counted(record.drop_refs, record.@field@, n == 0 ? 0 : n - 1, refs) &*& hilen_live |-> k); @*/
+{
+    //@ open_points_to(self);
+    //@ open counted(record.drop_refs, record.@field@, n, refs);
+DROP_BODY
+    //@ if (n != 1) { close counted(record.drop_refs, record.@field@, n == 0 ? 0 : n - 1, refs); }
+    //@ close_points_to(self);
+}
+
+WRAP_HEAD
+    //@ requires counted(value.drop_refs, value.@field@, ?n, ?refs) &*& hilen_live |-> ?k &*& k >= 1;
+    /*@ ensures n == 1 ? socket_rights(value.@field@, refs - 1) &*& hilen_live |-> k - 1 :
+        counted(value.drop_refs, value.@field@, n == 0 ? 0 : n - 1, refs) &*& hilen_live |-> k; @*/
+{
+WRAP_BODY
+}

@@ -31,7 +31,11 @@ Tools {
         compiler = resolve_path(env("HILEN_TEST_COMPILER").value_or("driver/target/driver"))?
         directory = env("HILEN_OUTPUT_HEADERS").value_or(parent_folder(compiler))
         clang = env("HILEN_NATIVE_CLANG").value_or(env("HILEN_CLANG").value_or("clang"))
-        verifier = env("VERIFAST").value_or("{OUTPUT}/tools/bin/verifast")
+        verifier = env("VERIFAST").value_or(if file_exists("{OUTPUT}/tools/bin/verifast") {
+                "{OUTPUT}/tools/bin/verifast"
+            } else {
+                "verifast"
+        })
         hash = crypto.sha256_start?
         hash.update(execute(clang, ["--version"])?.bytes)?
         for file in read_folder("{directory}/std")?.sorted {
@@ -45,7 +49,7 @@ Tools {
     }
 
     generate(file: Text) -> Result<Text> {
-        if file.ends_with(".hl") {
+        if file.ends_with(".hl") or folder_exists(file) {
             return execute(compiler, ["c" file])
         }
         if file.ends_with(".c") {
@@ -55,14 +59,13 @@ Tools {
     }
 
     inspect(source: Text) -> Result<Unit> {
-        for byte in source.bytes {
-            if byte != 9 and byte != 10 and (byte < 32 or byte > 126) {
-                return Err("unsupported encoding")
-            }
-        }
-        if source.contains("/*") or source.contains("//") or source.contains("%:") {
-            return Err("unsupported comment or directive")
-        }
+        inspect_expanded(source, 0)
+    }
+
+    inspect_expanded(source: Text, imports: I64) -> Result<Unit> {
+        source_encoding(source)?
+        native = driver_imports
+        seen = 0
         includes = 0
         declarations = false
         for line in source.lines {
@@ -72,6 +75,8 @@ Tools {
             if line.trim.starts_with("#") {
                 if not declarations and include_kind(line) == includes + 1 {
                     includes++
+                } else if not declarations and includes == 1 and seen < imports and line == native[seen] {
+                    seen++
                 } else if not line_directive(line.bytes) {
                     return Err("unsupported preprocessor input")
                 }
@@ -79,7 +84,7 @@ Tools {
                 declarations = true
             }
         }
-        if includes == 0 {
+        if includes == 0 or seen != imports {
             return Err("missing runtime header")
         }
         folder = temp_path(true)?
@@ -121,6 +126,26 @@ run_checker -> Result {
         return check_proof_edits("comparison")
     }
     tools = Tools.load?
+    if args.count == 2 and args[0] == "records" {
+        tools.check_records(args[1])?
+        return Ok
+    }
+    if args.count == 2 and args[0] == "headers" {
+        plan = tools.checked_header(tools.generate(args[1])?)?
+        print("matched preprocessing for {plan.aliases.keys.count} aliases and {plan.imports} native includes")
+        return Ok
+    }
+    if args.count == 2 and args[0] == "ownership" {
+        print(pretty_json(tools.check_ownership(tools.ownership_input(args[1])?)?))
+        return Ok
+    }
+    if args.count == 2 and args[0] == "build" {
+        return tools.build_command(args[1])
+    }
+    if args.count == 2 and args[0] == "check-build" {
+        evidence: BuildEvidence = from_json(read_file("{args[1]}.json")?)?
+        return tools.check_build(args[1], evidence)
+    }
     if args[0] == "verify" {
         check_output(tools)?
         return Ok

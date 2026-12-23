@@ -6,45 +6,83 @@ import std.json
 Trial {
     inputs: [Text: Text] = [:]
     failures: I64 = 0
+    parameter_rows: I64 = 0
+    rejected_trees: I64 = 0
+    rejected_certificates: I64 = 0
     tools: Tools
 }
 
 Trial {
-    build(file: Text, dir: Text, source: Text, expected: Text) -> Result {
-        execute(tools.compiler, [file dir.clone()])?
-        if read_file("{dir}/program.c")? != source or not read_file("{dir}/program.h")?.is_empty {
-            return Err("the build differs from the checked source")
-        }
-        for part in read_folder("{dir}/std")? {
-            a = read_bytes("{dir}/std/{part}")?
-            b = read_bytes("{tools.directory}/std/{part}")?
-            if a.count != b.count {
-                return Err("different runtime file {part}")
-            }
-            for i = 0..a.count {
-                if a[i] != b[i] {
-                    return Err("different runtime byte in {part} at {i}")
-                }
-            }
-        }
+    build(file: Text, dir: Text, cert: Certificate, expected: Text) -> Result {
+        evidence = tools.build_checked(file, dir.clone(), cert)?
+        tools.check_build(dir, evidence)?
         if not expected.is_empty and execute("{dir}/program", [])? != expected {
             return Err("unexpected program output")
+        }
+        if file.ends_with("/consume.hl") {
+            altered = evidence.clone()
+            altered.arguments.append("-O3")
+            tools.check_build(dir, altered) {
+                Ok { return Err("accepted changed compiler flags") }
+                Err(why) {
+                    if not why.contains("native toolchain differs") {
+                        return Err(why)
+                    }
+                }
+            }
+            for name in ["program" "program.c" "program.h" "std/array.h" "std/libhilen.a"] {
+                path = "{dir}/{name}"
+                original = read_bytes(path)?
+                append_bytes(path, [0])?
+                changed = tools.check_build(dir, evidence)
+                if name == "program" {
+                    replaced = evidence.clone()
+                    replaced.executable = file_digest(path)?
+                    tools.check_build(dir, replaced) {
+                        Ok { return Err("accepted replaced program and digest") }
+                        Err(why) {
+                            if not why.contains("fresh link differs") {
+                                return Err(why)
+                            }
+                        }
+                    }
+                }
+                write_bytes(path, original)?
+                changed {
+                    Ok { return Err("accepted changed build file {name}") }
+                    Err(why) {
+                        if not why.contains("differs") and not why.contains("different runtime file") {
+                            return Err(why)
+                        }
+                    }
+                }
+            }
+            tools.check_build(dir, evidence)?
         }
         Ok
     }
 
     accept(name: Text, expected: Text) -> Result<Certificate> {
-        file = "tests/verification/{name}.hl"
+        file = if name.starts_with("examples/") {
+            "{name}.hl"
+        } else {
+            "tests/verification/{name}.hl"
+        }
         source = tools.generate(file)?
         inputs[name.clone()] = source.clone()
+        input = tools.ownership_input(file)?
+        if not input.ends_with("\nend ownership\n" + source) {
+            return Err("ownership output changed the C for {name}")
+        }
         start = now.stamp
-        cert = tools.validate(source.clone())?
+        cert = tools.check_ownership(input.clone())?
+        parameter_rows += cert.parameters.count + cert.releases.count
         elapsed = now.stamp - start
         path = "{OUTPUT}/{file_name(name)}.json"
         write_file(path, pretty_json(cert))?
         tools.compare(source.clone(), read_file(path)?)?
         dir = temp_path(true)?
-        built = build(file, dir.clone(), source, expected)
+        built = build(file, dir.clone(), cert.clone(), expected)
         remove_tree(dir)?
         built?
         if cert.coverage.bytes != source.size or cert.coverage.nodes == 0 or cert.coverage.operations.is_empty {
@@ -55,7 +93,10 @@ Trial {
     }
 
     reject(name: Text, before: Text, after: Text, expected: Text) -> Result {
-        source = inputs[name].clone()
+        reject_source(inputs[name].clone(), before, after, expected)
+    }
+
+    reject_source(source: Text, before: Text, after: Text, expected: Text) -> Result {
         pieces = source.split(before)
         if pieces.count < 2 {
             return Err("missing mutation {before}")
@@ -85,6 +126,7 @@ Trial {
                 }
             }
         }
+        rejected_certificates++
         Ok
     }
 
@@ -97,17 +139,18 @@ Trial {
                 }
             }
         }
+        rejected_trees++
         Ok
     }
 
-    reject_reader(proof: FunctionProof, before: Text, after: Text, expected: Text) -> Result {
-        program = read_file("{OUTPUT}/reader-{proof.digest}.c")?
+    reject_proof(kind: Text, proof: FunctionProof, before: Text, after: Text, expected: Text) -> Result {
+        program = read_file("{OUTPUT}/{kind}-{proof.digest}.c")?
         if program.split(before).count != 2 or before == after {
-            return Err("ambiguous read mutation {before}")
+            return Err("ambiguous proof mutation {before}")
         }
         changed = program.replace(before, after)
-        tools.prove_function(proof.function.clone(), "reader", changed) {
-            Ok(_) { return Err("accepted changed reader {after}") }
+        tools.prove_function(proof.function.clone(), kind, changed) {
+            Ok(_) { return Err("accepted changed proof {after}") }
             Err(why) {
                 if not why.contains("error:") or not why.contains("Verifying function '{proof.function}'") or not why.contains(expected) {
                     return Err(why)
@@ -137,9 +180,9 @@ Trial {
                 }
             }
         }
-        reject_reader(consume.readers[0], "words->data + i", "words->data + i + 1", "No matching heap chunks: [_]Text_bytes")?
-        reject_reader(consume.readers[1], "h_drop_text(copy);", "h_drop_text(word);", "copied")?
-        reject_reader(consume.readers[1], "h_drop_text(copy);", "h_drop_text(copy); h_drop_text(copy);", "copied")?
+        reject_proof("reader", consume.readers[0], "words->data + i", "words->data + i + 1", "No matching heap chunks: [_]Text_bytes")?
+        reject_proof("reader", consume.readers[1], "h_drop_text(copy);", "h_drop_text(word);", "copied")?
+        reject_proof("reader", consume.readers[1], "h_drop_text(copy);", "h_drop_text(copy); h_drop_text(copy);", "copied")?
         changed = consume.clone()
         changed.readers[0] = consume.readers[1].clone()
         stale(source, changed)?
@@ -202,7 +245,7 @@ Trial {
         wrapper = tree.nodes[release].children[1]
         wrong_type = tree.clone()
         wrong_type.nodes[operand].ty = "Text"
-        reject_tree(wrong_type, "wrong variable binding")?
+        reject_tree(wrong_type, "unsupported cast LValueToRValue")?
         wrong_kind = tree.clone()
         wrong_kind.nodes[operand].reference_kind = "ParmVarDecl"
         reject_tree(wrong_kind, "wrong variable binding")?
@@ -214,9 +257,13 @@ Trial {
         reject_tree(forged, "wrong function binding")?
         cast = tree.clone()
         cast.nodes[wrapper].cast = "BitCast"
-        reject_tree(cast, "expected operand ImplicitCastExpr LValueToRValue")?
+        reject_tree(cast, "unsupported cast BitCast")?
+        no_op = tree.clone()
+        no_op.nodes[wrapper].cast = "NoOp"
+        reject_tree(no_op, "expected operand ImplicitCastExpr LValueToRValue")?
         unevaluated = tree.clone()
         unevaluated.nodes[wrapper].kind = "UnaryExprOrTypeTraitExpr"
+        unevaluated.nodes[wrapper].name = "sizeof"
         reject_tree(unevaluated, "unsupported unevaluated operand")?
         misplaced = tree.clone()
         misplaced.nodes[operand].begin.offset = 0
@@ -232,6 +279,12 @@ Trial {
         expanded = Operands {}
         tree.collect(item, expanded)?
         owner = expanded.refs[0]
+        token = tree.clone()
+        token.nodes[owner].begin.size--
+        reject_tree(token, "invalid reference location")?
+        split = tree.clone()
+        split.nodes[owner].end.width++
+        reject_tree(split, "unsupported macro reference")?
         macro = tree.clone()
         macro.nodes[owner].begin.spelling = 0
         macro.nodes[owner].end.spelling = 0
@@ -298,7 +351,8 @@ Trial {
         loops.nodes[empty].kind = "CallExpr"
         reject_tree(loops, "unlocated child of ForStmt")?
         items = tools.inspect(inputs["items"].clone())?
-        drop = items.nodes[items.root].children.find(items.nodes[a].name == "Item_drop" and a != items.drop_prototype)!
+        prototype = items.prototypes["Item_drop"]
+        drop = items.nodes[items.root].children.find(items.nodes[a].name == "Item_drop" and a != prototype)!
         detached = items.clone()
         detached.nodes[drop].previous = items.nodes[drop].identity.clone()
         reject_tree(detached, "unsupported item drop effect")?
@@ -306,9 +360,9 @@ Trial {
         call = items.nodes[items.nodes[drop].children.last!].children[0]
         refs_in_drop = Operands {}
         items.collect(call, refs_in_drop)?
-        changed.nodes[refs_in_drop.refs[0]].reference_id = items.nodes[items.drop_prototype].identity.clone()
+        changed.nodes[refs_in_drop.refs[0]].reference_id = items.nodes[prototype].identity.clone()
         reject_tree(changed, "wrong variable binding")?
-        print("37 damaged syntax trees rejected")
+        print("{rejected_trees} damaged syntax trees rejected")
         Ok
     }
 
@@ -329,7 +383,167 @@ Trial {
         changed_text.texts.pop!
         stale(inputs["words"].clone(), changed_text)?
         direct = accept("direct", "")?
-        consume = accept("consume", "")?
+        method = "examples/basics/text/methods"
+        getter = accept(method, "Hello\nHello\nHellokokoko\n")?
+        if getter.records.count != 3 or getter.coverage.effects.filter(a.action == "m").count != 1 {
+            return Err("unproved record return or mutation")
+        }
+        reject_proof("field-return", getter.records[2], "self.text = empty_text;", "(void)empty_text;", "reference")?
+        reject(method, "h_retain_HasText(t4);", "", "unbalanced a")?
+        reject(method, "h_drop_text(t5);", "", "unbalanced t5")?
+        reject(method, "self.text = (Text)\{0};", "", "incorrect field transfer")?
+        reject(method, "h_add(&a.text,", "h_add(&t4.text,", "unbalanced t4")?
+        renamed = inputs[method].replace("Text t1 =", "Text empty_text =").replace("return t1;", "return empty_text;")
+        renamed = renamed.replace("HasText self)", "HasText address)").replace("self.text", "address.text").replace("&self);", "&address);")
+        tools.validate(renamed)?
+        reject(method, "return t1;", "return self.text;", "incorrect field transfer")?
+        reject(method, "drop_HasText(&self);", "h_drop_text(t1);", "incorrect field transfer")?
+        fields = accept("output/fields", "a\n")?
+        for width in ["uint8_t" "uint32_t"] {
+            declaration = "typedef enum Shade : {width} \{\n    LIGHT,\n    DARK\n} Shade;\n"
+            program = inputs["output/fields"].replace("typedef struct Entry", declaration + "typedef struct Entry")
+            tools.validate(program.clone())?
+            reject_source(program, "LIGHT,", "LIGHT = 1,", "unsupported enum member")?
+        }
+        if fields.records.count != 1 or fields.records[0].function != "drop_Entry" or not fields.trusted.is_empty {
+            return Err("unproved record cleanup")
+        }
+        reject("output/fields", "drop_Entry(&entry);", "", "unbalanced entry")?
+        reject("output/fields", "h_drop_text(self->second);", "", "Verifying function 'drop_Entry'")?
+        reject("output/fields", "h_drop_text(self->second);", "h_drop_text(self->f1);", "Verifying function 'drop_Entry'")?
+        reject("output/fields", `, .second = h_text("b")`, "", "missing record field")?
+        inner = accept("output/inner", "work\n")?
+        if inner.records.count != 3 or inner.releases.count != 2 {
+            return Err("incomplete nested field proofs")
+        }
+        reject("output/inner", "h_drop_Detail(self->data);", "", "Verifying function 'drop_Folder'")?
+        reject("output/inner", "drop_Folder(&folder);", "drop_Folder(&folder); drop_Detail(&t6);", "unbalanced t6")?
+        lists = accept("output/lists", "box\n")?
+        if lists.records.count != 1 or lists.records[0].function != "drop_Parcel" {
+            return Err("unproved collection fields")
+        }
+        reject("output/lists", "h_drop_texts(self->labels);", "h_drop_list(self->labels);", "wrong collection release")?
+        reject("output/lists", "h_drop_list(self->counts);", "", "missing collection release")?
+        reject("output/lists", ".counts = t8", ".counts = t7", "wrong collection release")?
+        reject("output/lists", "drop_Parcel(&parcel);", "drop_Parcel(&parcel); h_drop_list(t8);", "unbalanced t8")?
+        rows = accept("output/rows", "a\nb\n")?
+        if rows.records.count != 4 or not rows.records.any(a.function == "h_drop_Line_list") {
+            return Err("unproved record array")
+        }
+        reject("output/rows", "h_retain_text(value.note);", "", "Verifying function 'h_retain_Line'")?
+        reject("output/rows", "h_retain_Line(line);", "", "unbalanced line")?
+        reject("output/rows", "drop_Line(&line);", "", "unbalanced line")?
+        reject("output/rows", "h_drop_Line_list(lines);", "", "unbalanced lines")?
+        reject("output/rows", "lines->data)[i]", "lines->data)[0]", "unbounded record read")?
+        reject("output/rows", "i < value->count", "i <= value->count", "Verifying function 'drain_Line'")?
+        reject("output/rows", "--value->refs", "value->refs", "Verifying function 'drain_Line'")?
+        reject("output/rows", "Array_free_storage(value);", "hilen_live--;", "Verifying function 'drain_Line'")?
+        integers = accept("output/integers", "97\n98\n2\n3\n5\n2\n3\n5\n")?
+        if integers.readers.count != 2 or integers.loops != 2 {
+            return Err("missing numeric loop proofs")
+        }
+        reject_proof("numeric", integers.readers[0], "numbers->data)[i]", "numbers->data)[i + 1]", "No matching array chunk")?
+        reject_proof("numeric", integers.readers[1], "bytes->data)[i]", "bytes->data)[i + 1]", "No matching array chunk")?
+        reject("output/integers", "visit(numbers);", "visit(bytes);", "wrong or missing value bytes")?
+        reject("output/integers", "hilen_print_int64_line(number);", "int64_t other = ((int64_t*)numbers->data)[i];", "immediately follow")?
+        transfer = accept("output/transfer", "3\n1\n")?
+        if not transfer.parameters.contains("drain take [Text] words") {
+            return Err("missing array transfer")
+        }
+        reject("output/transfer", "h_drop_texts(v2);", "", "unbalanced v2")?
+        reject("output/transfer", "drain(t10);", "drain(t10); h_drop_texts(t10);", "unbalanced t10")?
+        partial = accept("output/partial", "3\n1\n1\n1\nErr(\"stop\")\n2\nOk\n")?
+        exits = partial.paths.filter(a.function == "visit").map(a.exit.clone())
+        if exits.join(",") != "condition false,return,else join,continue,then join,back edge,return" {
+            return Err("wrong paths at partial branch exits")
+        }
+        reject("output/partial", "h_drop_texts(v5);", "", "return: unbalanced v5")?
+        reject("output/partial", "hilen_print_int64_line(skip);", "h_drop_text(word);", "changes outer owner word")?
+        moved_join = accept("output/move_join", "3\n3\n3\n2\n3\nOk\n")?
+        if moved_join.paths.filter(a.exit == "then join" or a.exit == "else join").count != 2 {
+            return Err("unaccounted ownership transfer")
+        }
+        reject("output/move_join", "word = (Text)\{0};", "", "changes outer owner word")?
+        reject("output/move_join", "h_drop_text(copy);", "", "unbalanced copy")?
+        reject("output/move_join", "h_drop_text(other);", "h_drop_text(other); h_drop_text(other);", "unbalanced other")?
+        joined = accept("output/rejoin", "3\n3\n3\n1\nOk\n")?
+        if joined.paths.filter(a.function == "scan").map(a.exit.clone()).join(",") != "condition false,then join,else join,back edge,return" {
+            return Err("missing rejoined paths")
+        }
+        branch = accept("output/branch", "3\nErr(\"stop\")\nOk\n")?
+        visits = branch.paths.filter(a.function == "visit")
+        if visits.map(a.exit.clone()).join(",") != "condition false,return,break,return" {
+            return Err("missing branch exit or extra loop step")
+        }
+        accept("examples/basics/containers/array", "7\nfalse\n[1 2 3 4 5 6 7]\n")?
+        accept("examples/basics/text/multiline", "\{\n    \"name\": \"Rex\",\n    \"age\": 3\n}\n")?
+        accept("examples/basics/text/concat", "Message: Hello world! alalal is 19 characters length\n")?
+        repeated = inputs["examples/basics/text/concat"].replace(`h_join(text, h_text(" world!"))`, "h_join(text, text)")
+        tools.validate(repeated)?
+        tools.validate(inputs["direct"].replace(`h_text("base")`, `h_text("// /* %:")`))?
+        moved = accept("examples/memory/move_borrow", "[1 2]\n[1 2]\n")?
+        if moved.printers.count != 1 or moved.printers[0].function != "h_print_I64_list" {
+            return Err("missing integer printer proof")
+        }
+        cloned = accept("examples/memory/clone_drop", "clone hello\nhello\ndrop hello\ndrop hello\n")?
+        if cloned.records.count != 1 or cloned.records[0].layouts.join(" ") != "ILP32 Linux64 LLP64" {
+            return Err("missing record clone and release proof")
+        }
+        cloned.records.pop!
+        stale(inputs["examples/memory/clone_drop"].clone(), cloned)?
+        owned = accept("owned", "[[97] [98]]\n[[97] [98]]\n")?
+        if owned.copies.count != 1 or owned.coverage.effects.filter(a.slot.starts_with("row@")).map(a.action.clone()).join("") != "otot" {
+            return Err("missing nested byte copy or row transfer")
+        }
+        reject_proof("byte-rows", owned.copies[0], "next = h_copy_U8_list(next);", "", "byte_copy")?
+        owned.copies.pop!
+        stale(inputs["owned"].clone(), owned)?
+        operations = accept("operations", `[97 98 99]
+        [98 97 99]
+        true
+        Some(1)
+        Some(99)
+        [99 97 98 99 97 98]
+        `)?
+        if operations.algorithms.count != 6 or operations.algorithms.any(a.layouts.join(" ") != "ILP32 Linux64 LLP64") {
+            return Err("missing byte algorithm proofs")
+        }
+        operations.algorithms.pop!
+        stale(inputs["operations"].clone(), operations)?
+        duplicate = accept("output/repeated", "true\nfalse\n")?
+        if duplicate.algorithms.map(a.function.clone()).sorted.join(" ") != "has_byte present" or
+            duplicate.algorithms[0].digest != duplicate.algorithms[1].digest {
+            return Err("expected one shared proof for both byte searches")
+        }
+        reject("output/repeated", "h_i = 0; h_i < buffer->count", "h_i = 1; h_i < buffer->count", "different implementations for includes")?
+        selection = accept("output/selection", "[97 98 99]\ntrue\n")?
+        search = accept("output/search", "Some(1)\nSome(99)\n")?
+        if selection.algorithms.map(a.function.clone()).sorted.join(" ") != "arrange has_byte" or
+            search.algorithms.map(a.function.clone()).sorted.join(" ") != "find_index first_greater" {
+            return Err("wrong byte algorithm subset")
+        }
+        consume = accept("consume", "3\n1\n2\nOk\n3\n3\n3\n3\nOk\n")?
+        if consume.consumers.count != 1 {
+            return Err("missing consuming caller proof")
+        }
+        if consume.loads.map(a.function.clone()).sorted.join(" ") != "borrow_words clone_words_2 walk walk_rows" or
+            consume.loads.any(a.reads != 1) {
+            return Err("incomplete text load comparison")
+        }
+        missing_load = consume.clone()
+        missing_load.loads.pop!
+        stale(inputs["consume"].clone(), missing_load)?
+        for words in [`h_text("one")` `h_text("abc"), h_text("length")` `h_text(""), h_text("b"), h_text("b")`
+            `h_text("a"), h_text("fail"), h_text("after"), h_text("end")`] {
+            alternate = inputs["consume"].replace(`h_text("abc"), h_text("def")`, words)
+            different = tools.validate(alternate)?
+            if different.consumers.count != 1 or different.consumers[0].digest == consume.consumers[0].digest {
+                return Err("changed list reused the consuming proof")
+            }
+        }
+        missing_caller = consume.clone()
+        missing_caller.consumers.pop!
+        stale(inputs["consume"].clone(), missing_caller)?
         check_readers(consume)?
         items = accept("items", "3\n3\nOk\n")?
         if not items.paths.any(a.function == "Item_drop" and a.slots.count == 1 and a.slots[0][1] == "bu") {
@@ -419,7 +633,41 @@ Trial {
     }
 
     check_mutations -> Result {
+        concat = "examples/basics/text/concat"
+        reject(concat, "%t is %d", "%d is %t", "unsupported call")?
+        reject(concat, "}}, 2);", "}}, 1);", "unsupported call")?
+        reject(concat, "h_drop_text(message);", "", "unbalanced message")?
+        reject(concat, "Text message2 =", "h_drop_text(message); Text message2 =", "unbalanced message")?
+        reject("output/rejoin", "h_drop_text(next);", "", "unbalanced next")?
+        reject("output/rejoin", "hilen_print_int64_line(limit);", "h_drop_text(word);", "changes outer owner word")?
+        reject("output/rejoin", "hilen_print_int64_line((int64_t)word.size);", "h_drop_text(word);", "changes outer owner word")?
+        reject("output/branch", "h_drop_text(copy);", "", "unbalanced copy")?
+        reject("output/branch", "h_drop_text(word);", "", "unbalanced word")?
+        reject("output/branch", "break;\n        }", "\n        }", "changes outer owner word")?
+        reject("output/branch", "break;\n        }", "break;\n        } h_drop_text(word);", "unreachable suffix")?
+        reject("examples/basics/containers/array", "array->count == 0", "array->capacity == 0", "unsupported call")?
+        reject("examples/basics/text/multiline", "h_drop_text(text);", "", "unbalanced text")?
+        record = "examples/memory/clone_drop"
+        reject(record, "Note_clone(*self);", "if (self->text.size) Note_clone(*self);", "Verifying function 'clone_Note'")?
+        reject(record, "Note_drop(*self);", "if (self->text.size) Note_drop(*self);", "Verifying function 'drop_Note'")?
+        reject(record, "drop_Note(&note);", "", "unbalanced note")?
+        reject(record, "drop_Note(&copy);", "drop_Note(&note);", "unbalanced")?
+        reject(record, "h_copy_Note(note)", "note", "unbalanced note")?
+        reject("examples/memory/move_borrow", "i < value->count", "i <= value->count", "Verifying function 'h_print_I64_list'")?
+        reject("examples/memory/move_borrow", "h_print_I64_list(H_OUT, moved);", "h_print_I64_list(H_OUT, numbers);", "unbalanced numbers")?
+        reject("operations", "h_items[h_j] = h_next;", "h_items[h_j - 1] = h_next;", "Verifying function 'ordered'")?
+        reject("operations", "h_i] == t5", "h_i - 1] == t5", "Verifying function 'includes'")?
+        reject("operations", "h_drop_list(t21);", "", "unbalanced t21")?
+        reject("output/selection", "h_items[h_j] = h_next;", "h_items[h_j - 1] = h_next;", "Verifying function 'ordered'")?
+        reject("output/search", "t2.f4 = at2;", "t2.f4 = -1;", "Verifying function 'position'")?
+        reject("owned", "next = h_copy_U8_list(next);", "", "unsupported byte copy")?
+        reject("owned", "h_drop_U8_list_list(copy);", "", "unbalanced copy")?
+        reject("owned", "h_drop_U8_list_list(copy);", "h_drop_U8_list_list(rows);", "unbalanced")?
+        reject("owned", "h_drop_list(((Array **)value->data)[i]);", "", "changed helper")?
         header = `#include "std/std.h"`
+        for marker in ["// comment" "/* comment */" "%:define EXTRA 1"] {
+            reject("direct", header, header + "\n" + marker, "unsupported comment or directive")?
+        }
         reject("direct", header, header + "\n" + header, "unsupported preprocessor input")?
         reject("direct", header, `#include "std/process.h"`, "unsupported preprocessor input")?
         reject("direct", header, header + "\n#define OMIT 1", "unsupported preprocessor input")?
@@ -478,7 +726,7 @@ Trial {
         reject("consume", line, line + " hilen_print_int64_line((int64_t)received.size);", "back edge: unbalanced received")?
         reject("consume", line, line + " h_drop_texts(v16);", "changes outer owner")?
         reject("consume", line, line + " v16->count++;", "unsupported instruction")?
-        print("{failures} altered programs and 9 altered or stale certificates rejected")
+        print("{failures} altered programs and {rejected_certificates} altered or stale certificates rejected")
         Ok
     }
 
@@ -557,6 +805,23 @@ check_histories -> Result {
             return Err("incorrect loop history {history}")
         }
     }
+    for history in ["o" "b" "ot" "otz" "outz" "ouud" "od" "odt" "otzu" "otzz" "odz" "outd"] {
+        expected = if history == "otz" or history == "outz" {
+            2
+        } else if history == "ouud" or history == "od" {
+            3
+        } else {
+            0
+        }
+        if branch_release("o".bytes, history.bytes) != expected {
+            return Err("incorrect branch release for {history}")
+        }
+    }
+    if join_reads("o".bytes, "od".bytes, "ou".bytes, false, true) != 1 or
+        join_reads("o".bytes, "o".bytes, "ot".bytes, true, false) != 0 or
+        join_reads("o".bytes, "ou".bytes, "ot".bytes, false, true) != -1 {
+        return Err("wrong ownership on a continuing branch")
+    }
     before = State {}
     before.put("rows", "rows", "o")?
     before.view("words", "words", "rows")?
@@ -618,13 +883,230 @@ check_output(tools: Tools) -> Result {
         return Err("wrong release action")
     }
     trial = Trial { tools: tools }
-    trial.check_programs?
+    for name in ["direct" "items" "consume"] {
+        trial.inputs[name.clone()] = trial.tools.generate("tests/verification/{name}.hl")?
+    }
+    trial.check_variant_layouts?
     trial.check_coverage?
+    trial.check_scalars?
+    trial.check_programs?
+    print("checked {trial.parameter_rows} compiler ownership rows across {trial.inputs.keys.count} programs")
+    trial.check_parameters?
+    trial.check_headers?
+    trial.check_resize?
+    trial.check_record_proofs?
     trial.check_mutations?
-    for trace in ["bu" "brud" "otzd" "o" "odt" "bt" "brr" "otu" "oz" "q"] {
-        if check_rights(trace.bytes) != ["bu" "brud" "otzd"].contains(trace) {
+    for trace in ["" "bu" "brud" "otzd" "ot" "o" "b" "od" "bd" "oz" "u"] {
+        if check_rights(trace.bytes, I64('u')) != ["bu" "brud" "b"].contains(trace) or
+            check_rights(trace.bytes, I64('t')) != ["otzd" "ot" "od"].contains(trace) or
+            check_rights(trace.bytes, I64('d')) {
+            return Err("wrong input mode for {trace}")
+        }
+    }
+    for trace in ["bu" "brud" "otzd" "omd" "brmd" "bm" "odm" "otm" "otzm" "om" "o" "odt" "bt" "brr" "otu" "oz" "q"] {
+        if check_rights(trace.bytes, 0) != ["bu" "brud" "otzd" "omd" "brmd"].contains(trace) {
             return Err("wrong ownership decision for {trace}")
         }
     }
     Ok
+}
+
+Trial {
+    check_parameters -> Result {
+        nested = tools.ownership_input("tests/verification/output/inner.hl")?
+        for change in ["data h_drop_text" "name h_drop_Detail" ""] {
+            tools.check_ownership(nested.replace("data h_drop_Detail", change)) {
+                Ok(_) { return Err("accepted changed nested field certificate") }
+                Err(why) {
+                    if not why.contains("differs from checked parameters or fields") {
+                        return Err(why)
+                    }
+                }
+            }
+            rejected_certificates++
+        }
+        input = tools.ownership_input("tests/verification/output/rejoin.hl")?
+        row = "scan take [Text] words read int64_t limit"
+        if not input.contains(row) {
+            return Err("missing scan contract")
+        }
+        for change in ["scan read [Text] words read int64_t limit" "scan take [[Text]] words read int64_t limit"
+            "scan take [Text] other read int64_t limit" "scan read int64_t limit take [Text] words" "" "{row}\n{row}"] {
+            tools.check_ownership(input.replace(row, change)) {
+                Ok(_) { return Err("accepted changed ownership row") }
+                Err(why) {
+                    if not why.contains("differs from checked parameters") {
+                        return Err(why)
+                    }
+                }
+            }
+            rejected_certificates++
+        }
+        Ok
+    }
+}
+
+Trial {
+    check_headers -> Result {
+        prefix = "{GUARD_START}\n{GUARD_DEFINE}\n"
+        header = `#include "std/std.h"`
+        alias = "#define h_fn42_copy h_method_8_compiler_4_Text_copy"
+        body = inputs["output/integers"].replace(header, "")
+        guarded = prefix + header + "\n" + alias + "\n#endif\n" + body
+        valid = tools.validate(guarded.clone())?
+        if valid.source != digest(guarded)? or valid.expanded != digest(plan_header(guarded)?.expanded)? or valid.readers.count != 2 {
+            return Err("unbound guarded program")
+        }
+        stale(guarded.replace("h_fn42", "h_fn43"), valid)?
+        for bad in [guarded.replace(GUARD_DEFINE, "#define OTHER") guarded.replace("#endif", "")
+            guarded.replace("#endif", "#endif\n#endif") guarded.replace(alias, alias + "\n" + alias)
+            guarded.replace("4_Text", "2_Text") guarded.replace("4_Text_copy", "4_Text_drop")
+            guarded.replace(alias, "#include <fcntl.h>") guarded.replace(alias, "#include <stdio.h>")
+            guarded.replace(alias, "#define h_drop_list(x)") guarded.replace(alias, "#if 0")
+            guarded.replace(alias, "").replace("#endif", "#endif\n" + alias)] {
+            plan_header(bad) {
+                Ok(_) { return Err("accepted invalid header") }
+                Err(_) {}
+            }
+        }
+        quoted = guarded.replace(`h_text("ab")`, `h_text("h_fn42_copy")`)
+        if quoted == guarded {
+            return Err("missing alias comparison case")
+        }
+        tools.checked_header(quoted) {
+            Ok(_) { return Err("changed alias inside a string") }
+            Err(why) {
+                if not why.contains("different preprocessed program") {
+                    return Err(why)
+                }
+            }
+        }
+        print("checked guard expansion and rejected 12 changed headers or expansions")
+        Ok
+    }
+}
+
+Trial {
+    resize_program(folder: Text) -> Result {
+        write_file("{folder}/consumer.c", inputs["consume"].clone())?
+        write_file("{folder}/program.c", read_file("{ROOT}/resize.c")?)?
+        for level in ["-O0" "-O3"] {
+            flags = native_arguments.map(if a == "-O0" {
+                    level.clone()
+                } else {
+                    a.clone()
+            })
+            flags = flags.map(if a == "std/libhilen.a" {
+                    "{tools.directory}/std/libhilen.a"
+                } else {
+                    a.clone()
+            })
+            flags += ["-I" tools.directory.clone()]
+            built = capture_with("cc", flags, folder, [:])?
+            if built.code != 0 {
+                return Err("native resize build failed: {built.errors}")
+            }
+            output = execute("{folder}/program", [])?
+            all = "1\n3\n0\n5\n1\n3\n0\n1\n"
+            skipped = "3\n0\n5\n3\n0\n"
+            if output != all + all + skipped + skipped {
+                return Err("unexpected resize output at {level}: {output}")
+            }
+        }
+        print("checked 20 resize and cleanup paths at -O0 and -O3")
+        Ok
+    }
+
+    check_resize -> Result {
+        folder = temp_path(true)?
+        checked = resize_program(folder.clone())
+        remove_tree(folder)?
+        checked
+    }
+}
+
+Trial {
+    check_variant_layouts -> Result {
+        sample = `#include <stdint.h>
+        typedef enum Choice_Case : uint8_t { LEFT, RIGHT } Choice_Case;
+        typedef struct Choice {
+            Choice_Case tag;
+            union {
+                struct {
+                    uint8_t f1;
+                    uint32_t f2;
+                };
+                uint8_t f3;
+            };
+        } Choice;`
+        shape = Variant { name: "Choice" tags: ["LEFT" "RIGHT"] }
+        shape.payload(between(sample, "    Choice_Case tag;\n", "\n} Choice;")?.lines)?
+        layout = VariantProof {}
+        layout.check_layout(shape, "Choice_Case")
+        tools.check_variant_layouts(sample.clone(), layout.assertions.clone())?
+        for bad in [sample.replace("LEFT, RIGHT", "RIGHT, LEFT") sample.replace("union", "struct")
+            sample.replace("uint32_t f2", "uint16_t f2") sample.replace("        struct", "        union")] {
+            tools.check_variant_layouts(bad.clone(), layout.assertions.clone()) {
+                Ok { return Err("accepted changed tag or payload layout") }
+                Err(why) {
+                    if not why.contains("static assertion failed") {
+                        return Err(why)
+                    }
+                }
+            }
+        }
+        Ok
+    }
+
+    check_record_proofs -> Result {
+        proofs = tools.check_records("driver")?
+        if not proofs.contains("variants") or not proofs.contains("sockets") {
+            return Err("missing driver record proofs")
+        }
+        tag = proofs["variants"].clone()
+        tag.function = "drop_PageEvent_value"
+        reject_proof("variants", tag, "if (self->tag == PageEvent_value_OUTPUT)", "if (self->tag == PageEvent_value_EXIT)", "error:")?
+        socket = proofs["sockets"].clone()
+        reject_proof("sockets", socket, "close(s->fd);", "(void)s;", "descriptor")?
+        reject_proof("sockets", socket, "close(s->fd);", "close(s->fd); close(s->fd);", "descriptor")?
+        reject_proof("sockets", socket, "free(s);", "(void)s;", "leaks heap chunks")?
+        socket.function = "drop_TcpListener_value"
+        reject_proof("sockets", socket, "TcpListener_value_drop_2(*self);", "(void)self;", "error:")?
+        channel = proofs["fields"].clone()
+        channel.function = "h_drop_Channel_PageEvent_value"
+        reject_proof("fields", channel, "if (value) hilen_shared_drop(value);", "(void)value;", "error:")?
+        print("rejected 6 changes to tagged, socket and channel cleanup")
+        Ok
+    }
+}
+
+Trial {
+    check_scalars -> Result {
+        examples = ["hello": "hello world\n" "conditions/if": "Pass\n" "conditions/logic": "true\n"
+            "loops": "1\n2\n3\n4\n5\n4\n3\n2\n1\n1\n2\n4\n5\n" "ranges": "1\n2\n1\n2\n3\n"
+            "recursion": "120\n" "constants": "120\n"]
+        for name in examples.keys.sorted {
+            result = accept("examples/basics/{name}", examples[name].clone())?
+            if result.scalars.count != 1 or result.scalars[0].layouts.join(" ") != "ILP32 Linux64 LLP64" {
+                return Err("missing scalar proof for {name}")
+            }
+            if name == "loops" {
+                if result.loops != 3 {
+                    return Err("incomplete scalar loops")
+                }
+                reject_proof("scalar", result.scalars[0], "i < 5;", "i <= INT64_MAX;", "overflow")?
+            }
+            if name == "constants" {
+                body = result.scalars[0].clone()
+                for op in ["add" "sub" "mul"] {
+                    body.function = "int64_{op}_at"
+                    reject_proof("scalar", body, "if (__builtin_{op}_overflow", "if (!__builtin_{op}_overflow", "Cannot prove")?
+                }
+            }
+        }
+        reject("examples/basics/loops", "i < 5;", "i <= 9223372036854775807;", "overflow")?
+        reject("examples/basics/recursion", "int64_sub(a, 1)", "a / 0", "division by zero")?
+        reject("examples/basics/hello", `hilen_print_text_line(h_view(h_text("hello world")));`, "hilen_seed(1);", "unsupported scalar call")?
+        Ok
+    }
 }

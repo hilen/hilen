@@ -1,0 +1,110 @@
+
+
+typedef struct Note {
+    size_t *drop_refs;
+    Text text;
+} Note;
+
+/*@
+predicate note_fields(Note *p, size_t *counter, Text text) =
+    struct_Text_padding(&p->text) &*&
+    p->drop_refs |-> counter &*& p->text.bytes |-> text.bytes &*&
+    p->text.size |-> text.size &*& p->text.owner |-> text.owner;
+
+predicate counter(size_t *p) =
+    p != 0 &*& malloc_block(p, sizeof(size_t)) &*& *p |-> 1;
+@*/
+
+size_t *h_drop_counter(void);
+    //@ requires hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX;
+    //@ ensures counter(result) &*& hilen_live |-> k + 1;
+
+void hl_free(size_t *p);
+    //@ requires malloc_block(p, sizeof(size_t)) &*& *p |-> 0;
+    //@ ensures true;
+
+void Note_clone(Note self);
+    //@ requires [?f]chars(self.text.bytes, self.text.size, ?data) &*& ghost_cell<int>(?id, 0);
+    //@ ensures [f]chars(self.text.bytes, self.text.size, data) &*& ghost_cell<int>(id, 1);
+void Note_drop(Note self);
+    //@ requires self.drop_refs == 0 &*& [?f]chars(self.text.bytes, self.text.size, ?data) &*& ghost_cell<int>(?id, 0);
+    //@ ensures [f]chars(self.text.bytes, self.text.size, data) &*& ghost_cell<int>(id, 1);
+
+CLONE_HEAD
+    /*@ requires note_fields(self, ?old, ?text) &*& [?f]chars(text.bytes, text.size, ?data) &*&
+        text.bytes != 0 &*& 0 <= text.size &*& text.size <= SIZE_MAX &*& sizeof(struct HStorage) < SIZE_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 2 <= INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    /*@ ensures [f]chars(text.bytes, text.size, data) &*&
+        (old == 0 ? note_fields(self, old, text) &*& hilen_live |-> k &*& hilen_clones |-> c :
+            note_fields(self, ?fresh, ?copy) &*& counter(fresh) &*& copied(copy, data) &*&
+            hilen_live |-> k + (text.size == 0 ? 1 : 2) &*& hilen_clones |-> c + 1); @*/
+{
+    //@ open note_fields(self, old, text);
+CLONE_BODY
+    //@ assert ghost_cell<int>(hook, 1);
+    //@ ghost_cell_leak(hook);
+    //@ close note_fields(self, self->drop_refs, duplicate);
+}
+
+COPY_HEAD
+    /*@ requires value.drop_refs != 0 &*& [?f]chars(value.text.bytes, value.text.size, ?data) &*&
+        value.text.bytes != 0 &*& 0 <= value.text.size &*& value.text.size <= SIZE_MAX &*&
+        sizeof(struct HStorage) < SIZE_MAX &*& hilen_live |-> ?k &*& 0 <= k &*& k + 2 <= INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    /*@ ensures [f]chars(value.text.bytes, value.text.size, data) &*&
+        counter(result.drop_refs) &*& copied(result.text, data) &*&
+        hilen_live |-> k + (value.text.size == 0 ? 1 : 2) &*& hilen_clones |-> c + 1; @*/
+{
+    Note local = value;
+    //@ close note_fields(&local, value.drop_refs, value.text);
+    clone_Note(&local);
+    //@ open note_fields(&local, ?fresh, ?copy);
+    return local;
+}
+
+DROP_HEAD
+    /*@ requires note_fields(self, ?refs, ?text) &*& counter(refs) &*&
+        hilen_live |-> ?k &*& k >= (text.owner == 0 ? 1 : 2) &*&
+        chars(text.bytes, text.size, ?data) &*&
+        (text.owner == 0 ? true : text.size > 0 &*& text.owner->refs |-> 1 &*&
+            text.owner->capacity |-> text.size &*& text.bytes == (char *)(text.owner + 1) &*& text.bytes != 0 &*&
+            malloc_block(text.owner, sizeof(struct HStorage) + text.size + 1) &*&
+            character((char *)text.bytes + text.size, 0)); @*/
+    /*@ ensures note_fields(self, 0, text) &*&
+        hilen_live |-> k - (text.owner == 0 ? 1 : 2) &*&
+        (text.owner == 0 ? chars(text.bytes, text.size, data) : true); @*/
+{
+    //@ open note_fields(self, refs, text);
+    //@ open counter(refs);
+    //@ int hook = create_ghost_cell<int>(0);
+DROP_BODY
+    //@ assert ghost_cell<int>(hook, 1);
+    //@ ghost_cell_leak(hook);
+    //@ close note_fields(self, 0, text);
+}
+
+void copy_and_release(Text literal)
+    /*@ requires literal.owner == 0 &*& literal.bytes != 0 &*& 0 <= literal.size &*& literal.size <= SIZE_MAX &*&
+        chars(literal.bytes, literal.size, ?data) &*& sizeof(struct HStorage) < SIZE_MAX &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 3 <= INT64_MAX &*&
+        hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX; @*/
+    //@ ensures chars(literal.bytes, literal.size, data) &*& hilen_live |-> k &*& hilen_clones |-> c + 1;
+{
+    size_t *refs = h_drop_counter();
+    Note original = {refs, literal};
+    //@ open counter(refs);
+    //@ close counter(refs);
+    Note made = h_copy_Note(original);
+    Note copy = made;
+    //@ close note_fields(&original, refs, literal);
+    drop_Note(&original);
+    //@ open note_fields(&original, 0, literal);
+    //@ assert copied(?word, data);
+    //@ open copied(word, data);
+    //@ if (word.size == 0) { close chars((char *)word.bytes, 0, nil); }
+    //@ close note_fields(&copy, copy.drop_refs, word);
+    drop_Note(&copy);
+    //@ open note_fields(&copy, 0, word);
+    //@ if (word.size == 0) { open chars((char *)word.bytes, 0, _); }
+}

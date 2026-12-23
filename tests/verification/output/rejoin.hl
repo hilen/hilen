@@ -1,0 +1,19 @@
+pass_word(value: Text) = value
+
+scan(words: [Text], limit: I64) -> Result {
+    for word in words {
+        if word.size == limit {
+            print(word.size)
+        } else {
+            print(limit)
+        }
+        next = pass_word(word)
+        print(next.size)
+    }
+    Ok
+}
+
+main {
+    words = ["abc" "d"]
+    print(scan(words, 3))
+}

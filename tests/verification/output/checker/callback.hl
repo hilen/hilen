@@ -23,8 +23,11 @@ Analysis {
         }
         scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
         scan.leaf(unit, id, "callback", calls)?
+        inputs = ["item" "text" "text" "words"]
+        parameters(id, Signature { inputs: [inputs[at].clone()] borrow: true })?
         callback_parts.append(id)
         if callback_parts.count == callback_types.count {
+            unit.check_text_loads(id, tools, proof.loads)?
             for order in ["counter" "text"] {
                 program = unit.callback_source(callback_parts, tools, order)?
                 proof.callbacks.append(tools.prove_function(function.clone(), "callback-{order}", program)?)

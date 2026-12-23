@@ -10,7 +10,7 @@ fixpoint int uses(HStorage *s, list<HStorage *> owners) {
 
 lemma_auto void uses_bounds(HStorage *s, list<HStorage *> owners)
     requires true;
-    ensures 0 <= uses(s, owners) && (s != 0 || uses(s, owners) == 0);
+    ensures 0 <= uses(s, owners) && uses(s, owners) <= length(owners) && (s != 0 || uses(s, owners) == 0);
 {
     switch (owners) {
         case nil:
@@ -124,6 +124,49 @@ lemma void restore_owner(list<HStorage *> keys, HStorage *s, list<HStorage *> ta
     }
     close counts(keys, tail, outside);
 }
+
+lemma void skip_registered(list<HStorage *> keys, HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
+    requires counts(keys, owners, outside) &*& !mem(s, keys);
+    ensures others(keys, owners, outside, s);
+{
+    open counts(keys, owners, outside);
+    switch (keys) {
+        case nil:
+        case cons(k, rest): skip_registered(rest, s, owners, outside);
+    }
+    close others(keys, owners, outside, s);
+}
+
+lemma void isolate_owner(list<HStorage *> keys, HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
+    requires counts(keys, owners, outside) &*& (s == 0 || mem(s, keys));
+    ensures others(keys, owners, outside, s) &*& (s == 0 ? true : bucket(s, uses(s, owners), uses(s, outside)));
+{
+    open counts(keys, owners, outside);
+    switch (keys) {
+        case nil:
+        case cons(k, rest):
+            if (k == s) {
+                skip_registered(rest, s, owners, outside);
+            } else {
+                isolate_owner(rest, s, owners, outside);
+            }
+    }
+    close others(keys, owners, outside, s);
+}
+
+lemma void add_reference(list<HStorage *> keys, HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
+    requires others(keys, owners, outside, s);
+    ensures others(keys, cons(s, owners), outside, s);
+{
+    open others(keys, owners, outside, s);
+    switch (keys) {
+        case nil:
+        case cons(k, rest):
+            if (k != s) {}
+            add_reference(rest, s, owners, outside);
+    }
+    close others(keys, cons(s, owners), outside, s);
+}
 @*/
 
 @@declarations
@@ -171,48 +214,6 @@ lemma void surviving_owner(HStorage *a, HStorage *b)
     open bucket(b, _, _);
 }
 
-lemma void skip_registered(list<HStorage *> keys, HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
-    requires counts(keys, owners, outside) &*& !mem(s, keys);
-    ensures others(keys, owners, outside, s);
-{
-    open counts(keys, owners, outside);
-    switch (keys) {
-        case nil:
-        case cons(k, rest): skip_registered(rest, s, owners, outside);
-    }
-    close others(keys, owners, outside, s);
-}
-
-lemma void isolate_owner(list<HStorage *> keys, HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
-    requires counts(keys, owners, outside) &*& (s == 0 || mem(s, keys));
-    ensures others(keys, owners, outside, s) &*& (s == 0 ? true : bucket(s, uses(s, owners), uses(s, outside)));
-{
-    open counts(keys, owners, outside);
-    switch (keys) {
-        case nil:
-        case cons(k, rest):
-            if (k == s) {
-                skip_registered(rest, s, owners, outside);
-            } else {
-                isolate_owner(rest, s, owners, outside);
-            }
-    }
-    close others(keys, owners, outside, s);
-}
-
-lemma void add_reference(list<HStorage *> keys, HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
-    requires others(keys, owners, outside, s);
-    ensures others(keys, cons(s, owners), outside, s);
-{
-    open others(keys, owners, outside, s);
-    switch (keys) {
-        case nil:
-        case cons(k, rest):
-            if (k != s) {}
-            add_reference(rest, s, owners, outside);
-    }
-    close others(keys, cons(s, owners), outside, s);
-}
 @*/
 
 @@static inline void Text_retain(Text text)
@@ -245,6 +246,7 @@ before h_drop_text(*slot) => assert owner_slots(slot + 1, n - i - 1, ?rest);
 before h_drop_text(*slot) => select_owner(keys, s, rest, outside);
 before h_drop_text(*slot) => assert references(s, ?count);
 before h_drop_text(*slot) => if (count == 1) { open last_owner(s, _); }
+before h_drop_text(*slot) => text_field_origins(p, i);
 before h_drop_text(*slot) => open text_slot(slot, data, len, s);
 after h_drop_text(*slot); => {
 after h_drop_text(*slot); =>     if (s != 0) { close bucket(s, uses(s, rest), uses(s, outside)); }
@@ -255,3 +257,78 @@ after h_drop_text(*slot); =>     chars__join((char *)p);
 after h_drop_text(*slot); => }
 before Array_free_storage(list); => open owner_slots((Text *)p + n, 0, _);
 before Array_free_storage(list); => if (cap == 0) { open chars_((char *)p, 0, _); } else { chars__join((char *)p); }
+
+@@declarations
+/*@
+fixpoint bool borrowed_from(list<HStorage *> owners, list<HStorage *> outside) {
+    switch (owners) {
+        case nil: return true;
+        case cons(s, rest): return (s == 0 || 0 < uses(s, outside)) && borrowed_from(rest, outside);
+    }
+}
+
+lemma void outside_survives(HStorage *s, list<HStorage *> owners, list<HStorage *> outside)
+    requires borrowed_from(owners, outside) == true;
+    ensures uses(s, owners) == 0 || uses(s, outside) > 0;
+{
+    switch (owners) {
+        case nil:
+        case cons(x, rest): outside_survives(s, rest, outside);
+    }
+}
+
+lemma void shared_release(list<HStorage *> keys, list<HStorage *> owners, list<HStorage *> outside)
+    requires borrowed_from(owners, outside) == true;
+    ensures frees(keys, owners, outside) == 0;
+{
+    switch (keys) {
+        case nil:
+        case cons(s, rest):
+            outside_survives(s, owners, outside);
+            shared_release(rest, owners, outside);
+    }
+}
+@*/
+
+void retain_shared(Text *p, int64_t n)
+    /*@ requires owner_slots(p, n, ?owners) &*& counts(?keys, nil, ?outside) &*&
+        registered(keys, owners) == true &*& borrowed_from(owners, outside) == true &*&
+        0 <= n &*& n + length(outside) <= SIZE_MAX &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + n) == true; @*/
+    /*@ ensures owner_slots(p, n, owners) &*& counts(keys, owners, outside) &*&
+        length(owners) == n; @*/
+{
+    //@ open owner_slots(p, n, owners);
+    if (n > 0) {
+        //@ mul_mono_l(1, n, sizeof(Text));
+        //@ assert owner_slots(p + 1, n - 1, ?rest);
+        //@ open text_slot(p, ?b, ?len, ?owner);
+        retain_shared(p + 1, n - 1);
+        //@ uses_bounds(owner, rest);
+        //@ uses_bounds(owner, outside);
+        Text_retain(*p);
+        //@ close text_slot(p, b, len, owner);
+    }
+    //@ close owner_slots(p, n, owners);
+}
+
+void share_then_release(Array *a)
+    /*@ requires a != 0 &*& a->refs |-> 1 &*& header(a, 0, ?cap, ?p, ?n) &*&
+        0 < n &*& n <= cap &*& cap * sizeof(Text) <= SIZE_MAX &*& 2 <= sizeof(Text) &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + cap * sizeof(Text)) == true &*&
+        malloc_block(p, cap * sizeof(Text)) &*& chars_((char *)p + n * sizeof(Text), (cap - n) * sizeof(Text), _) &*&
+        owner_slots(p, n, ?owners) &*& counts(?keys, nil, ?outside) &*& length(outside) * sizeof(Text) <= SIZE_MAX &*&
+        registered(keys, owners) == true &*& borrowed_from(owners, outside) == true &*&
+        hilen_live |-> ?k &*& 2 <= k &*& k <= INT64_MAX; @*/
+    //@ ensures counts(keys, nil, outside) &*& hilen_live |-> k - 2;
+{
+    //@ open header(a, 0, cap, p, n);
+    //@ mul_mono_l(2, sizeof(Text), n);
+    //@ mul_mono_l(2, sizeof(Text), length(outside));
+    //@ mul_mono_l(n, cap, sizeof(Text));
+    retain_shared(a->data, a->count);
+    //@ close header(a, 0, cap, p, n);
+    //@ shared_release(keys, owners, outside);
+    //@ close mixed_pending(a, a, 1, k - 2, keys, outside);
+    h_drop_texts(a);
+}

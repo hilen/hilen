@@ -1,0 +1,9 @@
+find_index(data: [U8], needle: U8) = data.index_of(needle)
+
+first_greater(data: [U8], limit: U8) = data.find(a > limit)
+
+main {
+    data = "cab".bytes
+    print(find_index(data, 97))
+    print(first_greater(data, 97))
+}

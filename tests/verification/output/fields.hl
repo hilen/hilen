@@ -1,0 +1,10 @@
+Entry {
+    valid: Bool
+    first: Text
+    second: Text
+}
+
+main {
+    entry = Entry { valid: true first: "a" second: "b" }
+    print(entry.first)
+}

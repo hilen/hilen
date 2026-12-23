@@ -1,0 +1,16 @@
+Detail {
+    title: Text
+    paths: [Text]
+}
+
+Folder {
+    data: Detail
+    name: Text
+}
+
+main {
+    paths = ["first" "second"]
+    detail = Detail { title: "title" paths: paths }
+    folder = Folder { data: detail name: "work" }
+    print(folder.name)
+}

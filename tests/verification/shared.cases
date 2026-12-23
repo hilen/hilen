@@ -1,0 +1,18 @@
+shared-forgotten-retain repeat_text /^void repeat_text(/,/^}/s/Text_retain(copy);/(void)copy;/
+shared-double-retain repeat_text /^void repeat_text(/,/^}/s/Text_retain(copy);/Text_retain(copy); Text_retain(copy);/
+shared-view-index repeat_text /^void repeat_text(/,/^}/s/text_list_slot(list, index)/text_list_slot(list, 0)/
+shared-truncated repeat_text /^void repeat_text(/,/^}/s/slot, sizeof(Text));/slot, 1);/
+shared-shifted repeat_text /^void repeat_text(/,/^}/s/Array_push(list, \&local,/Array_push(list, slot,/
+shared-stale-owner repeat_text /^void repeat_text(/,/^}/s/Text_retain(copy);/copy.owner = 0; Text_retain(copy);/
+shared-count Text_retain /^static inline void Text_retain(/,/^}/s/text.owner->refs++;/text.owner->refs += 0;/
+shared-drop Text_drop /^HILEN_CALL void Text_drop(/,/^}/s/text.owner->refs--;/text.owner->refs -= 0;/
+shared-final release_shared_word /^void release_shared_word(/,/^}/s/Text_drop(word);/(void)word;/
+shared-twice release_shared_word /^void release_shared_word(/,/^}/s/Text_drop(word);/Text_drop(word); Text_drop(word);/
+shared-pop shared_sequence /^void shared_sequence(/,/^}/s/release_shared_word(word);/(void)word;/
+shared-remove shared_sequence /^void shared_sequence(/,/^}/s/release_shared_word(removed);/(void)removed;/
+shared-insert shared_sequence /^void shared_sequence(/,/^}/s/insert_owned_text(list, steps->argument,/insert_owned_text(list, 0,/
+shared-duplicate shared_sequence /^void shared_sequence(/,/^}/s/repeat_text(list, steps->argument,/repeat_text(list, steps->argument + 1,/
+shared-skip-drain shared_sequence /^void shared_sequence(/,/^}/s/drain_shared_texts(list, type, length_offset, owner_offset);/(void)list;/
+shared-leak drain_shared_texts /^void drain_shared_texts(/,/^}/s/release_shared_word(value);/(void)value;/
+shared-lost-header drain_shared_texts /^void drain_shared_texts(/,/^}/s/hl_free(list);/(void)list;/
+shared-start start_shared /^void start_shared(/,/^}/s/shared_sequence(list, steps, type,/shared_sequence(list, 0, type,/

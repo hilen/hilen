@@ -1,0 +1,9 @@
+arrange(data: [U8]) = data.sorted
+
+has_byte(data: [U8], needle: U8) = data.contains(needle)
+
+main {
+    data = "cab".bytes
+    print(arrange(data))
+    print(has_byte(data, 97))
+}
