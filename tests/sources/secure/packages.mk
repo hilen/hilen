@@ -8,10 +8,8 @@ publish-secure-packages: crypto postgres package-tls
 	export HILEN_REGISTRY="$$work/registry" XDG_CACHE_HOME="$$work/cache"; \
 	for lib in crypto tls db; do "$(SECURE_COMPILER)" publish --binary-only libraries/$$lib; done; \
 	for lib in jwt otp web; do \
-		dep=crypto; if test "$$lib" = web; then dep=tls; fi; \
-		version=$$(awk -F'"' '/^version =/ {print $$2}' libraries/$$dep/hilen.toml); \
 		mkdir "$$work/$$lib"; cp libraries/$$lib/*.hl "$$work/$$lib/"; \
-		sed "s/^$$dep = .*/$$dep = \"$$version\"/" libraries/$$lib/hilen.toml > "$$work/$$lib/hilen.toml"; \
+		$(package_manifest) libraries/$$lib/hilen.toml > "$$work/$$lib/hilen.toml"; \
 		"$(SECURE_COMPILER)" publish --binary-only "$$work/$$lib"; \
 	done; \
 	"$(SECURE_COMPILER)" publish --binary-only target/release-postgres; \

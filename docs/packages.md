@@ -114,6 +114,12 @@ uploads. Check `web.is_timeout` when handling a failed request.
 For HTTPS text replies, the client joins the body bytes before checking UTF-8.
 A chunk can split a letter. Invalid text returns an error.
 
+Open a WebSocket with `client.websocket(path).await?`. On the server use
+`web.accept_websocket(stream, head)?` after reading the request headers.
+`socket.poll(seconds)?` returns a `web.WsMessage`. Handle idle and closed
+connections separately. The [WebSocket tests](../tests/sources/websocket/main.hl)
+cover text, binary frames, fragmented characters and secure connections.
+
 The [log library](../libraries/log) has separate console and file formats.
 Use `daily` to rotate files at midnight in UTC and `background` to queue
 writes. Check the result of `flush` or `shutdown` for delivery errors.

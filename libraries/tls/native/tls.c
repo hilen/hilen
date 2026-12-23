@@ -220,12 +220,13 @@ void hl_tls_close(TlsClient client) {
 
 void hl_tls_begin(TlsClient client) { ((TlsChannel *)client)->end = hilen_clock() + 10; }
 
-static bool tls_retry(TlsChannel *s, int result) {
+static bool tls_retry(TlsChannel *s, int result, bool reading) {
     if (result == MBEDTLS_ERR_SSL_WANT_READ || result == MBEDTLS_ERR_SSL_WANT_WRITE) {
         double seconds = s->end - hilen_clock();
         int n = seconds > 0 ? hilen_net_wait(tcp_fd(s->socket), result == MBEDTLS_ERR_SSL_WANT_WRITE, seconds) : 0;
         if (n == 1) return true;
         tls_failed(n ? "socket wait cancelled" : "socket timed out");
+        if (reading && !n && result == MBEDTLS_ERR_SSL_WANT_READ) return false;
     } else if (result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY && s->ready) {
         s->eof = true;
         tls_failed(s->held ? "incomplete UTF-8" : "connection closed");
@@ -247,7 +248,7 @@ static int tls_handshake(TlsChannel *s) {
     while (!s->ready) {
         int result = mbedtls_ssl_handshake(&s->ssl);
         if (!result) s->ready = true;
-        else if (!tls_retry(s, result)) return -1;
+        else if (!tls_retry(s, result, false)) return -1;
     }
     return 0;
 }
@@ -265,7 +266,7 @@ static int send_buffer(TlsChannel *s, const char *data, size_t size, size_t *sen
     while (*sent < size) {
         int n = mbedtls_ssl_write(&s->ssl, (const uint8_t *)data + *sent, size - *sent);
         if (n > 0) *sent += n;
-        else if (!tls_retry(s, n)) return -1;
+        else if (!tls_retry(s, n, false)) return -1;
         else if (once) return 0;
     }
     return 1;
@@ -322,7 +323,7 @@ int64_t hl_tls_read_into(TlsClient client, uint8_t *data, size_t count, double s
     for (;;) {
         int n = mbedtls_ssl_read(&s->ssl, data, count);
         if (n > 0) return n;
-        if (!tls_retry(s, n)) return s->eof ? 0 : -1;
+        if (!tls_retry(s, n, true)) return s->eof ? 0 : -1;
     }
 }
 
@@ -354,7 +355,7 @@ static char *receive(TlsChannel *s, bool once) {
         if (tls_handshake(s)) return NULL;
         int n = mbedtls_ssl_read(&s->ssl, data + s->held, 16384 - s->held);
         if (n <= 0) {
-            if (!tls_retry(s, n)) return s->eof && !s->held ? tls_dup("") : NULL;
+            if (!tls_retry(s, n, true)) return s->eof && !s->held ? tls_dup("") : NULL;
             if (once) return tls_dup("");
             continue;
         }

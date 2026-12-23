@@ -4,6 +4,8 @@ ifeq ($(GRAPHICS_HOST),Darwin-arm64)
 GRAPHICS_TARGET := macos-arm64
 else ifeq ($(GRAPHICS_HOST),Linux-x86_64)
 GRAPHICS_TARGET := linux-x86_64
+else ifneq ($(filter Linux-aarch64 Linux-arm64,$(GRAPHICS_HOST)),)
+GRAPHICS_TARGET := linux-arm64
 endif
 GRAPHICS_RUNTIME := $(if $(GRAPHICS_TARGET),target/graphics-$(GRAPHICS_TARGET))
 

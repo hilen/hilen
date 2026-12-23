@@ -3,6 +3,9 @@
 #include "../std/time.h"
 #include <stdatomic.h>
 #define strchr __builtin_strchr
+#if !__has_builtin(__builtin_assume)
+#define __builtin_assume(condition) ((void)0)
+#endif
 
 typedef struct TlsCalendar {
     int tm_year, tm_mon, tm_mday, tm_hour, tm_min, tm_sec;

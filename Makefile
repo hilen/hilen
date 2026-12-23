@@ -157,6 +157,9 @@ test-driver: driver tls crypto sqlite
 DB_DIR = libraries/db/native
 PG_PREFIX ?= $(CURDIR)/target/pg
 
+package_manifest = sed -e 's|^tls = .*|tls = "$(shell awk -F'"' '/^version =/ {print $$2}' libraries/tls/hilen.toml)"|' \
+                       -e 's|^crypto = .*|crypto = "$(shell awk -F'"' '/^version =/ {print $$2}' libraries/crypto/hilen.toml)"|'
+
 .PHONY: package-libraries package-inputs
 package-inputs: archive crypto sqlite postgres package-scripts
 	mkdir -p target/package-crypto target/package-tls target/package-db target/package-sqlite target/package-postgres
@@ -164,9 +167,7 @@ package-inputs: archive crypto sqlite postgres package-scripts
 	@set -eu; for name in web jwt otp; do \
 		dest=target/release-$$name; mkdir -p "$$dest"; \
 		cp libraries/$$name/*.hl "$$dest/"; \
-		case "$$name" in web) dep=tls;; jwt|otp) dep=crypto;; *) dep=db;; esac; \
-		version=$$(awk -F'"' '/^version =/ {print $$2}' libraries/$$dep/hilen.toml); \
-		sed "s|^$$dep = .*|$$dep = \"$$version\"|" libraries/$$name/hilen.toml > "$$dest/hilen.toml"; \
+		$(package_manifest) libraries/$$name/hilen.toml > "$$dest/hilen.toml"; \
 	done
 
 package-libraries: package-tls package-inputs

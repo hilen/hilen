@@ -27,3 +27,6 @@ FormPart
 PartInfo
 Session
 Cookie
+WebSocket
+WsMessage
+accept_websocket

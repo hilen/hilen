@@ -1,0 +1,289 @@
+import std.system
+import std.file
+import std.net
+import std.thread
+import std.time
+
+async echo(listener: TcpListener, config: tls.TlsConfig?) -> Result {
+    peer = listener.accept_async.await?
+    limits = web.HttpLimits { timeout: 2.0 }
+    stream = config {
+        Some(settings) web.secure_stream(settings.accept(peer)?, limits)
+        None web.plain_stream(peer, limits)
+    }
+    head = stream.read_head?
+    if head.target != "/api/ws/app" or head.headers["origin"] != "local" {
+        return Err("wrong upgrade target")
+    }
+    socket = web.accept_websocket(stream, head)?
+    for i = 0..9 {
+        socket.receive? {
+            Message(text) {
+                socket.send_text(text)?
+            }
+            Binary(data) {
+                socket.send_binary(data)?
+            }
+            Ping(data) {
+                if data.count != 2 {
+                    return Err("bad ping")
+                }
+            }
+            Closed(_) {
+                return Ok
+            }
+            _ {
+                return Err("unexpected echo input")
+            }
+        }
+    }
+    Err("missing close")
+}
+
+async round_trip(options: web.HttpsClient, config: tls.TlsConfig?) -> Result {
+    client = options
+    listener = tcp_listen("127.0.0.1", 0)?
+    client.port = listener.port?
+    client.headers["origin"] = "local"
+    client.limits.timeout = 2.0
+    job = spawn echo(listener, config)
+    socket = client.websocket("/api/ws/app").await?
+    socket.poll(0.01)? {
+        Idle {}
+        _ {
+            return Err("expected idle")
+        }
+    }
+    socket.send_text("žinutė")?
+    socket.receive? {
+        Message(value) {
+            if value != "žinutė" {
+                return Err("changed text")
+            }
+        }
+        _ {
+            return Err("missing text")
+        }
+    }
+    for size in [0 125 126 65535 65536 70001] {
+        data: [U8] = []
+        for i = 0..size {
+            data.append(U8(i % 256))
+        }
+        socket.send_binary(data.clone())?
+        socket.receive? {
+            Binary(bytes) {
+                if bytes.count != size {
+                    return Err("changed binary")
+                }
+                for i = 0..size {
+                    if bytes[i] != data[i] {
+                        return Err("wrong byte {i}")
+                    }
+                }
+            }
+            _ {
+                return Err("missing binary")
+            }
+        }
+    }
+    socket.ping([0 255])?
+    socket.receive? {
+        Pong(payload) {
+            if payload.count != 2 or payload[1] != 255 {
+                return Err("wrong pong")
+            }
+        }
+        _ {
+            return Err("missing pong")
+        }
+    }
+    socket.close(1000, "done")?
+    socket.receive? {
+        Closed(payload) {
+            if payload.count != 6 {
+                return Err("wrong close reason")
+            }
+        }
+        _ {
+            return Err("missing close")
+        }
+    }
+    job.await?
+    Ok
+}
+
+test websocket_round_trip {
+    round_trip(web.http("127.0.0.1"), None).join?
+}
+
+test websocket_secure_round_trip {
+    prefix = "target/websocket-{now.stamp}"
+    key = prefix + ".key"
+    cert = prefix + ".crt"
+    result = capture("openssl", [
+            "req" "-x509" "-newkey" "rsa:2048" "-nodes" "-days" "1"
+            "-subj" "/CN=localhost" "-addext" "subjectAltName=DNS:localhost"
+            "-addext" "basicConstraints=critical,CA:FALSE"
+            "-out" cert "-keyout" key
+    ])?
+    expect(result.code == 0)
+    config = tls.load_certificate(cert, key)?
+    trust = read_file(cert)?
+    remove_file(cert)?
+    remove_file(key)?
+    client = web.https("127.0.0.1")
+    client.certificate_name = "localhost"
+    client.trust = trust
+    round_trip(client, Some(config)).join?
+}
+
+test websocket_upgrade_with_buffered_frame {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = tcp_connect("127.0.0.1", listener.port?)?
+    peer = listener.accept?
+    newline = letter(13) + "\n"
+    request = [
+        "GET /chat HTTP/1.1"
+        "Host: localhost"
+        "Upgrade: WebSocket"
+        "Connection: keep-alive, Upgrade"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="
+        "Sec-WebSocket-Version: 13" "" ""
+    ].join(newline)
+    bytes = request.bytes
+    masked: [U8] = [129 133 55 250 33 61 127 159 77 81 88]
+    for byte in masked {
+        bytes.append(byte)
+    }
+    client.write_bytes(bytes)?
+    server = web.plain_stream(peer, web.HttpLimits {})
+    head = server.read_head?
+    socket = web.accept_websocket(server, head)?
+    response = web.plain_stream(client, web.HttpLimits {})
+    reply = response.read_head?
+    expect(reply.status == 101)
+    expect(reply.headers["sec-websocket-accept"] == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+    socket.receive? {
+        Message(text) {
+            expect(text == "Hello")
+        }
+        _ {
+            expect(false)
+        }
+    }
+}
+
+test websocket_fragmented_unicode {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = tcp_connect("127.0.0.1", listener.port?)?
+    peer = listener.accept?
+    socket = web.WebSocket { stream: web.plain_stream(client, web.HttpLimits {}) client: true }
+    peer.write_bytes([1 1 226 137 1 65 128 2 130 172])?
+    socket.receive? {
+        Ping(payload) {
+            expect(payload[0] == 65)
+        }
+        _ {
+            expect(false)
+        }
+    }
+    socket.receive? {
+        Message(text) {
+            expect(text == letter(8364))
+        }
+        _ {
+            expect(false)
+        }
+    }
+}
+
+reject_frame(bytes: [U8], client_side: Bool, reason: Text) -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = tcp_connect("127.0.0.1", listener.port?)?
+    peer = listener.accept?
+    socket = web.WebSocket { stream: web.plain_stream(client, web.HttpLimits { body: 3 timeout: 0.3 }) client: client_side }
+    peer.write_bytes(bytes)?
+    socket.receive {
+        Ok(_) {
+            return Err("accepted invalid frame")
+        }
+        Err(why) {
+            if not why.contains(reason) or not socket.ended {
+                return Err("wrong error: {why}")
+            }
+        }
+    }
+    Ok
+}
+
+test websocket_rejects_bad_frames {
+    reject_frame([129 0], false, "frame")?
+    reject_frame([129 128], true, "frame")?
+    reject_frame([193 0], true, "frame")?
+    reject_frame([131 0], true, "frame")?
+    reject_frame([128 0], true, "continuation")?
+    reject_frame([1 0 129 0], true, "continuation")?
+    reject_frame([9 0], true, "control")?
+    reject_frame([137 126], true, "control")?
+    reject_frame([129 126 0 125], true, "noncanonical")?
+    reject_frame([130 127 128], true, "length")?
+    reject_frame([130 4], true, "too large")?
+    reject_frame([2 2 1 2 128 2], true, "too large")?
+    reject_frame([129 1 255], true, "UTF-8")?
+    reject_frame([136 1 0], true, "close length")?
+    reject_frame([136 2 3 237], true, "close code")?
+    reject_frame([136 3 3 232 255], true, "UTF-8")?
+}
+
+async wrong_accept(listener: TcpListener) -> Result {
+    peer = listener.accept_async.await?
+    stream = web.plain_stream(peer, web.HttpLimits {})
+    stream.read_head?
+    stream.write_head(web.HttpHead { status: 101 headers: [
+                "Upgrade": "websocket" "Connection": "Upgrade"
+                "Sec-WebSocket-Accept": "wrong"
+    ] })?
+    Ok
+}
+
+async rejected_handshake -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = web.http("127.0.0.1")
+    client.port = listener.port?
+    job = spawn wrong_accept(listener)
+    client.websocket("/api/ws/app").await {
+        Ok(_) {
+            return Err("accepted wrong handshake")
+        }
+        Err(why) {
+            if why != "invalid WebSocket accept" {
+                return Err(why)
+            }
+        }
+    }
+    job.await?
+    Ok
+}
+
+test websocket_rejects_wrong_accept {
+    rejected_handshake.join?
+}
+
+test websocket_rejects_wrong_version {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = tcp_connect("127.0.0.1", listener.port?)?
+    stream = web.plain_stream(listener.accept?, web.HttpLimits {})
+    request = web.HttpHead { method: "GET" target: "/chat" headers: [
+            "connection": "Upgrade" "upgrade": "websocket"
+            "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" "sec-websocket-version": "12"
+    ] }
+    web.accept_websocket(stream, request) {
+        Ok(_) {
+            expect(false)
+        }
+        Err(why) {
+            expect(why == "invalid WebSocket request")
+        }
+    }
+}

@@ -156,6 +156,7 @@ HttpStream {
             return Ok
         }
         offset = 0
+        available = 0
         delay = time_left?
         available = transport.receive(buffer, delay)?
         if available == 0 {
