@@ -26,6 +26,16 @@ persistence across processes and both drivers in the same app.
 Call `acquire` for a connection. Dropping it returns it to the pool.
 Use the same connection for `begin`, all statements and `commit` or `rollback`.
 
+PostgreSQL accepts `host=localhost dbname=shop` and connection URLs such as
+`postgresql://alice:p%40ss@localhost:5432/shop?application_name=orders`.
+Both `postgresql://` and `postgres://` work. Put IPv6 hosts in brackets,
+as in `postgres://[::1]/shop`. Encode reserved characters in each part
+separately. For example, `%40` in a password means `@`.
+
+Query parameters use the same keys as the key=value format and override
+the corresponding URL parts. Missing parts use the same environment
+variables and defaults as the key=value format.
+
 Prefer `query_async` for applications. Await its result and propagate errors
 with `?`. Use `query` for synchronous calls. Both take a literal statement
 and a list of bound values. Write `$1`, `$2` and so on in the statement.
@@ -74,4 +84,5 @@ It skips recorded versions and rolls back on error.
 
 `make check-full` includes the SQLite and compiler tests. Run `make test-postgres`
 with a built compiler and a PostgreSQL installation that includes `initdb`
-and `pg_ctl`. The test starts a temporary server on a private local socket.
+and `pg_ctl`. The test starts a temporary server with password authentication on a
+private local socket and a loopback port. It uses Python 3 to select the port.

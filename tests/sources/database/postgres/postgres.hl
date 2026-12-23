@@ -1,3 +1,4 @@
+import std.system
 import std.json
 import std.thread
 import std.time
@@ -46,7 +47,27 @@ check_reuse(pool: db.Pool) -> Result {
     cancel_query(conn).join
 }
 
+check_urls -> Result {
+    user = env("PGUSER")!
+    port = env("PGPORT")!
+    password = env("PGPASSWORD")!
+    url = "postgresql://{user}:{password}@127.0.0.1:{port}/postgres?sslmode=disable&application_name=url%40pool"
+    pool = postgres.open_pool(url, 1, 10)?
+    conn = pool.acquire?
+    rows = conn.query("SELECT 42 AS answer WHERE inet_server_addr() = '127.0.0.1' AND current_setting('application_name') = 'url@pool'", [])?
+    if rows.count != 1 or rows[0].get("answer")?.encoded != "42" {
+        return Err("PostgreSQL URL query failed")
+    }
+    postgres.open_database("postgres://{user}:wrong@127.0.0.1:{port}/postgres?sslmode=disable") {
+        Ok(_) { return Err("accepted an incorrect PostgreSQL password") }
+        Err(_) {}
+    }
+    local = postgres.open_database("postgres:///postgres")?
+    local.run("SELECT 1", [])
+}
+
 test_pool -> Result<db.Pool> {
+    check_urls()?
     postgres.open_database("host=/dev/null dbname=unavailable connect_timeout=1") {
         Ok(_) { return Err("opened invalid connection") }
         Err(_) {}

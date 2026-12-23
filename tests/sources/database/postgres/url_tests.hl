@@ -1,0 +1,34 @@
+test postgres_url_fields {
+    options = settings("postgresql://a%40b:p%3Ass%2f+@[::1]:5433/my%20db?sslmode=disable&application_name=a%26b%3Dc")?
+    expect(options["user"] == "a@b")
+    expect(options["password"] == "p:ss/+")
+    expect(options["host"] == "::1")
+    expect(options["port"] == "5433")
+    expect(options["dbname"] == "my db")
+    expect(options["sslmode"] == "disable")
+    expect(options["application_name"] == "a&b=c")
+}
+
+test postgres_url_defaults {
+    expect(settings("postgres://")?.keys.is_empty)
+    options = settings("postgres:///data?host=%2Ftmp&dbname=other")?
+    expect(options.keys.count == 2)
+    expect(options["host"] == "/tmp")
+    expect(options["dbname"] == "other")
+}
+
+test postgres_invalid_urls {
+    for address in ["[::1" "[]" "[host]" "::1" "[::1]x" "host:0" "host:65536" "host:text" "host/%" "host/%zz" "host/%00" "host?user" "host?other=1" "a@b@c"] {
+        settings("postgres://{address}") {
+            Ok(_) { expect(false) }
+            Err(_) {}
+        }
+    }
+}
+
+test postgres_key_value_settings {
+    options = settings("host=localhost dbname='my data' password='p%40ss'")?
+    expect(options["host"] == "localhost")
+    expect(options["dbname"] == "my data")
+    expect(options["password"] == "p%40ss")
+}

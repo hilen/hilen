@@ -1,0 +1,27 @@
+digits(text: Text, start: I64, count: I64) -> Result<I64> {
+    if start < 0 or count < 1 or count > 9 or start + count > text.size {
+        return Err("invalid PostgreSQL number")
+    }
+    value = 0
+    for i = start..start + count {
+        ch = text.byte(i)
+        if ch < '0' or ch > '9' {
+            return Err("expected a decimal digit")
+        }
+        value = value * 10 + I64(ch) - 48
+    }
+    Ok(value)
+}
+
+hex_digit(byte: U8) -> Result<I64> {
+    if '0' <= byte <= '9' {
+        return Ok(I64(byte) - 48)
+    }
+    if 'a' <= byte <= 'f' {
+        return Ok(I64(byte) - 87)
+    }
+    if 'A' <= byte <= 'F' {
+        return Ok(I64(byte) - 55)
+    }
+    Err("invalid PostgreSQL hexadecimal digit")
+}

@@ -1,0 +1,61 @@
+supported_setting(key: Text) -> Bool {
+    ["host" "port" "user" "dbname" "password" "connect_timeout" "sslmode" "sslrootcert" "application_name"].contains(key)
+}
+
+settings(url: Text) -> Result<[Text: Text]> {
+    for prefix in ["postgresql://" "postgres://"] {
+        if url.starts_with(prefix) {
+            return url_settings(url.part(prefix.size, url.size - 1))
+        }
+    }
+    options: [Text: Text] = [:]
+    i = 0
+    while i < url.size {
+        if url.byte(i) == ' ' or url.byte(i) == '\t' {
+            i++
+            continue
+        }
+        start = i
+        while i < url.size and url.byte(i) != '=' {
+            i++
+        }
+        if i == url.size or start == i {
+            return Err("expected a PostgreSQL key=value setting")
+        }
+        key = url.part(start, i - 1).trim.clone()
+        if not supported_setting(key) {
+            return Err("unsupported PostgreSQL connection setting")
+        }
+        i++
+        while i < url.size and url.byte(i) == ' ' {
+            i++
+        }
+        quoted = i < url.size and url.byte(i) == 39
+        if quoted {
+            i++
+        }
+        value = ""
+        start = i
+        while i < url.size {
+            ch = url.byte(i)
+            if quoted and ch == 39 or not quoted and (ch == ' ' or ch == '\t') {
+                break
+            }
+            if ch == '\\' {
+                value += url.part(start, i - 1)
+                i++
+                start = i
+            }
+            i++
+        }
+        if i > url.size or quoted and i == url.size {
+            return Err("invalid PostgreSQL connection setting")
+        }
+        value += url.part(start, i - 1)
+        if quoted {
+            i++
+        }
+        options[key] = value
+    }
+    Ok(options)
+}

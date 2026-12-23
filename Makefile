@@ -198,10 +198,11 @@ DB_TEST = tests/sources/database
 
 start_postgres = bin="$(abspath $(PG_PREFIX))/bin"; \
 	umask 077; \
+	export PGPORT=$$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'); \
 	od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > "$$work/password"; \
 	export PGPASSWORD=$$(cat "$$work/password"); \
 	"$$bin/initdb" -D "$$work/data" --no-locale -E UTF8 -A scram-sha-256 --pwfile="$$work/password" > "$$work/init.log"; \
-	"$$bin/pg_ctl" -D "$$work/data" -o "-h '' -k $$work" -l "$$work/log" -w start; \
+	"$$bin/pg_ctl" -D "$$work/data" -o "-h 127.0.0.1 -p $$PGPORT -k $$work" -l "$$work/log" -w start; \
 	trap '"$$bin/pg_ctl" -D "$$work/data" -m fast -w stop && rm -rf "$$work"' EXIT
 
 .PHONY: test-postgres test-database-packages
@@ -263,6 +264,10 @@ test-database-packages: sqlite postgres
 	done
 
 test-postgres: postgres
+	mkdir -p target/postgres-settings
+	printf '[package]\nname = "postgres_settings"\n' > target/postgres-settings/hilen.toml
+	cp libraries/postgres/settings.hl libraries/postgres/url.hl libraries/postgres/digits.hl $(DB_TEST)/postgres/url_tests.hl target/postgres-settings/
+	"$(DB_COMPILER)" test target/postgres-settings
 	@set -eu; \
 	work=$$(mktemp -d /tmp/hilen-pg.XXXXXXXX); \
 	trap 'rm -rf "$$work"' EXIT; \

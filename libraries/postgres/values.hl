@@ -1,18 +1,3 @@
-digits(text: Text, start: I64, count: I64) -> Result<I64> {
-    if start < 0 or count < 1 or count > 9 or start + count > text.size {
-        return Err("invalid PostgreSQL number")
-    }
-    value = 0
-    for i = start..start + count {
-        ch = text.byte(i)
-        if ch < '0' or ch > '9' {
-            return Err("expected a decimal digit")
-        }
-        value = value * 10 + I64(ch) - 48
-    }
-    Ok(value)
-}
-
 timestamp(text: Text) -> Result<I64> {
     if text.size < 19 or text.byte(4) != '-' or text.byte(7) != '-' or text.byte(10) != ' ' or text.byte(13) != ':' or text.byte(16) != ':' {
         return Err("unsupported PostgreSQL timestamp")
@@ -58,16 +43,6 @@ timestamp(text: Text) -> Result<I64> {
     }
     days = year * 365 + year / 4 - year / 100 + year / 400 + (153 * (month - 3) + 2) / 5 + day - 1 - 719468
     Ok((days * 86400 + hour * 3600 + minute * 60 + second - zone) * 1000000 + fraction)
-}
-
-hex_digit(byte: U8) -> Result<I64> {
-    if '0' <= byte <= '9' {
-        return Ok(I64(byte) - 48)
-    }
-    if 'a' <= byte <= 'f' {
-        return Ok(I64(byte) - 87)
-    }
-    Err("invalid PostgreSQL binary data")
 }
 
 binary_value(data: [U8]) -> Result<[U8]> {

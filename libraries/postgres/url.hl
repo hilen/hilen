@@ -1,0 +1,93 @@
+url_decode(text: Text) -> Result<Text> {
+    bytes: [U8] = []
+    i = 0
+    while i < text.size {
+        byte = text.byte(i)
+        if byte == '%' {
+            if i + 2 >= text.size {
+                return Err("incomplete PostgreSQL URL escape")
+            }
+            byte = U8(hex_digit(text.byte(i + 1))? * 16 + hex_digit(text.byte(i + 2))?)
+            i += 2
+        }
+        if byte == 0 {
+            return Err("zero byte in PostgreSQL URL")
+        }
+        bytes.append(byte)
+        i++
+    }
+    Text.from_bytes(bytes)
+}
+
+url_settings(address: Text) -> Result<[Text: Text]> {
+    for byte in address.bytes {
+        if byte <= 32 or byte == '#' or byte == 127 {
+            return Err("invalid PostgreSQL URL")
+        }
+    }
+    options: [Text: Text] = [:]
+    parts = address.split("?")
+    path = parts[0].split("/")
+    authority = path[0].split("@")
+    if parts.count > 2 or path.count > 2 or authority.count > 2 {
+        return Err("invalid PostgreSQL URL")
+    }
+    if authority.count == 2 {
+        credentials = authority[0].split(":")
+        if not credentials[0].is_empty {
+            options["user"] = url_decode(credentials[0])?
+        }
+        if credentials.count > 1 {
+            password = authority[0].part(credentials[0].size + 1, authority[0].size - 1)
+            if not password.is_empty {
+                options["password"] = url_decode(password)?
+            }
+        }
+    }
+    server = authority.last!
+    if server.starts_with("[") {
+        fields = server.split("]")
+        if fields.count != 2 or not fields[1].is_empty and not fields[1].starts_with(":") {
+            return Err("invalid PostgreSQL IPv6 address")
+        }
+        host = url_decode(fields[0].part(1, fields[0].size - 1))?
+        if host.split(":").count < 3 or host.contains("[") or host.contains("]") {
+            return Err("invalid PostgreSQL IPv6 address")
+        }
+        options["host"] = host
+        server = fields[1].clone()
+    }
+    endpoint = server.split(":")
+    if endpoint.count > 2 or server.contains("[") or server.contains("]") {
+        return Err("invalid PostgreSQL host")
+    }
+    if not endpoint[0].is_empty {
+        options["host"] = url_decode(endpoint[0])?
+    }
+    if endpoint.count == 2 and not endpoint[1].is_empty {
+        options["port"] = url_decode(endpoint[1])?
+    }
+    if path.count == 2 and not path[1].is_empty {
+        options["dbname"] = url_decode(path[1])?
+    }
+    if parts.count == 2 and not parts[1].is_empty {
+        for parameter in parts[1].split("&") {
+            pair = parameter.split("=")
+            if pair.count != 2 {
+                return Err("expected a PostgreSQL URL parameter")
+            }
+            key = url_decode(pair[0])?
+            if not supported_setting(key) {
+                return Err("unsupported PostgreSQL connection setting")
+            }
+            options[key] = url_decode(pair[1])?
+        }
+    }
+    if options.contains("port") {
+        port = digits(options["port"], 0, options["port"].size)?
+        if port < 1 or port > 65535 {
+            return Err("invalid PostgreSQL port")
+        }
+    }
+    Ok(options)
+}
