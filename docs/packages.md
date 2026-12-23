@@ -111,6 +111,8 @@ The [web client](../libraries/web) supports plain HTTP through `web.http`
 and encrypted connections through `web.https`. Use `get_query` for encoded
 parameters, `send_bytes` for binary data and `post_form` for multipart
 uploads. Check `web.is_timeout` when handling a failed request.
+For HTTPS text replies, the client joins the body bytes before checking UTF-8.
+A chunk can split a letter. Invalid text returns an error.
 
 The [log library](../libraries/log) has separate console and file formats.
 Use `daily` to rotate files at midnight in UTC and `background` to queue

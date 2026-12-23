@@ -240,7 +240,9 @@ HttpsClient {
         fields: [Text: Text] = [:]
         cookies: [Text] = []
         end = clock + limits.timeout
-        data = ""
+        buffer = http_buffer
+        data: [U8] = []
+        chunks = ChunkedBody {}
         start = 0
         status = 0
         length = -1
@@ -252,25 +254,25 @@ HttpsClient {
             } else {
                 deadline - clock
             }
-            piece = stream.poll(left)?
-            if piece.is_empty and not stream.eof {
+            n = stream.poll_into(buffer, left)?
+            if n == 0 and not stream.eof {
                 continue
             }
             end = clock + limits.timeout
-            data += piece
-            if data.size - limits.headers > limits.body {
+            for i = 0..n { data.append(buffer[i]) }
+            if data.count - limits.headers > limits.body {
                 return Err("response too large")
             }
             if start == 0 {
-                while at + 3 < data.size {
+                while at + 3 < data.count {
                     if at >= limits.headers {
                         return Err("response headers too large")
                     }
-                    if data.byte(at) == 13 and data.byte(at + 1) == 10 and data.byte(at + 2) == 13 and data.byte(at + 3) == 10 {
+                    if data[at] == 13 and data[at + 1] == 10 and data[at + 2] == 13 and data[at + 3] == 10 {
                         if at == 0 {
                             return Err("missing response headers")
                         }
-                        parsed = response_head(data.part(0, at - 1))?
+                        parsed = response_head(Text.from_bytes(data.slice(0, at - 1))?)?
                         if parsed.length > limits.body {
                             return Err("response too large")
                         }
@@ -280,36 +282,34 @@ HttpsClient {
                         length = parsed.length
                         keep = parsed.keep
                         start = at + 4
+                        chunks.at = start
                         break
                     }
                     at++
                 }
             }
             if start > 0 {
-                count = data.size - start
+                count = data.count - start
                 if count > limits.body {
                     return Err("response too large")
                 }
                 if length >= 0 and count > length {
                     return Err("unexpected trailing data")
                 }
-                if count == length or (length == -1 and stream.eof) {
-                    bytes = data.part(start, data.size - 1).clone()
+                if length == -2 {
+                    if chunks.read(data)? {
+                        text = Text.from_bytes(chunks.output)?
+                        if keep {
+                            stream.recycle()
+                        }
+                        return Ok(Response { status: status body: text headers: fields cookies: cookies })
+                    }
+                } else if count == length or (length == -1 and stream.eof) {
+                    text = Text.from_bytes(data.slice(start, data.count - 1))?
                     if keep and length >= 0 {
                         stream.recycle()
                     }
-                    return Ok(Response { status: status body: bytes headers: fields cookies: cookies })
-                }
-                if length == -2 {
-                    chunks(data, start)? {
-                        Some(bytes) {
-                            if keep {
-                                stream.recycle()
-                            }
-                            return Ok(Response { status: status body: bytes headers: fields cookies: cookies })
-                        }
-                        None {}
-                    }
+                    return Ok(Response { status: status body: text headers: fields cookies: cookies })
                 }
             }
             if stream.eof {
@@ -427,34 +427,39 @@ response_head(text: Text) -> Result<ResponseHead> {
     Ok(ResponseHead { headers: header_fields(fields_input, 1)? cookies: cookies status: status length: length keep: keep })
 }
 
-chunks(data: Text, start: I64) -> Result<Text?> {
-    at = start
-    output = ""
-    while at < data.size {
-        end = at
-        while end + 1 < data.size and data.byte(end) != 13 { end++ }
-        if end + 1 >= data.size {
-            return Ok(None)
-        }
-        if end == at or data.byte(end + 1) != 10 {
-            return Err("invalid chunk header")
-        }
-        size = size_number(data.part(at, end - 1).split(";")[0], 16)?
-        at = end + 2
-        if size > data.size - at - 2 {
-            return Ok(None)
-        }
-        if data.byte(at + size) != 13 or data.byte(at + size + 1) != 10 {
-            return Err("invalid chunk ending")
-        }
-        if size == 0 {
-            if at + 2 != data.size {
-                return Err("unexpected trailing data")
+ChunkedBody {
+    at: I64 = 0
+    output: [U8] = []
+}
+
+ChunkedBody {
+    read(data: [U8]) -> Result<Bool> {
+        while at < data.count {
+            end = at
+            while end + 1 < data.count and data[end] != 13 { end++ }
+            if end + 1 >= data.count {
+                return Ok(false)
             }
-            return Ok(Some(output))
+            if end == at or data[end + 1] != 10 {
+                return Err("invalid chunk header")
+            }
+            size = size_number(Text.from_bytes(data.slice(at, end - 1))?.split(";")[0], 16)?
+            start = end + 2
+            if size > data.count - start - 2 {
+                return Ok(false)
+            }
+            if data[start + size] != 13 or data[start + size + 1] != 10 {
+                return Err("invalid chunk ending")
+            }
+            if size == 0 {
+                if start + 2 != data.count {
+                    return Err("unexpected trailing data")
+                }
+                return Ok(true)
+            }
+            for i = start..start + size { output.append(data[i]) }
+            at = start + size + 2
         }
-        output += data.part(at, at + size - 1)
-        at += size + 2
+        Ok(false)
     }
-    Ok(None)
 }

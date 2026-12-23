@@ -14,6 +14,7 @@ import C <hilen_tls.h> {
     hl_reuse(host: Text, port: I64, trust: Text, request: Text) -> OutboundHandle?
     hl_close_idle(host: Text, port: I64, trust: Text)
     hl_recycle OutboundHandle
+    hl_outbound_poll_into(handle: OutboundHandle, mut data: [U8], seconds: F64) -> I64
     hl_outbound_poll(handle: OutboundHandle, seconds: F64) -> Text?
     hl_outbound_eof OutboundHandle -> Bool
     hl_outbound_drop OutboundHandle
@@ -172,6 +173,14 @@ Outbound {
     recycle { hl_recycle(handle) }
 
     eof = hl_outbound_eof(handle)
+
+    poll_into(data: [U8], seconds: F64) -> Result<I64> {
+        count = hl_outbound_poll_into(handle, data, seconds)
+        if count < 0 {
+            return Err(hl_tls_error)
+        }
+        Ok(count)
+    }
 
     poll(seconds: F64) -> Result<Text> {
         hl_outbound_poll(handle, seconds) {

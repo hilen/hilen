@@ -31,6 +31,7 @@ TlsOutbound hl_outbound(int32_t fd, const char *host, const char *trust, const c
 TlsOutbound hl_reuse(const char *host, int64_t port, const char *trust, const char *request);
 void hl_close_idle(const char *host, int64_t port, const char *trust);
 void hl_recycle(TlsOutbound handle);
+int64_t hl_outbound_poll_into(TlsOutbound handle, uint8_t *data, size_t count, double seconds);
 char *hl_outbound_poll(TlsOutbound handle, double seconds);
 bool hl_outbound_eof(TlsOutbound handle);
 void hl_outbound_drop(TlsOutbound handle);

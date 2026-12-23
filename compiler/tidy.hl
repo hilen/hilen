@@ -223,7 +223,7 @@ CLine {
                 return true
             }
         }
-        compact = text.replace(" ", "")
+        compact = text.split(" ").join("")
         compact.contains(")(") or compact.contains("](")
     }
 
@@ -238,7 +238,7 @@ CLine {
         if body.starts_with("h_add(&") {
             body = body.part(7, body.size - 1).clone()
         }
-        compact = body.replace(" ", "").replace("&&", "").replace("(", "")
+        compact = body.split(" ").join("").split("&&").join("").split("(").join("")
         compact.contains("&{name}")
     }
 

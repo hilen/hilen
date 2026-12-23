@@ -338,6 +338,77 @@ test chunked_tls_round_trip {
     result!
 }
 
+test https_client_decodes_utf8_after_joining_chunks {
+    root = temporary_folder!
+    result = binary_session(root.clone(), compiler_path!, `fetch(port: I64) -> Result {
+        client = web.https("localhost")
+        client.port = port
+        client.trust = read_file("cert.pem")?
+        client.post("/", "hello").join {
+            Ok(response) print(response.body)
+            Err(reason) print(reason)
+        }
+        Ok
+    }
+    chunked_reply(data: [U8]) -> Result {
+        config = tls.load_certificate("cert.pem", "key.pem")?
+        listener = tcp_listen("127.0.0.1", 0)?
+        job = Thread.spawn(listener.port?, fetch)
+        peer = web.secure_stream(config.accept(listener.accept?)?, web.HttpLimits {})
+        head = peer.read_head?
+        if head.method != "POST" {
+            return Err("expected POST")
+        }
+        peer.read_body?
+        peer.write_head(web.HttpHead { status: 200 chunked: true })?
+        peer.write_chunk(data.slice(0, 1))?
+        peer.write_chunk(data.slice(2, data.count - 1))?
+        peer.finish_body?
+        job.join?
+        Ok
+    }
+    main {
+        chunked_reply("\"привет\"".bytes)?
+        chunked_reply([34 208 255 34])?
+    }`, "\"привет\"\ninvalid UTF-8\n")
+    discard_folder(root)!
+    result!
+}
+
+test https_client_reuses_a_connection_until_close {
+    root = temporary_folder!
+    result = binary_session(root.clone(), compiler_path!, `fetch(port: I64) -> Result {
+        client = web.https("localhost")
+        client.port = port
+        client.trust = read_file("cert.pem")?
+        for path in ["/chunked" "/empty" "/close"] {
+            response = client.get(path).join?
+            print(response.body)
+        }
+        Ok
+    }
+    serve_replies(socket: tls.TlsStream) -> Result {
+        peer = web.secure_stream(socket, web.HttpLimits {})
+        peer.read_head?
+        peer.write_body(web.HttpHead { status: 200 chunked: true }, "first".bytes)?
+        peer.read_head?
+        peer.write_head(web.HttpHead { status: 200 length: 0 })?
+        peer.read_head?
+        end = letter(13) + "\n"
+        peer.transport.send_bytes("HTTP/1.1 200 OK{end}Connection: close{end}{end}last".bytes, 10.0)?
+        Ok
+    }
+    main {
+        config = tls.load_certificate("cert.pem", "key.pem")?
+        listener = tcp_listen("127.0.0.1", 0)?
+        job = Thread.spawn(listener.port?, fetch)
+        serve_replies(config.accept(listener.accept?)?)?
+        job.join?
+    }`, "first\n\nlast\n")
+    discard_folder(root)!
+    result!
+}
+
 test https_client_reads_a_reply_with_2_cookies {
     root = temporary_folder!
     result = binary_session(root.clone(), compiler_path!, `fetch(port: I64) -> Result {
