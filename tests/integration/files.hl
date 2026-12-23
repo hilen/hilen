@@ -235,3 +235,42 @@ test every_text_of_a_file_is_freed {
     expect(runs[1].errors == `lists left: 0
     `)
 }
+
+test disk_entries_and_mounted_volumes {
+    prints(`import std.file
+    import std.system
+
+    main {
+        make_folder("files")?
+        write_file("files/one", "abc")?
+        make_symlink("missing", "files/broken")?
+        make_symlink(".", "files/self")?
+        folder = open_folder("files")?
+        names: [Text] = []
+        while true {
+            folder.next? {
+                Some(name) { names.append(name) }
+                None { break }
+            }
+        }
+        print(names.sorted.join(","))
+        print(folder.next? == None)
+        print(entry_info("files/broken")?.is_symlink)
+        print(not entry_info("files/self")?.is_folder)
+        file = entry_info("files/one")?
+        print(file.size == 3 and file.links == 1 and file.device == entry_info("files")?.device)
+        root = entry_info("/")?
+        found = false
+        for volume in mounted_volumes? {
+            if volume.mount == "/" and volume.device == root.device and volume.total >= volume.available {
+                found = true
+            }
+        }
+        print(found)
+        open_folder("files/one") {
+            Ok(_) { exit(1) }
+            Err(_) { print("refused") }
+        }
+    }
+    `, "broken,one,self\ntrue\ntrue\ntrue\ntrue\ntrue\nrefused\n")
+}

@@ -48,7 +48,7 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
             if ["process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable"].contains(key) {
                 needed.insert("system");
             }
-            if key == "system_info" or key == "SystemInfo" or key == "BuildInfo" or key == "build_info" or key == "watch_shutdown" or key == "shutdown_signal" or key == "restore_signals" {
+            if key == "VolumeInfo" or key == "mounted_volumes" or key == "system_info" or key == "SystemInfo" or key == "BuildInfo" or key == "build_info" or key == "watch_shutdown" or key == "shutdown_signal" or key == "restore_signals" {
                 needed.insert("system");
             }
             if key == "normalize_text" or key == "display_width" {
@@ -89,7 +89,7 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
         if name == "ProcessOptions" or name == "Child" or name == "start_process" {
             needed.insert("process");
         }
-        if name == "temp_path" or name == "set_permissions" or name == "glob" or name == "walk_folder" or name == "copy_tree" or name == "remove_tree" or name == "open_file" or name == "FileStream" {
+        if ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info"].contains(name) or name == "temp_path" or name == "set_permissions" or name == "glob" or name == "walk_folder" or name == "copy_tree" or name == "remove_tree" or name == "open_file" or name == "FileStream" {
             needed.insert("file");
         }
         if name == "UdpSocket" or name == "udp_open" or name == "resolve_host" or name == "network_interfaces" or name == "TcpStream" or name == "TcpListener" or name == "tcp_connect" or name == "tcp_connect_for" or name == "tcp_connect_async" or name == "tcp_listen" {
@@ -146,7 +146,7 @@ Project {
         if needed.contains("system") {
             machine = source_unit("std/machine.hl", MACHINE_SOURCE)?
             machine.package = "std"
-            machine.exports = ["process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable" "SystemInfo" "system_info" "BuildInfo" "build_info" "watch_shutdown" "shutdown_signal" "restore_signals"]
+            machine.exports = ["VolumeInfo" "mounted_volumes" "process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable" "SystemInfo" "system_info" "BuildInfo" "build_info" "watch_shutdown" "shutdown_signal" "restore_signals"]
             files.append(machine)
         }
         if needed.contains("thread") {
@@ -164,7 +164,7 @@ Project {
         if needed.contains("file") {
             stream = source_unit("std/stream.hl", STREAM_SOURCE)?
             stream.package = "std"
-            stream.exports = ["FileStream" "open_file" "temp_path" "set_permissions" "glob" "walk_folder" "copy_tree" "remove_tree"]
+            stream.exports = ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info" "FileStream" "open_file" "temp_path" "set_permissions" "glob" "walk_folder" "copy_tree" "remove_tree"]
             files.append(stream)
         }
         if needed.contains("net") {

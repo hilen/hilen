@@ -53,6 +53,29 @@ HILEN_CALL Result hilen_make_symlink(TextView target, TextView path);
 HILEN_CALL Result_Text hilen_read_symlink(TextView path);
 
 typedef struct HilenFile HilenFile;
+typedef struct HilenFolder HilenFolder;
+typedef struct HilenEntry {
+    int64_t modified_ns;
+    int64_t size, allocated;
+    uint64_t device, inode, links;
+    bool folder, link;
+} HilenEntry;
+HILEN_CALL HilenFolder *hl_folder_open(const char *path);
+HILEN_CALL void hl_folder_retain(HilenFolder *folder);
+HILEN_CALL void hl_folder_drop(HilenFolder *folder);
+HILEN_CALL const char *hl_folder_next(HilenFolder *folder);
+HILEN_CALL bool hl_folder_failed(void);
+HILEN_CALL HilenEntry *hl_entry_info(const char *path);
+HILEN_CALL void hl_entry_free(HilenEntry *entry);
+static inline int64_t hl_entry_size(HilenEntry *e) { return e->size; }
+static inline int64_t hl_entry_allocated(HilenEntry *e) { return e->allocated; }
+static inline uint64_t hl_entry_device(HilenEntry *e) { return e->device; }
+static inline uint64_t hl_entry_inode(HilenEntry *e) { return e->inode; }
+static inline uint64_t hl_entry_links(HilenEntry *e) { return e->links; }
+static inline bool hl_entry_folder(HilenEntry *e) { return e->folder; }
+static inline bool hl_entry_link(HilenEntry *e) { return e->link; }
+static inline int64_t hl_entry_modified_ns(HilenEntry *e) { return e->modified_ns; }
+HILEN_CALL bool hl_remove_checked(const char *path, uint64_t device, uint64_t inode, int64_t modified_ns, bool folder);
 HILEN_CALL HilenFile *hl_file_open(const char *path, const char *mode);
 HILEN_CALL void hl_file_retain(HilenFile *file);
 HILEN_CALL void hl_file_drop(HilenFile *file);
@@ -62,6 +85,9 @@ HILEN_CALL int32_t hl_file_write(HilenFile *file, const uint8_t *data, size_t co
 HILEN_CALL int64_t hl_file_seek(HilenFile *file, int64_t offset, int32_t origin);
 HILEN_CALL int32_t hl_file_flush(HilenFile *file);
 HILEN_CALL const char *hl_file_problem(void);
+HILEN_CALL const char *hl_program_path(void);
+HILEN_CALL bool hl_can_replace(const char *path);
+HILEN_CALL bool hl_replace_file(const char *path, const uint8_t *data, size_t count);
 HILEN_CALL int32_t hl_file_lock(HilenFile *file, int32_t release, int32_t wait);
 HILEN_CALL bool hl_file_matches(const char *pattern, const char *path);
 HILEN_CALL int32_t hl_file_permissions(const char *path, int64_t mode);

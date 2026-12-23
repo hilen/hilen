@@ -290,10 +290,7 @@ compile(words: [Text]) -> Result<U8> {
     project.prepare_links(program)?
     generated = compiler.generate_build(program, module, mobile.is_empty and not web and not project.objects.keys.is_empty and at == words.count)?
     project.add_portable_c(generated, "")?
-    if generated.source.contains("hilen_machine.h") {
-        identity = object_identity?
-        generated.source = "#define HILEN_APP_VERSION {json(project.build_version)}\n#define HILEN_COMPILER_VERSION {json(identity)}\n" + generated.source
-    }
+    build_metadata(generated, project.build_version)?
     generated.objects = project.objects
     tools = if not mobile.is_empty {
         mobile_entry(generated, mobile.clone())
@@ -385,4 +382,17 @@ main {
             exit(1)
         }
     }
+}
+
+build_metadata(generated: compiler.GeneratedC, version: Text) -> Result {
+    if generated.header.contains("hilen_machine.h") or generated.source.contains("hilen_machine.h") {
+        identity = object_identity?
+        defines = "#define HILEN_APP_VERSION {json(version)}\n#define HILEN_COMPILER_VERSION {json(identity)}\n"
+        if generated.header.is_empty {
+            generated.source = defines + generated.source
+        } else {
+            generated.header = defines + generated.header
+        }
+    }
+    Ok
 }

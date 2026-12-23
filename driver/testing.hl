@@ -48,6 +48,7 @@ run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U
     }
     project.prepare_links(program)?
     generated = compiler.generate_c(program)?
+    build_metadata(generated, project.build_version)?
     project.add_portable_c(generated, "")?
     generated.objects = project.objects
     if generated.external_headers {

@@ -193,3 +193,124 @@ copy_tree(source: Text, target: Text) -> Result {
     }
     Ok
 }
+
+import C <hilen_file.h> {
+    FolderHandle = HilenFolder *
+    EntryHandle = HilenEntry *
+    hl_folder_open Text -> FolderHandle?
+    hl_folder_retain FolderHandle
+    hl_folder_drop FolderHandle
+    hl_folder_next FolderHandle -> CText
+    hl_folder_failed -> Bool
+    hl_entry_info Text -> EntryHandle?
+    hl_entry_free EntryHandle
+    hl_entry_size EntryHandle -> I64
+    hl_entry_allocated EntryHandle -> I64
+    hl_entry_device EntryHandle -> U64
+    hl_entry_inode EntryHandle -> U64
+    hl_entry_links EntryHandle -> U64
+    hl_entry_folder EntryHandle -> Bool
+    hl_entry_link EntryHandle -> Bool
+    hl_entry_modified_ns EntryHandle -> I64
+    hl_remove_checked(path: Text, device: U64, inode: U64, stamp: I64, folder: Bool) -> Bool
+}
+
+FolderStream {
+    handle: FolderHandle
+}
+
+open_folder(path: Text) -> Result<FolderStream> {
+    if path.contains(letter(0)) {
+        return Err("invalid path")
+    }
+    hl_folder_open(path) {
+        Some(handle) Ok(FolderStream { handle: handle })
+        None Err("{path}: {hl_file_problem}")
+    }
+}
+
+FolderStream {
+    clone { hl_folder_retain(handle) }
+    drop { hl_folder_drop(handle) }
+
+    next -> Result<Text?> {
+        name: Text = hl_folder_next(handle)
+        if not name.is_empty {
+            return Ok(Some(name))
+        }
+        if hl_folder_failed {
+            return Err(hl_file_problem)
+        }
+        Ok(None)
+    }
+}
+
+EntryInfo {
+    modified_ns: I64
+    size: I64
+    allocated: I64
+    device: U64
+    inode: U64
+    links: U64
+    is_folder: Bool
+    is_symlink: Bool
+}
+
+entry_info(path: Text) -> Result<EntryInfo> {
+    if path.contains(letter(0)) {
+        return Err("invalid path")
+    }
+    hl_entry_info(path) {
+        None Err("{path}: {hl_file_problem}")
+        Some(e) {
+            info = EntryInfo {
+                modified_ns: hl_entry_modified_ns(e)
+                size: hl_entry_size(e)
+                allocated: hl_entry_allocated(e)
+                device: hl_entry_device(e)
+                inode: hl_entry_inode(e)
+                links: hl_entry_links(e)
+                is_folder: hl_entry_folder(e)
+                is_symlink: hl_entry_link(e)
+            }
+            hl_entry_free(e)
+            Ok(info)
+        }
+    }
+}
+
+import C <hilen_file.h> {
+    hl_program_path -> CText
+    hl_can_replace Text -> Bool
+    hl_replace_file(path: Text, data: [U8]) -> Bool
+}
+
+program_path -> Result<Text> {
+    path: Text = hl_program_path
+    if path.is_empty {
+        return Err(hl_file_problem)
+    }
+    resolve_path(path)
+}
+
+can_replace_file(path: Text) = not path.contains(letter(0)) and hl_can_replace(path)
+
+replace_file(path: Text, data: [U8]) -> Result {
+    if path.contains(letter(0)) {
+        return Err("invalid path")
+    }
+    if not hl_replace_file(path, data) {
+        return Err("{path}: {hl_file_problem}")
+    }
+    Ok
+}
+
+remove_checked(path: Text, expected: EntryInfo) -> Result {
+    if path.contains(letter(0)) {
+        return Err("invalid path")
+    }
+    if not hl_remove_checked(path, expected.device, expected.inode, expected.modified_ns, expected.is_folder) {
+        return Err("{path}: {hl_file_problem}")
+    }
+    Ok
+}

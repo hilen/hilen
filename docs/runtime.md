@@ -28,6 +28,27 @@ streams while the child runs so a full pipe cannot stall it. Close input
 after the last write. Use `wait` to collect the exit code. Dropping the
 last child handle kills and reaps a running child.
 
+## Files and volumes
+
+Import `std.file` for `open_folder(path)?`. Call `next?` to read one name at
+a time in directory order. `None` means the end of the stream. A read error
+returns `Err`. Use `read_folder` for a sorted list.
+
+`file_info` follows links. `entry_info(path)?` inspects the entry itself.
+It reports size, allocated bytes, device, inode, link count, modification
+time in nanoseconds and the folder and link flags. On native Linux and
+macOS, `remove_checked` walks an absolute path without following directory
+links. It checks the device, inode and kind before removal. For files it
+also checks the modification time. The check and removal are separate
+system calls. The caller decides which paths may be removed.
+
+Use `mounted_volumes?` from `std.system` on Linux and macOS for mount paths,
+filesystem types, device identifiers, capacity and available space.
+Keep the path from `program_path?` before replacing a running executable.
+`can_replace_file` checks whether a sibling temporary file can be created
+and removed. `replace_file` writes to a sibling and renames it over the
+regular file, preserving its access bits.
+
 ## System information and shutdown
 
 Import `std.system` to read `system_info` and `build_info`. Two snapshots

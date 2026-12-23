@@ -186,3 +186,20 @@ const char *hl_temp_path(int32_t folder) {
     problem = NO_FILES;
     return "";
 }
+
+HilenFolder *hl_folder_open(const char *path) { problem = NO_FILES; return NULL; }
+void hl_folder_retain(HilenFolder *folder) {}
+void hl_folder_drop(HilenFolder *folder) {}
+const char *hl_folder_next(HilenFolder *folder) { return ""; }
+bool hl_folder_failed(void) { return true; }
+HilenEntry *hl_entry_info(const char *path) { problem = NO_FILES; return NULL; }
+void hl_entry_free(HilenEntry *entry) {}
+
+const char *hl_program_path(void) { problem = NO_FILES; return ""; }
+bool hl_can_replace(const char *path) { return false; }
+bool hl_replace_file(const char *path, const uint8_t *data, size_t count) { problem = NO_FILES; return false; }
+
+bool hl_remove_checked(const char *path, uint64_t device, uint64_t inode, int64_t stamp, bool folder) {
+    problem = NO_FILES;
+    return false;
+}

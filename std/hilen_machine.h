@@ -75,4 +75,21 @@ HILEN_CALL int64_t hl_pty_read(HilenPty *pty, uint8_t *data, size_t count, int32
 HILEN_CALL int64_t hl_pty_write(HilenPty *pty, const uint8_t *data, size_t count);
 HILEN_CALL int64_t hl_local_zone(int64_t stamp);
 HILEN_CALL const char *hl_date_format(int64_t stamp, int64_t zone, const char *format);
+
+typedef struct HilenVolume {
+    char *source, *mount, *format;
+    int64_t total, available;
+    uint64_t device;
+    bool read_only;
+    struct HilenVolume *next;
+} HilenVolume;
+HILEN_CALL HilenVolume *hl_volumes(void);
+HILEN_CALL HilenVolume *hl_volume_next(HilenVolume *v);
+static inline const char *hl_volume_source(HilenVolume *v) { return v->source; }
+static inline const char *hl_volume_mount(HilenVolume *v) { return v->mount; }
+static inline const char *hl_volume_format(HilenVolume *v) { return v->format; }
+static inline int64_t hl_volume_total(HilenVolume *v) { return v->total; }
+static inline int64_t hl_volume_available(HilenVolume *v) { return v->available; }
+static inline uint64_t hl_volume_device(HilenVolume *v) { return v->device; }
+static inline bool hl_volume_read_only(HilenVolume *v) { return v->read_only; }
 #endif

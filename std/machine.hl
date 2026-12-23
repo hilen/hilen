@@ -173,3 +173,52 @@ find_executable(name: Text) -> Text? {
     }
     None
 }
+
+import C <hilen_machine.h> {
+    VolumeHandle = HilenVolume *
+    hl_volumes -> VolumeHandle?
+    hl_volume_next VolumeHandle -> VolumeHandle?
+    hl_volume_source VolumeHandle -> CText
+    hl_volume_mount VolumeHandle -> CText
+    hl_volume_format VolumeHandle -> CText
+    hl_volume_total VolumeHandle -> I64
+    hl_volume_available VolumeHandle -> I64
+    hl_volume_device VolumeHandle -> U64
+    hl_volume_read_only VolumeHandle -> Bool
+}
+
+VolumeInfo {
+    source: Text
+    mount: Text
+    file_system: Text
+    total: I64
+    available: I64
+    device: U64
+    read_only: Bool
+}
+
+mounted_volumes -> Result<[VolumeInfo]> {
+    volumes: [VolumeInfo] = []
+    cursor = hl_volumes
+    while true {
+        cursor {
+            None { break }
+            Some(v) {
+                volumes.append(VolumeInfo {
+                    source: hl_volume_source(v)
+                    mount: hl_volume_mount(v)
+                    file_system: hl_volume_format(v)
+                    total: hl_volume_total(v)
+                    available: hl_volume_available(v)
+                    device: hl_volume_device(v)
+                    read_only: hl_volume_read_only(v)
+                })
+                cursor = hl_volume_next(v)
+            }
+        }
+    }
+    if volumes.is_empty {
+        return Err("cannot read mounted volumes")
+    }
+    Ok(volumes)
+}

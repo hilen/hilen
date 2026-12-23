@@ -27,3 +27,19 @@ test build_details_and_shutdown {
             }`
         ], metadata_case)!
 }
+
+test build_version_in_a_second_file {
+    driver_case([
+            "hilen.toml": "[package]\nname = 'metadata'\nversion = '2.4.6'\n"
+            "version.hl": "import std.system\nrelease_version = build_info.version\n"
+            "main.hl": "main \{ print(release_version) }\n"
+        ], check_release_version)!
+}
+
+check_release_version(driver: Driver) -> Result {
+    text = driver.success(["run" "."])?
+    if text != "2.4.6\n" {
+        return Err("wrong build version: {text}")
+    }
+    Ok
+}

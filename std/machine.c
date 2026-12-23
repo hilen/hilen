@@ -317,3 +317,78 @@ int64_t hl_pty_write(HilenPty *p, const uint8_t *data, size_t count) {
 }
 
 #endif
+
+HILEN_CALL HilenVolume *hl_volume_next(HilenVolume *v) {
+    HilenVolume *next = v->next;
+    free(v->source);
+    free(v->mount);
+    free(v->format);
+    free(v);
+    return next;
+}
+
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#ifdef __APPLE__
+#include <sys/mount.h>
+#else
+#include <mntent.h>
+#endif
+
+static bool add_volume(HilenVolume **head, const char *source, const char *path, const char *format) {
+    struct stat id;
+    struct statvfs space;
+    if (stat(path, &id) || !S_ISDIR(id.st_mode) || statvfs(path, &space)) return true;
+    HilenVolume *v = calloc(1, sizeof *v);
+    if (!v) return false;
+    v->source = strdup(source);
+    v->mount = strdup(path);
+    v->format = strdup(format);
+    if (!v->source || !v->mount || !v->format) {
+        hl_volume_next(v);
+        return false;
+    }
+    v->device = id.st_dev;
+    v->total = (int64_t)(space.f_blocks * (uint64_t)space.f_frsize);
+    v->available = (int64_t)(space.f_bavail * (uint64_t)space.f_frsize);
+    if (v->available < 0) v->available = 0;
+    v->read_only = (space.f_flag & ST_RDONLY) != 0;
+    v->next = *head;
+    *head = v;
+    return true;
+}
+
+HILEN_CALL HilenVolume *hl_volumes(void) {
+    HilenVolume *head = NULL;
+    bool ok = true;
+#ifdef __APPLE__
+    int count = getfsstat(NULL, 0, MNT_NOWAIT);
+    if (count < 1) return NULL;
+    struct statfs *entries = calloc(count, sizeof *entries);
+    if (!entries) return NULL;
+    int read_count = getfsstat(entries, (int)(count * sizeof *entries), MNT_NOWAIT);
+    for (int i = 0; ok && i < read_count && i < count; i++) {
+        struct statfs *m = &entries[i];
+        ok = add_volume(&head, m->f_mntfromname, m->f_mntonname, m->f_fstypename);
+    }
+    free(entries);
+#else
+    FILE *mounts = setmntent("/proc/self/mounts", "r");
+    if (!mounts) return NULL;
+    struct mntent m;
+    char buffer[65536];
+    while (ok && getmntent_r(mounts, &m, buffer, sizeof buffer)) {
+        ok = add_volume(&head, m.mnt_fsname, m.mnt_dir, m.mnt_type);
+    }
+    if (ferror(mounts)) ok = false;
+    endmntent(mounts);
+#endif
+    if (!ok) {
+        while (head) head = hl_volume_next(head);
+    }
+    return head;
+}
+#else
+HILEN_CALL HilenVolume *hl_volumes(void) { return NULL; }
+#endif

@@ -14,6 +14,7 @@
 #include <io.h>
 #else
 #include <pwd.h>
+#include <fcntl.h>
 #endif
 #include <stdio.h>
 #include <stdatomic.h>
@@ -768,4 +769,268 @@ HILEN_CALL const char *hl_temp_path(int32_t folder) {
     file_error = errno;
 #endif
     return "";
+}
+
+typedef struct HilenFolder {
+    _Atomic int refs;
+    pthread_mutex_t lock;
+    DIR *dir;
+} HilenFolder;
+
+HILEN_CALL HilenFolder *hl_folder_open(const char *path) {
+    DIR *dir = opendir(path);
+    if (!dir) {
+        file_error = errno;
+        return NULL;
+    }
+    HilenFolder *folder = malloc(sizeof *folder);
+    if (!folder) {
+        closedir(dir);
+        file_error = ENOMEM;
+        return NULL;
+    }
+    folder->refs = 1;
+    folder->dir = dir;
+    file_error = pthread_mutex_init(&folder->lock, NULL);
+    if (file_error) {
+        closedir(dir);
+        free(folder);
+        return NULL;
+    }
+    return folder;
+}
+
+HILEN_CALL void hl_folder_retain(HilenFolder *folder) {
+    folder->refs++;
+}
+
+HILEN_CALL void hl_folder_drop(HilenFolder *folder) {
+    if (--folder->refs == 0) {
+        closedir(folder->dir);
+        pthread_mutex_destroy(&folder->lock);
+        free(folder);
+    }
+}
+
+HILEN_CALL const char *hl_folder_next(HilenFolder *folder) {
+    static thread_local char name[4096];
+    pthread_mutex_lock(&folder->lock);
+    name[0] = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(folder->dir);
+        if (!entry) {
+            file_error = errno;
+            break;
+        }
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        size_t length = strlen(entry->d_name);
+        file_error = length >= sizeof name ? ENAMETOOLONG : 0;
+        if (!file_error) memcpy(name, entry->d_name, length + 1);
+        break;
+    }
+    pthread_mutex_unlock(&folder->lock);
+    return name;
+}
+
+HILEN_CALL bool hl_folder_failed(void) { return file_error != 0; }
+
+#ifndef _WIN32
+static int64_t modified_ns(const struct stat *info) {
+#ifdef __APPLE__
+    struct timespec value = info->st_mtimespec;
+#else
+    struct timespec value = info->st_mtim;
+#endif
+    return (int64_t)((uint64_t)value.tv_sec * UINT64_C(1000000000) + value.tv_nsec);
+}
+#endif
+
+HILEN_CALL HilenEntry *hl_entry_info(const char *path) {
+    HilenEntry *entry = malloc(sizeof *entry);
+    if (!entry) {
+        file_error = ENOMEM;
+        return NULL;
+    }
+#ifdef _WIN32
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    wchar_t *wide = length ? malloc(length * sizeof *wide) : NULL;
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    if (wide && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, length)) {
+        handle = CreateFileW(wide, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    }
+    free(wide);
+    BY_HANDLE_FILE_INFORMATION info;
+    FILE_STANDARD_INFO sizes;
+    if (handle == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(handle, &info) ||
+        !GetFileInformationByHandleEx(handle, FileStandardInfo, &sizes, sizeof sizes)) {
+        if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
+        free(entry);
+        file_error = EACCES;
+        return NULL;
+    }
+    CloseHandle(handle);
+    entry->link = (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    entry->folder = !entry->link && sizes.Directory;
+    entry->modified_ns = 0;
+    entry->size = sizes.EndOfFile.QuadPart;
+    entry->allocated = sizes.AllocationSize.QuadPart;
+    entry->device = info.dwVolumeSerialNumber;
+    entry->inode = ((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+    entry->links = info.nNumberOfLinks;
+#else
+    struct stat info;
+    if (lstat(path, &info)) {
+        file_error = errno;
+        free(entry);
+        return NULL;
+    }
+    entry->modified_ns = modified_ns(&info);
+    entry->size = info.st_size;
+    entry->allocated = info.st_blocks * INT64_C(512);
+    entry->device = info.st_dev;
+    entry->inode = info.st_ino;
+    entry->links = info.st_nlink;
+    entry->folder = S_ISDIR(info.st_mode);
+    entry->link = S_ISLNK(info.st_mode);
+#endif
+    return entry;
+}
+
+HILEN_CALL void hl_entry_free(HilenEntry *entry) { free(entry); }
+
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+HILEN_CALL const char *hl_program_path(void) {
+    static thread_local char path[4096];
+#ifdef __APPLE__
+    uint32_t size = sizeof path;
+    if (!_NSGetExecutablePath(path, &size)) return path;
+    file_error = ENAMETOOLONG;
+#elif defined(__linux__)
+    ssize_t n = readlink("/proc/self/exe", path, sizeof path);
+    if (n > 0 && (size_t)n < sizeof path) {
+        path[n] = 0;
+        return path;
+    }
+    file_error = n < 0 ? errno : ENAMETOOLONG;
+#else
+    file_error = ENOSYS;
+#endif
+    return "";
+}
+
+#ifndef _WIN32
+static int replacement(const char *path, char *temp, size_t room, struct stat *info) {
+    if (lstat(path, info)) {
+        file_error = errno;
+        return -1;
+    }
+    if (!S_ISREG(info->st_mode)) {
+        file_error = EINVAL;
+        return -1;
+    }
+    int length = snprintf(temp, room, "%s.XXXXXX", path);
+    if (length < 0 || (size_t)length >= room) {
+        file_error = ENAMETOOLONG;
+        return -1;
+    }
+    int fd = mkstemp(temp);
+    if (fd < 0) file_error = errno;
+    return fd;
+}
+#endif
+
+HILEN_CALL bool hl_can_replace(const char *path) {
+#ifdef _WIN32
+    return false;
+#else
+    char temp[4096];
+    struct stat info;
+    int fd = replacement(path, temp, sizeof temp, &info);
+    if (fd < 0) return false;
+    close(fd);
+    return unlink(temp) == 0;
+#endif
+}
+
+HILEN_CALL bool hl_replace_file(const char *path, const uint8_t *data, size_t count) {
+#ifdef _WIN32
+    file_error = ENOSYS;
+    return false;
+#else
+    char temp[4096];
+    struct stat info;
+    int fd = replacement(path, temp, sizeof temp, &info);
+    if (fd < 0) return false;
+    int error = 0;
+    while (count) {
+        ssize_t n = write(fd, data, count);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            error = n < 0 ? errno : EIO;
+            break;
+        }
+        data += n;
+        count -= (size_t)n;
+    }
+    if (!error && (fchmod(fd, info.st_mode & 0777) || fsync(fd))) error = errno;
+    if (close(fd) && !error) error = errno;
+    if (!error && !rename(temp, path)) return true;
+    file_error = error ? error : errno;
+    unlink(temp);
+    return false;
+#endif
+}
+
+HILEN_CALL bool hl_remove_checked(const char *path, uint64_t device, uint64_t inode, int64_t stamp, bool folder) {
+#ifdef _WIN32
+    file_error = ENOSYS;
+    return false;
+#else
+    if (path[0] != '/' || path[1] == 0) {
+        file_error = EINVAL;
+        return false;
+    }
+    char *parts = strdup(path + 1);
+    if (!parts) {
+        file_error = ENOMEM;
+        return false;
+    }
+    int flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+    int parent = open("/", flags);
+    int error = parent < 0 ? errno : 0;
+    char *name = parts;
+    while (!error) {
+        char *slash = strchr(name, '/');
+        if (slash) *slash = 0;
+        if (!*name || !strcmp(name, ".") || !strcmp(name, "..")) {
+            error = EINVAL;
+            break;
+        }
+        if (!slash) break;
+        int next = openat(parent, name, flags);
+        if (next < 0) {
+            error = errno;
+            break;
+        }
+        close(parent);
+        parent = next;
+        name = slash + 1;
+    }
+    struct stat info;
+    if (!error && fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW)) error = errno;
+    if (!error && ((uint64_t)info.st_dev != device || (uint64_t)info.st_ino != inode ||
+                   (bool)S_ISDIR(info.st_mode) != folder || (!folder && modified_ns(&info) != stamp))) {
+        error = ESTALE;
+    }
+    if (!error && unlinkat(parent, name, folder ? AT_REMOVEDIR : 0)) error = errno;
+    if (parent >= 0) close(parent);
+    free(parts);
+    file_error = error;
+    return !error;
+#endif
 }

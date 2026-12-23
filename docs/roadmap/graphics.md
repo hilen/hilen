@@ -208,6 +208,10 @@ See [browser test commands](../browser.md#tests) for setup and execution.
   backend. Verify resize, monitor scale, Unicode input, readback, device
   removal and cleanup on x86-64 and ARM64. Check installation without a
   development environment on the runtime machine.
+  Use [Clutter](https://github.com/hilen/clutter) to check disk discovery,
+  junctions, protected paths, large lists and the interactive disk map.
+  Test signed replacement and restart from the Rust installer with the
+  [shared updater](https://github.com/hilen/updater).
 - [ ] **iOS and Android.** Attach a surface to the native view. Test
   rotation, safe areas, touch cancellation, the software keyboard, app
   suspension, resume and surface recreation. Run on signed physical
