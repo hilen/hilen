@@ -201,13 +201,14 @@ sqlite: $(SQLITE_SRC)/engine.c
 	version=$$(awk -F'"' '/^version =/ {print $$2}' libraries/db/hilen.toml); \
 		sed "s|^db = .*|db = \"$$version\"|" libraries/sqlite/hilen.toml > target/release-sqlite/hilen.toml
 
-postgres: tls
+postgres: tls crypto
 	mkdir -p target/release-postgres/native
 	cp libraries/postgres/*.hl target/release-postgres/
 	cp libraries/postgres/native/* target/release-postgres/native/
 	version=$$(awk -F'"' '/^version =/ {print $$2}' libraries/db/hilen.toml); \
 		tls=$$(awk -F'"' '/^version =/ {print $$2}' libraries/tls/hilen.toml); \
-		sed -e "s|^db = .*|db = \"$$version\"|" -e "s|^tls = .*|tls = \"$$tls\"|" libraries/postgres/hilen.toml > target/release-postgres/hilen.toml
+		crypto=$$(awk -F'"' '/^version =/ {print $$2}' libraries/crypto/hilen.toml); \
+		sed -e "s|^crypto = .*|crypto = \"$$crypto\"|" -e "s|^db = .*|db = \"$$version\"|" -e "s|^tls = .*|tls = \"$$tls\"|" libraries/postgres/hilen.toml > target/release-postgres/hilen.toml
 
 DB_COMPILER ?= $(HL_BUILD)/hl
 DB_TEST = tests/sources/database
@@ -231,6 +232,7 @@ test-database-packages: sqlite postgres
 	version=$$(awk -F'"' '/^version =/ {print $$2}' libraries/db/hilen.toml); \
 	"$$hl" publish --binary-only libraries/db; \
 	"$$hl" publish --binary-only libraries/tls; \
+	"$$hl" publish --binary-only libraries/crypto; \
 	"$$hl" publish --binary-only target/release-sqlite; \
 	"$$hl" publish --binary-only target/release-postgres; \
 	test -z "$$(find "$$work/registry" -type f ! -name index ! -name hilen.toml ! -name hilen.lock ! -name universal.hllib -print)"; \
@@ -290,7 +292,7 @@ test-postgres: postgres
 	$(start_postgres); \
 	sed -e 's|../../../../libraries|$(CURDIR)/libraries|g' $(DB_TEST)/postgres/hilen.toml > "$$work/hilen.toml"; \
 	cp $(DB_TEST)/main.hl $(DB_TEST)/builder.hl $(DB_TEST)/postgres/postgres.hl "$$work/"; \
-	PGHOST="$$work" PGUSER=$$(id -un) "$(DB_COMPILER)" run -I"$(CURDIR)/$(DB_DIR)" -I"$(CURDIR)/$(TLS_DIR)" -I"$(CURDIR)/libraries/postgres/native" "$$work"
+	PGHOST="$$work" PGUSER=$$(id -un) "$(DB_COMPILER)" run -I"$(CURDIR)/$(DB_DIR)" -I"$(CURDIR)/$(TLS_DIR)" -I"$(CURDIR)/$(CRYPTO_DIR)" -I"$(CURDIR)/libraries/postgres/native" "$$work"
 
 WEB_HL ?= $(HL_BUILD)/hl
 WEB_CC = $(WASI_SDK)/bin/clang --target=wasm32-wasip1-threads

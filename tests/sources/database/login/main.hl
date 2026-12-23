@@ -1,0 +1,53 @@
+import std.system
+
+probe(address: Text, encrypted: Bool) -> Result {
+    pool = postgres.open_pool(address, 1, 1000)?
+    conn = pool.acquire?
+    rows = conn.query("SELECT 42 AS answer FROM pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl = $1", [db.bind(encrypted)])?
+    if rows.count != 1 or rows[0].get("answer")?.encoded != "42" {
+        return Err("unexpected PostgreSQL transport")
+    }
+    Ok
+}
+
+check(url: Bool, mode: Text, password: Text, encrypted: Bool, error: Text) -> Result {
+    address = "host=pg port=5432 dbname=postgres user=postgres password={password}"
+    if url {
+        address = "postgresql://postgres:{password}@pg:5432/postgres"
+    }
+    if not mode.is_empty {
+        separator = " "
+        if url {
+            separator = "?"
+        }
+        address += "{separator}sslmode={mode}"
+    }
+    probe(address, encrypted) {
+        Ok {
+            if not error.is_empty {
+                return Err("expected {error}")
+            }
+        }
+        Err(reason) {
+            if error.is_empty or not reason.contains(error) {
+                return Err("sslmode={mode}, url={url}: {reason}")
+            }
+        }
+    }
+    Ok
+}
+
+main {
+    secure = env("TEST_TLS").value_or("") == "on"
+    for url in [true false] {
+        for mode in ["" "prefer" "disable" "require" "verify-full"] {
+            if not secure and (mode == "require" or mode == "verify-full") {
+                check(url, mode, "testpass", false, "TLS negotiation or certificate verification failed")?
+            } else {
+                check(url, mode, "testpass", secure and mode != "disable", "")?
+            }
+        }
+        check(url, "prefer", "wrong", secure, "password authentication failed for user")?
+    }
+    print("PostgreSQL login passed, tls={secure}")
+}

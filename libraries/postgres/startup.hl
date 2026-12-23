@@ -3,7 +3,7 @@ import std.file
 
 import C <hilen_pg.h> {
     pg_backend_key(link: PgHandle, data: [U8]) -> Bool
-    pg_secure(link: PgHandle, host: Text, trust: Text) -> Bool
+    pg_secure(link: PgHandle, host: Text, trust: Text, prefer: Bool) -> Bool
 }
 
 setting(options: [Text: Text], key: Text, variable: Text, fallback: Text) -> Text {
@@ -48,7 +48,7 @@ pg_start(link: PgHandle) -> Result {
                 return Err("empty PostgreSQL root certificate")
             }
         }
-        if not pg_secure(link, host, trust) {
+        if not pg_secure(link, host, trust, mode == "prefer") {
             return Err("PostgreSQL TLS negotiation or certificate verification failed")
         }
     }

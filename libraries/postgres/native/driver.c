@@ -87,19 +87,21 @@ static double pg_seconds(PgLink *p) {
     return p->deadline ? p->deadline - hilen_clock() : __builtin_inf();
 }
 
-static bool pg_upgrade(PgLink *p, const char *host, const char *trust, TlsClient original) {
+static bool pg_upgrade(PgLink *p, const char *host, const char *trust, TlsClient original, bool prefer) {
     const uint8_t request[] = {0, 0, 0, 8, 4, 210, 22, 47};
     uint8_t reply;
     if (!pg_write(p, request, sizeof request) || !pg_read(p, &reply, 1) ||
-        reply != 'S' || p->start != p->end) return false;
+        p->start != p->end) return false;
+    if (reply == 'N') return prefer;
+    if (reply != 'S') return false;
     int fd = tcp_fd(p->socket);
     p->tls = original ? hl_tls_reconnect(original, fd) : hl_tls_connect(fd, host, trust);
     double left = pg_seconds(p);
     return p->tls && left > 0 && !hl_handshake(p->tls, left);
 }
 
-bool pg_secure(PgHandle link, const char *host, const char *trust) {
-    return pg_upgrade(link, host, trust, NULL);
+bool pg_secure(PgHandle link, const char *host, const char *trust, bool prefer) {
+    return pg_upgrade(link, host, trust, NULL, prefer);
 }
 
 static void pg_cancel_request(PgLink *p) {
@@ -107,7 +109,7 @@ static void pg_cancel_request(PgLink *p) {
         // The cancellation channel must reach the same server as the query.
         PgLink cancel = {};
         if (pg_socket(&cancel, p->endpoint, p->port, 1.0) &&
-            (!p->tls || pg_upgrade(&cancel, NULL, NULL, p->tls))) {
+            (!p->tls || pg_upgrade(&cancel, NULL, NULL, p->tls, false))) {
             uint8_t packet[16] = {0, 0, 0, 16, 4, 210, 22, 46};
             __builtin_memcpy(packet + 8, p->backend_key, 8);
             pg_write(&cancel, packet, sizeof(packet));

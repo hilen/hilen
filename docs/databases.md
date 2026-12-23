@@ -36,6 +36,12 @@ Query parameters use the same keys as the key=value format and override
 the corresponding URL parts. Missing parts use the same environment
 variables and defaults as the key=value format.
 
+The default `sslmode=prefer` keeps the same connection in plain text only
+when the server explicitly declines encryption. A failed handshake or
+certificate check ends the connection. Both `require` and `verify-full`
+require encryption and a trusted certificate for the host. Use
+`sslrootcert` for a private root certificate. Use `disable` to skip encryption.
+
 Prefer `query_async` for applications. Await its result and propagate errors
 with `?`. Use `query` for synchronous calls. Both take a literal statement
 and a list of bound values. Write `$1`, `$2` and so on in the statement.
@@ -86,3 +92,11 @@ It skips recorded versions and rolls back on error.
 with a built compiler and a PostgreSQL installation that includes `initdb`
 and `pg_ctl`. The test starts a temporary server with password authentication on a
 private local socket and a loopback port. It uses Python 3 to select the port.
+
+For the [password login tests](../tests/sources/database/login/run.sh), set
+`HILEN_IMAGE` to a Linux image built from the project Dockerfile.
+Run `make postgres` and then `sh tests/sources/database/login/run.sh source`.
+For a packaged build, set `HILEN_REGISTRY` to the absolute path of a local
+registry with the release and its dependencies. Run
+`sh tests/sources/database/login/run.sh package`. Both runs query PostgreSQL 17
+with and without encryption and check the transport reported by the server.

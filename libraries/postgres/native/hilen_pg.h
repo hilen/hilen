@@ -9,7 +9,7 @@ bool pg_backend_key(PgHandle link, const uint8_t *key, size_t size);
 bool pg_verify(const uint8_t *expected, size_t length, const uint8_t *actual, size_t size);
 const char *pg_url(PgHandle link);
 bool pg_socket(PgHandle link, const char *host, int64_t port, double seconds);
-bool pg_secure(PgHandle link, const char *host, const char *trust);
+bool pg_secure(PgHandle link, const char *host, const char *trust, bool prefer);
 bool pg_read(PgHandle link, uint8_t *data, size_t count);
 bool pg_write(PgHandle link, const uint8_t *data, size_t count);
 void pg_error(PgHandle link, const char *message);

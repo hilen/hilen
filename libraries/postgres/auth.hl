@@ -1,8 +1,3 @@
-import C <hilen_auth.h> {
-    hl_auth_digest(key: [U8], data: [U8], mut out: [U8]) -> Bool
-    hl_auth_derive(password: [U8], salt: [U8], iterations: I64, mut out: [U8]) -> Bool
-}
-
 import C <hilen_pg.h> {
     pg_nonce(mut out: [U8]) -> Bool
     pg_verify(expected: [U8], actual: [U8]) -> Bool
@@ -64,12 +59,22 @@ decode64(text: Text) -> Result<[U8]> {
     Ok(data)
 }
 
-digest(key: [U8], data: [U8]) -> Result<[U8]> {
-    out = buffer(32)
-    if not hl_auth_digest(key, data, out) {
-        return Err("SHA-256 unavailable")
+salted_password(password: [U8], salt: [U8], iterations: I64) -> Result<[U8]> {
+    if salt.is_empty or salt.count > 1024 {
+        return Err("invalid SCRAM salt length")
     }
-    Ok(out)
+    // SCRAM-SHA-256 needs only the first PBKDF2 block.
+    first = salt.clone()
+    first += [U8(0) U8(0) U8(0) U8(1)]
+    block = crypto.hmac(256, password, first)?
+    result = block.clone()
+    for round = 1..iterations {
+        block = crypto.hmac(256, password, block)?
+        for i = 0..32 {
+            result[i] = result[i] xor block[i]
+        }
+    }
+    Ok(result)
 }
 
 auth_data(link: PgHandle, code: I64) -> Result<Text> {
@@ -118,21 +123,18 @@ scram(link: PgHandle, methods: Packet, password: Text) -> Result {
     if iterations < 4096 or iterations > 1000000 {
         return Err("unsupported SCRAM iteration count")
     }
-    salted = buffer(32)
-    if not hl_auth_derive(password.bytes, salt, iterations, salted) {
-        return Err("PostgreSQL password derivation failed")
-    }
+    salted = salted_password(password.bytes, salt, iterations)?
     final = "c=biws,{parts[0]}"
     message = "{bare},{challenge},{final}"
-    client = digest(salted, "Client Key".bytes)?
-    stored = digest([], client)?
-    signature = digest(stored, message.bytes)?
+    client = crypto.hmac(256, salted, "Client Key".bytes)?
+    stored = crypto.sha256(client)?
+    signature = crypto.hmac(256, stored, message.bytes)?
     proof: [U8] = []
     for i = 0..32 {
         proof.append(client[i] xor signature[i])
     }
-    server = digest(salted, "Server Key".bytes)?
-    expected = digest(server, message.bytes)?
+    server = crypto.hmac(256, salted, "Server Key".bytes)?
+    expected = crypto.hmac(256, server, message.bytes)?
     response = Packet {}
     response.add('p', Packet { bytes: "{final},p={encode64(proof)}".bytes })
     response.send(link)?
