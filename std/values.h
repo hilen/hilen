@@ -33,14 +33,6 @@ typedef struct HFunction {
     void (*invoke)(HClosure *, void **, void *);
 } HFunction;
 
-typedef struct HHeap {
-    void *data;
-    size_t strong;
-    size_t weak;
-    size_t readers;
-    bool changing;
-} HHeap;
-
 typedef struct HGuard {
     int64_t id;
     _Atomic size_t refs;
@@ -62,29 +54,24 @@ typedef struct HWriter {
     return count;
 }
 
-[[maybe_unused]] static HHeap *h_heap(const void *item, size_t size) {
-    HHeap *heap = hl_alloc(sizeof *heap);
-    if (!heap || !(heap->data = hl_alloc(size))) hilen_stop("out of memory");
-    __builtin_memcpy(heap->data, item, size);
-    heap->strong = 1;
-    heap->weak = 1;
-    heap->readers = 0;
-    heap->changing = false;
-    hilen_live++;
+[[maybe_unused]] static HHeap *h_heap(const void *item, size_t size, size_t alignment) {
+    if (alignment > sizeof(HHeap)) hilen_stop("unsupported heap alignment");
+    if (size > SIZE_MAX - sizeof(HHeap)) hilen_stop("out of memory");
+    HHeap *heap = hilen_heap_alloc(sizeof(HHeap) + size);
+    __builtin_memcpy(heap + 1, item, size);
     return heap;
 }
 
 static inline void *h_heap_place(HHeap *heap, const char *name, bool change, const char *file, int line) {
-    if (heap && heap->data && !heap->changing && !(heap->readers && change)) return heap->data;
+    if (heap && heap->alive && !heap->changing && !(heap->readers && change)) return heap + 1;
     h_stop(file, line, !heap ? "this `Weak<%s>` is empty"
-        : !heap->data ? "the `%s` of this `Weak` is gone"
+        : !heap->alive ? "the `%s` of this `Weak` is gone"
         : heap->changing ? "this `%s` is in use by a changing method"
         : "this `%s` is in use by a loop or a call, so it cannot change now", name, 0, 0, 0);
 }
 
 #define h_heap_access(heap, name, change) h_heap_place(heap, name, change, __FILE__, __LINE__)
 
-#define h_extend Text_add_assign_bytes
 #define h_retain_text Text_retain
 #define h_drop_text Text_drop
 #define h_text(letters) ((Text){.bytes = letters, .size = sizeof(letters) - 1})
@@ -93,8 +80,30 @@ static inline Text h_copy_text(Text value) {
     return Text_clone(value.view);
 }
 
+static inline void h_extend(Text *dest, const char *bytes, int64_t size) {
+    HStorage *storage = dest->owner;
+    if (size == 1 && storage && dest->bytes == storage->bytes &&
+        (uint64_t)dest->size < storage->capacity && dest->size < INT64_MAX && storage->refs == 1) {
+        storage->bytes[dest->size] = bytes[0];
+        storage->bytes[++dest->size] = 0;
+        return;
+    }
+    Text_add_assign_bytes(dest, bytes, size);
+}
+
 static inline void h_add(Text *dest, Text text) {
-    Text_add_assign(dest, text.view);
+    h_extend(dest, text.bytes, text.size);
+}
+
+static inline void h_clear_text(Text *dest) {
+    HStorage *storage = dest->owner;
+    if (storage && storage->capacity <= 65536 && dest->bytes == storage->bytes && storage->refs == 1) {
+        dest->size = 0;
+        storage->bytes[0] = 0;
+        return;
+    }
+    Text_drop(*dest);
+    *dest = h_text("");
 }
 
 static inline Text h_join(Text first, Text second) {
@@ -213,19 +222,21 @@ static inline void h_retain_list(Array *list) {
     }
 }
 
+static inline void h_heap_increment(uint32_t *count) {
+    if (*count == UINT32_MAX) hilen_stop("too many heap references");
+    ++*count;
+}
+
 static inline void h_retain_heap(HHeap *heap) {
-    if (heap) heap->strong++;
+    if (heap) h_heap_increment(&heap->strong);
 }
 
 static inline void h_retain_weak(HHeap *heap) {
-    if (heap) heap->weak++;
+    if (heap) h_heap_increment(&heap->weak);
 }
 
 static inline void h_drop_weak(HHeap *heap) {
-    if (heap && !--heap->weak) {
-        hl_free(heap);
-        hilen_live--;
-    }
+    if (heap && !--heap->weak) hilen_heap_free(heap);
 }
 
 static inline void h_retain_function(HFunction function) {

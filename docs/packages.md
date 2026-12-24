@@ -17,8 +17,8 @@ specialized method blocks in a package interface.
 ## Use a package
 
 Rebuild compiled libraries from source with the same compiler as the
-application. The shared array and text layouts require version 3 of the
-binary interface. Rebuild dependencies first.
+application. Rebuild dependencies first. The binary interface is unstable.
+The compiler does not check whether an archive uses an older memory layout.
 
 Hilen reads source files beside `hilen.toml` and in subfolders under `src`.
 All files share one package. Keep `export.hl` beside the manifest.
@@ -48,7 +48,7 @@ in files without an explicit standard library import.
 
 Building a library writes one `.hllib` with ARM64, x86-64 and WebAssembly
 objects. Use `lib = "libs/geo.hllib"` in the dependency entry to link a
-local binary. The driver checks the binary interface and dependencies,
+local binary. The driver checks the package name and dependency signatures,
 selects an object and links it with the app's runtime. Native imports can
 still need separate headers and libraries for the target.
 

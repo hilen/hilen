@@ -69,6 +69,14 @@ CEmitter {
         if stmt.compound {
             return compound_update(stmt, index, line)
         }
+        if stmt.kind == SyntaxKind.Assign and stmt.destination < 0 and not loops.is_empty and program.locals[stmt.local].ty == TEXT_TYPE {
+            input = program.expressions[stmt.args[0]]
+            if input.kind == SyntaxKind.Atom and program.token(input.site).kind == LexKind.Text and program.token(input.site).value.is_empty {
+                cleanup(program.ownership.exits[index].clone())
+                source += "{line}    h_clear_text(&{variable(stmt.local)});\n"
+                return Ok
+            }
+        }
         if (not symbols.is_empty or not linked.is_empty and stmt.kind == SyntaxKind.Leave) and stmt.args.count == 1 and (stmt.kind == SyntaxKind.Declare or stmt.kind == SyntaxKind.Leave) {
             input = stmt.args[0]
             direct = simple_real(input, false)
@@ -142,7 +150,7 @@ CEmitter {
                     ty = type_name(dest_type)
                     source += "    {ty} {dest} = \{0};\n"
                 }
-                source += "    if ({arg}.tag == {ok}) \{\n"
+                source += "    if ({case_selector(owner, arg)} == {ok}) \{\n"
                 if not stmt.guard_new and owning.contains(dest_type) {
                     source += "    {helper("drop", dest_type)}({dest});\n"
                 }
@@ -228,11 +236,7 @@ CEmitter {
                     }
                 }
                 if simple {
-                    selector = if payload {
-                        "{arg}.tag"
-                    } else {
-                        arg.clone()
-                    }
+                    selector = case_selector(owner, arg)
                     source += "    switch ({selector}) \{\n"
                     enter_switch(1)
                 }
@@ -290,7 +294,7 @@ CEmitter {
                 heap = heap_base(stmt.args[0])
                 if heap >= 0 {
                     heap_loops[stmt.iterator] = heap
-                    source += "    heap{heap}->readers++;\n"
+                    source += "    h_heap_increment(&heap{heap}->readers);\n"
                 }
                 base = "v{stmt.iterator}"
                 offset = loop_name(stmt.iterator)

@@ -85,11 +85,6 @@ check_portable_library(root: Text, name: Text, source: Text) -> Result {
     }
     file = LibraryFile { data: read_bytes(join_path(folder, "{name}.hllib"))? at: 0 }
     archive = file.native?
-    if name == "measure" {
-        expect(archive.identity == INDIRECT_ABI)
-    } else {
-        expect(archive.identity == LIBRARY_ABI)
-    }
     expect(archive.objects.keys.count == 3)
     if name == "measure" {
         check_archive_errors(archive.clone())
@@ -141,24 +136,6 @@ check_archive_errors(archive: ObjectArchive) {
         Ok(_) expect(false)
         Err(why) expect(why.contains("truncated"))
     }
-    for identity in ["hilen-abi-2" "hilen-abi-2+indirect"] {
-        archive.identity = identity.clone()
-        previous = LibraryFile { data: archive.encoded at: 0 }
-        previous.native {
-            Ok(_) expect(false)
-            Err(why) expect(why.contains("unsupported library ABI"))
-        }
-        previous.at = 0
-        known = previous.read_native(true)!
-        expect(known.package == archive.package)
-    }
-    archive.identity = "hilen-abi-999"
-    future = LibraryFile { data: archive.encoded at: 0 }
-    future.native {
-        Ok(_) expect(false)
-        Err(why) expect(why.contains("unsupported library ABI"))
-    }
-    archive.identity = LIBRARY_ABI
     archive.objects["arm64"] = archive.objects["x86_64"].clone()
     wrong = LibraryFile { data: archive.encoded at: 0 }
     wrong.native {
@@ -174,35 +151,11 @@ check_portable_log -> Result {
         check_portable_library(root.clone(), name.clone(), "tests/sources/{name}")?
     }
     app = "tests/sources/portable"
-    check_legacy_arguments(app.clone())?
     if compile([app.clone()])? != 0 {
         return Err("portable link failed")
     }
     for workers in ["1" "2" "4" "8"] {
         check_portable_run(join_path(app, "target/portable"), workers.clone())?
-    }
-    Ok
-}
-
-check_legacy_arguments(app: Text) -> Result {
-    project = project_for_target(app, [:], "hl-1-arm64-apple-darwin")?
-    project.add_readers?
-    for i = 0..project.files.count {
-        if project.files[i].package == "measure" {
-            project.files[i].legacy_arguments = true
-            project.files[i].check_apple_arguments = true
-        }
-    }
-    program = compiler.check_entry(project.files.clone(), "main")?
-    project.prepare_links(program) {
-        Ok {
-            expect(false)
-        }
-        Err(why) expect(why.contains("another `measure`"))
-    }
-    compiler.generate_c(program) {
-        Ok(_) expect(false)
-        Err(why) expect(why.contains("rebuild measure for Apple ARM64"))
     }
     Ok
 }

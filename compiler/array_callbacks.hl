@@ -84,8 +84,7 @@ CEmitter {
             source += "{line}    bool t{id} = {name == "all"};\n"
         } else if find {
             ty = type_name(expr.ty)
-            none = case_name(expr.ty, 1)
-            source += "{line}    {ty} t{id} = \{.tag = {none}};\n"
+            source += "{line}    {ty} t{id} = \{{empty_option(expr.ty)}};\n"
         } else {
             source += "{line}    Array *t{id} = h_array();\n"
             hold(id, true)
@@ -95,9 +94,7 @@ CEmitter {
         arg = expr.args[1]
         value(arg)?
         if find {
-            some = case_name(expr.ty, 0)
-            field = program.types[expr.ty].fields[0]
-            source += "        if (t{arg}) \{\n            t{id}.tag = {some};\n            t{id}.f{field} = {local_symbol(local)};\n"
+            source += "        if (t{arg}) \{\n            {set_some(expr.ty, "t{id}", local_symbol(local))}\n"
             if owning.contains(element) {
                 source += "            {helper("retain", element)}({local_symbol(local)});\n"
             }

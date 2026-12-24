@@ -165,6 +165,10 @@ CEmitter {
         some = case_name(ty, 0)
         none = case_name(ty, 1)
         field = program.types[ty].payloads[0][0]
+        if heap_option(ty) {
+            source += "    if (!hilen_receive({base}, &{dest}.f{field}, {wait})) {dest}.f{field} = NULL;\n"
+            return
+        }
         source += "    {dest}.tag = hilen_receive({base}, &{dest}.f{field}, {wait}) ? {some} : {none};\n"
     }
 }

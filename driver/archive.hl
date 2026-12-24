@@ -1,8 +1,6 @@
 OBJECT_MAGIC = "HILENST2"
 UNIVERSAL_MAGIC = "HILENST3"
 HEADER_MAGIC = "HILENST4"
-LIBRARY_ABI = "hilen-abi-3"
-INDIRECT_ABI = "hilen-abi-3+indirect"
 UNIVERSAL_FILE = "universal.hllib"
 
 library_targets -> [Text] = ["arm64" "x86_64" "wasm32"]
@@ -32,7 +30,7 @@ ObjectArchive {
     headers: [Text: Text] = [:]
     needs: [Requirement]
     links: [Text]
-    identity: Text
+    identity: Text = ""
     package: Text
     display: Text
     signatures: Text
@@ -60,9 +58,7 @@ LibraryFile {
         for byte in bytes { data.append(byte) }
     }
 
-    native -> Result<ObjectArchive> = read_native(false)
-
-    read_native(replacing: Bool) -> Result<ObjectArchive> {
+    native -> Result<ObjectArchive> {
         if data.count < OBJECT_MAGIC.size {
             return Err("missing library header")
         }
@@ -82,13 +78,6 @@ LibraryFile {
         }
         at = OBJECT_MAGIC.size
         identity = text?
-        if not universal and identity.starts_with("standalone-1-") {
-            identity = "hl-1-" + identity.part(13, identity.size - 1)
-        }
-        previous = replacing and (identity == "hilen-abi-2" or identity == "hilen-abi-2+indirect")
-        if universal and not previous and identity != LIBRARY_ABI and identity != INDIRECT_ABI {
-            return Err("unsupported library ABI {identity}")
-        }
         package = text?
         display = text?
         signatures = text?
@@ -152,7 +141,7 @@ ObjectArchive {
     save(path: Text) -> Result {
         if file_exists(path) {
             old = LibraryFile { data: read_bytes(path)? at: 0 }
-            known = old.read_native(true)?
+            known = old.native?
             if known.package != package {
                 return Err("{path}: refusing to replace a different library")
             }
@@ -245,9 +234,6 @@ Project {
             }
             if unit.prebuilt {
                 if signatures {
-                    if not unit.legacy_arguments {
-                        return Ok("{INDIRECT_ABI}\n{sources[unit.path]}")
-                    }
                     return Ok(sources[unit.path].clone())
                 }
                 return Ok(interfaces[key].clone())
@@ -316,9 +302,6 @@ Project {
             }
         }
         unit.prebuilt = true
-        unit.legacy_arguments = archive.identity != INDIRECT_ABI
-        apple = identity.starts_with("hl-1-arm64-apple-") or identity == mobile_identity("ios") or identity == mobile_identity("ios-simulator")
-        unit.check_apple_arguments = archive.identity == LIBRARY_ABI and apple
         unit.package = key.clone()
         unit.exports = archive.names.lines
         interfaces[key.clone()] = archive.display
@@ -401,10 +384,7 @@ build_library(project: Project, flags: [Text], native: Text) -> Result<U8> {
     write_runtime(output)?
     names = project.exports.join("\n")
     path = join_path(project.folder, "{project.name}.hllib")
-    archive = ObjectArchive { headers: headers needs: needs links: generated.libraries package: project.name identity: LIBRARY_ABI display: display signatures: signatures names: names }
-    if generated.portable_arguments {
-        archive.identity = INDIRECT_ABI
-    }
+    archive = ObjectArchive { headers: headers needs: needs links: generated.libraries package: project.name display: display signatures: signatures names: names }
     if generated.external_headers {
         flags.insert(0, "-I.headers")
         for flag in project.profiles.debug.flags {

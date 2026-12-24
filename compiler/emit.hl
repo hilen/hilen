@@ -3,7 +3,6 @@ PROGRAM_HEADER = "#include \"program.h\"\n\n"
 
 GeneratedC {
     ownership_rows: [Text] = []
-    portable_arguments: Bool = false
     specializations: Text = ""
     network: Bool = false
     parts: [Text: Text] = [:]
@@ -22,7 +21,6 @@ CTemporary {
 CEmitter {
     certify: Bool = false
     ownership_rows: [Text] = []
-    portable_arguments: Bool = false
     split_templates: Bool = false
     specializations: Text = ""
     project: Text = ""
@@ -186,6 +184,40 @@ CEmitter {
         "{spelled(ty)}_{c_label(name)}"
     }
 
+    heap_option(ty: I64) -> Bool {
+        if program.types[ty].family != "Option" or program.types[ty].fields.count != 1 {
+            return false
+        }
+        inner = program.locals[program.types[ty].fields[0]].ty
+        program.types[inner].family == "Heap" and program.types[inner].heap >= 0
+    }
+
+    case_selector(ty: I64, base: Text) -> Text {
+        if program.types[ty].payloads.is_empty {
+            return base.clone()
+        }
+        if heap_option(ty) {
+            field = program.types[ty].fields[0]
+            return "({base}.f{field} ? OPTION_SOME : OPTION_NONE)"
+        }
+        "{base}.tag"
+    }
+
+    empty_option(ty: I64) -> Text {
+        if heap_option(ty) {
+            return "0"
+        }
+        ".tag = {case_name(ty, 1)}"
+    }
+
+    set_some(ty: I64, dest: Text, value: Text) -> Text {
+        field = program.types[ty].payloads[0][0]
+        if heap_option(ty) {
+            return "{dest}.f{field} = {value};"
+        }
+        "{dest}.tag = {case_name(ty, 0)}; {dest}.f{field} = {value};"
+    }
+
     compact_option(ty: I64) -> Bool {
         if program.types[ty].family != "Option" or program.types[ty].fields.count != 1 {
             return false
@@ -269,6 +301,9 @@ CEmitter {
     }
 
     payload_guard(ty: I64, field: I64, selector: Text) -> Text {
+        if heap_option(ty) {
+            return ""
+        }
         for tag = 0..program.types[ty].payloads.count {
             if program.types[ty].payloads[tag].contains(field) {
                 return "    if ({selector} == {case_name(ty, tag)})\n    "
@@ -379,7 +414,9 @@ CEmitter {
             } else {
                 name.clone()
             }
-            header += "    {label}_Case tag;\n"
+            if not heap_option(ty) {
+                header += "    {label}_Case tag;\n"
+            }
             header += payload_layout(ty)
             fields = []
         } else if fields.is_empty {
@@ -511,10 +548,10 @@ CEmitter {
         result
     }
 
-    library_arguments(f: ProgramFunction) -> Result {
+    library_arguments(f: ProgramFunction) {
         file = f.site.file
         if f.lambda or specialized_function(program, f) or program.files[file].package == "std" {
-            return Ok
+            return
         }
         for param in f.params {
             ty = program.locals[param].ty
@@ -524,17 +561,8 @@ CEmitter {
             if changed(param) or not (wide or (small and f.params.count > 8)) {
                 continue
             }
-            if program.files[file].check_apple_arguments {
-                return Err("rebuild {program.files[file].package} for Apple ARM64: incompatible arguments in {f.name}")
-            }
-            if not program.files[file].legacy_arguments {
-                indirect.insert(param)
-                if program.files[file].package.is_empty {
-                    portable_arguments = true
-                }
-            }
+            indirect.insert(param)
         }
-        Ok
     }
 
     generate -> Result {
@@ -544,7 +572,7 @@ CEmitter {
             symbol = library_symbol(program, id)
             if not symbol.is_empty {
                 f = program.functions[id].clone()
-                library_arguments(f)?
+                library_arguments(f)
                 if project.is_empty and f.receiver < 0 and not f.lambda and not f.asynchronous and f.template < 0 {
                     linked[id] = symbol.clone()
                     for param in f.params {
@@ -748,5 +776,5 @@ emit_build(program: TypedProgram, name: Text, split_templates: Bool, certify: Bo
             emitter.specializations = PROGRAM_HEADER + emitter.specializations
         }
     }
-    Ok(GeneratedC { ownership_rows: emitter.ownership_rows portable_arguments: emitter.portable_arguments specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries header: emitter.header source: emitter.source })
+    Ok(GeneratedC { ownership_rows: emitter.ownership_rows specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries header: emitter.header source: emitter.source })
 }

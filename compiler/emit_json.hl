@@ -79,11 +79,11 @@ CEmitter {
             }
             source += "    Text text = {symbol_name(method)}({arg});\n    h_extend(&j->out, text.bytes, text.size);\n    {helper("drop", TEXT_TYPE)}(text);\n"
         } else if item.heap >= 0 {
-            source += "    j_write{item.heap}(j, *({type_name(item.heap)}*)v->data);\n"
+            source += "    j_write{item.heap}(j, *({type_name(item.heap)}*)(v + 1));\n"
         } else if item.family == "Option" {
             field = item.fields[0]
             inner = program.locals[field].ty
-            source += "    if (v.tag == {case_name(ty, 1)}) j_put(j, \"null\"); else j_write{inner}(j, v.f{field});\n"
+            source += "    if ({case_selector(ty, "v")} == {case_name(ty, 1)}) j_put(j, \"null\"); else j_write{inner}(j, v.f{field});\n"
         } else if item.element >= 0 {
             source += "    bool first = true;\n    size_t path = j->path.size;\n    j_open(j, \"[\");\n"
             source += "    for (int64_t i = 0; i < v->count; i++) \{\n        j_item(j, &first);\n        j_index(j, i);\n"
@@ -110,7 +110,7 @@ CEmitter {
                 path = field_path(ty, field)
                 optional = program.types[inner].family == "Option"
                 if optional {
-                    source += "    if (v.{path}.tag == {case_name(inner, 0)}) \{\n"
+                    source += "    if ({case_selector(inner, "v.{path}")} == {case_name(inner, 0)}) \{\n"
                 }
                 source += "    j_item(j, &first);\n    j_key(j, \"{local.name}\");\n    j_field(j, \"{local.name}\");\n"
                 source += "    j_write{inner}(j, v.{path});\n    j->path.size = path;\n"

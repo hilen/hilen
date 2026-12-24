@@ -85,7 +85,7 @@ CEmitter {
                 source += "    if (value.state) value.state->refs++;\n"
             }
         } else if program.types[ty].heap >= 0 {
-            heap_lifetime(ty, drop)
+            heap_drop(ty)
         } else if program.types[ty].shared >= 0 {
             shared_lifetime(ty, drop)
         } else if item >= 0 or mapped >= 0 {
@@ -187,11 +187,7 @@ CEmitter {
             print_value(item, "(({element}*)value->data)[i]", true, "stream")
             source += "    }\n    h_char(']', stream);\n"
         } else if not program.types[ty].variants.is_empty {
-            selector = if program.types[ty].payloads.is_empty {
-                "value"
-            } else {
-                "value.tag"
-            }
+            selector = case_selector(ty, "value")
             source += "    switch ({selector}) \{\n"
             for i = 0..program.types[ty].variants.count {
                 tag = case_name(ty, i)

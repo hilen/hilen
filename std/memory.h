@@ -7,6 +7,22 @@
 
 extern _Atomic int64_t hilen_live;
 extern _Atomic int64_t hilen_clones;
+extern bool hilen_count_heaps;
+
+typedef struct HHeap {
+    uint32_t strong;
+    uint32_t weak;
+    uint32_t readers;
+    bool changing;
+    bool alive;
+    bool pooled;
+    bool counted;
+} HHeap;
+
+static_assert(sizeof(HHeap) == 16);
+
+HILEN_CALL HHeap *hilen_heap_alloc(size_t size);
+HILEN_CALL void hilen_heap_free(HHeap *heap);
 
 typedef struct HilenFailureHandler {
     void *context;

@@ -14,12 +14,12 @@ CEmitter {
         }
         checks: [Text] = []
         if not program.types[ty].payloads.is_empty {
-            checks.append("{first}.tag == {second}.tag")
+            checks.append("{case_selector(ty, first)} == {case_selector(ty, second)}")
             for tag = 0..program.types[ty].payloads.count {
                 for field in program.types[ty].payloads[tag] {
                     inner = program.locals[field].ty
                     equal = same_key(inner, "{first}.f{field}", "{second}.f{field}")
-                    checks.append("({first}.tag != {case_name(ty, tag)} || ({equal}))")
+                    checks.append("({case_selector(ty, first)} != {case_name(ty, tag)} || ({equal}))")
                 }
             }
             return checks.join(" && ")
@@ -137,16 +137,10 @@ CEmitter {
         if expr.target == -2 {
             source += "    bool t{id} = pair{id} != NULL;\n"
         } else {
-            some = case_name(expr.ty, 0)
-            none = case_name(expr.ty, 1)
-            name = type_name(expr.ty)
-            field = program.types[expr.ty].payloads[0][0]
-            source += "    {name} t{id} = \{.tag = {none}};\n    if (pair{id}) \{\n"
-            source += "        t{id}.tag = {some};\n        t{id}.f{field} = pair{id}->value;\n"
+            array_option(id, expr.ty, "pair{id}", "pair{id}->value")
             if owning.contains(expr.ty) {
                 source += "        {helper("retain", expr.ty)}(t{id});\n"
             }
-            source += "    }\n"
         }
         Ok
     }

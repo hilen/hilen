@@ -1,0 +1,9 @@
+stretch tree of depth 18	 check: 524287
+131072	 trees of depth 4	 check: 4063232
+32768	 trees of depth 6	 check: 4161536
+8192	 trees of depth 8	 check: 4186112
+2048	 trees of depth 10	 check: 4192256
+512	 trees of depth 12	 check: 4193792
+128	 trees of depth 14	 check: 4194176
+32	 trees of depth 16	 check: 4194272
+long lived tree of depth 17	 check: 262143

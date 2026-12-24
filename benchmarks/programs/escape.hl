@@ -1,0 +1,16 @@
+main {
+    count = I64(args[0].number!)
+    line = ""
+    parts = ["a" "7" "b" "," " " "2" "ė" "\""]
+    for i = 0..count {
+        line = ""
+        for j = 0..80 {
+            piece = parts[(i + j) % parts.count]
+            if piece == "\"" {
+                line += "\""
+            }
+            line += piece
+        }
+        print(line)
+    }
+}

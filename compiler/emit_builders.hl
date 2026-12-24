@@ -7,14 +7,11 @@ CEmitter {
             arg = expr.args[1]
             value(arg)?
             ty = program.locals[slot].ty
-            label = type_name(ty)
-            tag = case_name(ty, 0)
-            field = program.types[ty].payloads[0][0]
             source += line
             if owning.contains(ty) {
                 source += "    {helper("drop", ty)}({base}.f{slot});\n"
             }
-            source += "    {base}.f{slot} = ({label})\{.tag = {tag}, .f{field} = t{arg}};\n"
+            source += "    {set_some(ty, "{base}.f{slot}", "t{arg}")}\n"
             return Ok
         }
         owner = draft.builder
@@ -27,7 +24,9 @@ CEmitter {
             if payload {
                 fields = program.types[owner].payloads[draft.builder_case].clone()
                 tag = case_name(owner, draft.builder_case)
-                values.append(".tag = {tag}")
+                if not heap_option(owner) {
+                    values.append(".tag = {tag}")
+                }
             }
         }
         for i = 0..fields.count {
@@ -37,12 +36,11 @@ CEmitter {
             ty = program.locals[slot].ty
             tag = case_name(ty, 0)
             part = program.types[ty].payloads[0][0]
-            set = "{base}.f{slot}.tag == {tag}"
+            set = "{case_selector(ty, "{base}.f{slot}")} == {tag}"
             content = "{base}.f{slot}.f{part}"
             if program.types[inner].family == "Option" {
-                empty = case_name(inner, 1)
                 label = type_name(inner)
-                content = "({set} ? {content} : ({label})\{.tag = {empty}})"
+                content = "({set} ? {content} : ({label})\{{empty_option(inner)}})"
             } else {
                 checks.append(set)
             }

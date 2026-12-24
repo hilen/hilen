@@ -295,12 +295,11 @@ also passed on Windows and in the mobile debug files.
 ## Stable ABI
 
 The application binary interface, or ABI, defines how separately compiled
-code calls functions and shares values. The universal archive reader accepts
-`hilen-abi-3` and `hilen-abi-3+indirect`. Rebuild older archives from
-source to use the shared array and text layouts. The second form
-passes affected wide and small arguments indirectly. Dependencies compare
-compiler signatures. These checks do not establish compatibility between
-released compiler versions.
+code calls functions and shares values. Universal archives carry no ABI
+version requirement. The compiler uses one calling convention and checks
+dependency signatures. Rebuild libraries and applications together when
+the memory layout or calling convention changes. Compatibility across
+compiler versions is a future goal.
 
 - [ ] Define the supported compiler versions and compatibility period.
   Separate a change to the archive format from a change to calling rules,
@@ -354,7 +353,7 @@ released compiler versions.
   folders. Remove a side file only once its replacement passes the operation
   tests above.
 - [ ] Keep the compiler and the sibling registry's `bundle.hl` and
-  `upload.hl` in agreement on accepted formats, ABI tags, object validation,
+  `upload.hl` in agreement on accepted formats, object validation,
   sizes, hashes and duplicate handling. Test the registry's pinned Hilen
   checkout as well as the sibling checkout used for local builds.
 - [ ] Decide how public generics work in binary-only packages. The current

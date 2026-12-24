@@ -22,6 +22,14 @@ static bool hilen_valid_utf8(const Array *bytes) {
     const uint8_t *data = bytes->data;
     int64_t at = 0;
     while (at < bytes->count) {
+        if (bytes->count - at >= 8) {
+            uint64_t word = 0;
+            memcpy(&word, data + at, sizeof word);
+            if (!(word & UINT64_C(0x8080808080808080))) {
+                at += 8;
+                continue;
+            }
+        }
         uint8_t first = data[at++];
         if (first < 0x80) {
             continue;

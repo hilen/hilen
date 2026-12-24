@@ -151,10 +151,7 @@ CEmitter {
             path = subject.clone()
             for field in step.path { path += ".f{field}" }
             if step.tag >= 0 {
-                if not program.types[step.owner].payloads.is_empty {
-                    path += ".tag"
-                }
-                tests.append("{path} == {case_name(step.owner, step.tag)}")
+                tests.append("{case_selector(step.owner, path)} == {case_name(step.owner, step.tag)}")
             } else {
                 local = step.local
                 ty = step.owner

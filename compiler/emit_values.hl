@@ -95,7 +95,7 @@ CEmitter {
                 path = file_name(program.files[location.file].path.clone())
                 problem = "{path}:{location.pos.line}:{location.pos.column}: `get` reads the field `{position}` of `{name}.{label}`, but the value is another case\n"
                 message = c_quoted(problem)
-                source += "    if ({text}.tag != {tag}) \{ h_string({message}, H_ERR); hl_exit(1); }\n"
+                source += "    if ({case_selector(owner, text)} != {tag}) \{ h_string({message}, H_ERR); hl_exit(1); }\n"
             }
             if program.expressions[base].kind == SyntaxKind.Variable and indirect.contains(program.expressions[base].target) {
                 return Ok("{local_symbol(program.expressions[base].target)}->{field_path(program.expressions[base].ty, field)}")
@@ -448,7 +448,7 @@ CEmitter {
             hold(subject, false)
             value(fallback)?
             hold(fallback, false)
-            source += "{line}    {ty} t{id} = t{subject}.tag == {tag} ? t{subject}.f{field} : t{fallback};\n"
+            source += "{line}    {ty} t{id} = {case_selector(owner, "t{subject}")} == {tag} ? t{subject}.f{field} : t{fallback};\n"
             if owning.contains(expr.ty) {
                 source += "    {helper("retain", expr.ty)}(t{id});\n"
             }
@@ -464,10 +464,7 @@ CEmitter {
             base = place(expr.args[0])?
             owner = program.expressions[expr.args[0]].ty
             tag = case_name(owner, expr.fields[0])
-            if not program.types[owner].payloads.is_empty {
-                base += ".tag"
-            }
-            source += "{line}    bool t{id} = {base} == {tag};\n"
+            source += "{line}    bool t{id} = {case_selector(owner, base)} == {tag};\n"
             return Ok
         }
         if expr.kind == SyntaxKind.Branch {
@@ -501,14 +498,21 @@ CEmitter {
             Fresh {
                 text = "({ty})\{0}"
                 if program.types[expr.ty].family == "Option" {
-                    none = case_name(expr.ty, 1)
-                    text = "({ty})\{.tag = {none}}"
+                    text = "({ty})\{{empty_option(expr.ty)}}"
                 }
             }
             Interpolated { return interpolation(id, expr, line) }
             CaseValue {
                 tag = case_name(expr.ty, expr.target)
-                if compact.contains(expr.ty) {
+                if heap_option(expr.ty) {
+                    text = "({ty})\{0}"
+                    if not expr.args.is_empty {
+                        arg = expr.args[0]
+                        value(arg)?
+                        hold(arg, true)
+                        text = "({ty})\{.f{program.types[expr.ty].fields[0]} = t{arg}}"
+                    }
+                } else if compact.contains(expr.ty) {
                     if expr.args.is_empty {
                         inner = program.locals[program.types[expr.ty].fields[0]].ty
                         text = "{program.types[inner].variants.count}"

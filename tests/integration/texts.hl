@@ -152,6 +152,75 @@ test a_letter_in_single_quotes_has_1_byte {
     `#)
 }
 
+test text_buffer_reset_and_single_byte_append {
+    source = `main {
+        line = ""
+        for i = 0..3 {
+            line = ""
+            print(line.size)
+            for n = 0..65 {
+                line += "a"
+            }
+            line += "ė"
+            line += line.part(0, 0)
+            print(line.size)
+            print(line.part(65, 67))
+        }
+        short = "x".clone()
+        short += short
+        print(short)
+    }`
+    freed(source.clone(), `0
+    68
+    ėa
+    0
+    68
+    ėa
+    0
+    68
+    ėa
+    xx
+    `)
+    expect(generated_c(source).contains("h_clear_text("))
+}
+
+test text_buffer_reset_preserves_shared_words {
+    freed(`main {
+        line = ""
+        for i = 0..2 {
+            line += "one two"
+            words = line.words
+            line = ""
+            line += "x"
+            print(words)
+            print(line)
+            line = ""
+        }
+    }`, `["one" "two"]
+    x
+    ["one" "two"]
+    x
+    `)
+}
+
+test text_buffer_checks_utf8_across_word_boundaries {
+    freed(`main {
+        for i = 0..17 {
+            bytes = "0123456789abcdefg".bytes
+            bytes[i] = 255
+            Text.from_bytes(bytes) {
+                Ok(_) print("invalid byte accepted")
+                Err(_) {}
+            }
+        }
+        word = "1234567ė123456789012345🍐"
+        print(Text.from_bytes(word.bytes)? == word)
+        print(Text.from_bytes([65 66 67 68 69 70 71 72 226 130]))
+    }`, `true
+    Err("invalid UTF-8")
+    `)
+}
+
 test a_text_grows_by_plus_equals_and_a_clone_stays {
     freed(`Log {
         lines: Text

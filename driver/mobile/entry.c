@@ -30,6 +30,7 @@ int hilen_mobile_run(const char *folder, int workers, int diagnostics) {
     if (!errors) { fclose(output); return -1; }
     setvbuf(output, NULL, _IOLBF, 0);
     setvbuf(errors, NULL, _IONBF, 0);
+    hilen_count_heaps = diagnostics != 0;
     int status = hilen_mobile_main();
     if (diagnostics) fprintf(errors, "lists left: %lld\n", (long long)hilen_live);
     fflush(output);

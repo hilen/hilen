@@ -1,0 +1,15 @@
+main {
+    count = I64(args[0].number!)
+    line = args[1].clone()
+    text = ""
+    for i = 0..1024 {
+        text += line
+    }
+    bytes = text.bytes
+    total = 0
+    for i = 0..count {
+        decoded = Text.from_bytes(bytes)?
+        total += decoded.size
+    }
+    print(total)
+}

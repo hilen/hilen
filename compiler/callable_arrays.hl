@@ -135,8 +135,7 @@ CEmitter {
         } else {
             find = expr.target == ARRAY_PREDICATE
             if find {
-                none = case_name(expr.ty, 1)
-                source += "    {result_ty} t{id} = \{.tag = {none}};\n"
+                source += "    {result_ty} t{id} = \{{empty_option(expr.ty)}};\n"
             } else {
                 source += "    Array *t{id} = h_array();\n"
             }
@@ -145,13 +144,11 @@ CEmitter {
             source += "        {item} h_input = (({item}*){base}->data)[h_i];\n        {output} h_result;\n"
             source += "        {f}.invoke({f}.state, (void*[])\{&h_input}, &h_result);\n"
             if find {
-                some = case_name(expr.ty, 0)
-                field = program.types[expr.ty].fields[0]
                 source += "        if (h_result) \{\n"
                 if owning.contains(element) {
                     source += "            {helper("retain", element)}(h_input);\n"
                 }
-                source += "            t{id}.tag = {some};\n            t{id}.f{field} = h_input;\n            break;\n        }\n"
+                source += "            {set_some(expr.ty, "t{id}", "h_input")}\n            break;\n        }\n"
             } else {
                 source += "        h_append(t{id}, &h_result, sizeof h_result);\n"
             }

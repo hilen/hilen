@@ -21,39 +21,22 @@ CEmitter {
             }
             if changed(program.functions[expr.target].params[i]) {
                 source += "    heap{id}->changing = {enter};\n"
+            } else if enter {
+                source += "    h_heap_increment(&heap{id}->readers);\n"
             } else {
-                op = if enter {
-                    "++"
-                } else {
-                    "--"
-                }
-                source += "    heap{id}->readers{op};\n"
+                source += "    heap{id}->readers--;\n"
             }
         }
     }
 
-    heap_lifetime(ty: I64, drop: Bool) {
-        weak = program.types[ty].family == "Weak"
-        count = if weak {
-            "weak"
-        } else {
-            "strong"
+    heap_drop(ty: I64) {
+        inner = program.types[ty].heap
+        source += "    if (!value || --value->strong) return;\n"
+        if owning.contains(inner) {
+            name = type_name(inner)
+            source += "    if (value->alive) {helper("drop", inner)}(*({name}*)(value + 1));\n"
         }
-        if not drop {
-            source += "    if (value) value->{count}++;\n"
-            return
-        }
-        source += "    if (!value) return;\n"
-        if not weak {
-            inner = program.types[ty].heap
-            source += "    if (--value->strong) return;\n    if (value->data) \{\n"
-            if owning.contains(inner) {
-                name = type_name(inner)
-                source += "        {helper("drop", inner)}(*({name}*)value->data);\n"
-            }
-            source += "        hl_free(value->data);\n        value->data = NULL;\n    }\n"
-        }
-        source += "    if (!--value->weak) \{ hl_free(value); hilen_live--; }\n"
+        source += "    value->alive = false;\n    h_drop_weak(value);\n"
     }
 
     custom_lifetime(ty: I64, drop: Bool) {
@@ -78,13 +61,13 @@ CEmitter {
     heap_print(ty: I64) {
         title = program.types[ty].name.clone()
         if program.types[ty].family == "Weak" {
-            source += "    h_string(value && value->data ? \"{title}\" : \"{title} empty\", stream);\n"
+            source += "    h_string(value && value->alive ? \"{title}\" : \"{title} empty\", stream);\n"
             return
         }
         inner = program.types[ty].heap
         name = type_name(inner)
         source += "    h_string(\"{title} \{\", stream);\n"
-        source += "    {name} item = *({name}*)value->data;\n"
+        source += "    {name} item = *({name}*)(value + 1);\n"
         fields = program.types[inner].fields.clone()
         if program.text_method(inner) >= 0 {
             source += "    h_char(' ', stream);\n"
@@ -121,7 +104,7 @@ CEmitter {
         value(arg)?
         source += line
         if op == HEAP_NEW {
-            source += "    HHeap *t{id} = h_heap(&t{arg}, sizeof t{arg});\n"
+            source += "    HHeap *t{id} = h_heap(&t{arg}, sizeof t{arg}, alignof(typeof(t{arg})));\n"
             return Ok
         }
         owner = program.expressions[arg].ty
@@ -131,19 +114,19 @@ CEmitter {
             hold(arg, false)
             return Ok
         } else if op == HEAP_ALIVE {
-            source += "    bool t{id} = t{arg} && t{arg}->data;\n"
+            source += "    bool t{id} = t{arg} && t{arg}->alive;\n"
         } else if op == HEAP_GET {
             ty = type_name(inner)
-            array_option(id, expr.ty, "t{arg} && t{arg}->data", "*({ty}*)t{arg}->data")
+            array_option(id, expr.ty, "t{arg} && t{arg}->alive", "*({ty}*)(t{arg} + 1)")
             if owning.contains(inner) {
                 field = program.types[expr.ty].fields[0]
-                source += "    if (t{arg} && t{arg}->data) {helper("retain", inner)}(t{id}.f{field});\n"
+                source += "    if (t{arg} && t{arg}->alive) {helper("retain", inner)}(t{id}.f{field});\n"
             }
         } else if op == HEAP_TAKE {
             ty = type_name(inner)
             name = c_quoted(program.types[inner].name)
             source += "    {ty} t{id} = *({ty}*)h_heap_access(t{arg}, {name}, true);\n"
-            source += "    hl_free(t{arg}->data);\n    t{arg}->data = NULL;\n"
+            source += "    t{arg}->alive = false;\n"
         }
         release(arg)
         Ok

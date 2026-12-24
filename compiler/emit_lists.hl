@@ -1,11 +1,8 @@
 CEmitter {
     array_option(id: I64, ty: I64, found: Text, item: Text) {
-        some = case_name(ty, 0)
-        none = case_name(ty, 1)
         result = type_name(ty)
-        field = program.types[ty].payloads[0][0]
-        source += "    {result} t{id} = \{.tag = {none}};\n    if ({found}) \{\n"
-        source += "        t{id}.tag = {some};\n        t{id}.f{field} = {item};\n    }\n"
+        source += "    {result} t{id} = \{{empty_option(ty)}};\n    if ({found}) \{\n"
+        source += "        {set_some(ty, "t{id}", item)}\n    }\n"
     }
 
     sorted_array(id: I64, ty: I64, element: I64, base: Text) {

@@ -1,7 +1,9 @@
 # The speed of Hilen code
 
-- Now: [the benchmarks](../../benchmarks/README.md) compare Hilen with C, C++,
-  Swift and Go on 5 tests. Where the time of Hilen goes is not profiled.
-- Needed: a profile of the test where Hilen is furthest behind, and the fix it
-  points to.
-- Blocks: nothing.
+[The benchmarks](../../benchmarks/README.md) compare Hilen with C, C++,
+Rust, Go and two C# builds. Swift is optional.
+
+Use [compare.py](../../benchmarks/compare.py) to measure compiler changes
+on unchanged inputs. Check the output first. Report ordinary workloads
+separately from language rankings. Profile the program before changing
+an algorithm or the runtime.

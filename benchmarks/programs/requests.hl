@@ -1,0 +1,45 @@
+Request {
+    id: I64
+    cost: I64
+    done: Bool
+}
+
+finish Weak<Request> {
+    a.done = true
+}
+
+process(batch: I64, batches: I64) -> I64 {
+    pending: [Heap<Request>] = []
+    pending.reserve(batch)
+    total = 0
+    for i = 0..batches {
+        for j = 0..batch {
+            id = i * batch + j
+            pending.append(Heap.new(Request { id: id cost: id % 97 done: false }))
+        }
+        while not pending.is_empty {
+            request = pending.pop()!
+            finish(request)
+            if request.done {
+                total += request.cost
+            }
+        }
+    }
+    total
+}
+
+worker I64 -> I64 = process(1, a)
+
+main {
+    batch = I64(args[0].number!)
+    batches = I64(args[1].number!)
+    if batch == 0 {
+        first = Thread.spawn(batches, worker)
+        second = Thread.spawn(batches, worker)
+        third = Thread.spawn(batches, worker)
+        fourth = Thread.spawn(batches, worker)
+        print(first.join + second.join + third.join + fourth.join)
+    } else {
+        print(process(batch, batches))
+    }
+}

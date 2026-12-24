@@ -1,33 +1,34 @@
 WIDTH: I64 = 60
+LINES: I64 = 100
 IM: I64 = 139968
-IA: I64 = 3877
-IC: I64 = 29573
+IA: U32 = 3877
+IC: U32 = 29573
 
 ALU = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
 
-Table {
-    letters: [Text]
-    sums: [F64]
-}
-
-table(letters: [Text], chances: [F64]) -> Table {
-    sums: [F64] = []
-    total = 0.0
-    for chance in chances {
-        total += chance
-        sums.append(total)
+table(letters: Text, chances: [F64]) -> [U8] {
+    lookup: [U8] = []
+    lookup.reserve(IM)
+    k = 0
+    total = chances[0]
+    for i = 0..IM {
+        while F64(i) / F64(IM) > total and k + 1 < chances.count {
+            k++
+            total += chances[k]
+        }
+        lookup.append(letters.byte(k))
     }
-    Table { letters: letters sums: sums }
+    lookup
 }
 
 Random {
-    last: I64
+    last: U32
 }
 
 Random {
-    next -> F64 {
-        last = (last * IA + IC) % IM
-        F64(last) / F64(IM)
+    next {
+        last = (last * IA + IC) % U32(IM)
+        I64(last)
     }
 }
 
@@ -36,6 +37,21 @@ repeat_fasta(text: Text, count: I64) {
     twice = text + text
     at = 0
     left = count
+    block_size = size * WIDTH
+    if left >= block_size {
+        block = ""
+        for i = 0..size {
+            if i > 0 {
+                block += "\n"
+            }
+            block += twice.part(at, at + WIDTH - 1)
+            at = (at + WIDTH) % size
+        }
+        while left >= block_size {
+            print(block)
+            left = left - block_size
+        }
+    }
     while left > 0 {
         line = min(WIDTH, left)
         print(twice.part(at, at + line - 1))
@@ -47,42 +63,46 @@ repeat_fasta(text: Text, count: I64) {
     }
 }
 
-random_fasta(random: Random, table: Table, count: I64) -> Random {
-    last = table.sums.count - 1
+random_fasta(random: Random, lookup: [U8], count: I64) -> Result<Random> {
+    buffer: [U8] = []
+    buffer.reserve((WIDTH + 1) * LINES)
+    for i = 0..(WIDTH + 1) * LINES {
+        buffer.append('\n')
+    }
     left = count
     while left > 0 {
-        line = min(WIDTH, left)
-        out = ""
-        for i = 1..=line {
-            r = random.next
-            for k = 0..=last {
-                if table.sums[k] >= r {
-                    out += table.letters[k]
-                    break
-                }
+        used = 0
+        for i = 0..LINES {
+            line = min(WIDTH, left)
+            for j = 0..line {
+                buffer[used + j] = lookup[random.next]
+            }
+            used += line + 1
+            left = left - line
+            if left == 0 {
+                break
             }
         }
-        print(out)
-        left = left - line
+        print(Text.from_bytes(buffer.slice(0, used - 2))?)
     }
-    random
+    Ok(random)
 }
 
 main {
     n = I64(args[0].number!)
     iub = table(
-        ["a" "c" "g" "t" "B" "D" "H" "K" "M" "N" "R" "S" "V" "W" "Y"],
+        "acgtBDHKMNRSVWY",
         [0.27 0.12 0.12 0.27 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02]
     )
     homo = table(
-        ["a" "c" "g" "t"],
+        "acgt",
         [0.3029549426680 0.1979883004921 0.1975473066391 0.3015094502008]
     )
     print(">ONE Homo sapiens alu")
     repeat_fasta(ALU, 2 * n)
     random = Random { last: 42 }
     print(">TWO IUB ambiguity codes")
-    random = random_fasta(random, iub, 3 * n)
+    random = random_fasta(random, iub, 3 * n)?
     print(">THREE Homo sapiens frequency")
-    random_fasta(random, homo, 5 * n);
+    random_fasta(random, homo, 5 * n)?;
 }

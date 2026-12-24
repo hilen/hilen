@@ -174,11 +174,7 @@ CEmitter {
             }
         }
         if simple {
-            selector = if program.types[owner].payloads.is_empty {
-                read.clone()
-            } else {
-                "{read}.tag"
-            }
+            selector = case_selector(owner, read)
             source += "    switch ({selector}) \{\n"
             enter_switch(1)
             for i = 0..expr.tags.count {

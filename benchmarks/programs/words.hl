@@ -1,0 +1,13 @@
+main {
+    count = I64(args[0].number!)
+    text = read_file(args[1])?
+    total = 0
+    for i = 0..count {
+        counts: [Text: I64] = [:]
+        for word in text.words {
+            counts[word.clone()] = counts.get(word).value_or(0) + 1
+        }
+        total += counts.count + counts.get("if").value_or(0)
+    }
+    print(total)
+}

@@ -1,3 +1,144 @@
+test heap_pool_reuses_slots_only_after_the_last_weak_reference {
+    freed(`Item { n: I64 }
+    exercise I64 -> Bool {
+        items: [Heap<Item>] = []
+        expired: [Weak<Item>] = []
+        for i = 0..a {
+            items.append(Heap.new(Item { n: i }))
+        }
+        for i = 0..a {
+            if i % 2 == 0 {
+                expired.append(items[i].weak)
+            }
+            items[i] = Heap.new(Item { n: i + 1 })
+        }
+        for w in expired {
+            if w.alive {
+                return false
+            }
+        }
+        for i = 0..a {
+            if items[i].n != i + 1 {
+                return false
+            }
+        }
+        true
+    }
+
+    main {
+        one = Thread.spawn(8192, exercise)
+        two = Thread.spawn(6000, exercise)
+        print(one.join)
+        print(two.join)
+        print(exercise(9000))
+    }
+    `, `true
+    true
+    true
+    `)
+}
+
+test heap_pool_large_values_expire_after_take {
+    freed(`Wide { x: I128 y: I128 }
+    Four { w: Wide x: Wide y: Wide z: Wide }
+    Large { w: Four x: Four y: Four z: Four }
+    main {
+        point = Wide { x: 42 y: 7 }
+        row = Four { w: point x: point y: point z: point }
+        big = Heap.new(Large { w: row x: row y: row z: row })
+        weak = big.weak
+        value = big.take()
+        print(value.z.z.x)
+        print(weak.alive)
+    }
+    `, `42
+    false
+    `)
+}
+
+test heap_option_uses_only_the_owner_pointer {
+    c = generated_c(`Node { next: Heap<Node>? }
+    main {
+        node = Heap.new(Node { next: None })
+        print(node.next)
+    }`)
+    expect(c.contains("Option_Heap_Node"))
+    expect(not c.contains("Option_Case tag;"))
+    expect(not c.contains("hl_free(value->data)"))
+}
+
+test heap_builder_keeps_a_wide_value_and_an_absent_child {
+    freed(`Value { number: I128 }
+    Pair { first: Heap<Value> second: Heap<Value>? }
+    main {
+        Pair.type {
+            Struct(info) {
+                draft = info.builder
+                draft.set(info.fields[0], Heap.new(Value { number: 123 }))
+                pair = draft.build else { return }
+                print(pair.first.number)
+                print(pair.second)
+            }
+            _ {}
+        }
+    }
+    `, `123
+    None
+    `)
+}
+
+test heap_option_collections_and_propagation {
+    freed(`Node { n: I64 }
+    maybe Bool -> Heap<Node>? = if a { Some(Heap.new(Node { n: 7 })) } else { None }
+    forward Bool -> Heap<Node>? = Some(maybe(a)?)
+    main {
+        print(forward(false))
+        nodes = [forward(true)!]
+        nodes.find(a.n == 7) {
+            Some(node) print(node.n)
+            None print("missing")
+        }
+        print(nodes.find(a.n == 9))
+        by_name = ["a": Heap.new(Node { n: 8 })]
+        print(by_name.get("a")!.n)
+        print(by_name.get("b"))
+        print(nodes.pop()!.n)
+        print(nodes.pop())
+    }
+    `, `None
+    7
+    None
+    8
+    None
+    7
+    None
+    `)
+}
+
+test heap_option_json_and_expired_weak {
+    freed(`Node { name: Text next: Heap<Node>? }
+    main {
+        node = Node { name: "root" next: Heap.new(Node { name: "leaf" next: None }) }
+        text = json(node)
+        back: Node = from_json(text)?
+        print(json(back) == text)
+        child = back.next else { return }
+        weak = child.weak
+        leaf = child.take()
+        print(weak.alive)
+        print(leaf.name)
+        print(leaf.next)
+        empty: Weak<Node>? = Some(Weak.empty)
+        print(empty)
+    }
+    `, `true
+    false
+    leaf
+    None
+    Some(Weak<Node> empty)
+    `)
+}
+
 test a_heap_is_read_and_changed_where_it_is {
     freed(`Point {
         x: F64

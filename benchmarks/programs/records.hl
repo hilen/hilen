@@ -1,0 +1,20 @@
+Record {
+    id: I64
+    name: Text
+    active: Bool
+    tags: [Text]
+}
+
+main {
+    count = I64(args[0].number!)
+    total = 0
+    for i = 0..count {
+        record = Record { id: i name: "Anne \"A\" Žemė" active: i % 2 == 0 tags: ["red" "blue"] }
+        text = json(record)
+        decoded: Record = from_json(text)?
+        if decoded.active {
+            total += decoded.id + decoded.name.size + decoded.tags.count
+        }
+    }
+    print(total)
+}

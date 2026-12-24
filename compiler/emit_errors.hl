@@ -2,7 +2,7 @@ CEmitter {
     propagate(id: I64, expr: ProgramExpr, arg: I64, line: Text) {
         owner = program.expressions[arg].ty
         error = case_name(owner, 1)
-        source += "{line}    if (t{arg}.tag == {error}) \{\n"
+        source += "{line}    if ({case_selector(owner, "t{arg}")} == {error}) \{\n"
         i = pending.count
         while i > 0 {
             i = i - 1
@@ -48,9 +48,8 @@ CEmitter {
             source += "    hl_exit(1);\n"
         } else {
             result = program.functions[expr.target].result
-            tag = case_name(result, 1)
             ty = type_name(result)
-            source += "    return ({ty})\{.tag = {tag}"
+            source += "    return ({ty})\{{empty_option(result)}"
             if not fields.is_empty {
                 dest = program.types[result].payloads[1][0]
                 source += ", .f{dest} = t{arg}.f{fields[0]}"

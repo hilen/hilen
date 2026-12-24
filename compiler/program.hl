@@ -11,8 +11,6 @@ SourceUnit {
     explicit_std: Bool = false
     modules: [Text] = []
     prebuilt: Bool = false
-    legacy_arguments: Bool = false
-    check_apple_arguments: Bool = false
     path: Text
     tree: SyntaxTree
     package: Text = ""

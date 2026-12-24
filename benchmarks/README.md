@@ -1,51 +1,77 @@
 # Benchmarks
 
-Hilen against C, C++, Swift and Go on 5 tests of
+Compare Hilen, C, C++, Rust, Go and C# on five tests from
 [The Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/).
-Each test folder holds 1 program per language and `expected.txt`, the output
-the site gives for the small size.
+C# runs under .NET and as a native executable. Swift is optional.
 
 ## Run
 
-Start a run only when the user asks for one.
-
-Build the compiler first. Run the benchmarks on the same builder.
+Start a run only when the user asks for one. On a Linux builder with Nix,
+[shell.nix](shell.nix) builds the compiler from the checkout and provides
+the tools for the default languages. Native .NET builds need access to
+the runtime packages.
 
 ```sh
-far make driver
-far 'cd benchmarks && ./run.py'
-far 'cd benchmarks && ./run.py nbody fasta'
+far 'cd benchmarks && nix-shell --run "./run.py --check"'
+far 'cd benchmarks && nix-shell --run "./run.py --quick --save target/first"'
+far 'cd benchmarks && nix-shell --run "./run.py --quick --compare target/first"'
 ```
 
-Use `./run.py --check` to verify the small outputs without timing the programs.
+Without Nix, build the compiler with `make driver` first. The default is
+`target/self-host/hl`. Set `HILEN_TEST_COMPILER` to select another executable.
+Use uv with Python 3.14 and install the compilers for the selected languages.
+Rust uses the toolchain in [rust-toolchain.toml](rust-toolchain.toml).
+C# uses .NET 10.
 
-The full run builds every program, then runs each one at the small size and compares
-its output with `expected.txt`. A wrong output stops it before any timing.
-Then it runs each program 3 times at the official size, with its output sent
-to `/dev/null`, and prints the best time, the CPU time of that run and the
-load of the machine when the program started.
+Pass test names to select tests. Repeat `--language` to select languages.
+Use `--check` for small inputs or `--check-full` for small and official inputs
+without timing. A timed run checks small and timed outputs first. For large
+FASTA output, the fixture holds the SHA-256 digest.
 
-The runner uses `target/self-host/hl` from `make driver`.
-The builder also needs clang, swiftc, go and uv.
+The default uses official inputs. `--quick` uses the shorter inputs below.
+Each round starts a fresh process for each program in shuffled order.
+Two warmup rounds precede ten measured rounds. Results include startup and
+exclude compilation. Timed output goes to `/dev/null`.
+
+Each run saves the environment, build commands, binary sizes, raw measurements,
+a summary and an HTML report. The summary gives median elapsed time, median
+absolute deviation, processor time and peak resident memory. `--report DIR`
+reads a saved run. Comparisons match the test, size and language.
+
+## Compare compilers
+
+[compare.py](compare.py) builds the same source with both compilers and
+checks that the outputs match before timing. Use the same builder for both.
+The default includes the five tests and [ordinary workloads](programs).
+Use `--source` for one Hilen file or `--executables` for two existing programs.
+Program arguments come last. Programs run from the benchmarks folder.
+
+```sh
+./compare.py /path/to/old/hl /path/to/new/hl --save target/comparison
+./compare.py /path/to/old/hl /path/to/new/hl --save target/one --source programs/records.hl 50000
+```
+
+A cross-language score compares these implementations. Algorithms differ.
+For example, Hilen and C use a lookup table in FASTA. To measure a compiler
+change separately from a rewrite, use the same source on both sides.
 
 ## The tests
 
-| test          | what it works on                     | small | official |
-| ------------- | ------------------------------------ | ----- | -------- |
-| binarytrees   | many small heap values made and freed | 10    | 21       |
-| spectralnorm  | real numbers in arrays               | 100   | 5500     |
-| nbody         | real numbers in an array of structs  | 1000  | 50000000 |
-| fannkuchredux | whole numbers in small arrays        | 7     | 12       |
-| fasta         | whole numbers and text output        | 1000  | 25000000 |
+| test | workload | small | quick | official |
+| --- | --- | --- | --- | --- |
+| binarytrees | heap allocation and release | 10 | 17 | 21 |
+| spectralnorm | floating point arrays | 100 | 1800 | 5500 |
+| nbody | floating point structures | 1000 | 2000000 | 50000000 |
+| fannkuchredux | integers in small arrays | 7 | 10 | 12 |
+| fasta | sequence generation and output | 1000 | 1000000 | 25000000 |
 
 The site checks n-body with `ndiff -abserr 1.0e-8`, so `run.py` compares its
 output as numbers within $10^{-8}$. The other 4 tests must give the same bytes.
 
 ## The programs
 
-Each program of another language is the fastest one on the site that runs on
-1 thread and has no hand-written SIMD.
-The number is the number of the program on the site.
+The table lists the source program numbers for C, C++, Swift and Go.
+The Rust and C# implementations live alongside the Hilen programs.
 
 | test          | C      | C++    | Swift | Go |
 | ------------- | ------ | ------ | ----- | -- |
@@ -59,17 +85,13 @@ Swift binarytrees builds trees in a loop on one thread. The C program
 omits the unavailable `malloc.h` header on macOS. Swift nbody imports
 `Darwin` on macOS.
 
-C and C++ use Apple clang with `-mcpu=native`. Swift uses
-`-Ounchecked -wmo`. Hilen uses `--release` and `-mcpu=native`.
+C and C++ use Clang with `-O3`. Swift uses `-O -wmo`. Hilen uses `--release`.
+C, C++, Rust and Hilen target the processor of the builder.
 The programs from the site use the license in [LICENSE](LICENSE).
 
 ## Writing Hilen here
 
 - Hilen has `+=` and `++` but no `-=`, so the programs write `x = x - y`.
-- A new heap given straight to a `Weak` parameter is freed before the
-  function reads it. `check(tree(depth))` stops with
-  `the Node of this Weak is gone`, so binarytrees keeps each tree in a local
-  first.
 - A function whose head gives only the type of its value, like `tree I64`,
   calls that value `a`, so no local in it can be `a` or `b`.
 - Hilen prints a number in its shortest exact form. nbody and spectralnorm

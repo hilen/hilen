@@ -15,12 +15,15 @@ CEmitter {
             source += "    double number = 0;\n    if (!j_number(j, \"{item.name}\", 0, true, NULL, &number)) return false;\n"
             source += "    *out = ({name})number;\n    return true;\n"
         } else if item.heap >= 0 {
-            source += "    {type_name(item.heap)} value = \{0};\n    *out = h_heap(&value, sizeof value);\n"
-            source += "    return j_read{item.heap}(j, (*out)->data);\n"
+            source += "    {type_name(item.heap)} value = \{0};\n    *out = h_heap(&value, sizeof value, alignof(typeof(value)));\n"
+            source += "    return j_read{item.heap}(j, ({type_name(item.heap)}*)(*out + 1));\n"
         } else if item.family == "Option" {
             field = item.fields[0]
-            source += "    if (j_word(j, \"null\")) \{ out->tag = {case_name(ty, 1)}; return true; }\n"
-            source += "    out->tag = {case_name(ty, 0)};\n    return j_read{program.locals[field].ty}(j, &out->f{field});\n"
+            source += "    if (j_word(j, \"null\")) \{ *out = ({name})\{{empty_option(ty)}}; return true; }\n"
+            if not heap_option(ty) {
+                source += "    out->tag = {case_name(ty, 0)};\n"
+            }
+            source += "    return j_read{program.locals[field].ty}(j, &out->f{field});\n"
         } else if item.element >= 0 {
             inner = item.element
             element = type_name(inner)
@@ -50,7 +53,7 @@ CEmitter {
             inner = program.locals[field].ty
             source += "    bool seen{field} = false;\n"
             if program.types[inner].family == "Option" {
-                source += "    out->{field_path(owner, field)}.tag = {case_name(inner, 1)};\n"
+                source += "    out->{field_path(owner, field)} = ({type_name(inner)})\{{empty_option(inner)}};\n"
             }
         }
         source += "    if (!j_take(j, '}')) for (;;) \{\n"
