@@ -186,7 +186,8 @@ text_body(signature: Text, body: Text) -> Text {
         out = out.replace("dest->size", "dest->view.length").replace("dest->bytes", "dest->view.bytes")
         out = out.replace("< storage->capacity", "< (uint64_t)storage->capacity").replace("__builtin_memmove", "memmove")
     }
-    if signature.starts_with("static inline void h_add(") {
+    if signature.starts_with("static inline void h_add(") or signature.starts_with("static void h_quote(") {
+        out = out.replace("h_bytes(buffer,", "quote_bytes(buffer,")
         out = out.replace("text.bytes", "text.view.bytes").replace("text.size", "text.view.length")
     }
     if signature.starts_with("HILEN_CALL void Text_add_assign_bytes(") {
@@ -854,7 +855,7 @@ resolve_source(source: Text, lines: [Text]) -> Result<Text> {
         return Err("expected an error on an arity mismatch")
     }
     parts = guards[0].trim.split("->count")[0].replace("if (", "")
-    tail = body.split(start)[1].split("\n    }\n    Resolver_value ")
+    tail = body.split(start)[1].split("\n    }\n    SourceSite_value site_2 = ")
     if tail.count != 2 or not tail[1].contains(transfer[0]) {
         return Err("expected the resolved argument loop")
     }
@@ -1012,6 +1013,16 @@ direct_source(source: Text, methods: [Text: Text], fields: [Text: Text]) -> Resu
             body = body.replace(row.clone(), "").replace("({snapshot}, ", "(")
         }
     }
+    for method in ["parent_path" "heap_base" "simple_real" "borrow_receiver" "helper"] {
+        body = body.replace("{methods[method]}((*self_2), ", "{methods[method]}(")
+    }
+    body = body.replace("{methods["borrow_receiver"]}(expr_2, params_2)", "a.stable")
+    borrowed = body.lines.filter(a.ends_with(" = {methods["variable"]}({input}.target);"))
+    if borrowed.count != 1 {
+        return Err("expected the local of the borrowed receiver")
+    }
+    body = body.replace("h_push(Text, args_2, {borrowed[0].words[1]});", "pass_borrowed(s, a.local);")
+    body = body.replace(borrowed[0], "")
     body = body.replace("{methods["parent_path"]}(actual_owner_2, receiver_type_2)", "direct_projection(s, i_2, actual_owner_2, receiver_type_2)")
     body = body.replace("{methods["local_symbol"]}(input_2.target)", "a.local")
     body = body.replace("{methods["changed"]}(a.param)", "a.changed")
@@ -1206,15 +1217,13 @@ projection_source(source: Text, lines: [Text], fields: [Text: Text], infer: Text
     }
     pass = start[1].split("\n    changed_2 = true;\n")[0].clone()
     rows = pass.lines
-    if rows.count != 18 or not rows[2].ends_with(" = p_2.functions->count;") or rows[6].trim != "LifetimePlan_value {rows[6].words[1]} = (*self_2);" {
+    if rows.count != 10 or not rows[2].ends_with(" = p_2.functions->count;") or not rows[4].ends_with(" && {method}((*self_2), p_2, id_2)) \{") {
         return Err("check the projection pass")
     }
     pass = pass.replace(rows[2], "").replace(rows[2].words[1], "n")
-    pass = pass.replace(rows[6], "").replace("h_retain_LifetimePlan_value({rows[6].words[1]});", "").replace("h_drop_LifetimePlan_value({rows[6].words[1]});", "")
-    pass = pass.replace("{method}({rows[6].words[1]}, p_2, id_2)", "is_forward(s, id_2)")
+    pass = pass.replace("{method}((*self_2), p_2, id_2)", "is_forward(s, id_2)")
     flag = "h_item(bool, self_2->forwards, id_2)"
     pass = pass.replace("{flag} = true;", "mark_forward(s, id_2);").replace(flag, "forward_flag(s, id_2)")
-    pass = pass.replace(rows[4].words[1], "found")
     Ok("\nbool is_forward(int s, int64_t id_2) \{\n{body}\n}\n\nvoid find_forwards(int s, int64_t n) \{\n    bool changed_2 = true;\n{pass}\n}\n")
 }
 
@@ -1470,7 +1479,7 @@ mode_source(source: Text, lines: [Text], fields: [Text: Text]) -> Result<Text> {
 
 emitter_source(source: Text, lines: [Text]) -> Result<Text> {
     methods: [Text: Text] = [:]
-    for name in ["hold" "finish" "release" "helper" "indexed" "emit_value" "heap_call" "call" "invoke" "place" "type_name" "call_argument" "propagate" "cleanup" "heap_value" "value" "changed" "local_symbol" "heap_base" "simple_real" "parent_path"] {
+    for name in ["hold" "finish" "release" "helper" "indexed" "emit_value" "heap_call" "call" "invoke" "place" "type_name" "call_argument" "propagate" "cleanup" "heap_value" "value" "changed" "local_symbol" "heap_base" "simple_real" "parent_path" "borrow_receiver" "variable"] {
         aliases = lines.filter(a.starts_with("#define h_fn") and a.ends_with(" h_method_8_compiler_8_CEmitter_{name}"))
         if aliases.count != 1 {
             return Err("expected one CEmitter.{name}")
@@ -2216,7 +2225,7 @@ helper_source(source: Text, template: Text) -> Result<[Text]> {
     tables = [
         "int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128"
         "add sub mul div rem pow shl shr from_double"
-        "h_count h_compare h_starts_with h_ends_with h_contains h_byte h_item h_text h_view h_check_index h_heap_access h_inside h_found typeof sizeof if return while switch INT64_C UINT64_C __builtin_sqrt __builtin_fabs __builtin_floor __builtin_ceil __builtin_trunc __builtin_round __builtin_pow __builtin_fmod __builtin_inf __builtin_sin __builtin_cos __builtin_exp __builtin_log"
+        "h_count h_compare h_order h_starts_with h_ends_with h_contains h_byte h_item h_text h_view h_check_index h_heap_access h_inside h_found typeof sizeof if return while switch INT64_C UINT64_C __builtin_sqrt __builtin_fabs __builtin_floor __builtin_ceil __builtin_trunc __builtin_round __builtin_pow __builtin_fmod __builtin_inf __builtin_sin __builtin_cos __builtin_exp __builtin_log"
         "h_trim h_share_texts h_join h_format h_list h_copy_text h_retain_text h_drop_text h_array h_Text_part_view h_Array_slice_view h_take_array h_error hl_exit Text_add hilen_print_bool_line hilen_print_double_line hilen_print_int64_line hilen_print_parts hilen_print_text_line"
     ]
     proof = template.clone()
@@ -2708,7 +2717,7 @@ compiler_body(signature: Text, body: Text) -> Text {
         out = out.replace(`emit_helper(snapshot, h_text("retain"), expr_2.ty)`, "retain_helper(snapshot, expr_2.ty)")
         out = out.replace(`h_format("%t    %t t%d = %t;\n", (HilenPart[]){{.text = h_view(line_2)}, {.text = h_view(ty_2)}, {.whole = id_2}, {.text = h_view(text_2)}})`, "format_capture(line_2, ty_2, id_2, text_2)")
         out = out.replace(`h_format("    %t = (%t){0};\n", (HilenPart[]){{.text = h_view(text_2)}, {.text = h_view(ty_2)}})`, "format_clear(text_2, ty_2)")
-        out = out.replace("bool projected = emit_indexed(snapshot, id_2);", "int32_t checked = emit_indexed(snapshot, id_2); bool projected = checked != 0;")
+        out = out.replace("!emit_indexed((*self_2), id_2)", "emit_indexed((*self_2), id_2) == 0")
         if signature.starts_with("void emit_finish(") {
             start = out.split("        if (popped.tag == OPTION_NONE) \{\n")
             if start.count == 2 {
@@ -2721,7 +2730,7 @@ compiler_body(signature: Text, body: Text) -> Text {
         out = out.replace("h_item(ProgramExpr_value, self_2->program.expressions, id_2).ty", "expression_type(self_2->types, id_2)")
         out = out.replace("if (h_find_I64_Bool_map(self_2->owning, expression_type(self_2->types, id_2)) != 0)", "int64_t ty_2 = expression_type(self_2->types, id_2); if (h_find_I64_Bool_map(self_2->owning, ty_2) != 0)")
         out = out.replace(`h_push(CTemporary_value, self_2->pending, (CTemporary_value){.id = id_2, .transfer = transfer_2});`, "push_pending(self_2->pending, id_2, transfer_2);")
-        out = out.replace(`emit_helper(snapshot, h_text("drop"), ty_2)`, "drop_helper(snapshot, ty_2)")
+        out = out.replace(`emit_helper((*self_2), h_text("drop"), ty_2)`, "drop_helper((*self_2), ty_2)")
         out = out.replace(`h_format("    %t(t%d);\n", (HilenPart[]){{.text = h_view(helper)}, {.whole = id_2}})`, "format_call(helper, id_2)")
         out = out.replace(`Option_CTemporary_value popped = {.tag = OPTION_NONE};`, `Option_CTemporary_value popped = {OPTION_NONE, {0, false}};`)
         out = out.replace("popped.payload = ((CTemporary_value*)self_2->pending->data)[--self_2->pending->count];", "self_2->pending->count--; CTemporary_value *slot = (CTemporary_value *)self_2->pending->data + self_2->pending->count; popped.payload = *slot;")

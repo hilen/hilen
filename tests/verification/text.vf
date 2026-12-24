@@ -249,6 +249,18 @@ before if (text.owner) => open references(text.owner, n);
     /*@ ensures [f]chars(text.bytes, text.length, xs) &*& 0 <= at &*& at < text.length &*&
             result == truncating (uint8_t)nth(at, xs); @*/
 
+@@declarations
+typedef int HWriter;
+void quote_bytes(const char *bytes, size_t count, HWriter stream);
+    //@ requires chars_(bytes, 256, ?data) &*& count <= 256;
+    //@ ensures chars_(bytes, 256, data);
+
+@@[[maybe_unused]] static void h_quote(HWriter stream, Text text)
+    /*@ requires [?f]chars(text.view.bytes, text.view.length, ?xs) &*&
+        0 <= text.view.length &*& text.view.length <= INT64_MAX &*& text.view.length <= SIZE_MAX; @*/
+    //@ ensures [f]chars(text.view.bytes, text.view.length, xs);
+after for (int64_t i = 0; i < text.view.length; i++) => invariant [f]chars(text.view.bytes, text.view.length, xs) &*& 0 <= i &*& i <= text.view.length &*& chars_(buffer, 256, _) &*& used <= 254;
+
 @@static int hilen_blank(char c)
     //@ requires true;
     //@ ensures true;

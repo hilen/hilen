@@ -102,6 +102,7 @@ typedef struct DirectArg {
     bool native_symbol;
     bool atom;
     bool literal;
+    bool stable;
 } DirectArg;
 
 typedef struct ParentSlot {
@@ -117,31 +118,33 @@ typedef struct DirectPlace {
 /*@
 inductive direct_arg = direct_arg(int id, int param, int ty, int actual_type, int local,
     bool receiver, bool projected, bool indirect, bool variable, bool incoming, bool changed,
-    bool native_symbol, bool atom, bool literal);
+    bool native_symbol, bool atom, bool literal, bool stable);
 
 inductive passing = temporary_address(int id) | forwarded_pointer(int local) | place_address(int id, bool projected, bool marked) |
-    literal_value(int id) | ordinary_value(int id, bool projected);
+    literal_value(int id) | borrowed_receiver(int local) | ordinary_value(int id, bool projected);
 
 predicate direct_input(int s; list<direct_arg> args, list<int> takes);
 predicate passed(int s; list<passing> args, int marked);
 
-fixpoint passing passing_mode(direct_arg a) {
+fixpoint passing passing_mode(list<int> takes, direct_arg a) {
     return a.indirect ?
         (a.ty <= 14 ? temporary_address(a.id) :
          a.variable && a.incoming && !(a.receiver && a.projected) ? forwarded_pointer(a.local) :
          place_address(a.id, a.receiver && a.projected, false)) :
         a.changed ? place_address(a.id, a.receiver && a.projected, true) :
-        a.native_symbol && a.atom && a.literal ? literal_value(a.id) : ordinary_value(a.id, a.receiver && a.projected);
+        a.native_symbol && a.atom && a.literal ? literal_value(a.id) :
+        a.receiver && a.stable && !mem(a.param, takes) ? borrowed_receiver(a.local) : ordinary_value(a.id, a.receiver && a.projected);
 }
 
 fixpoint list<temporary> place_jobs(int id);
 
 fixpoint list<temporary> queue_argument(list<int> types, list<int> owners, list<int> takes, list<temporary> jobs, direct_arg a) {
-    return switch (passing_mode(a)) {
+    return switch (passing_mode(takes, a)) {
         case temporary_address(id): return argument_jobs(id, false, types, owners, jobs);
         case forwarded_pointer(local): return jobs;
         case place_address(id, projected, marked): return append(place_jobs(id), jobs);
         case literal_value(id): return jobs;
+        case borrowed_receiver(local): return jobs;
         case ordinary_value(id, projected): return !projected && mem(a.param, takes) ? argument_jobs(id, true, types, owners, jobs) :
             argument_jobs(id, false, types, owners, jobs);
     };
@@ -178,7 +181,8 @@ DirectArg direct_at(int s, int64_t i);
         result.ty == nth(i, args).ty &*& result.actual_type == nth(i, args).actual_type &*& result.local == nth(i, args).local &*&
         result.receiver == nth(i, args).receiver &*& result.indirect == nth(i, args).indirect &*& result.variable == nth(i, args).variable &*&
         result.incoming == nth(i, args).incoming &*& result.changed == nth(i, args).changed &*&
-        result.native_symbol == nth(i, args).native_symbol &*& result.atom == nth(i, args).atom &*& result.literal == nth(i, args).literal; @*/
+        result.native_symbol == nth(i, args).native_symbol &*& result.atom == nth(i, args).atom &*& result.literal == nth(i, args).literal &*&
+        result.stable == nth(i, args).stable &*& (result.stable ? i == 0 &*& result.variable == true &*& nth(i, args).projected == false : true); @*/
 bool direct_projection(int s, int64_t i, int64_t actual, int64_t ty);
     /*@ requires direct_input(s, ?args, ?takes) &*& 0 <= i &*& i < length(args) &*& nth(i, args).receiver == true &*&
         actual == nth(i, args).actual_type &*& ty == nth(i, args).ty; @*/
@@ -209,6 +213,9 @@ void pass_pointer(int s, int64_t local);
 void pass_literal(int s, int64_t id, bool present);
     //@ requires passed(s, ?done, -1) &*& present == true;
     //@ ensures passed(s, append(done, cons(literal_value(id), nil)), -1);
+void pass_borrowed(int s, int64_t local);
+    //@ requires passed(s, ?done, -1);
+    //@ ensures passed(s, append(done, cons(borrowed_receiver(local), nil)), -1);
 void pass_value(int s, int64_t id, bool projected);
     //@ requires passed(s, ?done, -1);
     //@ ensures passed(s, append(done, cons(ordinary_value(id, projected), nil)), -1);
@@ -237,11 +244,11 @@ void commit_parent(int s, ParentSlot slot);
     /*@ ensures direct_input(s, args, takes) &*& emitter(self_2, q, types, owners, ?out) &*&
         stack(q, types, owners, ?after) &*& passed(s, ?done, ?marked) &*&
         parent_output(s, result ? parent_plan(args, owners, takes) : parent_request(-1, 0)) &*&
-        (result ? done == map(passing_mode, args) &*& marked == -1 &*&
+        (result ? done == map((passing_mode)(takes), args) &*& marked == -1 &*&
             after == fold_left(jobs, (queue_argument)(types, owners, takes), args) :
-            length(done) < n &*& done == map(passing_mode, take(length(done), args))); @*/
+            length(done) < n &*& done == map((passing_mode)(takes), take(length(done), args))); @*/
 before for (int64_t i_2 => fixpoint(list<temporary>, direct_arg, list<temporary>) step = (queue_argument)(types, owners, takes);
-after i_2++) => invariant 0 <= i_2 &*& i_2 <= n &*& direct_input(s, args, takes) &*& passed(s, map(passing_mode, take(i_2, args)), -1) &*&
+after i_2++) => invariant 0 <= i_2 &*& i_2 <= n &*& direct_input(s, args, takes) &*& passed(s, map((passing_mode)(takes), take(i_2, args)), -1) &*&
 after i_2++) => parent_output(s, parent_request(-1, 0)) &*& parent_retain_2.id >= -1 &*& (parent_retain_2.id != -1 || parent_retain_2.ty == 0) &*&
 after i_2++) => parent_request(parent_retain_2.id, parent_retain_2.ty) == parent_plan(take(i_2, args), owners, takes) &*&
 after i_2++) => emitter(self_2, q, types, owners, ?prior) &*& stack(q, types, owners, ?pending) &*&
@@ -249,8 +256,8 @@ after i_2++) => pending == fold_left(jobs, step, take(i_2, args)) &*& argument_s
 before DirectArg a => drop_n_plus_one(i_2, args);
 before DirectArg a => take_plus_one(i_2, args);
 before DirectArg a => length_take(i_2, args);
-before DirectArg a => length_map(passing_mode, take(i_2, args));
-before DirectArg a => map_append(passing_mode, take(i_2, args), cons(nth(i_2, args), nil));
+before DirectArg a => length_map((passing_mode)(takes), take(i_2, args));
+before DirectArg a => map_append((passing_mode)(takes), take(i_2, args), cons(nth(i_2, args), nil));
 before DirectArg a => fold_left_append(jobs, step, take(i_2, args), cons(nth(i_2, args), nil));
 before DirectArg a => fold_left_append(parent_request(-1, 0), (defer_parent)(owners, takes), take(i_2, args), cons(nth(i_2, args), nil));
 after h_i++) => invariant direct_input(s, args, takes) &*& 0 <= h_i &*& h_i <= take_size &*& position == -1 &*&
@@ -273,10 +280,11 @@ lemma void queue_suffix(list<direct_arg> args, list<int> types, list<int> owners
     switch (args) {
         case nil:
         case cons(a, tail):
-            switch (passing_mode(a)) {
+            switch (passing_mode(takes, a)) {
                 case temporary_address(id):
                 case ordinary_value(id, projected):
                 case forwarded_pointer(local):
+                case borrowed_receiver(local):
                 case literal_value(id):
                 case place_address(id, projected, marked):
                     append_assoc(place_jobs(id), prefix, outer);
@@ -291,7 +299,7 @@ fixpoint bool consistent_mode(direct_arg a, list<int> takes) {
 
 lemma void taken_argument(direct_arg a, list<int> takes, list<int> types, list<int> owners, list<temporary> jobs)
     requires consistent_mode(a, takes) == true &*& !(a.receiver && a.projected) &*& mem(a.param, takes) == true &*& mem(nth(a.id, types), owners) == true;
-    ensures passing_mode(a) == ordinary_value(a.id, a.receiver && a.projected) &*&
+    ensures passing_mode(takes, a) == ordinary_value(a.id, a.receiver && a.projected) &*&
         head(queue_argument(types, owners, takes, jobs, a)) == temporary(a.id, true) &*&
         abandoned(queue_argument(types, owners, takes, jobs, a), types) ==
         cons(release(nth(a.id, types), a.id), abandoned(tail(queue_argument(types, owners, takes, jobs, a)), types)) &*&
@@ -303,7 +311,7 @@ lemma void taken_argument(direct_arg a, list<int> takes, list<int> types, list<i
 lemma void projected_take(direct_arg a, list<int> takes, list<int> types, list<int> owners, list<temporary> jobs, parent_request prior)
     requires consistent_mode(a, takes) == true &*& a.receiver == true &*& a.projected == true &*&
         mem(a.param, takes) == true &*& mem(nth(a.id, types), owners) == true;
-    ensures passing_mode(a) == ordinary_value(a.id, true) &*&
+    ensures passing_mode(takes, a) == ordinary_value(a.id, true) &*&
         head(queue_argument(types, owners, takes, jobs, a)) == temporary(a.id, false) &*&
         defer_parent(owners, takes, prior, a) == (mem(a.ty, owners) ? parent_request(a.id, a.ty) : prior) &*&
         releases(queue_argument(types, owners, takes, jobs, a), types) ==
@@ -313,7 +321,7 @@ lemma void projected_take(direct_arg a, list<int> takes, list<int> types, list<i
 
 lemma void borrowed_argument(direct_arg a, list<int> takes, list<int> types, list<int> owners, list<temporary> jobs)
     requires !mem(a.param, takes) &*& mem(nth(a.id, types), owners) == true &*&
-        (passing_mode(a) == ordinary_value(a.id, a.receiver && a.projected) || passing_mode(a) == temporary_address(a.id));
+        (passing_mode(takes, a) == ordinary_value(a.id, a.receiver && a.projected) || passing_mode(takes, a) == temporary_address(a.id));
     ensures head(queue_argument(types, owners, takes, jobs, a)) == temporary(a.id, false) &*&
         releases(queue_argument(types, owners, takes, jobs, a), types) ==
         cons(release(nth(a.id, types), a.id), releases(tail(queue_argument(types, owners, takes, jobs, a)), types));
@@ -322,7 +330,7 @@ lemma void borrowed_argument(direct_arg a, list<int> takes, list<int> types, lis
 
 lemma void mutable_argument(direct_arg a, list<int> takes, list<int> types, list<int> owners, list<temporary> jobs)
     requires a.changed == true &*& !a.indirect &*& consistent_mode(a, takes) == true;
-    ensures !mem(a.param, takes) &*& passing_mode(a) == place_address(a.id, a.receiver && a.projected, true) &*&
+    ensures !mem(a.param, takes) &*& passing_mode(takes, a) == place_address(a.id, a.receiver && a.projected, true) &*&
         queue_argument(types, owners, takes, jobs, a) == append(place_jobs(a.id), jobs);
 {
 }
@@ -343,9 +351,9 @@ static bool checked_direct_exit(CEmitter_value *e, int s, int64_t n)
     /*@ ensures direct_input(s, args, takes) &*& emitter(e, q, types, owners, ?out) &*&
         stack(q, types, owners, ?after) &*& passed(s, ?done, ?marked) &*&
         parent_output(s, result ? parent_plan(args, owners, takes) : parent_request(-1, 0)) &*&
-        (result ? done == map(passing_mode, args) &*& marked == -1 &*& exists<list<emission> >(?prepared) &*&
+        (result ? done == map((passing_mode)(takes), args) &*& marked == -1 &*& exists<list<emission> >(?prepared) &*&
             after == outer &*& out == append(prepared, releases(direct_jobs(args, types, owners, takes), types)) :
-            length(done) < n &*& done == map(passing_mode, take(length(done), args))); @*/
+            length(done) < n &*& done == map((passing_mode)(takes), take(length(done), args))); @*/
 {
     //@ open emitter(e, q, types, owners, written);
     //@ open stack(q, types, owners, outer);

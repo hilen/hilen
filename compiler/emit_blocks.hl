@@ -126,7 +126,7 @@ CEmitter {
                 map = program.expressions[target.args[0]].ty
                 if program.types[map].key >= 0 {
                     base = place(target.args[0])?
-                    assign_pair(map, base, target.args[1], stmt.args[0], line)?
+                    assign_pair(target.args[0], base, target.args[1], stmt.args[0], line)?
                     finish(floor)
                     return Ok
                 }
@@ -309,7 +309,7 @@ CEmitter {
                 } else {
                     source += "    {name} {item} = (({name}*){base}->data)[{offset}];\n"
                 }
-                if owning.contains(ty) {
+                if owning.contains(ty) and not program.ownership.borrowed.contains(stmt.local) {
                     source += "    {helper("retain", ty)}({item});\n"
                 }
                 block(stmt.blocks[0])?

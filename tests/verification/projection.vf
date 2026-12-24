@@ -164,8 +164,8 @@ after id_2++) => distinct(seen) == true &*& forall(seen, (mode_index)(n)) == tru
 after id_2++) => length(seen) <= n &*& subset(seen, upper) == true &*& (changed_2 ? length(prior) < length(seen) :
 after id_2++) => seen == prior && closed_forwards(drop(n - id_2, slots), seen));
 after id_2++) => @*/ /*@ decreases n - id_2;
-before bool found => drop_n_plus_one(n - id_2 - 1, slots);
-before bool found => length_drop(n - id_2, slots);
+before if (!forward_flag => drop_n_plus_one(n - id_2 - 1, slots);
+before if (!forward_flag => length_drop(n - id_2, slots);
 before mark_forward => bounded_forward(id_2, slots, seen, upper);
 before mark_forward => count_ids(slots, cons(id_2, seen));
 

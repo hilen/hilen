@@ -130,6 +130,24 @@ CEmitter {
         Ok("t{id}")
     }
 
+    borrow_receiver(expr: ProgramExpr, params: [I64]) -> Bool {
+        id = expr.args[0]
+        input = program.expressions[id]
+        if input.kind != SyntaxKind.Variable or input.ty != program.locals[params[0]].ty or
+            not owning.contains(input.ty) or program.types[input.ty].fields.is_empty or not changed(input.target) {
+            return false
+        }
+        // Reading the receiver at the call must not cross a change in a later argument.
+        for i = 1..params.count {
+            arg = program.expressions[expr.args[i]]
+            if (arg.kind != SyntaxKind.Atom and arg.kind != SyntaxKind.Variable) or
+                changed(params[i]) or program.ownership.takes.contains(params[i]) {
+                return false
+            }
+        }
+        true
+    }
+
     call(expr: ProgramExpr, line: Text) -> Result<Text> {
         if expr.target < 0 {
             id = expr.args[0]
@@ -204,6 +222,10 @@ CEmitter {
                     }
                 }
                 transfer = program.ownership.takes.contains(params[i])
+                if i == 0 and not transfer and params[i] == program.functions[expr.target].receiver and borrow_receiver(expr, params) {
+                    args.append(variable(program.expressions[id].target))
+                    continue
+                }
                 if transfer and not projection.is_empty {
                     transfer = false
                     parent = program.locals[params[i]].ty
@@ -742,10 +764,8 @@ CEmitter {
                     } else {
                         "({equal})"
                     }
-                } else if program.expressions[first].ty == TEXT_TYPE {
-                    text = "h_compare(t{first}, t{second}) {op} 0"
                 } else {
-                    text = "t{first} {op} t{second}"
+                    text = comparison_test(first, second, op)
                 }
             }
         }

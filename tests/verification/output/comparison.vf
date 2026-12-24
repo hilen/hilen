@@ -22,11 +22,22 @@ COMPARE_HEAD
 COMPARE_BODY
 }
 
+#define __builtin_memcmp memcmp
 WRAPPER_HEAD
     /*@ requires [?f]chars(a.view.bytes, a.view.length, ?xs) &*& [?g]chars(b.view.bytes, b.view.length, ?ys) &*&
         a.view.length <= SIZE_MAX &*& b.view.length <= SIZE_MAX; @*/
     /*@ ensures [f]chars(a.view.bytes, a.view.length, xs) &*& [g]chars(b.view.bytes, b.view.length, ys) &*&
         (result == 0) == (xs == ys); @*/
 {
+    //@ if (a.view.length == 0) { switch (xs) { case nil: case cons(x, tail): } }
+    //@ if (b.view.length == 0) { switch (ys) { case nil: case cons(y, tail): } }
 WRAPPER_BODY
+}
+ORDER_HEAD
+    /*@ requires [?f]chars(a.view.bytes, a.view.length, ?xs) &*& [?g]chars(b.view.bytes, b.view.length, ?ys) &*&
+        a.view.length <= SIZE_MAX &*& b.view.length <= SIZE_MAX; @*/
+    /*@ ensures [f]chars(a.view.bytes, a.view.length, xs) &*& [g]chars(b.view.bytes, b.view.length, ys) &*&
+        (result == 0) == (xs == ys); @*/
+{
+ORDER_BODY
 }

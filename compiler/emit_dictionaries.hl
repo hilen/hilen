@@ -35,25 +35,48 @@ CEmitter {
         checks.join(" && ")
     }
 
-    // The C that gives the hash of a key, or nothing for a type whose keys are compared one by one.
+    // Hash only fields compared by value. Padding and text owners can differ on equal keys.
+    record_hash(ty: I64) -> Text {
+        item = program.types[ty]
+        if item.fields.is_empty or not item.family.is_empty or not item.c_type.is_empty or not item.variants.is_empty {
+            return ""
+        }
+        code = "    uint64_t bits = 0;\n"
+        for field in item.fields {
+            inner = program.locals[field].ty
+            member = "((const {type_name(ty)} *)key)->{field_path(ty, field)}"
+            if inner == TEXT_TYPE {
+                code += "    bits = h_hash_bits(bits ^ h_hash_text(&{member}));\n"
+            } else if integer_type(inner) or inner == BOOL_TYPE {
+                code += "    bits = h_hash_bits(bits ^ (uint64_t){member});\n"
+                if inner == WIDE_TYPE or inner == WIDE_UNSIGNED_TYPE {
+                    code += "    bits = h_hash_bits(bits ^ (uint64_t)({member} >> 64));\n"
+                }
+            } else {
+                return ""
+            }
+        }
+        code + "    return bits;"
+    }
+
     key_hash(ty: I64) -> Text {
         if ty == TEXT_TYPE {
-            return "h_hash_text"
+            return ""
         }
         if hashes.contains(ty) and equalities.contains(ty) {
-            return "hash_{type_name(ty)}(key)"
+            return "    return hash_{type_name(ty)}(key);"
         }
         if equalities.contains(ty) {
             return ""
         }
         if ty == WIDE_TYPE or ty == WIDE_UNSIGNED_TYPE {
-            return "h_hash_bits((uint64_t)*(const {type_name(ty)} *)key ^ (uint64_t)(*(const {type_name(ty)} *)key >> 64))"
+            return "    return h_hash_bits((uint64_t)*(const {type_name(ty)} *)key ^ (uint64_t)(*(const {type_name(ty)} *)key >> 64));"
         }
         plain = integer_type(ty) or ty == BOOL_TYPE or not program.types[ty].variants.is_empty and program.types[ty].payloads.is_empty
         if plain {
-            return "h_hash_bits((uint64_t)*(const {type_name(ty)} *)key)"
+            return "    return h_hash_bits((uint64_t)*(const {type_name(ty)} *)key);"
         }
-        ""
+        record_hash(ty)
     }
 
     dictionary_helpers(ty: I64) {
@@ -65,7 +88,7 @@ CEmitter {
         header += "typedef struct {pair} \{\n    {key_type} key;\n    {value_type} value;\n} {pair};\n"
         find = "{pair} *{helper("find", ty)}(Array *map, {key_type} key)"
         hash = key_hash(key)
-        if hash.is_empty {
+        if key != TEXT_TYPE and hash.is_empty {
             compare = same_key(key, "pairs[i].key", "key")
             source += "static {find} \{\n    {pair} *pairs = map->data;\n"
             source += "    for (int64_t i = 0; i < map->count; i++) \{\n        if ({compare}) return &pairs[i];\n    }\n    return NULL;\n}\n\n"
@@ -76,15 +99,18 @@ CEmitter {
                 if hashed_keys.insert(key) {
                     test = same_key(key, "(*(const {key_type} *)one)", "(*(const {key_type} *)two)")
                     source += "static inline bool {same}(const void *one, const void *two) \{\n    return {test};\n}\n\n"
-                    source += "static inline uint64_t {helper("hash", key)}(const void *key) \{\n    return {hash};\n}\n\n"
+                    source += "static inline uint64_t {helper("hash", key)}(const void *key) \{\n{hash}\n}\n\n"
                 }
             }
             source += "static inline {find} \{\n"
             source += "    return h_find_pair(map, &key, sizeof({pair}), sizeof key, {helper("hash", key)}, {same});\n}\n\n"
         }
-        dictionary_put(ty, false)
+        dictionary_put(ty, "put")
         if key == TEXT_TYPE {
-            dictionary_put(ty, true)
+            dictionary_put(ty, "put_copy")
+            if integer_type(mapped) or real_type(mapped) {
+                dictionary_put(ty, "put_found")
+            }
         }
         source += "static Array *{helper("keys", ty)}(Array *map) \{\n"
         source += "    Array *keys = h_array();\n    {pair} *pairs = map->data;\n"
@@ -95,17 +121,18 @@ CEmitter {
         source += "        h_append(keys, &pairs[i].key, sizeof pairs[i].key);\n    }\n    return keys;\n}\n\n"
     }
 
-    dictionary_put(ty: I64, borrow: Bool) {
+    dictionary_put(ty: I64, action: Text) {
         key = program.types[ty].key
         mapped = program.types[ty].mapped
         pair = pair_name(ty)
-        action = if borrow {
-            "put_copy"
+        borrow = action != "put"
+        source += "static void {helper(action.clone(), ty)}(Array *map, {pair} pair"
+        if action == "put_found" {
+            source += ", {pair} *old) \{\n"
         } else {
-            "put"
+            source += ") \{\n    {pair} *old = {helper("find", ty)}(map, pair.key);\n"
         }
-        source += "static void {helper(action, ty)}(Array *map, {pair} pair) \{\n"
-        source += "    {pair} *old = {helper("find", ty)}(map, pair.key);\n    if (old) \{\n"
+        source += "    if (old) \{\n"
         if not borrow and owning.contains(key) {
             source += "        {helper("drop", key)}(pair.key);\n"
         }
@@ -119,13 +146,59 @@ CEmitter {
         source += "        h_append(map, &pair, sizeof pair);\n    }\n}\n\n"
     }
 
-    assign_pair(ty: I64, base: Text, key: I64, item: I64, line: Text) -> Result {
+    same_variable(left: I64, right: I64) -> Bool {
+        a = program.expressions[left]
+        b = program.expressions[right]
+        a.kind == SyntaxKind.Variable and b.kind == SyntaxKind.Variable and a.target == b.target
+    }
+
+    plain_number(id: I64) -> Bool {
+        expr = program.expressions[id]
+        (integer_type(expr.ty) or real_type(expr.ty)) and (expr.kind == SyntaxKind.Atom or expr.kind == SyntaxKind.Variable)
+    }
+
+    update_lookup(owner: I64, key: I64, item: I64) -> I64 {
+        if not integer_type(program.expressions[item].ty) and not real_type(program.expressions[item].ty) {
+            return NO_INDEX
+        }
+        at = item
+        // A call after the lookup could grow the map and invalidate the pair.
+        while program.expressions[at].kind == SyntaxKind.Binary {
+            args = program.expressions[at].args
+            if plain_number(args[1]) {
+                at = args[0]
+            } else if plain_number(args[0]) {
+                at = args[1]
+            } else {
+                return NO_INDEX
+            }
+        }
+        option = program.expressions[at]
+        if option.kind != SyntaxKind.MethodCall or option.target != -16 or not plain_number(option.args[1]) {
+            return NO_INDEX
+        }
+        id = option.args[0]
+        get = program.expressions[id]
+        if get.kind == SyntaxKind.MethodCall and get.target == -3 and same_variable(owner, get.args[0]) and same_variable(key, get.args[1]) {
+            return id
+        }
+        NO_INDEX
+    }
+
+    assign_pair(owner: I64, base: Text, key: I64, item: I64, line: Text) -> Result {
+        ty = program.expressions[owner].ty
         expr = program.expressions[key]
         if expr.ty == TEXT_TYPE and expr.kind == SyntaxKind.MethodCall and expr.target == -11 {
             input = expr.args[0]
             value(input)?
             source += line
-            source += "    {helper("put_copy", ty)}({base}, ({pair_name(ty)})\{.key = t{input}, .value = t{item}});\n"
+            lookup = update_lookup(owner, input, item)
+            pair = "({pair_name(ty)})\{.key = t{input}, .value = t{item}}"
+            if lookup >= 0 {
+                source += "    {helper("put_found", ty)}({base}, {pair}, pair{lookup});\n"
+            } else {
+                source += "    {helper("put_copy", ty)}({base}, {pair});\n"
+            }
             release(input)
         } else {
             value(key)?

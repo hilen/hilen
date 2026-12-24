@@ -72,8 +72,8 @@ static inline Array Array_range(const Array *base, int64_t first, int64_t last, 
 }
 
 static inline void Array_grow(Array *list, size_t width) {
-    if (list->count > list->capacity) hilen_stop("cannot append to a slice");
-    if (list->count == list->capacity) {
+    if (list->count >= list->capacity) {
+        if (list->count > list->capacity) hilen_stop("cannot append to a slice");
         if (list->capacity > INT64_MAX / 2) hilen_stop("array too large");
         Array_resize(list, list->capacity ? list->capacity * 2 : 4, width);
     }

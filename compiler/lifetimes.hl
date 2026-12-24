@@ -919,10 +919,12 @@ LifetimeCheck {
             if stream {
                 info.text_loops[step.iterator] = step.args[0]
             }
-            if stream and mode == AccessMode.Read {
-                info.borrowed.append(step.local)
-            } else if plan.owning[p.locals[step.local].ty] {
-                active.append(step.local)
+            if plan.owning[p.locals[step.local].ty] {
+                if mode == AccessMode.Read {
+                    info.borrowed.append(step.local)
+                } else {
+                    active.append(step.local)
+                }
             }
         }
         base = inner.floor

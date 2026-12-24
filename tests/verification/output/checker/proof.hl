@@ -95,6 +95,7 @@ comparison_proof(folder: Text) -> Result {
     template = read_file("{ROOT}/comparison.vf")?.replace("VIEW_FIELDS", view)
     template = annotate(read_file("std/text.c")?, template, "COMPARE", "HILEN_CALL int Text_compare(TextView first, TextView second)")?
     template = annotate(values, template, "WRAPPER", "static inline int h_compare(Text a, Text b)")?
+    template = annotate(values, template, "ORDER", "static inline int h_order(Text a, Text b)")?
     write_file("{OUTPUT}/comparison.c", template)
 }
 

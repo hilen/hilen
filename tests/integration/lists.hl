@@ -525,6 +525,58 @@ test a_library_gives_and_takes_functions {
     `))
 }
 
+test record_keys_use_field_values_across_growth_and_replacement {
+    source = `Key { unit: I64 name: Text visible: Bool }
+    main {
+        items: [Key: I64] = [:]
+        for i = 0..128 {
+            items[Key { unit: i name: "same".clone() visible: true }] = i
+        }
+        name = "same!".clone()
+        key = Key { unit: 17 name: name.part(0, 3).clone() visible: true }
+        items[key] = 900
+        print(items.count)
+        print(items[Key { unit: 17 name: "same" visible: true }])
+        print(items.contains(Key { unit: 17 name: "same" visible: false }))
+        print(items.contains(Key { unit: 17 name: "other" visible: true }))
+        print(items.keys[17].unit)
+    }`
+    freed(source.clone(), "128\n900\nfalse\nfalse\n17\n")
+    expect(generated_c(source).contains("sizeof key, h_hash_Key, h_same_Key)"))
+}
+
+test record_keys_include_the_high_half_of_wide_integers {
+    source = `Key { number: U128 }
+    main {
+        items: [Key: I64] = [:]
+        for i = 0..40 {
+            items[Key { number: U128(i) shl 80 }] = i
+        }
+        print(items.count)
+        print(items[Key { number: U128(19) shl 80 }])
+    }`
+    freed(source.clone(), "40\n19\n")
+    expect(generated_c(source).contains("->number >> 64"))
+}
+
+test record_keys_respect_custom_equality_without_a_hash {
+    source = `Key { id: I64 label: Text }
+    Key {
+        == Key = id == a.id
+    }
+    main {
+        items: [Key: I64] = [:]
+        for i = 0..40 {
+            items[Key { id: i label: "first" }] = i
+        }
+        items[Key { id: 12 label: "second" }] = 99
+        print(items.count)
+        print(items[Key { id: 12 label: "third" }])
+    }`
+    freed(source.clone(), "40\n99\n")
+    expect(not generated_c(source).contains("h_hash_Key("))
+}
+
 test text_keys_use_the_hash_of_std {
     source = `main {
         scores = ["Anna": 10]
@@ -540,6 +592,77 @@ test text_keys_use_the_hash_of_std {
     expect(c.contains(`sizeof key, h_hash_text, h_same_text);`))
     expect(not c.contains(`h_same_Text`))
     expect(not c.contains(`h_hash_Text`))
+}
+
+test dictionary_updates_reuse_the_same_lookup {
+    source = `main {
+        counts: [Text: I64] = [:]
+        step = 2
+        for i = 0..600 {
+            key = "key-{i % 200}"
+            counts[key.clone()] = step + counts.get(key).value_or(1) * 2
+            key += "!"
+        }
+        print(counts.count)
+        print(counts["key-0"])
+        print(counts["key-199"])
+    }
+    `
+    freed(source.clone(), `200
+    22
+    22
+    `)
+    c = generated_c(source)
+    expect(c.contains("h_put_found_Text_I64_map(counts,"))
+    expect(not c.contains("h_find_Text_I64_map(map, pair.key)"))
+}
+
+test dictionary_updates_preserve_floating_point_arithmetic {
+    source = `main {
+        totals: [Text: F64] = [:]
+        key = "score".clone()
+        start = 1.5
+        for i = 0..2 {
+            totals[key.clone()] = totals.get(key).value_or(start) + 0.25
+        }
+        print(totals[key] == 2.0)
+    }
+    `
+    freed(source.clone(), `true
+    `)
+    expect(generated_c(source).contains("h_put_found_"))
+}
+
+test dictionary_updates_check_both_variables_and_calls {
+    source = `grow(counts: [Text: I64]) -> I64 {
+        for i = 0..200 {
+            counts["extra-{i}"] = i
+        }
+        3
+    }
+
+    main {
+        counts = ["a": 5]
+        other = ["a": 9]
+        key = "a".clone()
+        second = "b".clone()
+        counts[second.clone()] = counts.get(key).value_or(0) + 1
+        counts[key.clone()] = other.get(key).value_or(0) + 1
+        counts[key.clone()] = counts.get(key).value_or(0) + grow(counts)
+        third = "c".clone()
+        counts[third.clone()] = counts.get(third).value_or(grow(other))
+        print(counts["a"])
+        print(counts["b"])
+        print(counts["c"])
+        print(other["a"])
+    }
+    `
+    freed(source.clone(), `13
+    6
+    3
+    9
+    `)
+    expect(not generated_c(source).contains("h_put_found_"))
 }
 
 test cloned_dictionary_keys_survive_replacement_and_growth {

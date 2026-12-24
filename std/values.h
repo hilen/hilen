@@ -135,6 +135,12 @@ static inline Text h_join(Text first, Text second) {
 }
 
 static inline int h_compare(Text a, Text b) {
+    if (a.view.length != b.view.length) return 1;
+    if (!a.view.length) return 0;
+    return __builtin_memcmp(a.view.bytes, b.view.bytes, (size_t)a.view.length) != 0;
+}
+
+static inline int h_order(Text a, Text b) {
     return Text_compare(a.view, b.view);
 }
 
@@ -168,17 +174,28 @@ static inline bool h_contains(Text text, Text part) {
 }
 
 [[maybe_unused]] static void h_quote(HWriter stream, Text text) {
-    h_char('"', stream);
-    for (size_t i = 0; i < text.size; i++) {
-        unsigned char c = text.bytes[i];
-        if (c == '\n') h_string("\\n", stream);
-        else if (c == '\t') h_string("\\t", stream);
-        else {
-            if (c == '"' || c == '\\' || c == '{') h_char('\\', stream);
-            h_char(c, stream);
+    char buffer[256];
+    size_t used = 0;
+    buffer[used] = '"';
+    used++;
+    for (int64_t i = 0; i < text.size; i++) {
+        char c = text.bytes[i];
+        if (c == '\n' || c == '\t' || c == '"' || c == '\\' || c == '{') {
+            buffer[used] = '\\';
+            used++;
+            if (c == '\n') c = 'n';
+            if (c == '\t') c = 't';
+        }
+        buffer[used] = c;
+        used++;
+        if (used >= sizeof buffer - 1) {
+            h_bytes(buffer, used, stream);
+            used = 0;
         }
     }
-    h_char('"', stream);
+    buffer[used] = '"';
+    used++;
+    h_bytes(buffer, used, stream);
 }
 
 [[maybe_unused]] static void h_whole(HWriter stream, unsigned __int128 value, bool negative) {

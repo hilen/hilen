@@ -478,6 +478,43 @@ test loop_ownership_reaches_the_chosen_array {
     `, `moved away`)
 }
 
+test read_only_loops_borrow_records_across_exits {
+    source = `Entry {
+        name: Text
+        tags: [Text]
+    }
+
+    find(entries: [Entry], key: Text) -> Result<Text> {
+        for entry in entries {
+            if entry.tags.is_empty {
+                continue
+            }
+            if entry.name == key {
+                return Ok(entry.tags[0].clone())
+            }
+            if entry.name == "stop" {
+                break
+            }
+        }
+        Err("missing")
+    }
+
+    main {
+        entries = [Entry { name: "skip" tags: [] } Entry { name: "stop".clone() tags: ["tag".clone()] }]
+        print(find(entries, "stop")?)
+        print(find(entries, "other"))
+        print(entries[1].tags[0])
+    }
+    `
+    freed(source.clone(), `tag
+    Err("missing")
+    tag
+    `)
+    c = generated_c(source)
+    expect(not c.contains("h_retain_Entry(entry);"))
+    expect(not c.contains("drop_Entry(&entry);"))
+}
+
 test consuming_nested_loops_clean_up_on_return {
     source = `find(groups: [[Text]]) -> Text {
         for group in groups {
@@ -571,6 +608,79 @@ test mutable_dictionary_and_array_elements_stay_with_the_caller {
     [1 3]
     `)
     copies(source, 0)
+}
+
+test read_only_methods_borrow_a_changing_receiver {
+    source = `Catalog {
+        title: Text
+        names: [Text]
+        scores: [I64]
+        visits: I64
+    }
+
+    Catalog {
+        drop {
+            print("done {title}")
+        }
+
+        describe(index: I64) -> Text {
+            "{title} {names[index]} {scores[index]} {visits}"
+        }
+
+        visit(index: I64) -> Text {
+            visits++
+            line = describe(index)
+            title += "!"
+            line
+        }
+    }
+
+    main {
+        catalog = Catalog { title: "list".clone() names: ["one".clone() "two".clone()] scores: [3 5] visits: 0 }
+        print(catalog.visit(1))
+        print(catalog.visit(0))
+        print(catalog.title)
+    }`
+    freed(source.clone(), `list two 5 1
+    list! one 3 2
+    list!!
+    done list!!
+    `)
+    expect(not generated_c(source).contains("h_retain_Catalog"))
+}
+
+test a_fallible_argument_releases_the_saved_receiver {
+    source = `index(fail: Bool) -> Result<I64> {
+        if fail {
+            return Err("stop")
+        }
+        Ok(0)
+    }
+
+    Catalog { names: [Text] visits: I64 }
+    Catalog {
+        drop {
+            print("done {visits}")
+        }
+
+        size_at(i: I64) -> I64 = names[i].size
+
+        visit(fail: Bool) -> Result<I64> {
+            visits++
+            Ok(size_at(index(fail)?))
+        }
+    }
+
+    main {
+        catalog = Catalog { names: ["one".clone()] visits: 0 }
+        print(catalog.visit(true))
+        print(catalog.visit(false))
+    }`
+    freed(source.clone(), `Err("stop")
+    Ok(3)
+    done 2
+    `)
+    expect(generated_c(source).contains("h_retain_Catalog"))
 }
 
 test getters_and_forwarders_borrow_for_reads {

@@ -8,16 +8,39 @@ five local adaptations and ten practical workloads.
 
 ## Run
 
-Start a run only when the user asks for one. On a Linux builder with Nix,
-[shell.nix](shell.nix) builds the compiler from the checkout and provides
-the tools for the default languages. Native .NET builds need access to
-the runtime packages.
+Start a run only when the user asks for one. For a table of saved results,
+use `--report DIR`. This reads the measurements without building or timing.
+For a compiler update, measure Hilen only. The default run builds and times
+Hilen and fills the other six columns from a saved run when one matches.
+Only refresh another language when the user asks for it.
+
+On a Linux builder with Nix, [shell.nix](shell.nix) builds the compiler
+from the checkout. The following commands show a saved run, measure Hilen
+with quick inputs and compare a Hilen update with that run.
 
 ```sh
-far 'cd benchmarks && nix-shell --run "./run.py --check"'
-far 'cd benchmarks && nix-shell --run "./run.py --quick --save target/first"'
-far 'cd benchmarks && nix-shell --run "./run.py --quick --compare target/first"'
+far 'cd benchmarks && ./run.py --report target/text-views'
+far 'cd benchmarks && nix-shell --run "./run.py --quick --save target/current"'
+far 'cd benchmarks && nix-shell --run "./run.py --quick --compare target/current"'
 ```
+
+The runner looks under `target` for the newest complete reference run
+with the same machine information, requested tests and input sizes.
+If none matches, the table shows Hilen alone. Use `--baseline DIR` to
+choose a reference run. An incompatible choice fails. Keep quick and
+full inputs separate. Check the saved environment and program versions
+before comparing implementations that have changed.
+
+`samples.csv` and `builds.csv` cover only the new measurements.
+`summary.csv` names the source of each row. `baseline.txt` points to the
+saved run used by `--report`. Keep that folder beside the new run.
+`--compare DIR` computes changes only for fresh measurements.
+
+Use `--language hilen` to show Hilen alone. Repeat `--language` to select
+other languages. Use `--all-languages` only for an explicit refresh of
+all seven columns. C# Native AOT compiles to a native executable before
+the run. The regular C# column starts the program through .NET. Native
+.NET builds need access to the runtime packages.
 
 Without Nix, build the compiler with `make driver` first. The default is
 `target/self-host/hl`. Set `HILEN_TEST_COMPILER` to select another executable.
@@ -28,7 +51,7 @@ and Hilen need the PCRE2 headers and 8-bit library. Rust also uses Clang
 and `ar` for the [C interface](extra/patterns.c). The DNA inputs require
 Clang to build the [FASTA generator](fasta/fasta.c).
 
-Pass test names to select tests. Repeat `--language` to select languages.
+Pass test names to select tests.
 Use `--check` for small inputs or `--check-full` for small and full inputs
 without timing. A timed run checks small and timed outputs first. The runner compares
 digests for large FASTA output, Mandelbrot images, reverse complements
@@ -40,8 +63,10 @@ Two warmup rounds precede ten measured rounds. Results include startup and
 exclude compilation. Timed output goes to `/dev/null`.
 
 Each run saves the environment, build commands, binary sizes, raw measurements,
-a summary and an HTML report. The summary gives median elapsed time, median
-absolute deviation, processor time and peak resident memory. `--report DIR`
+a summary and an HTML report. The tables show median elapsed time, median
+absolute deviation, processor time and peak resident memory. When C results
+are available the report shows the geometric mean relative to C, with and
+without recursive Fibonacci. `--report DIR`
 reads a saved run. Comparisons match the test, size and language.
 
 ## Compare compilers

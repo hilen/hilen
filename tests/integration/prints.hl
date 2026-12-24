@@ -1,3 +1,47 @@
+test quoted_text_fills_the_buffer_with_one_or_two_bytes {
+    freed(`main {
+        prefix = ""
+        for i = 0..253 {
+            prefix += "x"
+        }
+        for suffix in ["a" "\t" "ė" "東京" "\\\""] {
+            items = [prefix + suffix]
+            print(items)
+            line = "{items}"
+            print(line)
+        }
+    }
+    `, quoted_boundaries())
+}
+
+quoted_boundaries {
+    prefix = ""
+    for i = 0..253 {
+        prefix += "x"
+    }
+    result = ""
+    for suffix in ["a" "\\t" "ė" "東京" "\\\\\\\""] {
+        line = "[\"{prefix}{suffix}\"]\n"
+        result += line + line
+    }
+    result
+}
+
+test quoted_text_keeps_adjacent_escapes_and_unicode {
+    result = successful(attempt(`main {
+        words = ["" "Žemė\\\"\{\n\t" "\t東京" "end"]
+        print(words)
+        line = "items {words}"
+        print(line)
+        eprint(words)
+    }
+    `, [:], false)!)
+    expected = `["" "Žemė\\\"\{\n\t" "\t東京" "end"]
+    `
+    expect(result.output == expected + "items " + expected)
+    expect(result.errors == expected)
+}
+
 test options_and_results_print_inside_lists_and_text {
     freed(`main {
         words: [Text?] = [Some("pear") None]

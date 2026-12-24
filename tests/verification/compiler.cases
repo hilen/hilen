@@ -87,14 +87,14 @@ missed-overlap summary_reaches s/key_2 == whole_2/key_2 != whole_2/
 borrowed-move hilen_fn_compiler_move_rule s/return MoveRule_value_BORROWED;/return MoveRule_value_ALLOW;/
 wrong-loop-scope hilen_fn_compiler_loop_move s/local_2 < outer_2/local_2 <= outer_2/
 wrong-transfer emit_hold s/pending, id_2, transfer_2);/pending, id_2, !transfer_2);/
-wrong-helper emit_release s/drop_helper(snapshot, ty_2)/retain_helper(snapshot, ty_2)/
+wrong-helper emit_release s/= drop_helper(/= retain_helper(/
 released-transfer emit_finish s/if (!arg_2.transfer)/if (arg_2.transfer)/
 past-floor emit_finish s/pending->count > floor_2/pending->count >= floor_2/
-cleared-projection emit_access s/= !projected;/= projected;/
+cleared-projection emit_access s/emit_indexed((\*self_2), id_2) == 0/emit_indexed((*self_2), id_2) != 0/
 missed-change tidy_steady s/= tidy_changes(/= !tidy_changes(/
 short-borrow tidy_borrow s/int64_add(last_2, 1), false/last_2, false/
 missed-call tidy_borrow /^void tidy_borrow(/,/^}/s/= tidy_wild(/= !tidy_wild(/
-missed-store tidy_borrow /^void tidy_borrow(/,/^}/s/= tidy_stores(/= !tidy_stores(/
+missed-store tidy_borrow /^void tidy_borrow(/,/^}/s/tidy_stores(self_2, at_2_2)/!tidy_stores(self_2, at_2_2)/
 wrong-drop-line tidy_borrow s/tidy_remove(self_2, at_2_3);/tidy_remove(self_2, next_2);/
 extra-return-use tidy_return_moved s/used_2->count != 2/used_2->count < 2/
 changed-return tidy_return_moved s/= changes_at(/= !changes_at(/
@@ -109,8 +109,8 @@ wrong-adjacency fwd_next_to s/if (!fwd_gone(at_2))/if (fwd_gone(at_2))/
 discarded-call tidy_forward /^void tidy_forward(/,/^}/s/ != Reach_value_EFFECTS/ == Reach_value_EFFECTS/
 repeated-call tidy_forward /^void tidy_forward(/,/^}/s/ != 1;/ < 1;/
 crossed-loop tidy_forward s/= fwd_looped(/= !fwd_looped(/
-reordered-read tidy_forward s/= fwd_reads_memory(/= !fwd_reads_memory(/
-reordered-call tidy_forward s/= fwd_next_to(/= !fwd_next_to(/
+reordered-read tidy_forward /^void tidy_forward(/,/^}/s/fwd_reads_memory(/!fwd_reads_memory(/
+reordered-call tidy_forward /^void tidy_forward(/,/^}/s/!fwd_next_to(/fwd_next_to(/
 skipped-condition join_next_line s/if (!join_gone(next_2))/if (join_gone(next_2))/
 inverted-test tidy_join_tests s/op_2 = JOIN_AND;/op_2 = JOIN_OR;/
 self-referencing-test tidy_join_tests /^int32_t tidy_join_tests(/,/^}/s/ != 1;/ > 2;/
@@ -152,7 +152,7 @@ forward-other-local is_forward /^bool is_forward(/,/^}/ { s/ && value_2.target =
 forward-unresolved is_forward /^bool is_forward(/,/^}/ { s/ && forward_flag(s, value_2.target)//; }
 forward-no-edge is_forward /^bool is_forward(/,/^}/ { s/value_2.edge || //; }
 forward-no-retry find_forwards /^void find_forwards(/,/^}/ { s/^                changed_2 = true;/                changed_2 = false;/; }
-forward-self-cycle find_forwards /^void find_forwards(/,/^}/ { s/found = \(t[0-9]*\);/found = true;/; }
+forward-self-cycle find_forwards /^void find_forwards(/,/^}/ { s/is_forward(s, id_2)/true/; }
 scan-no-take repeat_inference /^void repeat_inference(/,/^}/ { /uses\[arg_2_4\] = (unsigned char)AccessMode_value_TAKE;/d; }
 scan-no-clear repeat_inference /^void repeat_inference(/,/^}/ { /elements\[local_2_2\] = -1;/d; }
 scan-no-retry repeat_inference /^void repeat_inference(/,/^}/ { s/^                changed_2 = true;/                changed_2 = false;/; }
@@ -171,3 +171,6 @@ cert-change hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certi
 cert-resource hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certificate_mode(/,/^}/s/if (resource_2)/if (true)/
 cert-member hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certificate_mode(/,/^}/s/owner_2 == param_2/owner_2 != param_2/
 cert-index hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certificate_mode(/,/^}/s/takes_2->data)\[i\]/takes_2->data)[i + 1]/
+direct-borrow-taken render_direct /^bool render_direct(/,/^}/s/!transfer_2 && a.receiver/a.receiver/
+direct-borrow-unstable render_direct /^bool render_direct(/,/^}/s/a.receiver && a.stable/a.receiver/
+direct-borrow-local render_direct /^bool render_direct(/,/^}/s/pass_borrowed(s, a.local)/pass_borrowed(s, a.id)/

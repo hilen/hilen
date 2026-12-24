@@ -25,7 +25,10 @@ CEmitter {
 
     comparison_test(first: I64, second: I64, op: Text) -> Text {
         if program.expressions[first].ty == TEXT_TYPE {
-            return "h_compare(t{first}, t{second}) {op} 0"
+            if op == "==" or op == "!=" {
+                return "h_compare(t{first}, t{second}) {op} 0"
+            }
+            return "h_order(t{first}, t{second}) {op} 0"
         }
         "t{first} {op} t{second}"
     }

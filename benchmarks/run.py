@@ -19,7 +19,7 @@ from tempfile import TemporaryDirectory
 from types import TracebackType
 from typing import Final, NoReturn, assert_never
 
-from report import report
+from report import find_baseline, report
 
 ROOT: Final = Path(__file__).resolve().parent
 BUILT: Final = ROOT / "target"
@@ -388,11 +388,16 @@ def _build_all(tests: Sequence[Test], selected: Sequence[str]) -> list[Built]:
     return programs
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Compare release programs, including process startup.")
+def _arguments(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Measure Hilen and reuse matching saved results for the other languages.",
+    )
     parser.add_argument("tests", nargs="*", metavar="TEST", help=", ".join(t.name for t in TESTS))
-    parser.add_argument("--language", action="append", choices=[lang.name.lower() for lang in Language],
-                        help="repeat to select languages, default all except Swift")
+    languages = parser.add_mutually_exclusive_group()
+    languages.add_argument("--language", action="append", choices=[lang.name.lower() for lang in Language],
+                           help="measure only these languages, repeat to select more than one")
+    languages.add_argument("--all-languages", action="store_true", help="refresh all seven languages")
+    parser.add_argument("--baseline", type=Path, help="reuse comparison languages from this saved run")
     parser.add_argument("--quick", action="store_true", help="use shorter inputs")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="verify small outputs only")
@@ -400,23 +405,36 @@ def main() -> int:
     parser.add_argument("--save", type=Path, help="new directory for measurements")
     mode.add_argument("--report", type=Path, help="summarize an existing run without building")
     parser.add_argument("--compare", type=Path, help="show time changes from a previous run")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.check_full and args.quick:
         parser.error("--check-full uses the full inputs")
-    previous = Path(args.compare) if args.compare else None
-    if args.report:
-        report(Path(args.report), RUNS, previous)
-        return 0
-    names: set[str] = set(args.tests)
-    unknown = names.difference(t.name for t in TESTS)
+    if args.baseline and (args.all_languages or args.check or args.check_full):
+        parser.error("--baseline needs a timed update or --report")
+    unknown = set(args.tests).difference(t.name for t in TESTS)
     if unknown:
         parser.error(f"unknown tests: {sorted(unknown)}")
-    selected = args.language or [lang.name.lower() for lang in Language if lang != Language.SWIFT]
+    if args.all_languages:
+        args.language = [lang.name.lower() for lang in Language if lang != Language.SWIFT]
+    args.auto_baseline = not args.language and not args.baseline
+    if not args.language:
+        args.language = ["hilen"]
+    return args
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _arguments(argv)
+    previous = Path(args.compare) if args.compare else None
+    if args.report:
+        report(Path(args.report), RUNS, previous, baseline=args.baseline)
+        return 0
+    names: set[str] = set(args.tests)
+    selected = args.language
     BUILT.mkdir(exist_ok=True)
     tests = [t for t in TESTS if (not names or t.name in names)
              and any(p.language.name.lower() in selected for p in t.programs)]
     if not tests:
-        parser.error("no implementations for the selected languages")
+        msg = "no implementations for the selected languages"
+        raise ScriptError(msg)
     _inputs(tests, quick=args.quick, check=args.check)
     programs = _build_all(tests, selected)
     for b in programs:
@@ -439,7 +457,12 @@ def main() -> int:
     print("Saving results in", folder)
     _environment(folder, programs)
     _measure(folder, programs, quick=args.quick)
-    report(folder, RUNS, previous)
+    baseline = args.baseline
+    if args.auto_baseline:
+        baseline = find_baseline(BUILT, folder, RUNS)
+        if not baseline:
+            print("No matching baseline. Showing Hilen only.")
+    report(folder, RUNS, previous, baseline=baseline)
     return 0
 
 

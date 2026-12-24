@@ -78,3 +78,5 @@ word-stall Text_next_word /^HILEN_CALL bool Text_next_word(/,/^}/s/\*at = end;/*
 line-overrun Text_next_line /^HILEN_CALL bool Text_next_line(/,/^}/s/end - start}/end - start + 1}/
 split-overrun Text_next_part /^HILEN_CALL bool Text_next_part(/,/^}/s/end + separator.length/end + separator.length + 1/
 search-overread hilen_find_byte /^static int64_t hilen_find_byte(/,/^}/s/(size_t)size)/(size_t)size + 1)/
+quote-space h_quote /^static void h_quote(/,/^}/s/used >= sizeof buffer - 1/used >= sizeof buffer/
+quote-end h_quote /^static void h_quote(/,/^}/s/text.view.bytes\[i\]/text.view.bytes[i + 1]/

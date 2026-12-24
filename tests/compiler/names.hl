@@ -1,3 +1,23 @@
+test declaration_keys_keep_units_separate_after_growth {
+    names = compiler.Declarations.new
+    for i = 0..256 {
+        names.define(-2, "name-{i}", i)
+        names.define(7, "name-{i}", 256 + i)
+    }
+    names.define(7, "name-42", 900)
+    for i = 0..256 {
+        expect(names.find(-2, "name-{i}") == i)
+        expect(names.find(7, "name-{i}") == if i == 42 {
+                900
+            } else {
+                256 + i
+        })
+    }
+    expect(names.find(8, "name-42") == -1)
+    expect(names.resolve(7, "name-42", []).index == 900)
+    expect(names.resolve(-1, "name-42", [7]).index == 42)
+}
+
 test a_unit_sees_itself_then_the_standard_library_then_the_libraries_it_uses {
     names = compiler.Declarations.new
     names.define(-2, "sqrt", 1)

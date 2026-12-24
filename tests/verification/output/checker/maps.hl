@@ -76,19 +76,33 @@ MapPair {
 }
 
 MapPair {
-    update(source: Text, borrow: Bool) -> Result<Text> {
+    update(source: Text, borrow: Bool, found: Bool) -> Result<Text> {
         if borrow and (key != "Text" or drop_key != "h_drop_text") {
             return Err("only a text key can be copied on insertion")
         }
         pair = "{name}_pair"
-        operation = if borrow {
+        operation = if found {
+            "h_put_found"
+        } else if borrow {
             "h_put_copy"
         } else {
             "h_put"
         }
-        head = "static void {operation}_{name}(Array *map, {pair} pair)"
+        head = "static void {operation}_{name}(Array *map, {pair} pair"
+        lookup = "table(map, ?count)"
+        expected: [Text] = []
+        if found {
+            if not borrow or not drop_value.is_empty {
+                return Err("unsupported saved lookup for {name}")
+            }
+            head += ", {pair} *old"
+            lookup = "exists<int>(?count) &*& (old == 0 ? table(map, count) : selected(map, count, pair.key, old) &*& old->value |-> _)"
+        } else {
+            expected.append("    {pair} *old = h_find_{name}(map, pair.key);")
+        }
+        head += ")"
         code = between(source, "\n{head} \{\n", "\n}\n")?
-        expected = ["    {pair} *old = h_find_{name}(map, pair.key);" "    if (old) \{"]
+        expected.append("    if (old) \{")
         if not borrow and not drop_key.is_empty {
             expected.append("        {drop_key}(pair.key);")
         }
@@ -119,6 +133,7 @@ MapPair {
         //@ close exists(old);
         //@ close stored(map, count, pair.key, pair.value);`)
         template = read_file("{ROOT}/map-put.vf")?.replace("@signature@", head).replace("@body@", body)
+        template = template.replace("@lookup@", lookup)
         template = template.replace("@pair@", pair).replace("@find@", "h_find_{name}").replace("@helpers@", helpers)
         template = template.replace("@append_key@", map_claim(drop_key, "key_owner(key)"))
         if borrow {
@@ -187,8 +202,11 @@ Unit {
 Analysis {
     map_put(id: I64, tools: Tools) -> Result {
         node = unit.nodes[id].clone()
-        borrow = function.starts_with("h_put_copy_")
-        start = if borrow {
+        found = function.starts_with("h_put_found_")
+        borrow = found or function.starts_with("h_put_copy_")
+        start = if found {
+            12
+        } else if borrow {
             11
         } else {
             6
@@ -198,9 +216,12 @@ Analysis {
         if not proof.functions.contains("h_find_{name}") {
             return Err("missing lookup for {name}")
         }
-        program = shape.update("\n" + unit.raw(id) + "\n", borrow)?
+        program = shape.update("\n" + unit.raw(id) + "\n", borrow, found)?
         proof.records.append(tools.prove_function(function.clone(), "map-put", program)?)
-        calls = ["h_find_{name}"]
+        calls: [Text] = []
+        if not found {
+            calls.append("h_find_{name}")
+        }
         if not borrow and not shape.drop_key.is_empty {
             calls.append(shape.drop_key.replace("h_drop_text", "Text_drop").replace("Text_drops", "h_drop_texts"))
         }

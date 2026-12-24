@@ -1,0 +1,7 @@
+main {
+    counts: [Text: I64] = [:]
+    for key in ["one" "two" "one"] {
+        counts[key.clone()] = counts.get(key).value_or(0) + 1
+    }
+    print(counts["one"])
+}

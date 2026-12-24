@@ -503,6 +503,30 @@ test a_place_out_of_a_text_stops_the_program {
     `)
 }
 
+test texts_use_length_for_equality_and_bytes_for_order {
+    source = `main {
+        a = "z"
+        b = "apple"
+        print(a == b)
+        print(a > b)
+        print(b.part(0, 2) == "app")
+        print(b != "apply")
+        print("" == "")
+        print(["z" "apple" "app"].sorted)
+    }
+    `
+    prints(source.clone(), `false
+    true
+    true
+    true
+    true
+    ["app" "apple" "z"]
+    `)
+    c = generated_c(source)
+    expect(c.contains("h_compare("))
+    expect(c.contains("h_order("))
+}
+
 test texts_have_an_order {
     expect(values([`"apple" < "pear"` `"pear" < "apple"` `"app" < "apple"` `"b" >= "b"` `"b" > "a" > ""` `"a" <= "b" < "c"` `min("pear", "apple")` `max("pear", "apple")` `["b" "a" "c"].sorted_by(a > b)`]) == `true
     false

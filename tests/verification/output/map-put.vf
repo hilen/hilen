@@ -30,7 +30,7 @@ void h_append(Array *map, @pair@ *item, size_t width);
     /*@ ensures item->key |-> key &*& item->value |-> value &*& stored(map, n + 1, key, value); @*/
 
 @signature@
-    //@ requires table(map, ?count) &*& @key_input@ &*& @value_input@;
+    //@ requires @lookup@ &*& @key_input@ &*& @value_input@;
     //@ ensures @kept_key@ &*& stored(map, ?n, pair.key, pair.value) &*& (n == count || n == count + 1);
 {
 @body@

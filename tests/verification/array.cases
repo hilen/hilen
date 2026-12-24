@@ -1,4 +1,6 @@
 wrong-count Array_grow s/list->count++;/list->count += 0;/
+missed-growth Array_grow s/list->count >= list->capacity/list->count > list->capacity/
+push-slice Array_grow s/list->count >= list->capacity/list->count == list->capacity/
 missing-retain h_Array_slice_at s/view->owner->refs++;/view->owner->refs += 0;/
 missing-insert Array_insert_at s/memcpy(slot, value, width);/memcpy(slot, value, 0);/
 missing-shift Array_remove_at s/memmove(slot, slot + width, .*);/memmove(slot, slot + width, 0);/

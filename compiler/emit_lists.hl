@@ -17,7 +17,7 @@ CEmitter {
         left = "*({item}*)left"
         right = "*({item}*)right"
         less = if element == TEXT_TYPE {
-            "h_compare({left}, {right}) < 0"
+            "h_order({left}, {right}) < 0"
         } else {
             "{left} < {right}"
         }

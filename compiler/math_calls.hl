@@ -176,7 +176,7 @@ CEmitter {
                 ">"
             }
             test = if expr.ty == TEXT_TYPE {
-                "h_compare({right}, {left}) {op} 0"
+                "h_order({right}, {left}) {op} 0"
             } else {
                 "{right} {op} {left}"
             }

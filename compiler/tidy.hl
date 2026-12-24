@@ -54,7 +54,7 @@ quiet_function(name: Text) -> Bool {
         ops = ["add" "sub" "mul" "div" "rem" "pow" "shl" "shr" "from_double"]
         return ops.contains(operation)
     }
-    quiet = ["h_count" "h_compare" "h_starts_with" "h_ends_with" "h_contains" "h_byte" "h_item" "h_text" "h_view" "h_check_index" "h_heap_access" "h_inside" "h_found" "typeof" "sizeof" "if" "return" "while" "switch" "INT64_C" "UINT64_C" "__builtin_sqrt" "__builtin_fabs" "__builtin_floor" "__builtin_ceil" "__builtin_trunc" "__builtin_round" "__builtin_pow" "__builtin_fmod" "__builtin_inf" "__builtin_sin" "__builtin_cos" "__builtin_exp" "__builtin_log"]
+    quiet = ["h_count" "h_compare" "h_order" "h_starts_with" "h_ends_with" "h_contains" "h_byte" "h_item" "h_text" "h_view" "h_check_index" "h_heap_access" "h_inside" "h_found" "typeof" "sizeof" "if" "return" "while" "switch" "INT64_C" "UINT64_C" "__builtin_sqrt" "__builtin_fabs" "__builtin_floor" "__builtin_ceil" "__builtin_trunc" "__builtin_round" "__builtin_pow" "__builtin_fmod" "__builtin_inf" "__builtin_sin" "__builtin_cos" "__builtin_exp" "__builtin_log"]
     quiet.contains(name)
 }
 

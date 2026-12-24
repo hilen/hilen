@@ -148,6 +148,13 @@ Use `checker headers driver` to check the expanded method names and
   in the [compiler proofs](../tests/verification/compiler.vf). It uses
   the generated compiler source. Its scope is limited to the routines
   selected by the [proof generator](../tests/verification/array.hl).
+- The [direct call proof](../tests/verification/direct.vf) checks argument
+  passing and cleanup given the receiver's stability. It rejects borrowing
+  a consumed receiver or passing the wrong local. The stability decision
+  itself is tested separately.
+- The [text proof](../tests/verification/text.vf) checks input and buffer
+  bounds for quoted output. The [comparison proof](../tests/verification/output/comparison.vf)
+  checks that equality and ordering return zero exactly for equal bytes.
 - `verify-output` checks generated programs and parts of the checker itself.
   The [cases](../tests/verification/output/checker/cases.hl) include
   byte pop, parent methods, nested loops, records with destructors,
@@ -156,6 +163,9 @@ Use `checker headers driver` to check the expanded method names and
   distinguishes borrowed text keys from owned keys. An insertion needs
   an owned key. Updating an existing entry leaves a borrowed key with
   the caller and releases the previous value when required.
+  For numeric updates with a saved lookup, the proof assumes the slot
+  still belongs to the same key or the lookup missed. Integration tests
+  cover the compiler's choice to reuse a lookup.
   The [record proof](../tests/verification/output/record.vf) checks copying
   and releasing the record in `examples/memory/clone_drop.hl`. It counts
   the clone and drop calls and assumes the two print hooks only read

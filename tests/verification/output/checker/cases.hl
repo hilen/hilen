@@ -523,12 +523,12 @@ Trial {
         reject("output/lists", ".counts = t8", ".counts = t7", "wrong collection release")?
         reject("output/lists", "drop_Parcel(&parcel);", "drop_Parcel(&parcel); h_drop_list(t8);", "unbalanced t8")?
         rows = accept("output/rows", "a\nb\n")?
-        if rows.records.count != 4 or not rows.records.any(a.function == "h_drop_Line_list") {
+        if rows.records.map(a.function.clone()).sorted.join(" ") != "drop_Line h_drop_Line h_drop_Line_list" {
             return Err("unproved record array")
         }
-        reject("output/rows", "h_retain_text(value.note);", "", "Verifying function 'h_retain_Line'")?
-        reject("output/rows", "h_retain_Line(line);", "", "unbalanced line")?
-        reject("output/rows", "drop_Line(&line);", "", "unbalanced line")?
+        reject("output/rows", "h_drop_text(self->note);", "", "Verifying function 'drop_Line'")?
+        reject("output/rows", "h_drop_text(self->note);", "h_drop_text(self->label);", "Verifying function 'drop_Line'")?
+        reject("output/rows", "hilen_print_text_line(h_view(line.label));", "drop_Line(&line);", "unbalanced line")?
         reject("output/rows", "h_drop_Line_list(lines);", "", "unbalanced lines")?
         reject("output/rows", "lines->data)[i]", "lines->data)[0]", "unbounded record read")?
         reject("output/rows", "i < value->count", "i <= value->count", "Verifying function 'drain_Line'")?
@@ -1377,17 +1377,23 @@ Trial {
                 h_append(map, &pair, sizeof pair);
             }
         }`
-        program = pair.update("\n{update}\n", false)?
+        program = pair.update("\n{update}\n", false, false)?
         put = tools.prove_function("h_put_Text_Text_map", "map-put", program)?
         reject_proof("map-put", put.clone(), "dispose_key(pair.key);", "(void)pair;", "error:")?
         reject_proof("map-put", put.clone(), "dispose_value(old->value);", "(void)old;", "error:")?
         reject_proof("map-put", put, "old->value = pair.value;", "old->value = pair.key;", "error:")?
         copied = update.replace("h_put_Text", "h_put_copy_Text").replace("        h_drop_text(pair.key);\n", "")
         copied = copied.replace("        h_append(", "        pair.key = h_copy_text(pair.key);\n        h_append(")
-        borrowed = pair.update("\n{copied}\n", true)?
+        borrowed = pair.update("\n{copied}\n", true, false)?
         inserted = tools.prove_function("h_put_copy_Text_Text_map", "map-put", borrowed)?
         reject_proof("map-put", inserted.clone(), "pair.key = h_copy_text(pair.key);", "(void)pair;", "error:")?
         reject_proof("map-put", inserted, "dispose_value(old->value);", "(void)old;", "error:")?
+        counts = MapPair { name: "Text_I64_map" key: "Text" value: "int64_t" drop_key: "h_drop_text" }
+        generated = tools.generate("{ROOT}/update.hl")?
+        found = counts.update(generated, true, true)?
+        saved = tools.prove_function("h_put_found_Text_I64_map", "map-put", found)?
+        reject_proof("map-put", saved.clone(), "old->value = pair.value;", "old->value = pair.key;", "error:")?
+        reject_proof("map-put", saved, "pair.key = h_copy_text(pair.key);", "(void)pair;", "error:")?
         Ok
     }
 }

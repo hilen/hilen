@@ -200,6 +200,24 @@ test elements_of_every_type_are_sorted_and_found {
     `)
 }
 
+test append_fills_reserved_space_and_grows_past_it {
+    freed(`main {
+        words: [Text] = []
+        words.reserve(3)
+        for i = 0..7 {
+            words.append("word-{i}")
+        }
+        print(words)
+        print(words.pop())
+        words.append("last")
+        print(words[6])
+    }
+    `, `["word-0" "word-1" "word-2" "word-3" "word-4" "word-5" "word-6"]
+    Some("word-6")
+    last
+    `)
+}
+
 test reserve_takes_no_count_below_0 {
     stopped(`main {
         bytes: [U8] = []
