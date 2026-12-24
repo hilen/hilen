@@ -18,6 +18,15 @@
 #include "memory.h"
 #include "process.h"
 
+// macOS 26 deprecates the _np name, older systems and glibc have only that one.
+static int hilen_add_chdir(posix_spawn_file_actions_t *actions, const char *folder) {
+#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 260000
+    return posix_spawn_file_actions_addchdir(actions, folder);
+#else
+    return posix_spawn_file_actions_addchdir_np(actions, folder);
+#endif
+}
+
 typedef struct HilenChild {
     _Atomic size_t refs;
     pthread_mutex_t lock;
@@ -222,7 +231,7 @@ static int hilen_process(const Launch *launch, bool collect, Stream streams[2], 
         return error;
     }
     if (launch->folder[0] != 0) {
-        error = posix_spawn_file_actions_addchdir_np(&actions, launch->folder);
+        error = hilen_add_chdir(&actions, launch->folder);
     }
     if (error == 0 && collect) {
         error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
@@ -339,7 +348,7 @@ HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count
     posix_spawn_file_actions_t actions = {};
     if (!error) error = posix_spawn_file_actions_init(&actions);
     bool initialized = !error;
-    if (!error && *folder) error = posix_spawn_file_actions_addchdir_np(&actions, folder);
+    if (!error && *folder) error = hilen_add_chdir(&actions, folder);
     int input[2] = {-1, -1};
     Stream out = {.reader = -1, .writer = -1}, err = {.reader = -1, .writer = -1};
     if (strcmp(in, "pipe")) {
