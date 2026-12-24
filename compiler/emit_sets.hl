@@ -9,16 +9,22 @@ CEmitter {
             hold(arg, false)
             key = program.types[ty].key
             source += "{line}    {pair_name(ty)} *found{id} = {helper("find", ty)}({base}, t{arg});\n"
-            source += "    bool t{id} = found{id} != NULL;\n    if (t{id}) \{\n"
+            transfer = expr.ty != BOOL_TYPE and expr.ty != UNIT_TYPE
+            if transfer {
+                source += "    {type_name(expr.ty)} t{id} = \{{empty_option(expr.ty)}};\n    if (found{id}) \{\n"
+                source += "        {set_some(expr.ty, "t{id}", "found{id}->value")}\n"
+            } else {
+                source += "    bool t{id} = found{id} != NULL;\n    if (t{id}) \{\n"
+            }
             if owning.contains(key) {
                 source += "        {helper("drop", key)}(found{id}->key);\n"
             }
             mapped = program.types[ty].mapped
-            if owning.contains(mapped) {
+            if not transfer and owning.contains(mapped) {
                 source += "        {helper("drop", mapped)}(found{id}->value);\n"
             }
             source += "        {pair_name(ty)} *h_end = ({pair_name(ty)}*){base}->data + --{base}->count;\n"
-            source += "        __builtin_memmove(found{id}, found{id} + 1, (size_t)(h_end - found{id}) * sizeof *h_end);\n    }\n"
+            source += "        __builtin_memmove(found{id}, found{id} + 1, (size_t)(h_end - found{id}) * sizeof *h_end);\n        hl_free({base}->owner);\n        {base}->owner = NULL;\n    }\n"
         } else if expr.target == -4 {
             source += "{line}    bool t{id} = !{helper("find", ty)}({base}, t{arg});\n"
             source += "    {helper("put", ty)}({base}, ({pair_name(ty)})\{.key = t{arg}, .value = true});\n"

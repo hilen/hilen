@@ -266,7 +266,7 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool, s
         }
     }
     project = if binary_only or source_only {
-        project_with_sources(work, [:], "", folder)?
+        project_with_sources(work, [:], "", folder, "", "", false)?
     } else {
         load_project(work)?
     }
@@ -393,11 +393,12 @@ Resolution {
         entries = release_index(index)?
         fetch_release(root, folder, "hilen.toml", entries["hilen.toml"].clone())?
         data = read_manifest(folder, name.clone())?
+        data.select_features(build_conditions(identity.clone(), false)?, "")?
         if data.version != version or not data.paths.keys.is_empty {
             return Err("{key}: invalid release manifest")
         }
         for child in data.versions.keys.sorted { resolve_package(child.clone(), data.versions[child].clone())? }
-        if source_release(entries) and (not data.native.is_empty or entries.keys.any(interface_header(a))) {
+        if source_release(entries) and data.portable_c.is_empty and (not data.native.is_empty or entries.keys.any(interface_header(a))) {
             directory = join_path(folder, "source")
             headers = join_path(directory, "native")
             make_folder(headers)?
@@ -490,7 +491,7 @@ Resolution {
                     fetch_release(root, source, item.clone(), entries[item].clone())?
                 }
             }
-            project = project_for_target(source.clone(), [:], identity.clone())?
+            project = project_for_target(source.clone(), identity.clone(), "")?
             project.add_readers?
             if build_library(project, ["-O2" "-I{resolve_path(source)?}"], source)? != 0 {
                 return Err("cannot build {key}")

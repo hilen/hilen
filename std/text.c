@@ -304,7 +304,7 @@ HILEN_CALL bool Text_next_line(TextView text, int64_t *at, TextView *piece) {
 
 static Array hilen_lines(TextView text, bool views) {
     Array lines = hilen_texts_new();
-    TextView piece;
+    TextView piece = {0};
     int64_t at = 0;
     while (Text_next_line(text, &at, &piece)) {
         hilen_piece_add(&lines, piece.bytes, piece.length, views);
@@ -333,7 +333,7 @@ HILEN_CALL bool Text_next_word(TextView text, int64_t *at, TextView *piece) {
 
 static Array hilen_words(TextView text, bool views) {
     Array words = hilen_texts_new();
-    TextView piece;
+    TextView piece = {0};
     int64_t at = 0;
     while (Text_next_word(text, &at, &piece)) {
         hilen_piece_add(&words, piece.bytes, piece.length, views);
@@ -364,7 +364,7 @@ static int64_t hilen_match(TextView text, TextView pattern, int64_t start) {
 HILEN_CALL bool Text_next_part(TextView text, TextView separator, int64_t *at, TextView *piece) {
     int64_t start = *at;
     if (start < 0) return false;
-    int64_t end;
+    int64_t end = 0;
     if (!separator.length) {
         if (start == text.length) return false;
         end = start + 1;
@@ -385,7 +385,7 @@ HILEN_CALL bool Text_next_part(TextView text, TextView separator, int64_t *at, T
 
 static Array hilen_split(TextView text, TextView separator, bool views) {
     Array pieces = hilen_texts_new();
-    TextView piece;
+    TextView piece = {0};
     int64_t at = 0;
     while (Text_next_part(text, separator, &at, &piece)) {
         hilen_piece_add(&pieces, piece.bytes, piece.length, views);
@@ -444,6 +444,26 @@ HILEN_CALL int64_t Text_byte(TextView text, int64_t at) {
 
 static int hilen_inside_letter(TextView text, int64_t at) {
     return at < text.length && ((unsigned char)text.bytes[at] & 0xC0) == 0x80;
+}
+
+HILEN_CALL Option_I64 Text_index_of(TextView text, TextView part, int64_t start) {
+    if (start < 0 || start > text.length || hilen_inside_letter(text, start))
+        return (Option_I64){.tag = OPTION_NONE};
+    int64_t at = part.length ? hilen_match(text, part, start) : start;
+    if (at < 0) return (Option_I64){.tag = OPTION_NONE};
+    return (Option_I64){.tag = OPTION_SOME, .as.Some.value_0 = at};
+}
+
+HILEN_CALL Option_I64 Text_last_index_of(TextView text, TextView part, int64_t start) {
+    if (start < 0 || start > text.length || hilen_inside_letter(text, start))
+        return (Option_I64){.tag = OPTION_NONE};
+    if (!part.length) return (Option_I64){.tag = OPTION_SOME, .as.Some.value_0 = start};
+    int64_t last = text.length - part.length;
+    for (int64_t at = start < last ? start : last; at >= 0; at--) {
+        if (text.bytes[at] == part.bytes[0] && !memcmp(text.bytes + at, part.bytes, (size_t)part.length))
+            return (Option_I64){.tag = OPTION_SOME, .as.Some.value_0 = at};
+    }
+    return (Option_I64){.tag = OPTION_NONE};
 }
 
 HILEN_CALL TextView Text_range(TextView text, int64_t from, int64_t to, const char *file, int line) {
@@ -616,15 +636,68 @@ HILEN_CALL Text Text_lowercase(TextView text) { return change_case(text, false);
 HILEN_CALL Text Text_uppercase(TextView text) { return change_case(text, true); }
 
 HILEN_CALL Text Text_replace(TextView text, TextView pattern, TextView replacement) {
-    if (!pattern.length) return Text_clone(text);
+    return Text_replace_limited(text, pattern, replacement, INT64_MAX, nullptr, 0);
+}
+
+HILEN_CALL Text Text_replace_limited(TextView text, TextView pattern, TextView replacement,
+                                     int64_t count, const char *file, int line) {
+    if (count < 0) h_stop(file, line, "`replace` takes a count from 0 on, not %d", "", count, 0, 0);
+    if (!pattern.length || !count) return Text_clone(text);
     Text result = Text_new("", 0);
     int64_t start = 0;
-    int64_t at;
-    while ((at = hilen_match(text, pattern, start)) >= 0) {
+    int64_t at = 0;
+    while (count > 0 && (at = hilen_match(text, pattern, start)) >= 0) {
         Text_add_assign_bytes(&result, text.bytes + start, at - start);
         Text_add_assign(&result, replacement);
         start = at + pattern.length;
+        count--;
     }
     Text_add_assign_bytes(&result, text.bytes + start, text.length - start);
     return result;
+}
+
+HILEN_CALL Text Text_repeat(TextView text, int64_t count, const char *file, int line) {
+    if (count < 0) h_stop(file, line, "`repeat` takes a count from 0 on, not %d", "", count, 0, 0);
+    if (!text.length || !count) return Text_with_length(0);
+    if (count > INT64_MAX / text.length) h_stop(file, line, "text too large", "", 0, 0, 0);
+    Text result = Text_with_length(text.length * count);
+    char *bytes = result.owner->bytes;
+    memcpy(bytes, text.bytes, (size_t)text.length);
+    int64_t used = text.length;
+    while (used < result.size) {
+        int64_t left = result.size - used;
+        int64_t size = used < left ? used : left;
+        memcpy(bytes + used, bytes, (size_t)size);
+        used += size;
+    }
+    return result;
+}
+
+HILEN_CALL Text Text_from_bytes_lossy(const Array *bytes) {
+    const uint8_t *data = bytes->data;
+    Text output = Text_new("", 0);
+    int64_t start = 0;
+    for (int64_t at = 0; at < bytes->count;) {
+        int64_t lead = at;
+        uint8_t first = data[at++];
+        if (first < 0x80) continue;
+        if (first >= 0xc2 && first <= 0xf4) {
+            int remaining = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+            uint8_t low = first == 0xe0 ? 0xa0 : first == 0xf0 ? 0x90 : 0x80;
+            uint8_t high = first == 0xed ? 0x9f : first == 0xf4 ? 0x8f : 0xbf;
+            while (remaining && at < bytes->count && data[at] >= low && data[at] <= high) {
+                at++;
+                remaining--;
+                low = 0x80;
+                high = 0xbf;
+            }
+            if (!remaining) continue;
+        }
+        Text_add_assign_bytes(&output, (const char *)data + start, lead - start);
+        Text_add_assign_bytes(&output, "\xef\xbf\xbd", 3);
+        start = at;
+    }
+    if (start < bytes->count)
+        Text_add_assign_bytes(&output, (const char *)data + start, bytes->count - start);
+    return output;
 }

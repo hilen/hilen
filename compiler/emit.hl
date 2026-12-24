@@ -608,6 +608,7 @@ CEmitter {
         }
         collection_methods()
         resources()
+        comparison_helpers()
         json_helpers?
         copy_helpers()
         function_helpers()

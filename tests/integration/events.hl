@@ -1,0 +1,261 @@
+test standard_event_reentry_and_order {
+    freed(`import std.event
+    main {
+        event = Heap.new(Event<Text> {})
+        event.val { text in
+            print(text)
+            if text == "first" {
+                event.val { print("added " + a) }
+                event.trigger("nested")
+            }
+        }
+        event.sub { print("second") }
+        event.trigger("first")
+        event.trigger("next")
+        event.remove_subscribers()
+        print(event.has_subscribers)
+    }
+    `, "first\nadded nested\nsecond\nnext\nsecond\nadded next\nfalse\n")
+}
+
+test standard_event_weak_owners {
+    freed(`import std.event
+    Owner { total: I64 = 0 }
+    main {
+        event = UIEvent<I64> {}
+        first = Heap.new(Owner {})
+        other = Heap.new("other")
+        event.sub(first.weak) { print("old") }
+        event.sub(other.weak) { print("other") }
+        event.val(first.weak) {
+            target = first.clone()
+            target.total += a
+        }
+        event.trigger(7)
+        print(first.total)
+        event.unsubscribe(other.weak)
+        first.drop()
+        event.trigger(8)
+        print(event.has_subscribers)
+    }
+    `, "other\n7\nfalse\n")
+}
+
+test standard_event_once {
+    freed(`import std.event
+    main {
+        done = Heap.new(OnceEvent<Text> {})
+        done.val { text in
+            print(text)
+            done.trigger("nested")
+        }
+        done.trigger("once")
+        done.trigger("again")
+        done.sub { print("cancelled") }
+        done.remove_subscribers()
+        done.trigger("none")
+    }
+    `, "once\n")
+}
+
+test standard_event_receiver {
+    freed(`import std.event
+    import std.thread
+    main {
+        event = OnceEvent<Text> {}
+        result = event.receiver()
+        event.trigger("first")
+        event.trigger("second")
+        print(result.try_receive!)
+        print(result.try_receive)
+        cancelled = event.receiver()
+        event.remove_subscribers()
+        print(cancelled.send("late"))
+    }
+    `, "first\nNone\nfalse\n")
+}
+
+test standard_event_clear_during_delivery {
+    freed(`import std.event
+    main {
+        event = Heap.new(Event {})
+        event.sub {
+            event.remove_subscribers()
+            event.sub { print("added") }
+        }
+        event.sub { print("running") }
+        event.trigger()
+        event.trigger()
+    }
+    `, "running\nadded\n")
+}
+
+test standard_event_snapshot_and_replacement {
+    freed(`import std.event
+    main {
+        event = Heap.new(UIEvent<Text> {})
+        first = Heap.new(1)
+        second = Heap.new(1)
+        left = first.weak
+        right = second.weak
+        event.val(first.weak) { value in
+            print(value)
+            event.unsubscribe(right)
+            event.clear_subscribers()
+            event.val(left) { print("new " + a) }
+            event.trigger("nested")
+        }
+        event.sub(second.weak) { print("snapshot") }
+        event.trigger("outer")
+        event.trigger("next")
+    }
+    `, "outer\nnew nested\nsnapshot\nnew next\n")
+}
+
+test standard_event_rejects_bad_callbacks_and_duplicate_once {
+    rejects_with(`import std.event
+    main {
+        event = Event<I64> {}
+        event.val { value: Text in print(value) }
+    }
+    `, "I64")
+    failure = stop_report(`import std.event
+    main {
+        done = OnceEvent {}
+        done.sub { print("first") }
+        done.sub { print("second") }
+    }
+    `)
+    expect(failure.errors.contains("is_empty"))
+}
+
+test standard_event_empty_once_and_ui {
+    freed(`import std.event
+    main {
+        done = OnceEvent {}
+        seen = UIEvent {}
+        owner = Heap.new(1)
+        seen.sub(owner.weak) { print("seen") }
+        done.sub { seen.trigger() }
+        done.trigger()
+        done.trigger()
+    }
+    `, "seen\n")
+}
+
+test standard_event_library_consumer {
+    runs = project_runs([
+            "controls/hilen.toml": `[package]
+            name = "controls"
+            `
+            "controls/export.hl": "Control\n"
+            "controls/control.hl": `import std.event
+            Control {
+                changed: Event<Text> = Event {}
+                clicked: Event = Event {}
+            }
+            `
+            "app/hilen.toml": `[package]
+            name = "app"
+            [dependencies]
+            controls = { path = "../controls" }
+            `
+            "app/main.hl": `main {
+                control = controls.Control {}
+                control.changed.val { print(a) }
+                control.clicked.sub { print("click") }
+                control.changed.trigger("edit")
+                control.clicked.trigger()
+            }
+            `
+        ], [["run" "app"]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "edit\nclick\n")
+}
+
+test standard_event_owner_removed_by_previous_action {
+    freed(`import std.event
+    Tree { children: [Heap<Text>] }
+    main {
+        event = UIEvent {}
+        root = Heap.new(Tree { children: [Heap.new("child")] })
+        child = root.children[0].weak
+        event.sub(root.weak) {
+            tree = root.clone()
+            tree.children = []
+        }
+        event.sub(child.clone()) { print(child.alive) }
+        event.trigger()
+        print(root.children.is_empty)
+        event.unsubscribe(root.weak)
+        print(event.has_subscribers)
+    }
+    `, "true\nfalse\n")
+}
+
+test standard_event_thread_boundary {
+    rejects_with(`import std.event
+    import std.thread
+    main {
+        queue: Channel<UIEvent<I64>> = Channel.new
+        queue.close()
+    }
+    `, "cannot be copied between threads")
+}
+
+test standard_event_window {
+    runs = project_runs([
+            "window/hilen.toml": `[package]
+            name = "window"
+            `
+            "window/export.hl": "Window\nEvent\n"
+            "window/window.hl": `Event { Idle Close }
+            Window {}
+            Window {
+                poll -> Event = Close
+            }
+            `
+            "app/hilen.toml": `[package]
+            name = "app"
+            [dependencies]
+            window = { path = "../window" }
+            `
+            "app/main.hl": `import std.event
+            main {
+                screen = window.Window {}
+                print(screen.poll == window.Event.Close)
+                signal = Event<Text> {}
+                signal.val { print(a) }
+                signal.trigger("ready")
+            }
+            `
+        ], [["run" "app"]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "true\nready\n")
+}
+
+test standard_event_local_payload {
+    freed(`import std.event
+    Event { Idle Key(Text) }
+    Event {
+        label -> Text = self {
+            Idle "idle"
+            Key(name) name
+        }
+    }
+    main {
+        input: Event = Event.Key("enter")
+        print(input.label)
+    }
+    `, "enter\n")
+}
+
+test standard_event_local_type_is_not_a_template {
+    rejects_with(`import std.event
+    Event { Idle Close }
+    main {
+        bad: Event<Text> = Event.Close
+        print(bad)
+    }
+    `, "is no template")
+}

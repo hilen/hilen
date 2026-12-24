@@ -251,6 +251,20 @@ Editor {
         else {
             previous.remove(root)
         }
+        changed: [Text] = []
+        for key in docs.keys {
+            if not key.starts_with("hilen:export/") or not key.ends_with("?project={editor_escape(root, false)}") {
+                continue
+            }
+            editor_public(key.clone()) {
+                Ok(updated) {
+                    if updated != docs[key] {
+                        changed.append(key.clone())
+                    }
+                }
+                Err(_) {}
+            }
+        }
         for key in addresses {
             current = if key == uri {
                 version.clone()
@@ -268,19 +282,9 @@ Editor {
             }
             publish(key.clone(), current, diagnostics)
         }
-        for key in docs.keys {
-            if not key.starts_with("hilen:export/") or not key.ends_with("?project={editor_escape(root, false)}") {
-                continue
-            }
-            editor_public(key.clone()) {
-                Ok(updated) {
-                    if updated != docs[key] {
-                        refresh++
-                        send_packet("\{\"jsonrpc\":\"2.0\",\"id\":{refresh},\"method\":\"workspace/textDocumentContent/refresh\",\"params\":\{\"uri\":{json(key)}}}")
-                    }
-                }
-                Err(_) {}
-            }
+        for key in changed {
+            refresh++
+            send_packet("\{\"jsonrpc\":\"2.0\",\"id\":{refresh},\"method\":\"workspace/textDocumentContent/refresh\",\"params\":\{\"uri\":{json(key)}}}")
         }
         Ok
     }

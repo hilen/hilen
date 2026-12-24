@@ -333,8 +333,25 @@ EditorIndex {
                 return ""
             }
             EachLoop {
-                collection = infer(scope, parts[1])
-                local(scope, pos, index_element(collection), 6)
+                walk = tree.nodes[parts[1]].clone()
+                method = index_name(tree, walk)
+                mutable = walk.kind == compiler.SyntaxKind.Member and (method == "first_mut" or method == "last_mut" or method == "iter_mut" or method == "values_mut") or
+                    walk.kind == compiler.SyntaxKind.MethodCall and method == "get_mut"
+                collection = if mutable {
+                    infer(scope, walk.parts[0])
+                } else {
+                    infer(scope, parts[1])
+                }
+                elements = index_element(collection).split(": ")
+                if parts.count == 4 {
+                    key = if elements.count > 1 {
+                        elements[0].clone()
+                    } else {
+                        "I64"
+                    }
+                    local(scope, tree.nodes[parts[3]].token, key, 6)
+                }
+                local(scope, pos, elements[elements.count - 1].clone(), 6)
                 infer(scope, parts[2])
                 return ""
             }
@@ -434,6 +451,9 @@ EditorIndex {
             Index {
                 base = infer(scope, parts[0])
                 infer(scope, parts[1])
+                if parts.count == 3 {
+                    infer(scope, parts[2])
+                }
                 elements = index_element(base).split(": ")
                 return elements[elements.count - 1].clone()
             }

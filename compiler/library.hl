@@ -90,9 +90,15 @@ library_symbol(program: TypedProgram, id: I64) -> Text {
                 } else {
                     "op_{op}"
                 }
+                if not tree.space.is_empty {
+                    return namespace_c_name(name.clone(), tree.space.clone(), "method_{owner.size}_{owner}_{method}")
+                }
                 return "h_method_{name.size}_{name}_{owner.size}_{owner}_{method}"
             }
         }
+    }
+    if not tree.space.is_empty {
+        return namespace_c_name(name, tree.space.clone(), f.name.clone())
     }
     "hilen_fn_{name}_{f.name}"
 }

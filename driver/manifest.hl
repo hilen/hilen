@@ -1,4 +1,7 @@
 Manifest {
+    defaults: [Text] = []
+    conditions: [Text: [Text]] = [:]
+    targets: [Text: Text] = [:]
     native: [Text] = []
     portable_c: Text = ""
     identity: Text = ""
@@ -70,6 +73,9 @@ manifest_field(reader: TomlReader, index: I64, table: Text, field: Text) -> Resu
         if table == "package" and (key == "version" or key == "portable-c") and reader.nodes[node.children[key]].kind == "text" {
             continue
         }
+        if table == "dependency" and (key == "os" or key == "test" or key == "feature") {
+            continue
+        }
         if key != field {
             start = manifest_key(reader, node.children[key])
             return Err(reader.problem(start, "unknown {table} key {key}"))
@@ -90,7 +96,7 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
     reader.document?
     entries = reader.nodes[0].children
     for key in entries.keys.sorted {
-        if key != "package" and key != "dependencies" and key != "profile" and key != "native" {
+        if key != "package" and key != "dependencies" and key != "profile" and key != "native" and key != "targets" and key != "features" {
             start = manifest_key(reader, entries[key])
             return Err(reader.problem(start, "unsupported project key {key}"))
         }
@@ -111,6 +117,37 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
         profiles.configure(reader, entries["profile"])?
     }
     manifest = Manifest { name: package.scalar.clone() paths: [:] profiles: profiles source: reader.text.clone() }
+    if entries.contains("features") {
+        manifest.configure_features(reader, entries["features"])?
+    }
+    if entries.contains("targets") {
+        table = reader.nodes[entries["targets"]]
+        if table.kind != "table" and table.kind != "inline" or table.children.is_empty {
+            return Err(reader.problem(table.start, "expected a nonempty targets table"))
+        }
+        paths = Set<Text>()
+        for name in table.children.keys.sorted {
+            at = table.children[name]
+            if not project_name(name.clone()) {
+                return Err(reader.problem(manifest_key(reader, at), "invalid target name {name}"))
+            }
+            value = reader.nodes[at]
+            path = value.scalar
+            if value.kind != "text" or not path.ends_with(".hl") or path == "export.hl" or path.contains("\\") or path.contains(":") or path.contains(letter(0)) {
+                return Err(reader.problem(value.start, "expected a relative .hl entry file for {name}"))
+            }
+            for part in path.split("/") {
+                if part.is_empty or part == "." or part == ".." {
+                    return Err(reader.problem(value.start, "invalid target path {path}"))
+                }
+            }
+            if paths.contains(path) {
+                return Err(reader.problem(value.start, "duplicate target path {path}"))
+            }
+            paths.insert(path.clone())
+            manifest.targets[name.clone()] = path.clone()
+        }
+    }
     if entries.contains("native") {
         table = reader.nodes[entries["native"]]
         if table.kind != "table" and table.kind != "inline" {
@@ -183,11 +220,33 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
             manifest.versions[name.clone()] = version
             continue
         }
-        if not project_name(name.clone()) {
+        if not reader.nodes[at].children.contains("version") and not project_name(name.clone()) {
             return Err(reader.problem(start, "invalid library name {name}"))
         }
         if reader.nodes[at].children.is_empty {
             return Err(reader.problem(start, "the library `{name}` needs 1 of `path`, the folder of its project, and `lib`, its library file"))
+        }
+        filters: [Text] = []
+        for option in ["feature" "os" "test"] {
+            if reader.nodes[at].children.contains(option) {
+                filter = reader.nodes[reader.nodes[at].children[option]]
+                if option == "test" and filter.kind != "bool" or option != "test" and (filter.kind != "text" or filter.scalar.is_empty) {
+                    return Err(reader.problem(filter.start, "invalid dependency condition {option}"))
+                }
+                filters.append("{option}:{filter.scalar}")
+            }
+        }
+        if not filters.is_empty {
+            manifest.conditions[name.clone()] = filters
+        }
+        if reader.nodes[at].children.contains("version") {
+            child = manifest_field(reader, at, "dependency", "version")?
+            version = reader.nodes[child].scalar
+            if package_id(name.clone())? != name or file_name(name) == manifest.name or not valid_version(version) {
+                return Err(reader.problem(start, "invalid package or version"))
+            }
+            manifest.versions[name.clone()] = version.clone()
+            continue
         }
         key = "path"
         if reader.nodes[at].children.contains("lib") {

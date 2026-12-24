@@ -203,7 +203,11 @@ test a_text_has_its_type_and_a_value_in_braces_its_names {
 
 test a_dot_behind_a_text_offers_its_methods {
     ix = index_source(INDEX_TEXTS, true, [])
-    expect(ix.behind("name.", 0).labels == "utf16_length lowercase uppercase replace is_letter is_digit is_alphanumeric is_whitespace characters bytes count is_empty number lines words trim size split contains starts_with ends_with byte part hash")
+    expect(ix.behind("name.", 0).labels == "utf16_length lowercase uppercase replace repeat is_letter is_digit is_alphanumeric is_whitespace characters bytes count is_empty number lines words trim size split_once rsplit_once split contains index_of last_index_of starts_with ends_with byte part iter hash is_char_boundary strip_prefix strip_suffix trim_start trim_end trim_matches is_ascii to_ascii_lowercase to_ascii_uppercase eq_ignore_ascii_case eq_ignore_case truncate_bytes truncate_chars replace_range insert remove split_n rsplit_n rsplit match_indices matches")
+    expect(ix.description("Text.index_of") == "index_of(part: Text, start: I64) -> I64?")
+    expect(ix.description("Text.last_index_of") == "last_index_of(part: Text, start: I64) -> I64?")
+    expect(ix.description("Text.repeat") == "repeat(count: I64) -> Text")
+    expect(ix.description("Text.replace") == "replace(pattern: Text, replacement: Text, count: I64) -> Text")
 }
 
 test a_raw_text_is_a_text_and_the_code_around_it_is_read {

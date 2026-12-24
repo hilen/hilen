@@ -1,0 +1,43 @@
+Plain {
+    name: Text
+    count: I64
+    active: Bool
+}
+
+Named {
+    label: Text [rename: "name", alias: "old"]
+    count: I64
+    active: Bool
+}
+
+measure<T>(item: T, expected: Text) -> Result {
+    if json(item) != expected {
+        return Err("different encoding")
+    }
+    start = clock
+    total = 0
+    for i = 0..20000 {
+        total += json(item).size
+    }
+    written = clock
+    for i = 0..20000 {
+        decoded = from_json<T>(expected)?
+        total += decoded.count
+    }
+    finished = clock
+    if total != 20000 * (expected.size + 42) {
+        return Err("unexpected size or value")
+    }
+    print("{T.type} {(written - start) * 1000} {(finished - written) * 1000}")
+    Ok
+}
+
+main {
+    plain = Plain { name: "Ada" count: 42 active: true }
+    named = Named { label: "Ada" count: 42 active: true }
+    text = json(plain)
+    for i = 0..5 {
+        measure(plain, text)?
+        measure(named, text)?
+    }
+}

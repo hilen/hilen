@@ -1,0 +1,200 @@
+#include <stdint.h>
+#include <stddef.h>
+//@ #include <listex.gh>
+
+typedef int64_t Text;
+typedef struct Array {@array@} Array;
+typedef enum Option_Case {@tags@} Option_Case;
+@option@
+
+/*@
+predicate release_text(int token);
+
+predicate text_slots(Array *a, list<int> xs) =
+    a->count |-> ?n &*& a->data |-> ?p &*& integers_(p, 8, true, n, xs) &*&
+    (n == 0 || has_type(p, &typeid(int64_t))) &*& foreach(xs, release_text);
+
+lemma void transfer_last(list<int> xs, int x)
+    requires foreach(append(xs, cons(x, nil)), release_text);
+    ensures foreach(xs, release_text) &*& release_text(x);
+{
+    open foreach(append(xs, cons(x, nil)), release_text);
+    switch (xs) {
+        case nil: open foreach(nil, release_text);
+        case cons(y, rest): transfer_last(rest, x);
+    }
+    close foreach(xs, release_text);
+}
+
+lemma void reverse_length(list<int> xs)
+    requires true;
+    ensures length(reverse(xs)) == length(xs);
+{
+    switch (xs) { case nil: case cons(x, rest): reverse_length(rest); }
+}
+
+lemma void reverse_tickets(list<int> xs)
+    requires foreach(xs, release_text);
+    ensures foreach(reverse(xs), release_text);
+{
+    open foreach(xs, release_text);
+    switch (xs) {
+        case nil: close foreach(nil, release_text);
+        case cons(x, rest):
+            reverse_tickets(rest);
+            close foreach(nil, release_text);
+            close foreach(cons(x, nil), release_text);
+            foreach_append(reverse(rest), cons(x, nil));
+    }
+}
+
+lemma void replace_slot(list<int> left, int x, list<int> right, int y)
+    requires true;
+    ensures nth(length(left), append(left, cons(x, right))) == x &*&
+        update(length(left), y, append(left, cons(x, right))) == append(left, cons(y, right));
+{
+    switch (left) {
+        case nil:
+        case cons(v, rest): replace_slot(rest, x, right, y);
+    }
+}
+
+predicate turning(list<int> data, int i, list<int> goal) =
+    exists<list<int> >(?left) &*& exists<list<int> >(?mid) &*& exists<list<int> >(?right) &*&
+    length(left) == i &*& length(right) == i &*& data == append(left, append(mid, right)) &*&
+    goal == append(left, append(reverse(mid), right));
+
+lemma void exchange(list<int> data, int i, int j)
+    requires turning(data, i, ?goal) &*& j == length(data)-1-i &*& i < j;
+    ensures turning(update(j, nth(i, data), update(i, nth(j, data), data)), i+1, goal);
+{
+    open turning(data, i, goal);
+    open exists(?right);
+    open exists(?mid);
+    open exists(?left);
+    switch (mid) { case nil: case cons(v, vs): }
+    int x = head(mid);
+    list<int> rest = tail(mid);
+    int k = length(rest)-1;
+    take_plus_one(k, rest);
+    list<int> inner = take(k, rest);
+    int y = nth(k, rest);
+    append_assoc(inner, cons(y, nil), right);
+    replace_slot(left, x, append(rest, right), y);
+    append_assoc(left, cons(x, inner), cons(y, right));
+    replace_slot(append(left, cons(x, inner)), y, right, x);
+    append_assoc(left, cons(y, inner), cons(y, right));
+    replace_slot(append(left, cons(y, inner)), y, right, x);
+    append_assoc(left, cons(y, inner), cons(x, right));
+    reverse_append(inner, cons(y, nil));
+    append_assoc(reverse(rest), cons(x, nil), right);
+    append_assoc(left, cons(y, nil), append(inner, cons(x, right)));
+    append_assoc(left, cons(y, nil), append(reverse(inner), cons(x, right)));
+    close exists(cons(x, right));
+    close exists(inner);
+    close exists(append(left, cons(y, nil)));
+    close turning(update(j, x, update(i, y, data)), i+1, goal);
+}
+
+lemma void turned(list<int> data, int i)
+    requires turning(data, i, ?goal) &*& length(data) <= 2*i+1;
+    ensures data == goal;
+{
+    open turning(data, i, goal);
+    open exists(?right);
+    open exists(?mid);
+    open exists(?left);
+    switch (mid) { case nil: case cons(x, rest): switch (rest) { case nil: case cons(z, zs): } }
+}
+@*/
+
+#define int64_div(a,b) ((a)/(b))
+#define int64_sub(a,b) ((a)-(b))
+void h_check_index(int64_t i, int64_t n);
+    //@ requires 0 <= i &*& i < n;
+    //@ ensures true;
+
+static void Text_list_reverse(Array **self)
+    //@ requires *self |-> ?a &*& text_slots(a, ?xs);
+    //@ ensures *self |-> a &*& text_slots(a, reverse(xs));
+{
+    //@ open text_slots(a, xs);
+    //@ assert a->data |-> ?p;
+    //@ close exists(nil);
+    //@ close exists(xs);
+    //@ close exists(nil);
+    //@ close turning(xs, 0, reverse(xs));
+    //@ div_rem_nonneg(length(xs), 2);
+@reverse_start@
+        /*@ invariant *self |-> a &*& a->count |-> length(xs) &*& a->data |-> p &*&
+            integers_(p, 8, true, length(xs), ?data) &*& turning(data, i, reverse(xs)) &*&
+            0 <= i &*& i <= length(xs)/2; @*/
+        //@ decreases length(xs)/2-i;
+    {
+        //@ div_rem_nonneg(length(xs), 2);
+        //@ exchange(data, i, length(xs)-1-i);
+@reverse_end@
+    //@ div_rem_nonneg(length(xs), 2);
+    //@ assert turning(?data, _, _);
+    //@ turned(data, length(xs)/2);
+    //@ reverse_tickets(xs);
+    //@ close text_slots(a, reverse(xs));
+}
+
+Array *h_array(void);
+    //@ requires true;
+    //@ ensures text_slots(result, nil);
+
+void push_text(Array *a, Text value);
+    //@ requires text_slots(a, ?xs) &*& release_text(value) &*& length(xs) < INT64_MAX;
+    //@ ensures text_slots(a, append(xs, cons(value, nil)));
+
+#define h_push(type, a, value) push_text(a, value)
+
+static Array *Text_list_drain(Array **self)
+    /*@ requires *self |-> ?a &*& a->count |-> ?size &*& a->data |-> ?p &*&
+        integers_(p, 8, true, size, ?xs) &*& (size == 0 || has_type(p, &typeid(int64_t))) &*& foreach(xs, release_text); @*/
+    /*@ ensures *self |-> a &*& a->count |-> 0 &*& a->data |-> p &*&
+        integers_(p, 8, true, length(xs), xs) &*& foreach(nil, release_text) &*& text_slots(result, xs); @*/
+{
+@drain_start@
+        /*@ invariant *self |-> a &*& a->count |-> ?n &*& a->data |-> p &*&
+            integers_(p, 8, true, length(xs), xs) &*& 0 <= n &*& n <= length(xs) &*&
+            foreach(take(n, xs), release_text) &*& items |-> ?dest &*& text_slots(dest, reverse(drop(n, xs))); @*/
+        //@ decreases n;
+    {
+        //@ take_plus_one(n-1, xs);
+        //@ transfer_last(take(n-1, xs), nth(n-1, xs));
+        //@ drop_n_plus_one(n-1, xs);
+        //@ reverse_length(drop(n, xs));
+@drain_end@
+}
+
+Array *initial_texts(void);
+    //@ requires true;
+    //@ ensures result->count |-> ?n &*& result->data |-> ?p &*& integers_(p, 8, true, n, ?xs) &*& (n == 0 || has_type(p, &typeid(int64_t))) &*& foreach(xs, release_text);
+
+#define H_OUT 1
+void h_print_Text_list(int stream, Array *a);
+    //@ requires text_slots(a, ?xs);
+    //@ ensures text_slots(a, xs);
+
+void h_char(int c, int stream);
+    //@ requires true;
+    //@ ensures true;
+
+void hilen_print_int64_line(int64_t n);
+    //@ requires n == 0;
+    //@ ensures true;
+
+void h_drop_texts(Array *a);
+    /*@ requires a->count |-> ?n &*& a->data |-> ?p &*& integers_(p, 8, true, ?capacity, ?slots) &*&
+        0 <= n &*& n <= capacity &*& foreach(take(n, slots), release_text); @*/
+    //@ ensures true;
+
+static void hilen_main()
+    //@ requires true;
+    //@ ensures true;
+{
+@client@
+}

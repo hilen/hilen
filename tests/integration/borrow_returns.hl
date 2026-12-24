@@ -1,0 +1,137 @@
+test borrowed_text_return_keeps_the_owner_through_the_last_read {
+    source = `prefix Text -> Borrow<Text> = a.part(0, 1)
+    main {
+        word = "a" + "bc"
+        view = prefix(word)
+        print(view)
+        short = view.part(1, 1)
+        print(short)
+        word += "!"
+        print(word)
+    }
+    `
+    freed(source.clone(), `ab
+    b
+    abc!
+    `)
+    copies(source.clone(), 0)
+    c = generated_c(source)
+    expect(c.contains("h_Text_part_view("))
+    expect(not c.contains("h_copy_text("))
+}
+
+test borrowed_text_return_requires_a_clone_to_keep {
+    freed(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    keep Text {
+        view = prefix(a)
+        view.clone()
+    }
+    main {
+        word = "a" + "bc"
+        copy = keep(word)
+        word += "!"
+        copy += "?"
+        print(word)
+        print(copy)
+    }
+    `, `abc!
+    ab?
+    `)
+    rejects_with(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    keep Text {
+        view = prefix(a)
+        view
+    }
+    main {}
+    `, "clone")
+    rejects_with(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    main {
+        word = "abc"
+        view = prefix(word)
+        view += "!"
+    }
+    `, "clone")
+    rejects_with(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    main {
+        word = "abc"
+        view = prefix(word)
+        kept = [view]
+        print(kept)
+    }
+    `, "clone")
+}
+
+test borrowed_text_return_protects_the_source {
+    rejects_with(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    main {
+        word = "abc"
+        view = prefix(word)
+        word += "!"
+        print(view)
+    }
+    `, "borrowed by")
+    rejects_with(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    main {
+        word = "abc"
+        view = prefix(word)
+        short = view.part(0, 0)
+        moved = word
+        print(short)
+        print(moved)
+    }
+    `, "borrowed by")
+    rejects_with(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    main {
+        word = "abc"
+        view = prefix(word)
+        for i = 0..2 {
+            print(view)
+            word = "other"
+        }
+    }
+    `, "borrowed by")
+}
+
+test borrowed_text_return_rejects_an_untracked_source {
+    rejects_with(`prefix Text -> Borrow<Text> {
+        word = "literal"
+        word.part(0, 1)
+    }
+    main {}
+    `, "part of its parameter")
+    rejects_with(`prefix Text -> Borrow<Text> = "local".part(0, 1)
+    main {}
+    `, "part of its parameter")
+    rejects_with(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    main {
+        view = prefix("a" + "bc")
+        print(view)
+    }
+    `, "named text")
+    rejects_with(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    main {
+        saved = ""
+        if true {
+            word = "abc"
+            saved = prefix(word)
+        }
+        print(saved)
+    }
+    `, "new local")
+}
+
+test borrowed_text_return_needs_a_direct_call {
+    rejects_with(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    main {
+        get: Text -> Text = prefix
+        print(get("abc"))
+    }
+    `, "directly")
+    rejects_with(`prefix Text -> Borrow<Text> = a.part(0, 1)
+    main {
+        word = "abc"
+        task = spawn prefix(word)
+        print(task.join)
+    }
+    `, "directly")
+}

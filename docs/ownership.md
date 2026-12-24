@@ -38,6 +38,22 @@ by the function expires when the caller releases that temporary.
 It does not clone or drop that value. Weak references to the heap expire
 immediately. A loop or call using the heap prevents extraction.
 
+## Shared values and borrowed results
+
+`Shared<T>` keeps one allocation alive across explicit clones on the same
+thread. A weak link expires on final release. Use weak back references to
+avoid strong cycles. Do not send a shared owner to another thread.
+
+`Borrow<T>` marks a read-only dependency on a live owner. The compiler
+tracks possible inputs through direct synchronous returns, fields, optional
+values and collections. Keep the owner named and alive through the last
+read. A stored borrow can keep several possible sources live. A clone
+produces an independent value. See [borrow storage tests](../tests/integration/borrow_storage.hl).
+
+Use `iter_mut` for scoped updates and `get_mut` in a loop for a single
+optional update. A missing entry skips the loop. The owner cannot be
+resized while an item is borrowed. See [collection access](../tests/integration/collection_access.hl).
+
 ## Slices
 
 `xs.slice(from, to)` and `text.part(from, to)` borrow a range with both
@@ -46,8 +62,8 @@ boundaries. An end before the start gives an empty range.
 
 Nested slices borrow from the original owner. The owner can change or
 move after the last read. A named slice of a temporary keeps the owner
-alive in the same block. Use `.clone()` to change the slice, return it
-or store it in an owning collection.
+alive in the same block. Use `.clone()` to change the slice, return an
+owned result or store it in an owning collection.
 
 A slice of a field in a heap can be read until something changes that field
 or the whole value. The same holds for an element with a name, like

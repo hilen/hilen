@@ -25,6 +25,25 @@ HILEN_CALL void hilen_guard_load(int64_t id, void *result);
 HILEN_CALL void hilen_guard_store(int64_t id, const void *value);
 HILEN_CALL int64_t hilen_channel(const hilen_type *type);
 HILEN_CALL bool hilen_send(int64_t id, const void *value);
+typedef enum HChoiceKind : uint8_t {
+    H_RECEIVE,
+    H_SEND,
+    H_TIMER,
+    H_WAIT
+} HChoiceKind;
+
+typedef struct HChoice {
+    HChoiceKind kind;
+    int64_t id;
+    void *output;
+    const void *input;
+    double seconds;
+    struct Fiber *fiber;
+} HChoice;
+
+HILEN_CALL bool hilen_select_receive(int64_t id, void *output, bool *received);
+HILEN_CALL void hilen_notify_selectors(void);
+HILEN_CALL int64_t hilen_select(HChoice *choices, int64_t count, _Atomic uint64_t *turn, bool *received);
 HILEN_CALL bool hilen_receive(int64_t id, void *result, int32_t wait);
 HILEN_CALL void hilen_close(int64_t id);
 HILEN_CALL float hilen_atomic_add_f32(_Atomic float *cell, float amount);

@@ -165,7 +165,8 @@ input-later ordered_inputs /^bool ordered_inputs(/,/^}/ { s/valid_inputs(expr_in
 input-statement ordered_inputs /^bool ordered_inputs(/,/^}/ { s/valid_inputs(stmt_inputs, u)/valid_inputs(stmt_inputs, m)/; }
 input-invalid-mode statement_uses /^void statement_uses(/,/^}/ { s/dest1, AccessMode_value_TAKE/dest1, 3/; }
 input-overwrite-parent child_uses /^void child_uses(/,/^}/ { s/dest3 = child_id(i_2, at_2)/dest3 = i_2/; }
-input-overwrite-call child_uses /^void child_uses(/,/^}/ { s/dest12 = child_id(i_2, at_2_2)/dest12 = i_2/; }
+input-overwrite-key child_uses /^void child_uses(/,/^}/ { s/dest9 = child_id(i_2, 1)/dest9 = i_2/; }
+input-overwrite-call child_uses /^void child_uses(/,/^}/ { s/dest13 = child_id(i_2, at_2_2)/dest13 = i_2/; }
 input-wrong-slot write_use /^void write_use(/,/^}/ { s/uses\[dest\] =/uses[0] =/; }
 cert-change hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certificate_mode(/,/^}/s/if (changes_2)/if (false)/
 cert-resource hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certificate_mode(/,/^}/s/if (resource_2)/if (true)/
@@ -174,3 +175,8 @@ cert-index hilen_fn_compiler_certificate_mode /^int32_t hilen_fn_compiler_certif
 direct-borrow-taken render_direct /^bool render_direct(/,/^}/s/!transfer_2 && a.receiver/a.receiver/
 direct-borrow-unstable render_direct /^bool render_direct(/,/^}/s/a.receiver && a.stable/a.receiver/
 direct-borrow-local render_direct /^bool render_direct(/,/^}/s/pass_borrowed(s, a.local)/pass_borrowed(s, a.id)/
+place-ignore-root place_overlaps /^int32_t place_overlaps(/,/^}/ { s/if (self_2\./if (false \&\& self_2./; }
+place-ignore-field place_overlaps /^int32_t place_overlaps(/,/^}/ { /if (left_step.*!=/ { />=/!s/if (/if (false \&\& /; }; }
+place-unknown-index place_overlaps /^int32_t place_overlaps(/,/^}/ { s/>= 0/>= -1/g; }
+place-first-index place_overlaps /^int32_t place_overlaps(/,/^}/ { s/>= 0/> 0/g; }
+place-short-path place_overlaps /^int32_t place_overlaps(/,/^}/ { s/break;/return false;/; }

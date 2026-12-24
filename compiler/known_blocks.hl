@@ -5,7 +5,8 @@ Resolver {
         floor = known.count
         if node.kind == SyntaxKind.Block {
             for part in node.parts {
-                expand_item(part, tail, items)?
+                returns = tail and (part == node.parts[node.parts.count - 1] or node_at(part).kind != SyntaxKind.Select)
+                expand_item(part, returns, items)?
                 if meta_exit != 0 {
                     break
                 }

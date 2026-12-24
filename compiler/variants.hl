@@ -3,6 +3,18 @@ Resolver {
         node = node_at(index)
         owner = node.parts[0]
         if owner < 0 {
+            if expected < 0 and inputs.count == 1 and program.tests.contains(function_id) and program.functions[function_id].inferred {
+                tag = name_at(index)
+                if tag == "Err" or tag == "Ok" {
+                    arg = value(inputs[0])?
+                    args.append(arg)
+                    ty = program.expressions[arg].ty
+                    if tag == "Err" {
+                        return Ok(wrapped(index, "Result", UNIT_TYPE, ty))
+                    }
+                    return Ok(wrapped(index, "Result", ty, test_error_type))
+                }
+            }
             return Ok(expected)
         }
         source = node_at(owner)

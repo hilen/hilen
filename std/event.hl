@@ -1,0 +1,184 @@
+EventSignal {}
+
+EventState<Payload> {
+    actions: [Payload -> Void] = []
+    removals: I64 = 0
+}
+
+Event<Payload = EventSignal> {
+    state: Shared<EventState<Payload>> = Shared.new(EventState<Payload> {})
+}
+
+Event {
+    val(action: Payload -> Void) {
+        current = state.clone()
+        current.actions.append(action)
+    }
+
+    sub(action: () -> Void) {
+        val { action() }
+    }
+
+    has_subscribers = not state.actions.is_empty
+
+    remove_subscribers {
+        current = state.clone()
+        current.removals += 1
+        current.actions = []
+    }
+
+    trigger(value: Payload) { deliver(value) }
+
+    deliver(value: Payload) {
+        current = state.clone()
+        if not has_subscribers {
+            return
+        }
+        generation = current.removals
+        running = current.actions.clone()
+        current.actions = []
+        last = running.count - 1
+        for i = 0..last {
+            call = running[i].clone()
+            call(value.clone())
+        }
+        call = running[last].clone()
+        call(value)
+        if generation == current.removals {
+            for added in current.actions {
+                running.append(added.clone())
+            }
+            current.actions = running
+        }
+    }
+}
+
+UIListener<Payload> {
+    key: I64
+    live: () -> Bool
+    action: Payload -> Void
+}
+
+UIEventState<Payload> {
+    listeners: [UIListener<Payload>] = []
+}
+
+UIEvent<Payload = EventSignal> {
+    state: Shared<UIEventState<Payload>> = Shared.new(UIEventState<Payload> {})
+}
+
+UIEvent {
+    val<U>(owner: Weak<U>, action: Payload -> Void) {
+        current = state.clone()
+        expect(owner.alive)
+        unsubscribe(owner)
+        link = owner.clone()
+        current.listeners.append(UIListener { key: owner.owner_key live: link.alive action: action })
+    }
+
+    sub<U>(owner: Weak<U>, action: () -> Void) {
+        val(owner) { action() }
+    }
+
+    unsubscribe<U>(owner: Weak<U>) {
+        current = state.clone()
+        key = owner.owner_key
+        current.listeners.retain { a.key != key and a.live() }
+    }
+
+    clear_subscribers {
+        current = state.clone()
+        current.listeners = []
+    }
+
+    has_subscribers {
+        current = state.clone()
+        current.listeners.retain { a.live() }
+        not current.listeners.is_empty
+    }
+
+    trigger(value: Payload) { deliver(value) }
+
+    deliver(value: Payload) {
+        current = state.clone()
+        if not has_subscribers {
+            return
+        }
+        snapshot = current.listeners.clone()
+        for item in snapshot {
+            if item.live() {
+                item.action(value.clone())
+            }
+        }
+    }
+}
+
+OnceEventState<Payload> {
+    actions: [Payload -> Void] = []
+}
+
+OnceEvent<Payload = EventSignal> {
+    state: Shared<OnceEventState<Payload>> = Shared.new(OnceEventState<Payload> {})
+}
+
+OnceEvent {
+    val(action: Payload -> Void) {
+        current = state.clone()
+        expect(current.actions.is_empty)
+        current.actions.append(action)
+    }
+
+    sub(action: () -> Void) {
+        val { action() }
+    }
+
+    has_subscribers = not state.actions.is_empty
+
+    remove_subscribers {
+        current = state.clone()
+        current.actions = []
+    }
+
+    trigger(value: Payload) { deliver(value) }
+
+    deliver(value: Payload) {
+        current = state.clone()
+        current.actions.pop {
+            Some(action) action(value)
+            None {}
+        }
+    }
+}
+
+EventSender<Payload> {
+    channel: Channel<Payload>
+}
+
+EventSender {
+    drop {
+        channel.close()
+    }
+}
+
+OnceEvent {
+    receiver -> Channel<Payload> {
+        channel: Channel<Payload> = Channel.new
+        sender = EventSender { channel: channel.clone() }
+        val {
+            sender.channel.send(a);
+        }
+        channel
+    }
+}
+
+Event<EventSignal> {
+    trigger { deliver(EventSignal {}) }
+}
+
+UIEvent<EventSignal> {
+    trigger { deliver(EventSignal {}) }
+}
+
+OnceEvent<EventSignal> {
+    trigger { deliver(EventSignal {}) }
+}

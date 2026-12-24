@@ -5,11 +5,15 @@ Dictionary {
 
     keys -> [K] { import C }
 
+    clear { import C }
+
     contains(key: K) -> Bool { import C }
 
     get(key: K) -> V? { import C }
 
-    remove(key: K) { import C }
+    insert(key: K, value: V) -> V? { import C }
+
+    remove(key: K) -> V? { import C }
 
     [] K -> V { import C }
 

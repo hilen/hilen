@@ -21,13 +21,19 @@ Array {
 
     last -> T? { import C }
 
-    remove(index: I64) { import C }
+    remove(index: I64) -> T { import C }
 
     insert(index: I64, value: T) { import C }
 
     pop -> T? { import C }
 
     reserve(count: I64) { import C }
+
+    iter -> ArrayCursor<T> { import C }
+
+    capacity -> I64 { import C }
+
+    swap(first: I64, second: I64) { import C }
 
     shrink_to_fit { import C }
 

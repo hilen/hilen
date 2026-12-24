@@ -67,6 +67,97 @@ Resolver {
         id
     }
 
+    bind_operation(owner: I64, name: Text) -> Result {
+        family = program.types[owner].family.clone()
+        if program.types[owner].element >= 0 {
+            family = "Array"
+        } else if program.types[owner].mapped >= 0 and family != "Set" {
+            family = "Dictionary"
+        } else if owner == TEXT_TYPE {
+            family = "Text"
+        } else if owner == names.find(0, "std.TextCursor") {
+            family = if name == "collect" {
+                "BorrowingCursor"
+            } else {
+                "Cursor"
+            }
+        } else if program.types[owner].record >= 0 {
+            head = records[program.types[owner].record]
+            unit = program.files[head.site.file]
+            if unit.package != "std" or unit.path != "std/operations.hl" or not ["ArrayCursor" "IntoCursor" "LazyCursor"].contains(head.name) {
+                return Ok
+            }
+            family = "Cursor"
+            if name == "collect" and cursor_lends(program, owner) {
+                family = "BorrowingCursor"
+            } else if head.name != "LazyCursor" and operations.contains("CursorRange.{name}") {
+                family = "CursorRange"
+            }
+        } else if family != "Option" and family != "Result" {
+            return Ok
+        }
+        site = operations.get("{family}.{name}") else {
+            return Ok
+        }
+        item = program.types[owner].clone()
+        pattern = Candidate {}
+        if family == "Cursor" or family == "CursorRange" or family == "BorrowingCursor" {
+            pattern.bindings["Source"] = owner
+            element = if item.name == "TextCursor" {
+                TEXT_TYPE
+            } else {
+                item.arguments[0]
+            }
+            pattern.bindings["Element"] = element
+            if program.types[element].element >= 0 {
+                pattern.bindings["Inner"] = program.types[element].element
+            }
+        } else if family == "Array" {
+            pattern.bindings["Element"] = item.element
+            if program.types[item.element].element >= 0 {
+                pattern.bindings["Inner"] = program.types[item.element].element
+            }
+        } else if family == "Dictionary" {
+            pattern.bindings["Key"] = item.key
+            pattern.bindings["Value"] = item.mapped
+        } else if family == "Result" or family == "Option" {
+            if item.payloads[0].is_empty {
+                return Ok
+            }
+            inner = program.locals[item.payloads[0][0]].ty
+            pattern.bindings["Value"] = inner
+            nested = program.types[inner].clone()
+            if (nested.family == "Option" or nested.family == "Result") and not nested.payloads[0].is_empty {
+                pattern.bindings["Inner"] = program.locals[nested.payloads[0][0]].ty
+                if nested.family == "Result" {
+                    pattern.bindings["InnerError"] = program.locals[nested.payloads[1][0]].ty
+                }
+            }
+            if family == "Result" {
+                pattern.bindings["Failure"] = program.locals[item.payloads[1][0]].ty
+            }
+        }
+        prior_file = file
+        prior_pattern = method_pattern.clone()
+        prior_record = current_record
+        prior_template = specializing
+        file = site.file
+        method_pattern = pattern.clone()
+        current_record = NO_INDEX
+        specializing = NO_INDEX
+        collections_bound.insert(owner)
+        first = program.functions.count
+        signature(site.node, owner)?
+        if program.functions.count > first {
+            method_patterns[first] = pattern.clone()
+        }
+        file = prior_file
+        method_pattern = prior_pattern
+        current_record = prior_record
+        specializing = prior_template
+        Ok
+    }
+
     method_id(index: I64, owner: I64, name: Text, is_static: Bool) -> Result<I64> {
         bind_collection(owner)?
         family = 3 + owner * 2
@@ -74,6 +165,10 @@ Resolver {
             family++
         }
         id = names.find(family, name.clone())
+        if id < 0 and not is_static and not operations.is_empty and names.find(-family - 3, name.clone()) < 0 {
+            bind_operation(owner, name.clone())?
+            id = names.find(family, name.clone())
+        }
         if id < 0 and not is_static and inherited(name) and program.types[owner].parent >= 0 {
             return method_id(index, program.types[owner].parent, name, false)
         }
@@ -182,6 +277,15 @@ Resolver {
             return Err(error_at(index, "expected a writable field"))
         }
         Ok(id)
+    }
+
+    writable_collection(id: I64) {
+        root = id
+        while program.expressions[root].kind == SyntaxKind.Index or
+            program.expressions[root].kind == SyntaxKind.Member and program.expressions[root].target >= 0 {
+            root = program.expressions[root].args[0]
+        }
+        program.expressions[root].kind == SyntaxKind.Variable
     }
 
     root_local(index: I64, id: I64) -> Result<I64> {

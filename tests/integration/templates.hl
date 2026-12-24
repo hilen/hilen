@@ -689,3 +689,21 @@ test default_types_cannot_hide_a_recursive_field {
     Node { next: Box }
     main {}`, `cannot hold itself`)
 }
+
+test deeply_nested_views_have_a_finite_template_chain {
+    source = "leaf T = a\n"
+    previous = "leaf"
+    for i = 0..64 {
+        source += "layer{i} T = {previous}(a)\n"
+        previous = "layer{i}"
+    }
+    source += "main \{ print({previous}(17)) }\n"
+    prints(source, "17\n")
+}
+
+test deeply_nested_views_still_reject_unbounded_specialization {
+    rejects_with(`grow T -> I64 = grow([a])
+
+    main { print(grow(1)) }
+    `, "recursive template expansion")
+}

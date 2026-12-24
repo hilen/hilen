@@ -1358,7 +1358,7 @@ use_writes(source: Text, expr: Bool) -> Result<Text> {
         }
     }
     if expr {
-        if writes != 13 {
+        if writes != 14 {
             return Err("check the {writes} child use assignments")
         }
         return Ok("\nvoid child_uses(unsigned char *uses, int64_t u, int64_t i_2, unsigned char *modes, int64_t n) \{\n    int64_t argc = input_count(i_2);\n    int64_t groups = binding_count();\n{out}}\n")
@@ -2686,6 +2686,30 @@ generate_compiler -> Result {
         cases = definition(source, "typedef enum {name}_value : uint8_t \{", "} {name}_value;")?
         template = template.replace("{name}_CASES", cases)
     }
+    overlap = lines.filter(a.starts_with("#define h_fn") and a.ends_with(" h_method_8_compiler_5_Place_overlaps"))
+    if overlap.count != 1 {
+        return Err("expected one Place.overlaps")
+    }
+    source = source.replace(overlap[0].words[1], "place_overlaps")
+    place = definition(source, `typedef struct Place_value {`, "} Place_value;")?
+    step = definition(source, `typedef struct PlaceStep_value {`, "} PlaceStep_value;")?
+    if place.lines.count != 4 or step.lines.count != 2 {
+        return Err("unsupported place layout")
+    }
+    path = place.lines[2].words.last!.replace(";", "")
+    head = "int32_t place_overlaps(Place_value self_2, Place_value other_2) \{"
+    original = definition(source, head, "}")?
+    body = original.replace("h_item(PlaceStep_value, self_2.{path}, i_2)", "left_step")
+    body = body.replace("h_item(PlaceStep_value, other_2.{path}, i_2)", "right_step")
+    anchor = "if (left_step." + step.lines[0].words.last!.replace(";", "")
+    if body.split(anchor).count != 2 {
+        return Err("unsupported place comparison")
+    }
+    reads = "PlaceStep_value left_step = read_step(self_2.{path}, i_2);\n        PlaceStep_value right_step = read_step(other_2.{path}, i_2);"
+    source = source.replace(original, body.replace(anchor, "{reads}\n        {anchor}"))
+    paths = read_file("tests/verification/places.vf")?.replace("STEP_FIELDS", step).replace("PLACE_FIELDS", place)
+    paths = paths.replace(".LOCAL", "." + place.lines[0].words.last!.replace(";", "")).replace(".PATH", "." + place.lines[2].words.last!.replace(";", ""))
+    template += paths.replace(".FIELD", "." + step.lines[0].words.last!.replace(";", "")).replace(".INDEX", "." + step.lines[1].words.last!.replace(";", ""))
     emitted = emitter_source(source, lines)?
     template += read_file("tests/verification/emitter.vf")?
     template += read_file("tests/verification/direct.vf")?

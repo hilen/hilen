@@ -30,6 +30,14 @@ CEmitter {
             }
             return "h_order(t{first}, t{second}) {op} 0"
         }
+        ty = program.expressions[first].ty
+        if ty > LAST_BUILTIN and (program.types[ty].variants.is_empty or not program.types[ty].payloads.is_empty) {
+            equal = same_key(ty, "t{first}", "t{second}")
+            if op == "!=" {
+                return "!({equal})"
+            }
+            return "({equal})"
+        }
         "t{first} {op} t{second}"
     }
 

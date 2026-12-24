@@ -11,7 +11,7 @@
 
 HILEN_CALL int32_t hl_utc_parts(int64_t seconds, int32_t *parts) {
     time_t stamp = seconds;
-    struct tm value;
+    struct tm value = {0};
 #ifdef _WIN32
     if (gmtime_s(&value, &stamp)) return 0;
 #else

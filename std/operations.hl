@@ -1,0 +1,1948 @@
+Array {
+    get(index: I64) -> Element? {
+        if index < 0 or index >= self.count {
+            return None
+        }
+        Some(self[index].clone())
+    }
+
+    unique {
+        kept: [Element] = []
+        for item in self {
+            if not kept.contains(item) {
+                kept.append(item.clone())
+            }
+        }
+        kept
+    }
+
+    dedup {
+        write = 0
+        for read = 0..self.count {
+            if write == 0 or not (self[read] == self[write - 1]) {
+                if read != write {
+                    self.swap(read, write)
+                }
+                write++
+            }
+        }
+        self.truncate(write)
+    }
+
+    reverse {
+        for i = 0..self.count / 2 {
+            self.swap(i, self.count - 1 - i)
+        }
+    }
+
+    sum {
+        total: Element = 0
+        for item in self {
+            total += item
+        }
+        total
+    }
+
+    windows(width: I64) {
+        result: [[Element]] = []
+        if width > 0 and width <= self.count {
+            for i = 0..self.count - width + 1 {
+                result.append(self.slice(i, i + width - 1).clone())
+            }
+        }
+        result
+    }
+
+    chunks(width: I64) {
+        result: [[Element]] = []
+        i = 0
+        while width > 0 and i < self.count {
+            n = self.count - i
+            if width < n {
+                n = width
+            }
+            result.append(self.slice(i, i + n - 1).clone())
+            i += n
+        }
+        result
+    }
+
+    position(keep: Element -> Bool) -> I64? {
+        for i = 0..self.count {
+            if keep(self[i]) {
+                return Some(i)
+            }
+        }
+        None
+    }
+
+    last_position(keep: Element -> Bool) -> I64? {
+        i = self.count
+        while i > 0 {
+            i -= 1
+            if keep(self[i]) {
+                return Some(i)
+            }
+        }
+        None
+    }
+
+    count_where(keep: Element -> Bool) {
+        count = 0
+        for item in self {
+            if keep(item) {
+                count++
+            }
+        }
+        count
+    }
+}
+
+Dictionary {
+    values {
+        result: [Value] = []
+        for key in self.keys {
+            result.append(self[key].clone())
+        }
+        result
+    }
+}
+
+Option {
+    is_some = self {
+        Some(value) true
+        None false
+    }
+
+    is_none = not self.is_some
+
+    filter(keep: Value -> Bool) -> Value? {
+        value = self else {
+            return None
+        }
+        if keep(value) {
+            return Some(value)
+        }
+        None
+    }
+
+    map<U>(f: Value -> U) -> U? {
+        value = self else {
+            return None
+        }
+        Some(f(value))
+    }
+}
+
+Result {
+    is_err = self {
+        Ok(value) false
+        Err(error) true
+    }
+
+    is_ok = not self.is_err
+
+    err -> Failure? = self.clone() {
+        Ok(value) None
+        Err(error) Some(error)
+    }
+
+    value_or(default: Value) -> Value = self {
+        Ok(value) value
+        Err(error) default
+    }
+}
+
+apply_permutation<T>(items: [T], order: [I64]) {
+    for start = 0..order.count {
+        current = start
+        while order[current] != start {
+            next = order[current]
+            items.swap(current, next)
+            order[current] = current
+            current = next
+        }
+        order[current] = current
+    }
+}
+
+Array {
+    clear {
+        while not self.is_empty {
+            self.pop()
+        }
+    }
+
+    truncate(length: I64) {
+        while self.count > length and not self.is_empty {
+            self.pop()
+        }
+    }
+
+    resize(length: I64, value: Element) {
+        self.truncate(length)
+        while self.count < length {
+            self.append(value.clone())
+        }
+    }
+
+    fill(value: Element) {
+        for i = 0..self.count {
+            self[i] = value.clone()
+        }
+    }
+
+    rotate_left(n: I64) {
+        if self.is_empty {
+            return
+        }
+        offset = n.rem_euclid(self.count)
+        for i = 0..offset / 2 {
+            self.swap(i, offset - 1 - i)
+        }
+        for i = 0..(self.count - offset) / 2 {
+            self.swap(offset + i, self.count - 1 - i)
+        }
+        self.reverse()
+    }
+
+    rotate_right(n: I64) {
+        if not self.is_empty {
+            self.rotate_left(self.count - n.rem_euclid(self.count))
+        }
+    }
+
+    retain(keep: Element -> Bool) {
+        write = 0
+        for read = 0..self.count {
+            if keep(self[read]) {
+                if read != write {
+                    self.swap(read, write)
+                }
+                write++
+            }
+        }
+        self.truncate(write)
+    }
+
+    drain {
+        items: [Element] = []
+        while not self.is_empty {
+            items.append(self.pop!)
+        }
+        items.reverse()
+        items
+    }
+
+    drain_range(start: I64, end: I64) -> [Element]? {
+        self.splice_owned(start, end, [])
+    }
+
+    splice(start: I64, end: I64, incoming: [Element]) -> [Element]? {
+        if start < 0 or start > end or end > self.count {
+            return None
+        }
+        self.splice_owned(start, end, incoming.clone())
+    }
+
+    splice_owned(start: I64, end: I64, incoming: [Element]) -> [Element]? {
+        if start < 0 or start > end or end > self.count {
+            return None
+        }
+        tail: [Element] = []
+        tail.reserve(self.count - end)
+        while self.count > end {
+            tail.append(self.pop!)
+        }
+        items: [Element] = []
+        items.reserve(end - start)
+        while self.count > start {
+            items.append(self.pop!)
+        }
+        items.reverse()
+        for item in incoming {
+            self.append(item)
+        }
+        while not tail.is_empty {
+            self.append(tail.pop!)
+        }
+        Some(items)
+    }
+
+    drain_filter(take: Element -> Bool) {
+        selected: [Bool] = []
+        for item in self {
+            selected.append(take(item))
+        }
+        items: [Element] = []
+        kept: [Element] = []
+        while not self.is_empty {
+            if selected.pop! {
+                items.append(self.pop!)
+            } else {
+                kept.append(self.pop!)
+            }
+        }
+        while not kept.is_empty {
+            self.append(kept.pop!)
+        }
+        items.reverse()
+        items
+    }
+
+    split_at(index: I64) -> [[Element]]? {
+        if index < 0 or index > self.count {
+            return None
+        }
+        Some([self.take(index) self.skip(index)])
+    }
+
+    copy_from_slice(items: [Element]) {
+        if items.count != self.count {
+            return false
+        }
+        for i = 0..self.count {
+            self[i] = items[i].clone()
+        }
+        true
+    }
+
+    binary_search(value: Element) -> I64? {
+        lo = 0
+        hi = self.count
+        while lo < hi {
+            mid = lo + (hi - lo) / 2
+            if self[mid] < value {
+                lo = mid + 1
+            } else if value < self[mid] {
+                hi = mid
+            } else {
+                return Some(mid)
+            }
+        }
+        None
+    }
+
+    is_sorted {
+        for i = 1..self.count {
+            if self[i] < self[i - 1] {
+                return false
+            }
+        }
+        true
+    }
+
+    sort {
+        self.sort_by(a < b)
+    }
+
+    sort_by(before: (Element, Element) -> Bool) {
+        indices: [I64] = []
+        for i = 0..self.count {
+            indices.append(i)
+        }
+        order = indices.sorted_by(before(self[a], self[b]))
+        apply_permutation(self, order)
+    }
+
+    sorted_by_key<U>(key: Element -> U) {
+        keys: [U] = []
+        indices: [I64] = []
+        for i = 0..self.count {
+            keys.append(key(self[i]))
+            indices.append(i)
+        }
+        order = indices.sorted_by(keys[a] < keys[b] or not (keys[b] < keys[a]) and a < b)
+        result: [Element] = []
+        for i in order {
+            result.append(self[i].clone())
+        }
+        result
+    }
+
+    sort_by_key<U>(key: Element -> U) {
+        keys: [U] = []
+        indices: [I64] = []
+        for i = 0..self.count {
+            keys.append(key(self[i]))
+            indices.append(i)
+        }
+        order = indices.sorted_by(keys[a] < keys[b])
+        apply_permutation(self, order)
+    }
+
+    partition(keep: Element -> Bool) {
+        yes: [Element] = []
+        no: [Element] = []
+        for item in self {
+            if keep(item) {
+                yes.append(item.clone())
+            } else {
+                no.append(item.clone())
+            }
+        }
+        [yes no]
+    }
+
+    find_last(keep: Element -> Bool) -> Element? {
+        i = self.last_position(keep) else {
+            return None
+        }
+        Some(self[i].clone())
+    }
+
+    min -> Element? = self.min_by_key(a.clone())
+
+    max -> Element? = self.max_by_key(a.clone())
+
+    min_by_key<U>(key: Element -> U) -> Element? {
+        if self.is_empty {
+            return None
+        }
+        best = 0
+        current = key(self[0])
+        for i = 1..self.count {
+            next = key(self[i])
+            if next < current {
+                best = i
+                current = next
+            }
+        }
+        Some(self[best].clone())
+    }
+
+    max_by_key<U>(key: Element -> U) -> Element? {
+        if self.is_empty {
+            return None
+        }
+        best = 0
+        current = key(self[0])
+        for i = 1..self.count {
+            next = key(self[i])
+            if not (next < current) {
+                best = i
+                current = next
+            }
+        }
+        Some(self[best].clone())
+    }
+
+    take(n: I64) {
+        result: [Element] = []
+        for item in self {
+            if result.count >= n {
+                break
+            }
+            result.append(item.clone())
+        }
+        result
+    }
+
+    skip(n: I64) {
+        result: [Element] = []
+        for i = 0..self.count {
+            if i >= n {
+                result.append(self[i].clone())
+            }
+        }
+        result
+    }
+
+    take_while(keep: Element -> Bool) {
+        result: [Element] = []
+        for item in self {
+            if not keep(item) {
+                break
+            }
+            result.append(item.clone())
+        }
+        result
+    }
+
+    skip_while(skip: Element -> Bool) {
+        i = 0
+        while i < self.count and skip(self[i]) {
+            i++
+        }
+        self.skip(i)
+    }
+
+    step_by(step: I64) {
+        result: [Element] = []
+        i = 0
+        while step > 0 and i < self.count {
+            result.append(self[i].clone())
+            if step >= self.count - i {
+                break
+            }
+            i += step
+        }
+        result
+    }
+
+    chain(other: [Element]) = self + other
+
+    flatten {
+        items: [Inner] = []
+        for row in self {
+            for item in row {
+                items.append(item.clone())
+            }
+        }
+        items
+    }
+
+    flat_map<U>(f: Element -> [U]) {
+        result: [U] = []
+        for item in self {
+            for value in f(item) {
+                result.append(value.clone())
+            }
+        }
+        result
+    }
+
+    filter_map<U>(f: Element -> U?) {
+        result: [U] = []
+        for item in self {
+            value = f(item) else {
+                continue
+            }
+            result.append(value)
+        }
+        result
+    }
+
+    find_map<U>(f: Element -> U?) -> U? {
+        for item in self {
+            value = f(item) else {
+                continue
+            }
+            return Some(value)
+        }
+        None
+    }
+
+    map_while<U>(f: Element -> U?) {
+        result: [U] = []
+        for item in self {
+            value = f(item) else {
+                break
+            }
+            result.append(value)
+        }
+        result
+    }
+
+    chunk_by(together: (Element, Element) -> Bool) {
+        groups: [[Element]] = []
+        start = 0
+        for i = 1..self.count {
+            if not together(self[i - 1], self[i]) {
+                groups.append(self.slice(start, i - 1).clone())
+                start = i
+            }
+        }
+        if start < self.count {
+            groups.append(self.slice(start, self.count - 1).clone())
+        }
+        groups
+    }
+
+    push_front(value: Element) {
+        self.insert(0, value)
+    }
+
+    push_back(value: Element) {
+        self.append(value)
+    }
+
+    pop_front -> Element? {
+        if self.is_empty {
+            return None
+        }
+        Some(self.remove(0))
+    }
+
+    pop_back = self.pop()
+}
+
+Dictionary {
+    get_or_insert_with(key: Key, make: () -> Value) {
+        if not self.contains(key) {
+            self[key.clone()] = make()
+        }
+        self[key].clone()
+    }
+
+    retain(keep: (Key, Value) -> Bool) {
+        for key in self.keys {
+            if not keep(key, self[key]) {
+                self.remove(key)
+            }
+        }
+    }
+}
+
+Option {
+    is_some_and(holds: Value -> Bool) = self {
+        Some(value) holds(value)
+        None false
+    }
+
+    is_none_or(holds: Value -> Bool) = self {
+        Some(value) holds(value)
+        None true
+    }
+
+    and_then<U>(f: Value -> U?) -> U? = self {
+        Some(value) f(value)
+        None None
+    }
+
+    or_else(f: () -> Value?) -> Value? = self {
+        Some(value) Some(value)
+        None f()
+    }
+
+    value_or_else(f: () -> Value) -> Value = self {
+        Some(value) value
+        None f()
+    }
+
+    map_or<U>(fallback: U, f: Value -> U) -> U = self {
+        Some(value) f(value)
+        None fallback
+    }
+
+    ok_or<E>(error: E) -> Result<Value, E> = self {
+        Some(value) Ok(value)
+        None Err(error)
+    }
+
+    ok_or_else<E>(error: () -> E) -> Result<Value, E> = self {
+        Some(value) Ok(value)
+        None Err(error())
+    }
+
+    flatten -> Inner? = self {
+        Some(value) value
+        None None
+    }
+
+    transpose -> Result<Inner?, InnerError> = self {
+        Some(value) value {
+            Ok(item) Ok(Some(item))
+            Err(error) Err(error)
+        }
+        None Ok(None)
+    }
+
+    get_or_insert(value: Value) {
+        if self.is_none {
+            self = Some(value)
+        }
+        self.clone()!
+    }
+
+    get_or_insert_with(make: () -> Value) {
+        if self.is_none {
+            self = Some(make())
+        }
+        self.clone()!
+    }
+}
+
+Result {
+    ok -> Value? = self.clone() {
+        Ok(value) Some(value)
+        Err(error) None
+    }
+
+    is_ok_and(holds: Value -> Bool) = self {
+        Ok(value) holds(value)
+        Err(error) false
+    }
+
+    is_err_and(holds: Failure -> Bool) = self {
+        Ok(value) false
+        Err(error) holds(error)
+    }
+
+    map<U>(f: Value -> U) -> Result<U, Failure> = self {
+        Ok(value) Ok(f(value))
+        Err(error) Err(error)
+    }
+
+    map_err<E>(f: Failure -> E) -> Result<Value, E> = self {
+        Ok(value) Ok(value)
+        Err(error) Err(f(error))
+    }
+
+    and_then<U>(f: Value -> Result<U, Failure>) -> Result<U, Failure> = self {
+        Ok(value) f(value)
+        Err(error) Err(error)
+    }
+
+    or_else<E>(f: Failure -> Result<Value, E>) -> Result<Value, E> = self {
+        Ok(value) Ok(value)
+        Err(error) f(error)
+    }
+
+    value_or_else(f: Failure -> Value) -> Value = self {
+        Ok(value) value
+        Err(error) f(error)
+    }
+
+    flatten -> Result<Inner, Failure> = self {
+        Ok(value) value
+        Err(error) Err(error)
+    }
+
+    transpose -> Option<Result<Inner, Failure>> = self {
+        Ok(value) value {
+            Some(item) Some(Ok(item))
+            None None
+        }
+        Err(error) Some(Err(error))
+    }
+}
+
+TextSplit {
+    before: Text
+    after: Text
+}
+
+Text {
+    is_char_boundary(at: I64) {
+        at >= 0 and at <= self.size and (at == self.size or self.byte(at) < 128 or self.byte(at) >= 192)
+    }
+
+    strip_prefix(prefix: Text) -> Text? {
+        if self.starts_with(prefix) {
+            return Some(self.part(prefix.size, self.size - 1).clone())
+        }
+        None
+    }
+
+    strip_suffix(suffix: Text) -> Text? {
+        if self.ends_with(suffix) {
+            return Some(self.part(0, self.size - suffix.size - 1).clone())
+        }
+        None
+    }
+
+    trim_start {
+        start = 0
+        for c in self.characters {
+            if not c.is_whitespace {
+                break
+            }
+            start += c.size
+        }
+        self.part(start, self.size - 1).clone()
+    }
+
+    trim_end {
+        end = self.size
+        for c in self.characters.reversed {
+            if not c.is_whitespace {
+                break
+            }
+            end -= c.size
+        }
+        self.part(0, end - 1).clone()
+    }
+
+    trim_matches(chars: Text) {
+        start = 0
+        end = 0
+        at = 0
+        for c in self.characters {
+            if not chars.contains(c) {
+                end = at + c.size
+            } else if start == at {
+                start += c.size
+            }
+            at += c.size
+        }
+        self.part(start, end - 1).clone()
+    }
+
+    is_ascii {
+        for i = 0..self.size {
+            if self.byte(i) >= 128 {
+                return false
+            }
+        }
+        true
+    }
+
+    to_ascii_lowercase {
+        bytes = self.bytes
+        for i = 0..bytes.count {
+            if 65 <= bytes[i] <= 90 {
+                bytes[i] += 32
+            }
+        }
+        Text.from_bytes(bytes)!
+    }
+
+    to_ascii_uppercase {
+        bytes = self.bytes
+        for i = 0..bytes.count {
+            if 97 <= bytes[i] <= 122 {
+                bytes[i] -= 32
+            }
+        }
+        Text.from_bytes(bytes)!
+    }
+
+    eq_ignore_ascii_case(other: Text) = self.to_ascii_lowercase == other.to_ascii_lowercase
+
+    eq_ignore_case(other: Text) = self.lowercase == other.lowercase
+
+    truncate_bytes(length: I64) {
+        if length < 0 {
+            return false
+        }
+        if length < self.size {
+            if not self.is_char_boundary(length) {
+                return false
+            }
+            self = self.part(0, length - 1).clone()
+        }
+        true
+    }
+
+    truncate_chars(length: I64) {
+        if length < 0 {
+            return false
+        }
+        at = 0
+        count = 0
+        while at < self.size and count < length {
+            at++
+            while not self.is_char_boundary(at) {
+                at++
+            }
+            count++
+        }
+        self.truncate_bytes(at)
+    }
+
+    replace_range(start: I64, end: I64, value: Text) {
+        if start > end or not self.is_char_boundary(start) or not self.is_char_boundary(end) {
+            return false
+        }
+        self = self.part(0, start - 1).clone() + value + self.part(end, self.size - 1).clone()
+        true
+    }
+
+    insert(at: I64, value: Text) = self.replace_range(at, at, value)
+
+    remove(at: I64) -> Text? {
+        if not self.is_char_boundary(at) or at == self.size {
+            return None
+        }
+        end = at + 1
+        while not self.is_char_boundary(end) {
+            end++
+        }
+        removed = self.part(at, end - 1).clone()
+        self.replace_range(at, end, "")
+        Some(removed)
+    }
+
+    split_n(separator: Text, limit: I64) {
+        fields: [Text] = []
+        start = 0
+        while not separator.is_empty and fields.count + 1 < limit {
+            at = self.index_of(separator, start) else {
+                break
+            }
+            fields.append(self.part(start, at - 1).clone())
+            start = at + separator.size
+        }
+        if limit > 0 {
+            fields.append(self.part(start, self.size - 1).clone())
+        }
+        fields
+    }
+
+    rsplit_n(separator: Text, limit: I64) {
+        fields: [Text] = []
+        end = self.size
+        while not separator.is_empty and fields.count + 1 < limit {
+            at = self.part(0, end - 1).last_index_of(separator) else {
+                break
+            }
+            fields.append(self.part(at + separator.size, end - 1).clone())
+            end = at
+        }
+        if limit > 0 {
+            fields.append(self.part(0, end - 1).clone())
+        }
+        fields
+    }
+
+    rsplit(separator: Text) = self.rsplit_n(separator, 9223372036854775807)
+
+    match_indices(pattern: Text) {
+        offsets: [I64] = []
+        start = 0
+        while start <= self.size {
+            at = self.index_of(pattern, start) else {
+                break
+            }
+            offsets.append(at)
+            if not pattern.is_empty {
+                start = at + pattern.size
+            } else if at == self.size {
+                break
+            } else {
+                start++
+                while not self.is_char_boundary(start) {
+                    start++
+                }
+            }
+        }
+        offsets
+    }
+
+    matches(pattern: Text) {
+        items: [Text] = []
+        for offset in self.match_indices(pattern) {
+            items.append(self.part(offset, offset + pattern.size - 1).clone())
+        }
+        items
+    }
+}
+
+Pair<Left, Right> {
+    first: Left
+    second: Right
+}
+
+Array {
+    zip<U>(other: [U]) {
+        pairs: [Pair<Element, U>] = []
+        for i = 0..self.count {
+            if i == other.count {
+                break
+            }
+            pairs.append(Pair { first: self[i].clone() second: other[i].clone() })
+        }
+        pairs
+    }
+
+    enumerate {
+        result: [Pair<I64, Element>] = []
+        for i = 0..self.count {
+            result.append(Pair { first: i second: self[i].clone() })
+        }
+        result
+    }
+
+    update_at(index: I64, f: Element -> Element) {
+        if index < 0 or index >= self.count {
+            return false
+        }
+        self[index] = f(self[index].clone())
+        true
+    }
+
+    update_first(f: Element -> Element) = self.update_at(0, f)
+
+    update_last(f: Element -> Element) = self.update_at(self.count - 1, f)
+
+    iter_mut(f: Element -> Element) {
+        for i = 0..self.count {
+            self[i] = f(self[i].clone())
+        }
+    }
+
+    into_iter {
+        end = self.count
+        IntoCursor<Element> { items: self front: 0 back: end }
+    }
+}
+
+Dictionary {
+    update_at(key: Key, f: Value -> Value) {
+        if not self.contains(key) {
+            return false
+        }
+        fresh = f(self[key].clone())
+        self[key] = fresh
+        true
+    }
+
+    pairs {
+        result: [Pair<Key, Value>] = []
+        for key in self.keys {
+            result.append(Pair { first: key.clone() second: self[key].clone() })
+        }
+        result
+    }
+}
+
+Option {
+    zip<U>(other: U?) -> Pair<Value, U>? {
+        first = self else {
+            return None
+        }
+        second = other else {
+            return None
+        }
+        Some(Pair { first: first second: second })
+    }
+}
+
+ArrayCursor<T> {
+    items: [T]
+    front: I64
+    back: I64
+    step: I64 = 1
+    backwards: Bool = false
+}
+
+IntoCursor<T> {
+    items: [T]
+    displaced: I64 = 0
+    front: I64
+    back: I64
+    step: I64 = 1
+    backwards: Bool = false
+}
+
+CursorRange {
+    count {
+        if front >= back {
+            return 0
+        }
+        1 + (back - front - 1) / step
+    }
+
+    advance(n: I64, from_back: Bool) {
+        if n <= 0 {
+            return
+        }
+        if n >= self.count {
+            front = back
+        } else if from_back {
+            back -= n * step
+        } else {
+            front += n * step
+        }
+    }
+
+    nth(n: I64) -> Element? {
+        if n < 0 {
+            return None
+        }
+        self.advance(n, backwards)
+        self.next
+    }
+
+    reverse {
+        backwards = not backwards
+    }
+
+    skip(n: I64) {
+        self.advance(n, backwards)
+    }
+
+    take(n: I64) {
+        if n <= 0 {
+            front = back
+        } else if n < self.count {
+            self.advance(self.count - n, not backwards)
+        }
+    }
+
+    step_by(n: I64) {
+        if n <= 0 {
+            return false
+        }
+        if n >= self.count {
+            self.take(1)
+        } else {
+            step *= n
+            delta = (back - front - 1) % step
+            if backwards {
+                front += delta
+            } else {
+                back -= delta
+            }
+        }
+        true
+    }
+
+    peek -> Element? {
+        if front >= back {
+            return None
+        }
+        if backwards {
+            return items.cursor_item(back - 1)
+        }
+        items.cursor_item(front)
+    }
+}
+
+WindowInput<T> {
+    source: ArrayCursor<T>
+    width: I64
+    overlapping: Bool
+}
+
+WindowInput {
+    next -> [T]? {
+        n = source.count
+        if width <= 0 or n == 0 or overlapping and n < width {
+            return None
+        }
+        if width < n {
+            n = width
+        }
+        start = source.front
+        skip = if overlapping {
+            1
+        } else {
+            n
+        }
+        if source.step == 1 and not source.backwards {
+            source.skip(skip)
+            return Some(source.items.cursor_view(start, start + n - 1))
+        }
+        result: [T] = []
+        for i = 0..n {
+            at = if source.backwards {
+                source.back - 1 - i * source.step
+            } else {
+                start + i * source.step
+            }
+            result.append(source.items.cursor_item(at)!)
+        }
+        source.skip(skip)
+        Some(result)
+    }
+}
+
+ArrayCursor {
+    windows(width: I64) {
+        node = WindowInput<T> { source: self width: width overlapping: true }
+        LazyCursor<[T], WindowInput<T>> { input: node }
+    }
+
+    chunks(width: I64) {
+        node = WindowInput<T> { source: self width: width overlapping: false }
+        LazyCursor<[T], WindowInput<T>> { input: node }
+    }
+
+    next -> T? {
+        value = self.peek
+        self.advance(1, backwards)
+        value
+    }
+
+    next_back -> T? {
+        if front >= back {
+            return None
+        }
+        at = if backwards {
+            front
+        } else {
+            back - 1
+        }
+        self.advance(1, not backwards)
+        items.cursor_item(at)
+    }
+}
+
+BorrowingCursor {
+    collect {
+        result: [Element] = []
+        while true {
+            value = self.next else {
+                break
+            }
+            result.append(value.clone())
+        }
+        result
+    }
+}
+
+IntoCursor {
+    // The displaced prefix holds the end of the sequence in reverse order.
+    slot(index: I64) {
+        if index < items.count - displaced {
+            return displaced + index
+        }
+        items.count - 1 - index
+    }
+
+    peek -> T? {
+        if front >= back {
+            return None
+        }
+        if backwards {
+            return items.cursor_item(self.slot(back - 1))
+        }
+        items.cursor_item(self.slot(front))
+    }
+
+    pull(last: Bool) -> T? {
+        if front >= back {
+            return None
+        }
+        at = if last {
+            back - 1
+        } else {
+            front
+        }
+        self.advance(1, last)
+        if not last {
+            front -= 1
+            back -= 1
+        }
+        physical = self.slot(at)
+        if at == 0 and displaced < items.count - 1 {
+            items.swap(physical, items.count - 1)
+            displaced++
+            return items.pop
+        }
+        if physical < displaced {
+            displaced -= 1
+        }
+        Some(items.remove(physical))
+    }
+
+    next = self.pull(backwards)
+
+    next_back = self.pull(not backwards)
+}
+
+LazyCursor<T, S> {
+    input: S
+    saved: T? = None
+    left: I64 = 9223372036854775807
+    pending: I64 = 0
+    stride: I64 = 1
+}
+
+LazyCursor {
+    read -> T? {
+        while pending > 0 {
+            pending -= 1
+            if input.next.is_none {
+                left = 0
+                return None
+            }
+        }
+        input.next
+    }
+
+    peek -> T? {
+        if left <= 0 {
+            return None
+        }
+        if saved.is_none {
+            saved = self.read
+            if saved.is_none {
+                left = 0
+            }
+        }
+        saved.cursor_saved
+    }
+
+    next -> T? {
+        if left <= 0 {
+            return None
+        }
+        value = if saved.is_some {
+            saved.take
+        } else {
+            self.read
+        }
+        if value.is_none {
+            left = 0
+            return None
+        }
+        left -= 1
+        pending = stride - 1
+        value
+    }
+
+    skip(n: I64) {
+        if n <= 0 {
+            return
+        }
+        if n >= left {
+            left = 0
+            return
+        }
+        left -= n
+        if saved.is_some {
+            saved.take
+            pending = n * stride - 1
+        } else {
+            pending += n * stride
+        }
+    }
+
+    step_by(n: I64) {
+        if n <= 0 {
+            return false
+        }
+        if n >= left {
+            self.take(1)
+        } else {
+            left = 1 + (left - 1) / n
+            stride *= n
+        }
+        true
+    }
+
+    take(n: I64) {
+        if n < left {
+            left = n
+        }
+    }
+
+    nth(n: I64) -> T? {
+        if n < 0 {
+            return None
+        }
+        self.skip(n)
+        self.next
+    }
+}
+
+Cursor {
+    collect {
+        result: [Element] = []
+        while true {
+            value = self.next else {
+                break
+            }
+            result.append(value)
+        }
+        result
+    }
+
+    map<U>(f: Element -> U) {
+        node = MapInput<Source, Element, U> { source: self transform: f }
+        LazyCursor<U, MapInput<Source, Element, U>> { input: node }
+    }
+
+    filter(f: Element -> Bool) {
+        node = FilterInput<Source, Element> { source: self keep: f }
+        LazyCursor<Element, FilterInput<Source, Element>> { input: node }
+    }
+
+    any(f: Element -> Bool) {
+        while true {
+            value = self.next else {
+                return false
+            }
+            if f(value) {
+                return true
+            }
+        }
+        false
+    }
+
+    all(f: Element -> Bool) {
+        while true {
+            value = self.next else {
+                return true
+            }
+            if not f(value) {
+                return false
+            }
+        }
+        true
+    }
+
+    windows(width: I64) {
+        node = RollingInput<Source, Element> { source: self width: width }
+        LazyCursor<[Element], RollingInput<Source, Element>> { input: node }
+    }
+
+    filter_map<U>(f: Element -> U?) {
+        node = MaybeInput<Source, Element, U> { source: self transform: f stop: false }
+        LazyCursor<U, MaybeInput<Source, Element, U>> { input: node }
+    }
+
+    map_while<U>(f: Element -> U?) {
+        node = MaybeInput<Source, Element, U> { source: self transform: f stop: true }
+        LazyCursor<U, MaybeInput<Source, Element, U>> { input: node }
+    }
+
+    find_map<U>(f: Element -> U?) -> U? {
+        while true {
+            value = self.next else {
+                return None
+            }
+            found = f(value) else {
+                continue
+            }
+            return Some(found)
+        }
+        None
+    }
+
+    take_while(f: Element -> Bool) {
+        node = WhileInput<Source, Element> { source: self test: f taking: true }
+        LazyCursor<Element, WhileInput<Source, Element>> { input: node }
+    }
+
+    skip_while(f: Element -> Bool) {
+        node = WhileInput<Source, Element> { source: self test: f taking: false }
+        LazyCursor<Element, WhileInput<Source, Element>> { input: node }
+    }
+
+    zip<U>(other: [U]) {
+        right = other.cursor_view(0, other.count - 1)
+        node = ZipInput<Source, Element, U> { source: self right: right }
+        LazyCursor<Pair<Element, U>, ZipInput<Source, Element, U>> { input: node }
+    }
+
+    chain(other: [Element]) {
+        tail = other.cursor_view(0, other.count - 1)
+        node = ChainInput<Source, Element> { source: self tail: tail }
+        LazyCursor<Element, ChainInput<Source, Element>> { input: node }
+    }
+
+    chunks(width: I64) {
+        node = ChunkInput<Source, Element> { source: self width: width }
+        LazyCursor<[Element], ChunkInput<Source, Element>> { input: node }
+    }
+
+    chunk_by(together: (Element, Element) -> Bool) {
+        node = GroupInput<Source, Element> { source: self together: together }
+        LazyCursor<[Element], GroupInput<Source, Element>> { input: node }
+    }
+
+    flatten {
+        node = FlatInput<Source, Inner> { source: self }
+        LazyCursor<Inner, FlatInput<Source, Inner>> { input: node }
+    }
+
+    flat_map<U>(f: Element -> [U]) {
+        rows = self.map(f)
+        rows.flatten
+    }
+}
+
+RollingInput<S, T> {
+    source: S
+    width: I64
+    prior: [T] = []
+}
+
+RollingInput {
+    next -> [T]? {
+        if width <= 0 {
+            return None
+        }
+        row: [T] = []
+        for i = 1..prior.count {
+            row.append(prior.cursor_item(i)!)
+        }
+        while row.count < width {
+            value = source.next else {
+                return None
+            }
+            row.append(value)
+        }
+        prior = row
+        Some(prior.cursor_view(0, width - 1))
+    }
+}
+
+MaybeInput<S, T, U> {
+    source: S
+    transform: T -> U?
+    stop: Bool
+    done: Bool = false
+}
+
+MaybeInput {
+    next -> U? {
+        while not done {
+            item = source.next else {
+                break
+            }
+            value = self.transform(item) else {
+                done = stop
+                continue
+            }
+            return Some(value)
+        }
+        None
+    }
+}
+
+WhileInput<S, T> {
+    source: S
+    test: T -> Bool
+    taking: Bool
+    matched: Bool = false
+}
+
+WhileInput {
+    next -> T? {
+        if taking and matched {
+            return None
+        }
+        while true {
+            item = source.next else {
+                return None
+            }
+            if matched or not self.test(item) {
+                matched = true
+                if taking {
+                    return None
+                }
+                return Some(item)
+            }
+            if taking {
+                return Some(item)
+            }
+        }
+        None
+    }
+}
+
+ZipInput<S, T, U> {
+    source: S
+    right: [U]
+    at: I64 = 0
+    pair: Pair<T, U>? = None
+}
+
+ZipInput {
+    next -> Pair<T, U>? {
+        if at >= right.count {
+            return None
+        }
+        value = source.next else {
+            return None
+        }
+        at++
+        Some(Pair { first: value second: right.cursor_item(at - 1)! })
+    }
+}
+
+ChainInput<S, T> {
+    source: S
+    tail: [T]
+    at: I64 = 0
+    in_tail: Bool = false
+}
+
+ChainInput {
+    next -> T? {
+        if not in_tail {
+            value = source.next
+            if value.is_some {
+                return value
+            }
+            in_tail = true
+        }
+        if at >= tail.count {
+            return None
+        }
+        at++
+        tail.cursor_item(at - 1)
+    }
+}
+
+ChunkInput<S, T> {
+    source: S
+    width: I64
+    pending: T? = None
+}
+
+ChunkInput {
+    next -> [T]? {
+        part: [T] = []
+        while part.count < width {
+            value = source.next else {
+                break
+            }
+            part.append(value)
+        }
+        if part.is_empty {
+            return None
+        }
+        Some(part)
+    }
+}
+
+GroupInput<S, T> {
+    source: S
+    together: (T, T) -> Bool
+    pending: T? = None
+}
+
+GroupInput {
+    next -> [T]? {
+        group: [T] = []
+        if pending.is_some {
+            group.append(pending.take!)
+        }
+        while true {
+            value = source.next else {
+                break
+            }
+            if not group.is_empty and not self.together(group[group.count - 1], value) {
+                pending = Some(value)
+                break
+            }
+            group.append(value)
+        }
+        if group.is_empty {
+            return None
+        }
+        Some(group)
+    }
+}
+
+FlatInput<S, T> {
+    source: S
+    row: [T] = []
+    at: I64 = 0
+}
+
+FlatInput {
+    next -> T? {
+        while at >= row.count {
+            values = source.next else {
+                return None
+            }
+            row = values
+            at = 0
+        }
+        at++
+        row.cursor_item(at - 1)
+    }
+}
+
+MapInput<S, T, U> {
+    source: S
+    transform: T -> U
+}
+
+MapInput {
+    next -> U? {
+        value = source.next else {
+            return None
+        }
+        Some(self.transform(value))
+    }
+}
+
+FilterInput<S, T> {
+    source: S
+    keep: T -> Bool
+}
+
+FilterInput {
+    next -> T? {
+        while true {
+            value = source.next else {
+                return None
+            }
+            if self.keep(value) {
+                return Some(value)
+            }
+        }
+        None
+    }
+}
+
+TextCursor {
+    source: Text
+    front: I64
+    back: I64
+    backwards: Bool = false
+    extra: I64 = 0
+}
+
+TextCursor {
+    boundary(at: I64, last: Bool) {
+        pos = at
+        delta = if last {
+            -1
+        } else {
+            1
+        }
+        pos += delta
+        while pos > 0 and pos < source.size and not source.is_char_boundary(pos) {
+            pos += delta
+        }
+        pos
+    }
+
+    peek -> Text? {
+        if front >= back {
+            return None
+        }
+        if backwards {
+            return Some(source.cursor_view(self.boundary(back, true), back - 1))
+        }
+        Some(source.cursor_view(front, self.boundary(front, false) - 1))
+    }
+
+    advance(n: I64, last: Bool) {
+        for i = 0..n {
+            for j = 0..=extra {
+                if front >= back {
+                    return
+                }
+                if last {
+                    back = self.boundary(back, true)
+                } else {
+                    front = self.boundary(front, false)
+                }
+            }
+        }
+    }
+
+    pull(last: Bool) -> Text? {
+        if front >= back {
+            return None
+        }
+        start = if last {
+            self.boundary(back, true)
+        } else {
+            front
+        }
+        end = if last {
+            back
+        } else {
+            self.boundary(front, false)
+        }
+        self.advance(1, last)
+        Some(source.cursor_view(start, end - 1))
+    }
+
+    next = self.pull(backwards)
+
+    next_back = self.pull(not backwards)
+
+    reverse {
+        backwards = not backwards
+    }
+
+    skip(n: I64) {
+        self.advance(n, backwards)
+    }
+
+    nth(n: I64) -> Text? {
+        if n < 0 {
+            return None
+        }
+        self.skip(n)
+        self.next
+    }
+
+    count {
+        size = 0
+        pos = front
+        while pos < back {
+            pos = self.boundary(pos, false)
+            size++
+        }
+        if size == 0 {
+            return 0
+        }
+        1 + (size - 1) / (extra + 1)
+    }
+
+    take(n: I64) {
+        if n <= 0 {
+            front = back
+        } else {
+            self.advance(self.count - n, not backwards)
+        }
+    }
+
+    step_by(n: I64) {
+        if n <= 0 {
+            return false
+        }
+        length = self.count
+        if n >= length {
+            self.take(1)
+        } else {
+            self.advance((length - 1) % n, not backwards)
+            extra = (extra + 1) * n - 1
+        }
+        true
+    }
+}
+
+Deque<T> {
+    left: [T] = []
+    right: [T] = []
+}
+
+Deque {
+    count = left.count + right.count
+
+    is_empty = left.is_empty and right.is_empty
+
+    push_front(value: T) {
+        left.append(value)
+    }
+
+    push_back(value: T) {
+        right.append(value)
+    }
+
+    pop_front -> T? {
+        if left.is_empty {
+            right.reverse()
+            while right.count > left.count {
+                left.append(right.pop!)
+            }
+            left.reverse()
+            right.reverse()
+        }
+        left.pop()
+    }
+
+    pop_back -> T? {
+        if right.is_empty {
+            left.reverse()
+            while left.count > right.count {
+                right.append(left.pop!)
+            }
+            right.reverse()
+            left.reverse()
+        }
+        right.pop()
+    }
+
+    front -> T? {
+        if left.is_empty {
+            return right.first
+        }
+        left.last
+    }
+
+    back -> T? {
+        if right.is_empty {
+            return left.first
+        }
+        right.last
+    }
+
+    values = left.reversed + right
+
+    clear {
+        left.clear()
+        right.clear()
+    }
+}
+
+ordered_insert<K, V>(entries: [K: V], order: [K], key: K, value: V) -> V? {
+    if not entries.contains(key) {
+        lo = 0
+        hi = order.count
+        while lo < hi {
+            mid = lo + (hi - lo) / 2
+            if key < order[mid] {
+                hi = mid
+            } else {
+                lo = mid + 1
+            }
+        }
+        order.insert(lo, key.clone())
+    }
+    entries.insert(key, value)
+}
+
+ordered_remove<K, V>(entries: [K: V], order: [K], key: K) -> V? {
+    order.index_of(key) {
+        Some(index) {
+            order.remove(index)
+        }
+        None {}
+    }
+    entries.remove(key)
+}
+
+ordered_keys<K, V>(entries: [K: V], order: [K]) -> [K] {
+    if order.count != entries.count {
+        return entries.keys.sorted
+    }
+    for key in order {
+        if not entries.contains(key) {
+            return entries.keys.sorted
+        }
+    }
+    order.clone()
+}
+
+OrderedMap<K, V> {
+    entries: [K: V] = [:]
+    order: [K] = []
+}
+
+OrderedMap {
+    count = entries.count
+
+    is_empty = entries.is_empty
+
+    keys = ordered_keys(entries, order)
+
+    values {
+        result: [V] = []
+        for key in self.keys {
+            result.append(entries[key].clone())
+        }
+        result
+    }
+
+    insert(key: K, value: V) = ordered_insert(entries, order, key, value)
+
+    remove(key: K) = ordered_remove(entries, order, key)
+
+    get(key: K) = entries.get(key)
+
+    contains(key: K) = entries.contains(key)
+
+    clear {
+        entries.clear()
+        order.clear()
+    }
+}
+
+OrderedSet<T> {
+    entries: [T: Bool] = [:]
+    order: [T] = []
+}
+
+OrderedSet {
+    count = entries.count
+
+    is_empty = entries.is_empty
+
+    values = ordered_keys(entries, order)
+
+    insert(value: T) = ordered_insert(entries, order, value, true).is_none
+
+    remove(value: T) = ordered_remove(entries, order, value).is_some
+
+    contains(value: T) = entries.contains(value)
+
+    clear {
+        entries.clear()
+        order.clear()
+    }
+}

@@ -996,6 +996,10 @@ check_output(tools: Tools) -> Result {
     trial.check_coverage?
     trial.check_scalars?
     trial.check_weak_heap?
+    trial.verify_shared?
+    trial.verify_equal_bytes?
+    trial.verify_serialization?
+    trial.verify_drain?
     trial.check_map_iteration?
     trial.check_map_reads?
     trial.check_format?

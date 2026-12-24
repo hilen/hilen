@@ -24,7 +24,7 @@ Resolver {
     }
 
     known_call(index: I64, id: I64) -> Result<KnownResult> {
-        if specialization_depth >= 48 {
+        if specialization_depth >= MAX_SPECIALIZATION_DEPTH {
             return Err(error_at(index, "recursive reflection"))
         }
         site = known_functions[id]

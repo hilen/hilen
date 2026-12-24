@@ -1,7 +1,12 @@
 CEmitter {
     direct_names {
-        if program.files.count != 1 or not program.module.is_empty or program.entry < 0 {
+        if not whole or program.entry < 0 {
             return
+        }
+        for func in program.functions {
+            if func.site.file != 0 {
+                return
+            }
         }
         conflicts = ["NAN" "INFINITY" "HUGE_VAL" "hypot" "fmod" "pow" "strchr" "strcmp" "strcpy" "strlen" "printf" "puts" "malloc" "realloc" "free" "memcpy" "memset"]
         for id = 0..program.functions.count {

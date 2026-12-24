@@ -1,0 +1,67 @@
+import std.file
+
+Trial {
+    verify_drain -> Result {
+        source = tools.generate("tests/verification/output/drain.hl")?
+        code = source.lines.filter(not a.starts_with("#line ")).join("\n")
+        option = between(code, "typedef struct Option_Text \{", "} Option_Text;")?
+        tags = between(read_file("{tools.directory}/std/option.h")?, "typedef enum Option_Case : uint8_t \{", "} Option_Case;")?
+        template = read_file("{ROOT}/drain.vf")?.replace("@array@", array_fields(tools.directory)?)
+        template = template.replace("@tags@", tags).replace("@option@", "typedef struct Option_Text \{{option}} Option_Text;")
+        reverse = between(code, "static void Text_list_reverse(Array **self) \{\n", "\n}")?
+        drain = between(code, "static Array *Text_list_drain(Array **self) \{\n", "\n}")?
+        swap = reverse.split("i++) \{\n")
+        pop = drain.split("while (!((*self)->count == 0)) \{\n")
+        if swap.count != 2 or pop.count != 2 or reverse.contains("#") or drain.contains("#") {
+            return Err("unsupported drain loops")
+        }
+        template = template.replace("@reverse_start@", swap[0] + "i++)").replace("@reverse_end@", swap[1])
+        template = template.replace("@drain_start@", pop[0] + "while (!((*self)->count == 0))")
+        body = pop[1].replace("\{.tag = OPTION_NONE}", "\{OPTION_NONE, 0}").replace("(Array *)\{0}", "0")
+        payload = option.lines.last!.words.last!.replace(";", "")
+        name = body.lines[0].words[1]
+        read = "{name}.{payload} = ((Text*)(*self)->data)"
+        body = body.replace("{read}[--(*self)->count];", "(*self)->count--; {read}[(*self)->count];")
+        guard = "if ({name}.tag == OPTION_NONE) \{"
+        failure = between(body, guard, "\n        }")?
+        if not failure.trim.ends_with("hl_exit(1);") {
+            return Err("unsupported drain failure")
+        }
+        body = body.replace("{guard}{failure}\n        }", "//@ assert {name}.tag != OPTION_NONE;")
+        client = between(code, "static void hilen_main() \{\n", "\n}")?
+        literal = `h_list(Text, h_text("one"), h_text("two"), h_text("three"), h_text("one"), h_text("four"))`
+        calls = client.split(" = Text_list_drain(&values);")
+        if calls.count != 3 or not client.contains(literal) or client.contains("#") {
+            return Err("unsupported drain client")
+        }
+        client = client.replace(literal, "initial_texts()")
+        for i = 0..2 {
+            result = calls[i].words.last!.replace("*", "")
+            drop = "h_drop_texts({result});"
+            client = client.replace(drop, "//@ open text_slots({result}, _);\n    {drop}")
+            if i == 1 {
+                second = "Array *{result} = Text_list_drain(&values);"
+                client = client.replace(second, `//@ assert values |-> ?owner;
+                    //@ assert owner->data |-> ?storage;
+                    //@ close integers_(storage, 8, true, 0, nil);
+                ` + "\n    {second}\n    //@ open integers_(storage, 8, true, 0, nil);")
+            }
+        }
+        proof = template.replace("@drain_end@", body).replace("@client@", client)
+        record = tools.prove_function("Text_list_drain", "drain", proof)?
+        reject_proof("drain", record, "{read}[(*self)->count];", "{read}[0];", "release_text")?
+        reject_proof("drain", record, "if ((*self)->count > 0)", "if ((*self)->count > 1)", "Assertion might not hold")?
+        push = "h_push(Text, items, {name}.{payload});"
+        reject_proof("drain", record, push, "{push} {push}", "release_text")?
+        reject_proof("drain", record, push, "(void)items;", "text_slots")?
+        reject_proof("drain", record, "Text_list_reverse(&items);", "Text_list_reverse(&items); Text_list_reverse(&items);", "text_slots")?
+        record.function = "Text_list_reverse"
+        reject_proof("drain", record, " = h_tmp;", " = 0;", "turning")?
+        record.function = "hilen_main"
+        first = "h_drop_texts({calls[0].words.last!.replace("*", "")});"
+        reject_proof("drain", record, first, "{first} {first}", "No matching heap chunks")?
+        reject_proof("drain", record, "h_drop_texts(values);", "(void)values;", "leaks heap chunks")?
+        print(record.layouts.join(" "))
+        Ok
+    }
+}

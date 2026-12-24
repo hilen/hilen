@@ -1,3 +1,4 @@
+MAX_SPECIALIZATION_DEPTH = 96
 UNIT_TYPE = 0
 INT_TYPE = 1
 REAL_TYPE = 2
@@ -5,16 +6,20 @@ BOOL_TYPE = 3
 TEXT_TYPE = 4
 
 Resolver {
+    exporters: [Text: [I64]] = [:]
+    type_sites: [I64: SourceSite] = [:]
     folded_locals: [I64: FoldValue] = [:]
     ranges: [I64: [I64]] = [:]
     parent_sites: [I64: SourceSite] = [:]
     testing: Bool = false
+    test_failure: I64 = -1
     known: [Known] = []
     known_functions: [SourceSite] = []
     meta_loop: I64 = 0
     meta_exit: I64 = 0
     template_choices: [I64: [I64]] = [:]
     generic_names: Set<Text> = Set<Text>()
+    operations: [Text: SourceSite] = [:]
     collection_methods: [SourceSite] = []
     collections_bound: Set<I64> = Set<I64>()
     extension_scope: I64 = -1
@@ -123,6 +128,70 @@ Resolver {
         Ok(id)
     }
 
+    borrow_annotation(index: I64) -> Result<I64> {
+        if index < 0 or node_at(index).kind != SyntaxKind.TypeName or node_at(index).parts[0] >= 0 or
+            name_at(index) != "Borrow" or imported(index, -2, NO_INDEX)? >= 0 or imported(index, 0, NO_INDEX)? >= 0 or alias_id(index)? >= 0 {
+            return Ok(index)
+        }
+        types = node_at(node_at(index).parts[2]).parts
+        if types.count != 1 {
+            return Err(error_at(index, "Borrow needs one type"))
+        }
+        Ok(types[0])
+    }
+
+    borrow_storage(index: I64) -> Result<Bool> {
+        if index < 0 {
+            return Ok(false)
+        }
+        if borrow_annotation(index)? != index {
+            return Ok(true)
+        }
+        node = node_at(index)
+        if node.kind == SyntaxKind.ArrayType and node.parts.count == 1 or node.kind == SyntaxKind.OptionalType {
+            return borrow_storage(node.parts[0])
+        }
+        if node.kind == SyntaxKind.DictionaryType {
+            return Ok(borrow_storage(node.parts[0])? or borrow_storage(node.parts[1])?)
+        }
+        if node.kind == SyntaxKind.TypeName and node.parts[0] < 0 and ["Array" "Dictionary" "Option"].contains(name_at(index)) {
+            for arg in node_at(node.parts[2]).parts {
+                if borrow_storage(arg)? {
+                    return Ok(true)
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    storage_type(index: I64) -> Result<I64> {
+        inner = borrow_annotation(index)?
+        if inner != index or not borrow_storage(index)? {
+            return type_at_node(inner)
+        }
+        node = node_at(index)
+        parts = node.parts.clone()
+        if node.kind == SyntaxKind.TypeName {
+            parts = node_at(node.parts[2]).parts.clone()
+        }
+        if node.kind == SyntaxKind.DictionaryType or name_at(index) == "Dictionary" {
+            if parts.count != 2 {
+                return Err(error_at(index, "Dictionary needs two types"))
+            }
+            key = storage_type(parts[0])?
+            mapped = storage_type(parts[1])?
+            return dictionary_type(index, key, mapped)
+        }
+        if parts.count != 1 {
+            return Err(error_at(index, "expected one type"))
+        }
+        item = storage_type(parts[0])?
+        if node.kind == SyntaxKind.ArrayType or name_at(index) == "Array" {
+            return Ok(array_type(item))
+        }
+        Ok(wrapped(index, "Option", item, UNIT_TYPE))
+    }
+
     type_at_node(index: I64) -> Result<I64> {
         if index < 0 {
             return Ok(UNIT_TYPE)
@@ -228,7 +297,7 @@ Resolver {
                 }
                 return Err(error_at(index, "`Dictionary` takes 2 types, like `Dictionary<Text, F64>`"))
             }
-            if family == "Heap" or family == "Weak" {
+            if family == "Heap" or family == "Shared" or family == "Weak" {
                 params = node_at(node.parts[2])
                 if params.parts.count != 1 {
                     return Err(error_at(index, "expected one type in {family}"))
@@ -417,18 +486,32 @@ Resolver {
             if lookup(key, params) >= 0 {
                 return Err(error_at(param, "duplicate parameter"))
             }
-            ty = type_at_node(part.parts[0])?
+            input = part.parts[0]
+            ty = storage_type(input)?
             if ty == UNIT_TYPE {
                 return Err(error_at(part.parts[0], "expected a value type"))
             }
             slot = local(param, ty)
+            slot.read_only_borrow = borrow_storage(input)?
+            if slot.read_only_borrow {
+                slot.borrow_node = input
+            }
             if part.kind == SyntaxKind.Anonymous {
                 slot.name = "a"
             }
             params.append(program.locals.count)
             program.locals.append(slot)
         }
-        output = annotation(node.parts[3])?
+        result_node = node.parts[3]
+        borrow_result = borrow_storage(result_node)?
+        if borrow_result and (node.parts[0] >= 0 or params.is_empty) {
+            return Err(error_at(result_node, "a borrowed result needs a synchronous function with a parameter"))
+        }
+        output = if borrow_result {
+            storage_type(result_node)?
+        } else {
+            annotation(result_node)?
+        }
         if name == "operator_SetIndex" {
             if output == UNIT_TYPE {
                 return Err(error_at(index, "an index setter needs its value type"))
@@ -493,6 +576,10 @@ Resolver {
         item = ProgramFunction { asynchronous: node.parts[0] >= 0 receiver: self_id name: name.clone() params: params result: output body: -1 site: site_at(index) }
         if node.kind == SyntaxKind.StaticMethod {
             item.static_owner = owner
+        }
+        item.borrow_result = borrow_result
+        if borrow_result {
+            item.borrow_node = result_node
         }
         item.inferred = output < 0
         item.template = specializing
@@ -561,6 +648,7 @@ Resolver {
                             if not node_at(node.parts[0]).parts.is_empty {
                                 return Err(error_at(index, "unsupported structure"))
                             }
+                            type_sites[program.types.count] = site_at(index)
                             add_type(name)
                         } else {
                             if names.find(-2, symbol.clone()) >= 0 {
@@ -588,7 +676,7 @@ Resolver {
                                 if field_type == "Field" or field_type == "StructType" or field_type == "EnumType" {
                                     return Err(error_at(part.parts[0], "a struct cannot hold a `{field_type}`, which exists only while the program is built"))
                                 }
-                                ty = type_at_node(part.parts[0])?
+                                ty = storage_type(part.parts[0])?
                                 if ty == UNIT_TYPE {
                                     return Err(error_at(part.parts[0], "expected a value type"))
                                 }
@@ -602,6 +690,10 @@ Resolver {
                                     }
                                 }
                                 slot = local(field, ty)
+                                if borrow_storage(part.parts[0])? {
+                                    slot.borrow_node = part.parts[0]
+                                    slot.read_only_borrow = true
+                                }
                                 fields.append(program.locals.count)
                                 program.locals.append(slot)
                             }
@@ -615,6 +707,7 @@ Resolver {
                             continue
                         }
                         if pass == 0 {
+                            type_sites[program.types.count] = site_at(index)
                             enumeration(index)?
                         } else {
                             payloads_at(index)?
@@ -635,7 +728,12 @@ Resolver {
                         }
                     } else if node.kind == SyntaxKind.Methods {
                         if pass == 1 and imported(index, -2, node.parts[0])? < 0 {
-                            if name_at(index) == "Array" or name_at(index) == "Dictionary" {
+                            if program.files[file].package == "std" and program.files[file].path == "std/operations.hl" and ["Array" "Dictionary" "Text" "Option" "Result" "Cursor" "CursorRange" "BorrowingCursor"].contains(name_at(index)) {
+                                for i = 2..node.parts.count {
+                                    method = node.parts[i]
+                                    operations["{name_at(index)}.{name_at(method)}"] = site_at(method)
+                                }
+                            } else if name_at(index) == "Array" or name_at(index) == "Dictionary" {
                                 site = site_at(index)
                                 collection_methods.append(site)
                             } else {

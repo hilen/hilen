@@ -1,0 +1,253 @@
+wire_json T -> Text {
+    writer = JsonFormat {}
+    writer.write(a)
+    writer.out
+}
+
+wire_pretty_json T -> Text {
+    writer = JsonFormat { pretty: true }
+    writer.write(a)
+    writer.out
+}
+
+JsonFormat {
+    out: Text = ""
+    pretty: Bool = false
+    depth: I64 = 0
+    first: Bool = true
+}
+
+JsonFormat {
+    field_name(name: Text, explicit: Bool) = name.clone()
+
+    line {
+        if pretty {
+            out += "\n"
+            for i = 0..depth {
+                out += "  "
+            }
+        }
+    }
+
+    next_item {
+        if not first {
+            out += ","
+        }
+        line()
+        first = false
+    }
+
+    null_field(name: Text) {
+        key(name)
+        out += "null"
+    }
+
+    key Text {
+        next_item()
+        out += json(a)
+        out += ":"
+        if pretty {
+            out += " "
+        }
+    }
+
+    open_record {
+        out += "\{"
+        depth++
+        first = true
+    }
+
+    close_record {
+        depth = depth - 1
+        if not first {
+            line()
+        }
+        out += "}"
+        first = false
+    }
+
+    open_list {
+        out += "["
+        depth++
+        first = true
+    }
+
+    close_list {
+        depth = depth - 1
+        if not first {
+            line()
+        }
+        out += "]"
+        first = false
+    }
+
+    held<Value> Weak<Value> {
+        write<Value>(a)
+    }
+
+    write T {
+        T.type {
+            Heap(_) held(a)
+            Struct(info) info.method("json") {
+                Some(own) {
+                    out += own.call(a)
+                }
+                None wire_encode(self, a)
+            }
+            Enum(_) wire_encode(self, a)
+            Array(_) {
+                open_list()
+                for item in a {
+                    next_item()
+                    write(item)
+                }
+                close_list()
+            }
+            Dict(k _) {
+                open_record()
+                for name in a.keys {
+                    k {
+                        Text key(name)
+                        Number(_) key("{name}")
+                        Enum(_) {
+                            next_item()
+                            write(name)
+                            out += ":"
+                        }
+                        _ refuse("invalid json key")
+                    }
+                    write(a[name])
+                }
+                close_record()
+            }
+            Option(_) a {
+                Some(held) write(held)
+                None {
+                    out += "null"
+                }
+            }
+            _ {
+                out += json(a)
+            }
+        }
+    }
+}
+
+wire_from_json Text -> Result<T> {
+    reader = JsonReader { text: a.clone() at: 0 }
+    reader.space()
+    start = reader.at
+    reader.skip?
+    reader.space()
+    if reader.at != a.size {
+        return Err("expected the end of the text")
+    }
+    reader.read(start)
+}
+
+JsonReader {
+    record(fields: [Text: I64]) -> Result<T> = wire_record(self, fields)
+
+    flattened(fields: [Text: I64], reserved: [Text]) -> Result<T> = wire_read_fields(self, fields, reserved)
+
+    field_name(name: Text, explicit: Bool) = name.clone()
+
+    is_text(index: I64) = text.byte(index) == '"'
+
+    members(index: I64) -> Result<[Text: I64]> {
+        at = index
+        if peek != '{' {
+            return Err("expected an object")
+        }
+        at++
+        space()
+        entries: [Text: I64] = [:]
+        while peek != '}' {
+            name = quoted?
+            space()
+            at++
+            space()
+            if entries.contains(name) {
+                return Err("duplicate field {name}")
+            }
+            entries[name] = at
+            skip?
+            space()
+            if peek == ',' {
+                at++
+                space()
+            }
+        }
+        Ok(entries)
+    }
+
+    sequence(index: I64) -> Result<[I64]> {
+        at = index
+        if peek != '[' {
+            return Err("expected an array")
+        }
+        at++
+        space()
+        items: [I64] = []
+        while peek != ']' {
+            items.append(at)
+            skip?
+            space()
+            if peek == ',' {
+                at++
+                space()
+            }
+        }
+        Ok(items)
+    }
+
+    read_heap<Value>(index: I64) -> Result<Heap<Value>> {
+        value: Value = read(index)?
+        Ok(Heap.new(value))
+    }
+
+    read(index: I64) -> Result<T> = T.type {
+        Heap(_) read_heap(index)
+        Struct(_) wire_decode(self, index)
+        Enum(_) wire_decode(self, index)
+        Array(_) {
+            items: T = []
+            positions = sequence(index)?
+            for child in positions {
+                items.append(read(child)?)
+            }
+            Ok(items)
+        }
+        Dict(k _) {
+            entries: T = [:]
+            children = members(index)?
+            for name in children.keys {
+                k {
+                    Text {
+                        entries[name.clone()] = read(children[name])?
+                    }
+                    Number(_) {
+                        entries[from_json(name)?] = read(children[name])?
+                    }
+                    Enum(_) {
+                        entries[from_json(json(name))?] = read(children[name])?
+                    }
+                    _ refuse("invalid json key")
+                }
+            }
+            Ok(entries)
+        }
+        Option(_) {
+            at = index
+            if four('n', 'u', 'l', 'l') {
+                return Ok(None)
+            }
+            Ok(Some(read(index)?))
+        }
+        _ {
+            at = index
+            skip?
+            from_json(text.part(index, at - 1))
+        }
+    }
+}

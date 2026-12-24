@@ -40,6 +40,15 @@ reader_unit(path: Text, code: Text, exports: [Text], methods: [Text]) -> Result<
 
 reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
     for node in tree.nodes {
+        if node.kind == compiler.SyntaxKind.MethodCall or node.kind == compiler.SyntaxKind.Member or node.kind == compiler.SyntaxKind.TypeName or node.kind == compiler.SyntaxKind.Literal or node.kind == compiler.SyntaxKind.Variable {
+            key = tree.tokens[node.token].value
+            if key == "split_once" or key == "rsplit_once" or key == "TextSplit" {
+                needed.insert("TextSplit");
+            }
+            if key == "iter" or key == "TextCursor" {
+                needed.insert("TextCursor");
+            }
+        }
         if node.kind == compiler.SyntaxKind.Variable or node.kind == compiler.SyntaxKind.Call or node.kind == compiler.SyntaxKind.TypeName or node.kind == compiler.SyntaxKind.Literal {
             key = tree.tokens[node.token].value
             if ["is_terminal" "TerminalSize" "terminal_size" "terminal_raw" "read_key" "terminal_background" "cursor_at" "terminal_style" "PseudoTerminal" "open_pty"].contains(key) {
@@ -98,6 +107,9 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
         if name == "cli_parse" or name == "cli" {
             needed.insert("cli");
         }
+        if name == "wire_encode" or name == "wire_decode" or name == "wire_record" {
+            needed.insert("serialization");
+        }
         if name == "TomlDocument" or name == "toml_document" or name == "toml" or name == "pretty_toml" or name == "from_toml" {
             needed.insert(name.clone());
         }
@@ -107,10 +119,74 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
     }
 }
 
+standard_operations(needed: Set<Text>) -> Result<compiler.SourceUnit> {
+    operations = source_unit("std/operations.hl", embed_text("../std/operations.hl"))?
+    operations.package = "std"
+    operations.exports = ["Deque" "OrderedMap" "OrderedSet" "ArrayCursor"]
+    root = operations.tree.nodes.count - 1
+    declarations: [I64] = []
+    for id in operations.tree.nodes[root].parts.clone() {
+        node = operations.tree.nodes[id].clone()
+        name = operations.tree.tokens[node.token].value.clone()
+        if name == "TextSplit" or name == "TextCursor" {
+            if not needed.contains(name.clone()) {
+                continue
+            }
+            if node.kind == compiler.SyntaxKind.Structure {
+                operations.exports.append(name.clone())
+            }
+        }
+        declarations.append(id)
+    }
+    operations.tree.nodes[root].parts = declarations
+    Ok(operations)
+}
+
+// Cursor and collection methods need their receiver type first. A name like count alone is common on arrays.
+OPERATION_NAMES = `Deque OrderedMap OrderedSet ArrayCursor
+and_then binary_search chain chunk_by chunks clear copy_from_slice count_where dedup drain
+drain_filter drain_range enumerate eq_ignore_ascii_case eq_ignore_case err fill filter filter_map
+find_last find_map flat_map flatten get get_or_insert get_or_insert_with insert into_iter is_ascii
+is_char_boundary is_err is_err_and is_none is_none_or is_ok is_ok_and is_some is_some_and is_sorted
+iter_mut last_position map map_err map_or map_while match_indices matches max max_by_key min
+min_by_key ok ok_or ok_or_else or_else pairs partition pop_back pop_front position push_back
+push_front remove replace_range resize retain reverse rotate_left rotate_right rsplit rsplit_n skip
+skip_while sort sort_by sort_by_key sorted_by_key splice splice_owned split_at split_n step_by
+strip_prefix strip_suffix sum take take_while to_ascii_lowercase to_ascii_uppercase transpose
+trim_end trim_matches trim_start truncate truncate_bytes truncate_chars unique update_at
+update_first update_last value_or value_or_else values windows zip`
+
+uses_operations(files: [compiler.SourceUnit]) -> Bool {
+    names = Set<Text>()
+    for name in OPERATION_NAMES.words {
+        names.insert(name.clone());
+    }
+    for file in files {
+        for node in file.tree.nodes {
+            if node.kind == compiler.SyntaxKind.MethodCall or node.kind == compiler.SyntaxKind.Member or
+                node.kind == compiler.SyntaxKind.TypeName or node.kind == compiler.SyntaxKind.Literal or node.kind == compiler.SyntaxKind.Variable {
+                if names.contains(file.tree.tokens[node.token].value) {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
 Project {
     add_readers -> Result {
         needed = Set<Text>()
+        wire = false
         for unit in files {
+            if unit.modules.contains("event") {
+                needed.insert("event");
+            }
+            for key in unit.tree.properties.keys {
+                if key.ends_with(":@wire") {
+                    wire = true
+                }
+            }
             if not unit.explicit_std {
                 reader_uses(unit.tree, needed) continue
             }
@@ -119,7 +195,7 @@ Project {
             if local.contains("calendar") and not unit.modules.contains("time") {
                 return Err("{unit.path}: add import std.time")
             }
-            for module in ["text" "terminal" "net" "cli" "file" "thread" "process" "system"] {
+            for module in ["text" "terminal" "net" "cli" "file" "thread" "process" "system" "serialization"] {
                 if local.contains(module) and not unit.modules.contains(module) {
                     return Err("{unit.path}: add import std.{module}")
                 }
@@ -130,6 +206,15 @@ Project {
                 }
             }
             reader_uses(unit.tree, needed)
+        }
+        if needed.contains("event") or needed.contains("TextCursor") or needed.contains("TextSplit") or uses_operations(files) {
+            files.append(standard_operations(needed)?)
+        }
+        if needed.contains("event") {
+            events = source_unit("std/event.hl", embed_text("../std/event.hl"))?
+            events.package = "std"
+            events.exports = ["Event" "OnceEvent" "UIEvent" "EventSignal"]
+            files.append(events)
         }
         if needed.contains("text") {
             unicode = source_unit("std/unicode.hl", embed_text("../std/unicode.hl"))?
@@ -203,6 +288,18 @@ Project {
             methods = ["" "+" "-" "utc" "days" "year" "month" "day" "hour" "minute" "second" "weekday" "text"]
             files.append(reader_unit("std/time.hl", TIME_SOURCE, ["Time"], methods)?)
         }
+        if wire or needed.contains("serialization") or needed.contains("toml") or needed.contains("pretty_toml") or needed.contains("from_toml") or needed.contains("toml_document") or needed.contains("TomlDocument") {
+            rules = source_unit("std/serialization.hl", embed_text("../std/serialization.hl"))?
+            rules.package = "std"
+            rules.exports = ["wire_encode" "wire_decode" "wire_record"]
+            files.append(rules)
+        }
+        if wire {
+            adapter = source_unit("std/json_format.hl", embed_text("../std/json_format.hl"))?
+            adapter.package = "std"
+            files.append(adapter)
+            needed.insert("JsonReader");
+        }
         toml: [Text] = []
         json: [Text] = []
         edit = needed.contains("toml_document") or needed.contains("TomlDocument")
@@ -210,7 +307,7 @@ Project {
             needed.insert("TomlReader");
         }
         if edit or needed.contains("toml") or needed.contains("pretty_toml") {
-            toml = ["toml" "pretty_toml" "toml_value" "toml_table" "toml_key" "toml_pair"]
+            toml = ["toml" "pretty_toml" "toml_value" "toml_table" "toml_key" "toml_pair" "TomlFormat"]
             needed.insert("toml_bare");
         }
         if needed.contains("from_toml") {
@@ -249,14 +346,14 @@ Project {
         }
         if not toml.is_empty {
             methods = ["peek" "problem" "space" "lines" "need" "add" "digit" "radix" "digits" "clock_time"
-                "temporal" "newline" "escape" "string" "key" "table" "header" "pair" "value" "document"]
+                "temporal" "newline" "escape" "string" "key" "table" "header" "pair" "value" "document" "field_name" "null_field" "open_record" "close_record" "open_list" "close_list" "next_item" "write"]
             if edit {
                 toml.append("TomlDocument")
                 toml.append("toml_document")
                 for method in ["change" "lookup" "newline_text" "insert_line" "set" "add_section" "remove" "save"] { methods.append(method.clone()) }
             }
             if needed.contains("from_toml") {
-                methods.append("decode")
+                for method in ["decode" "record" "flattened" "members" "sequence" "read" "is_text"] { methods.append(method.clone()) }
             }
             files.append(reader_unit("std/toml.hl", TOML_SOURCE, toml, methods)?)
         }

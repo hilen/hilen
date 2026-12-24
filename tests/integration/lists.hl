@@ -303,12 +303,6 @@ test a_wrong_list_is_refused {
     `, #`main.hl:3:8: an array has no method `push`
     `#)
     reject(`main {
-        xs: [F64] = [1]
-        print(xs == xs)
-    }
-    `, #`main.hl:3:11: `==` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `[F64]`
-    `#)
-    reject(`main {
         print(5[0])
     }
     `, #`main.hl:2:12: an `I64` has no elements, only an array or a dictionary has `[ ]`

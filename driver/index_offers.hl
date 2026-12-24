@@ -50,6 +50,12 @@ EditorIndex {
         while parents.contains(owners.last!) and owners.count <= parents.count {
             owners.append(parents[owners.last!].clone())
         }
+        if base == "ArrayCursor" or base == "IntoCursor" {
+            owners.append("CursorRange")
+        }
+        if base == "ArrayCursor" or base == "IntoCursor" or base == "LazyCursor" or base == "TextCursor" {
+            owners.append("Cursor")
+        }
         for kind in [7 3 11] {
             for owner in owners.reversed {
                 for key in order {
@@ -171,7 +177,7 @@ EditorIndex {
         if full {
             for book in editor_books {
                 compiler.parse_source(book.text.clone()) {
-                    Ok(lib) out.declarations(lib)
+                    Ok(lib) out.declarations(lib, book.name == "operations.hl")
                     Err(_) {}
                 }
             }

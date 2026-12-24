@@ -62,7 +62,7 @@ HILEN_CALL bool hl_auth_derive(const uint8_t *password, size_t length, const uin
     uint8_t first[1028] = {};
     memcpy(first, salt, size);
     first[size + 3] = 1;
-    uint8_t block[32];
+    uint8_t block[32] = {0};
     bool ok = digest(fd, first, size + 4, block);
     if (ok) memcpy(out, block, 32);
     for (int64_t round = 1; ok && round < iterations; round++) {

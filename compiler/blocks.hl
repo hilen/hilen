@@ -93,6 +93,11 @@ SyntaxParser {
 
     loop_statement -> Result<I64> {
         id = name?
+        binding = NO_INDEX
+        if take(Comma) {
+            binding = leaf(Bind, id)
+            id = name?
+        }
         ty = -1
         if take(Colon) {
             ty = read_type(false)?
@@ -104,7 +109,14 @@ SyntaxParser {
         first = condition?
         if each and peek != LexKind.DotDot and peek != LexKind.DotDotEqual {
             body = block?
-            return Ok(node(EachLoop, id, [ty first body]))
+            parts = [ty first body]
+            if binding >= 0 {
+                parts.append(binding)
+            }
+            return Ok(node(EachLoop, id, parts))
+        }
+        if binding >= 0 {
+            return Err("two loop names need a collection")
         }
         dots = at
         if not take(DotDotEqual) {
@@ -117,6 +129,18 @@ SyntaxParser {
 
     statement -> Result<I64> {
         start = at
+        if word(at, "select") and kind(at + 1) == LexKind.LeftBrace {
+            at += 2
+            arms: [I64] = []
+            while not take(RightBrace) {
+                binding = name?
+                need(Equals)?
+                operation = condition?
+                body = block?
+                arms.append(node(Arm, binding, [operation body]))
+            }
+            return Ok(node(Select, start, arms))
+        }
         fresh = take(Let)
         if fresh or peek == LexKind.Ident and kind(at + 1) == LexKind.Colon {
             id = name?
@@ -201,11 +225,19 @@ SyntaxParser {
     block -> Result<I64> {
         start = at
         need(LeftBrace)?
+        block_items(start)
+    }
+
+    block_items(start: I64) -> Result<I64> {
         saved = mode
         mode = ParseMode { bare: false lines: true spaced: false }
         items: [I64] = []
         while not take(RightBrace) {
-            items.append(statement?)
+            if conditional {
+                selected(items, false, true)?
+            } else {
+                items.append(statement?)
+            }
             if peek == LexKind.Semicolon {
                 return Err("a `;` stands only behind the last value of a block, which the block then does not give")
             }

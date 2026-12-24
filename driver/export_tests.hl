@@ -131,3 +131,35 @@ test each_name_has_the_line_its_code_starts_on {
     expect(run("rm", ["-rf" root])! == 0)
     expect(json(result!.starts) == "[[0,0],[1,2],[2,9]]")
 }
+
+test standard_operation_names_cover_builtin_extensions {
+    unit = standard_operations(Set<Text>())!
+    names = OPERATION_NAMES.words
+    for name in unit.exports {
+        expect(names.contains(name))
+    }
+    tree = unit.tree
+    for id in tree.nodes[tree.nodes.count - 1].parts {
+        node = tree.nodes[id]
+        if node.kind == compiler.SyntaxKind.Methods and ["Array" "Text" "Option" "Result" "Dictionary"].contains(tree.tokens[node.token].value) {
+            for i = 2..node.parts.count {
+                expect(names.contains(tree.tokens[tree.nodes[node.parts[i]].token].value))
+            }
+        }
+    }
+    expect(not uses_operations([source_unit("count.hl", "main \{ print([1 2].count) }")!]))
+    expect(uses_operations([source_unit("sum.hl", "main \{ print([1 2].sum) }")!]))
+}
+
+test source_output_looks_up_the_architecture_only_when_needed {
+    path = "standalone.hl"
+    plain = read_project(path.clone(), [path.clone(): "main \{}"], "", "", "", "", false, true)!
+    expect(plain.conditions[1] == "arch:")
+    active = build_conditions("", false)!
+    source = "[{active[1]}] main \{}"
+    selected = read_project(path.clone(), [path.clone(): source], "", "", "", "", false, true)!
+    expect(selected.conditions[1] == active[1])
+    expect(editor_has_main(selected.files[0].tree))
+    cached = project_files(path.clone(), [path.clone(): "main \{}"])!
+    expect(cached.conditions[1] == active[1])
+}

@@ -1,0 +1,626 @@
+test verbatim_collections {
+    freed(`main {
+        xs = [3 1 1 2 3]
+        print(xs.unique)
+        print(xs.get(-1))
+        print(xs.get(2))
+        xs.dedup()
+        print(xs.remove(1))
+        xs.reverse()
+        print(xs)
+        print(xs.sum)
+        print(xs.windows(2))
+        print(xs.chunks(2))
+        print(xs.position(a == 2))
+        print(xs.last_position(a == 3))
+        print(xs.count_where(a > 2))
+        names = ["a": "ab" + "c"]
+        print(names.values)
+        print(names.remove("a"))
+        print(names.remove("a"))
+    }
+    `, `[3 1 2]
+    None
+    Some(1)
+    1
+    [3 2 3]
+    8
+    [[3 2] [2 3]]
+    [[3 2] [3]]
+    Some(1)
+    Some(2)
+    2
+    ["abc"]
+    Some("abc")
+    None
+    `)
+}
+
+test verbatim_options {
+    freed(`main {
+        x: I64? = Some(3)
+        y: I64? = None
+        print(x.is_some)
+        print(y.is_none)
+        print(x.filter(a > 3))
+        print(x.map(a + 4))
+        r: Result<I64> = Err("bad")
+        print(r.is_err)
+        print(r.err)
+        print(r.value_or(8))
+    }
+    `, `true
+    true
+    None
+    Some(7)
+    true
+    Some("bad")
+    8
+    `)
+}
+
+test verbatim_integers {
+    freed(`main {
+        a: I8 = -128
+        b: U8 = 255
+        word: U32 = 16909060
+        print(a.checked_div(-1))
+        print(a.checked_rem(0))
+        print(a.saturating_div(-1))
+        print(a.wrapping_div(-1))
+        print(a.saturating_mul(2))
+        print(b.wrapping_add(2))
+        print(b.checked_mul(1))
+        print(b.saturating_add(2))
+        print(b.saturating_sub(255))
+        print((-7).div_ceil(3))
+        print((-7).div_floor(3))
+        print((-7).div_euclid(-3))
+        print((-7).rem_euclid(-3))
+        print(word.swap_bytes)
+        print(word.to_le_bytes)
+        print(word.to_be_bytes)
+        print(U32.from_be_bytes(word.to_be_bytes))
+        print(I8.from_le_bytes(a.to_le_bytes))
+        print(U16.from_be_bytes([1]))
+    }
+    `, `None
+    None
+    127
+    -128
+    -128
+    1
+    Some(255)
+    255
+    0
+    -2
+    -3
+    3
+    2
+    67305985
+    [4 3 2 1]
+    [1 2 3 4]
+    Some(16909060)
+    Some(-128)
+    None
+    `)
+}
+
+test verbatim_owned_edits {
+    freed(`main {
+        xs = ["a" + "b" "c" "d" "e"]
+        xs.reserve(12)
+        xs.retain(a != "d")
+        xs.rotate_right(1)
+        print(xs)
+        print(xs.splice(1, 2, ["x" "y"]))
+        print(xs.drain_range(-1, 2))
+        print(xs.drain_filter(a == "y"))
+        xs.resize(4, "z")
+        xs.shrink_to_fit()
+        print(xs.capacity)
+        print(xs.drain())
+        print(xs)
+        names = ["key": "first" + "!"]
+        print(names.insert("key", "second"))
+        print(names.insert("next", "third"))
+        print(names.values)
+        names.clear()
+        print(names.count)
+    }
+    `, `["e" "ab" "c"]
+    Some(["ab"])
+    None
+    ["y"]
+    4
+    ["e" "x" "c" "z"]
+    []
+    Some("first!")
+    None
+    ["second" "third"]
+    0
+    `)
+}
+
+test verbatim_iterators {
+    freed(`until_three(x: I64) -> I64? {
+        print(x)
+        if x == 3 {
+            return None
+        }
+        Some(x * 2)
+    }
+    main {
+        xs = [1 2 3 4]
+        print(xs.map_while(until_three))
+        print(xs.find_map(until_three))
+        print(xs.filter_map(until_three))
+        print(xs.take_while(a < 3))
+        print(xs.skip_while(a < 3))
+        print(xs.step_by(2))
+        print(xs.partition(a > 2))
+        print(xs.split_at(2))
+        print(xs.chunks(3).flatten)
+        print(xs.binary_search(4))
+        print(xs.is_sorted)
+        print(xs.min)
+        print(xs.max)
+        print(["aa" "b" "cc"].sorted_by_key(a.size))
+    }
+    `, `1
+    2
+    3
+    [2 4]
+    1
+    Some(2)
+    1
+    2
+    3
+    4
+    [2 4 8]
+    [1 2]
+    [3 4]
+    [1 3]
+    [[3 4] [1 2]]
+    Some([[1 2] [3 4]])
+    [1 2 3 4]
+    Some(3)
+    true
+    Some(1)
+    Some(4)
+    ["b" "aa" "cc"]
+    `)
+}
+
+test verbatim_wrappers {
+    freed(`fallback -> Text {
+        print("fallback")
+        "empty"
+    }
+    main {
+        x: Text? = Some("a" + "b")
+        print(x.replace("other"))
+        print(x.take())
+        print(x.get_or_insert_with(fallback))
+        print(x.get_or_insert_with(fallback))
+        print(x)
+        y: Result<I64> = Ok(4)
+        print(y.map(a + 1)?)
+        z: Result<I64> = Err("bad")
+        print(z.map_err(a.size).err)
+        nested: Option<Option<I64>> = Some(Some(5))
+        print(nested.flatten)
+        r: Result<Option<I64>> = Ok(None)
+        print(r.transpose)
+        data: [U8] = [97 226 130 98 255 195 169]
+        print(Text.from_bytes_lossy(data))
+    }
+    `, `Some("ab")
+    Some("other")
+    fallback
+    empty
+    empty
+    Some("empty")
+    5
+    Some(3)
+    Some(5)
+    None
+    a�b�é
+    `)
+}
+
+test verbatim_text_edits {
+    freed(`main {
+        text = "é:a" + ":b"
+        first = text.split_once(":")!
+        print(first.before)
+        print(first.after)
+        last = text.rsplit_once(":")!
+        print(last.before)
+        print(last.after)
+        print(text.match_indices(":"))
+        print(text.match_indices(""))
+        print(text.split_n(":", 2))
+        print(text.rsplit_n(":", 2))
+        print(text.strip_prefix("é:"))
+        print(text.strip_suffix(":b"))
+        print(text.is_char_boundary(1))
+        print(text.truncate_bytes(1))
+        print(text.remove(1))
+        print(text.remove(0))
+        print(text.insert(0, "Ž"))
+        print(text.replace_range(2, 4, "xy"))
+        print(text.truncate_chars(3))
+        print(text)
+        print("..é..".trim_matches("."))
+        print(" ABC ".trim_start.to_ascii_lowercase.trim_end)
+        print("ÉA".eq_ignore_ascii_case("Éa"))
+        print("É".is_ascii)
+    }
+    `, `é
+    a:b
+    é:a
+    b
+    [2 4]
+    [0 2 3 4 5 6]
+    ["é" "a:b"]
+    ["b" "é:a"]
+    Some("a:b")
+    Some("é:a")
+    false
+    false
+    None
+    Some("é")
+    true
+    true
+    true
+    Žxy
+    é
+    abc
+    true
+    false
+    `)
+}
+
+test verbatim_invalid_operations {
+    rejects_with(`main { print(3.checked_add("x")) }`, "I64")
+    rejects_with(`main { print([1 2].get("x")) }`, "I64")
+    rejects_with(`main { print("a".split_once(1)) }`, "Text")
+    rejects_with(`main {
+        text = "a" + ":b"
+        pair = text.split_once(":")
+        text += "!"
+        print(pair)
+    }`, "borrow")
+    rejects_with(`main {
+        values = [1 2]
+        view = values.slice(0, 1)
+        values.retain(a > 0)
+        print(view)
+    }`, "borrow")
+}
+
+test verbatim_cursors {
+    freed(`main {
+        xs = [1 2 3 4 5 6]
+        cursor = xs.iter
+        print(cursor.peek)
+        print(cursor.step_by(2))
+        print(cursor.next_back)
+        print(cursor.nth(1))
+        print(cursor.next)
+        xs.iter_mut(a * 2)
+        print(xs.update_first(a + 1))
+        print(xs.update_last(a + 1))
+        print(xs.update_at(9, a))
+        for pair in xs.zip(["a" "b"]) {
+            print("{pair.first}:{pair.second}")
+        }
+        rest = xs.into_iter
+        rest.reverse()
+        rest.skip(1)
+        rest.take(2)
+        print(rest.collect)
+        chars = "éA日".iter
+        print(chars.next_back)
+        print(chars.next)
+        print(chars.next)
+        print(chars.next_back)
+    }
+    `, `Some(1)
+    true
+    Some(5)
+    Some(3)
+    None
+    true
+    true
+    false
+    3:a
+    4:b
+    [10 8]
+    Some("日")
+    Some("é")
+    Some("A")
+    None
+    `)
+}
+
+test verbatim_ordered_collections {
+    freed(`main {
+        queue = Deque<Text> {}
+        queue.push_back("a" + "1")
+        queue.push_back("b")
+        queue.push_back("c")
+        queue.push_back("d")
+        print(queue.pop_front)
+        print(queue.values)
+        queue.push_front("x")
+        print(queue.pop_back)
+        print(queue.pop_back)
+        print(queue.pop_back)
+        print(queue.pop_back)
+        print(queue.pop_back)
+        map = OrderedMap<Text, I64> {}
+        print(map.insert("b", 1))
+        print(map.insert("a", 2))
+        print(map.insert("b", 3))
+        print(map.keys)
+        print(map.values)
+        print(map.remove("a"))
+        set = OrderedSet<I64> {}
+        print(set.insert(5))
+        print(set.insert(5))
+        print(set.insert(2))
+        print(set.values)
+        print(set.remove(2))
+    }
+    `, `Some("a1")
+    ["b" "c" "d"]
+    Some("d")
+    Some("c")
+    Some("b")
+    Some("x")
+    None
+    None
+    None
+    Some(1)
+    ["a" "b"]
+    [2 3]
+    Some(2)
+    true
+    false
+    true
+    [2 5]
+    true
+    `)
+}
+
+test verbatim_callbacks {
+    freed(`key(item: Text) {
+        print(item)
+        item.size
+    }
+    default_value -> I64 {
+        print("created")
+        9
+    }
+    main {
+        words = ["aa" "c" "bb"]
+        words.sort_by_key(key)
+        print(words)
+        print(words.find_last(a.size == 2))
+        print(words.min_by_key(a.size))
+        print(words.max_by_key(a.size))
+        print(words.chunk_by(a.size == b.size))
+        print(words.flat_map(a.characters))
+        m = ["one": 1]
+        print(m.get_or_insert_with("one", default_value))
+        print(m.get_or_insert_with("two", default_value))
+        print(m.update_at("two", a + 1))
+        m.retain(b > 1)
+        print(m.values)
+        x: I64? = Some(3)
+        print(x.is_some_and(a > 0))
+        print(x.value_or_else(default_value))
+        y: Result<I64> = Err("bad")
+        print(y.value_or_else(a.size))
+    }
+    `, `aa
+    c
+    bb
+    ["c" "aa" "bb"]
+    Some("bb")
+    Some("c")
+    Some("bb")
+    [["c"] ["aa" "bb"]]
+    ["c" "a" "a" "b" "b"]
+    1
+    created
+    9
+    true
+    [10]
+    true
+    3
+    3
+    `)
+}
+
+test verbatim_numeric_limits {
+    freed(`main {
+        low: I64 = -9223372036854775808
+        high: U64 = 18446744073709551615
+        wide: I128 = 170141183460469231731687303715884105727
+        print(low.checked_sub(1))
+        print(low.saturating_sub(1))
+        print(low.wrapping_sub(1))
+        print(high.checked_add(1))
+        print(high.wrapping_mul(2))
+        print(wide.checked_mul(2))
+        print(wide.saturating_add(1))
+        print(wide.swap_bytes.swap_bytes == wide)
+        print(low.rem_euclid(-1))
+    }
+    `, `None
+    -9223372036854775808
+    9223372036854775807
+    None
+    18446744073709551614
+    None
+    170141183460469231731687303715884105727
+    true
+    0
+    `)
+    stopped(`main { print(1.div_ceil(0)) }`, "main.hl:1: division by zero\n")
+}
+
+test verbatim_cursor_borrows {
+    source = `main {
+        xs = ["first" + "!" "last" + "!"]
+        cursor = xs.iter
+        print(cursor.next)
+        print(cursor.next_back)
+        xs.append("more")
+        print(xs.count)
+    }
+    `
+    freed(source.clone(), `Some("first!")
+    Some("last!")
+    3
+    `)
+    expect(generated_c(source).contains("h_Array_slice_view("))
+    rejects_with(`main {
+        xs = [1 2]
+        cursor = xs.iter
+        xs.append(3)
+        print(cursor.next)
+    }`, "borrow")
+    rejects_with(`main {
+        xs = [1 2]
+        cursor = xs.iter
+        cursor.items.append(3)
+    }`, "borrow")
+    rejects_with(`main {
+        text = "é" + "x"
+        cursor = text.iter
+        text += "z"
+        print(cursor.next_back)
+    }`, "borrow")
+    rejects_with(`main {
+        xs = [1 2]
+        cursor = xs.into_iter
+        print(xs)
+        print(cursor.next)
+    }`, "moved")
+}
+
+test verbatim_exchange_moves_unique_values {
+    freed(`Item { n: I64 }
+    main {
+        slot: Heap<Item>? = Some(Heap.new(Item { n: 2 }))
+        first = slot.replace(Heap.new(Item { n: 5 }))
+        print(first!.n)
+        print(slot.take!.n)
+        print(slot)
+        status: Result = Ok
+        print(status.is_ok)
+        print(status.is_err)
+    }
+    `, `2
+    5
+    None
+    true
+    false
+    `)
+}
+
+test verbatim_nested_outcomes {
+    freed(`positive(x: I64) -> I64? {
+        if x > 0 {
+            return Some(x)
+        }
+        None
+    }
+    double(x: I64) -> Result<I64> = Ok(2 * x)
+    main {
+        a: I64? = Some(3)
+        b: I64? = None
+        print(a.and_then(positive))
+        print(b.map_or(0, a + 1))
+        other: I64? = Some(5)
+        print(a.zip(other)!.second)
+        print(a.ok_or("no")?)
+        ready: Result<I64> = Ok(4)
+        print(ready.and_then(double)?)
+        nested: Result<Result<I64>> = Ok(Err("inner"))
+        print(nested.flatten.err)
+        outer: Option<Result<I64>> = Some(Ok(8))
+        print(outer.transpose?)
+        absent: Option<Result<I64>> = None
+        print(absent.transpose?)
+    }
+    `, `Some(3)
+    0
+    5
+    3
+    8
+    Some("inner")
+    Some(8)
+    None
+    `)
+}
+
+test verbatim_empty_and_indexed_edits {
+    freed(`main {
+        xs: [I64] = []
+        print(xs.split_at(0))
+        print(xs.windows(0))
+        print(xs.chunks(0))
+        print(xs.min)
+        print(xs.max)
+        print(xs.sum)
+        xs.push_front(2)
+        xs.push_back(1)
+        xs.push_back(4)
+        xs.sort()
+        print(xs)
+        xs.rotate_left(-1)
+        print(xs)
+        print(xs.copy_from_slice([8 9]))
+        print(xs.copy_from_slice([8 9 10]))
+        print(xs.pop_front)
+        print(xs.pop_back)
+        xs.fill(3)
+        print(xs)
+        xs.clear()
+        print(xs.pop_back)
+        table: [I64: Text] = [:]
+        for i = 0..20 {
+            table[i] = "v{i}"
+        }
+        print(table.remove(3))
+        print(table.insert(22, "last"))
+        print(table.get(19))
+        print(table.get(3))
+        print(table.remove(22))
+    }
+    `, `Some([[] []])
+    []
+    []
+    None
+    None
+    0
+    [1 2 4]
+    [4 1 2]
+    false
+    true
+    Some(8)
+    Some(10)
+    [3]
+    None
+    Some("v3")
+    None
+    Some("v19")
+    None
+    Some("last")
+    `)
+}

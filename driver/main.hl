@@ -73,6 +73,16 @@ build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: 
     Ok
 }
 
+binary_argument(words: [Text], at: I64, previous: Text) -> Result<Text> {
+    if not previous.is_empty {
+        return Err("only one --bin is allowed")
+    }
+    if at == words.count or words[at].is_empty or words[at].starts_with("-") {
+        return Err("expected a name after --bin")
+    }
+    Ok(words[at].clone())
+}
+
 compile(words: [Text]) -> Result<U8> {
     if words.count >= 2 and words[0] == "db" and (words[1] == "generate" or words[1] == "migrate") {
         return db_command(words)
@@ -167,10 +177,22 @@ compile(words: [Text]) -> Result<U8> {
     web = false
     windows_arm = false
     mobile = ""
+    binary = ""
+    features = ""
     flags: [Text] = []
     while at < words.count and words[at].starts_with("-") {
         if words[at] == "--release" {
             release = true
+        }
+        else if words[at] == "--features" {
+            at++
+            if at == words.count or words[at].is_empty or not features.is_empty {
+                return Err("expected one comma-separated feature list")
+            }
+            features = words[at].clone()
+        } else if words[at] == "--bin" {
+            at++
+            binary = binary_argument(words, at, binary)?
         }
         else if words[at] == "--target" {
             at++
@@ -206,15 +228,16 @@ compile(words: [Text]) -> Result<U8> {
     }
     input = words[at].clone()
     at++
-    project = if not mobile.is_empty {
-        project_for_target(input.clone(), [:], mobile_identity(mobile.clone()))?
+    identity = if not mobile.is_empty {
+        mobile_identity(mobile.clone())
     } else if web {
-        project_for_target(input.clone(), [:], web_identity)?
+        web_identity
     } else if windows_arm {
-        project_for_target(input.clone(), [:], "hl-1-aarch64-w64-windows-gnu")?
+        "hl-1-aarch64-w64-windows-gnu"
     } else {
-        load_project(input)?
+        ""
     }
+    project = project_with_sources(input.clone(), [:], identity, "", binary.clone(), features.clone(), false)?
     if not mobile.is_empty and (project.script or not project.has_manifest or not project.has_main) {
         return Err("a mobile app needs a project with main")
     }
@@ -268,11 +291,13 @@ compile(words: [Text]) -> Result<U8> {
         native = join_path(project.folder, "native")
         return build_library(project, options.arguments, native)
     }
-    if execute and start != "main" and has_test(project, start) {
+    if execute and start != "main" and has_test(project, start)? {
         if web {
             return Err("{start}: a test runs only on this machine, not in a browser")
         }
-        return run_tests(project, TestSelection { exact: start interactive: true }, options.arguments)
+        tests = project_with_sources(input.clone(), [:], "", "", binary, features, true)?
+        tests.add_readers?
+        return run_tests(tests, TestSelection { exact: start interactive: true }, options.arguments)
     }
     program = compiler.check_entry(project.files.clone(), start.clone())?
     if at == words.count {

@@ -1,16 +1,17 @@
 Resolver {
     text_call(index: I64, name: Text, parts: [I64], args: [I64], base: I64) -> Result<I64> {
         args.append(base)
-        count = if name == "part" {
+        range = name == "part" or name == "cursor_view" and program.files[file].package == "std" and program.files[file].path == "std/operations.hl"
+        count = if range {
             2
         } else {
             1
         }
         want = TEXT_TYPE
         ty = BOOL_TYPE
-        if name == "part" or name == "byte" {
+        if range or name == "byte" {
             want = INT_TYPE
-            ty = if name == "part" {
+            ty = if range {
                 TEXT_TYPE
             } else {
                 BYTE_TYPE
@@ -37,28 +38,57 @@ Resolver {
         args = [base]
         inputs: [I64] = []
         if node.kind == SyntaxKind.MethodCall {
+            if not node_at(node.parts[1]).parts.is_empty {
+                return Err(error_at(index, "unsupported type arguments"))
+            }
             inputs = node_at(node.parts[2]).parts
         }
         ty = TEXT_TYPE
+        texts = 0
         if name == "replace" {
-            if inputs.count != 2 {
-                return Err(error_at(index, "replace takes a pattern and replacement"))
+            if inputs.count != 2 and inputs.count != 3 {
+                return Err(error_at(index, "replace takes a pattern, a replacement and an optional count"))
             }
-            for part in inputs {
-                arg = value(part)?
-                require_type(part, TEXT_TYPE, program.expressions[arg].ty)?
-                args.append(arg)
+            texts = 2
+        } else if name == "repeat" {
+            if inputs.count != 1 {
+                return Err(error_at(index, "repeat takes a count"))
             }
+        } else if name == "index_of" or name == "last_index_of" {
+            if inputs.count != 1 and inputs.count != 2 {
+                return Err(error_at(index, "{name} takes a text and an optional byte offset"))
+            }
+            texts = 1
+            ty = wrapped(index, "Option", INT_TYPE, UNIT_TYPE)
+        } else if name == "split_once" or name == "rsplit_once" {
+            if inputs.count != 1 {
+                return Err(error_at(index, "{name} takes a separator"))
+            }
+            texts = 1
+            split = names.find(0, "std.TextSplit")
+            if split < 0 {
+                return Err(error_at(index, "missing TextSplit declaration"))
+            }
+            ty = wrapped(index, "Option", split, UNIT_TYPE)
         } else if name == "split" {
             if inputs.count != 1 {
                 return Err(error_at(index, "`split` takes a value, so it is called with `()`"))
             }
-            separator = value(inputs[0])?
-            require_type(index, TEXT_TYPE, program.expressions[separator].ty)?
-            args.append(separator)
+            texts = 1
             ty = array_type(TEXT_TYPE)
         } else if not inputs.is_empty {
             return Err(error_at(index, "`{name}` takes no value"))
+        }
+        for i = 0..inputs.count {
+            want = if i < texts {
+                TEXT_TYPE
+            } else {
+                INT_TYPE
+            }
+            part = inputs[i]
+            arg = expected_value(part, want)?
+            require_type(part, want, program.expressions[arg].ty)?
+            args.append(arg)
         }
         if name.starts_with("is_") {
             ty = BOOL_TYPE

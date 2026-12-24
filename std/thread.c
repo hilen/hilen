@@ -68,7 +68,7 @@ HILEN_CALL void hilen_monitor_unlock(HilenMonitor monitor) {
 }
 
 HILEN_CALL int64_t hilen_monitor_deadline(int32_t milliseconds) {
-    struct timespec now;
+    struct timespec now = {0};
     check(clock_gettime(CLOCK_REALTIME, &now));
     return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec + (int64_t)milliseconds * 1000000;
 }
@@ -125,7 +125,7 @@ HILEN_CALL bool hilen_run_blocking(HilenThreadFn run, HilenThreadFn interrupt, v
     return true;
 }
 
-static thread_local char thread_error[1024];
+static thread_local char thread_error[1024] = {0};
 
 HILEN_CALL void hilen_set_thread_error(const char *reason) {
     size_t size = strnlen(reason, sizeof(thread_error) - 1);
@@ -442,22 +442,13 @@ HILEN_CALL bool hilen_send(int64_t id, const void *value) {
         queue->first = message;
     }
     queue->last = message;
+    hilen_notify_selectors();
     wake(&queue->waiters, false);
     check(pthread_mutex_unlock(&queue->waiters.lock));
     return true;
 }
 
-HILEN_CALL bool hilen_receive(int64_t id, void *result, int32_t wait) {
-    Queue *queue = (Queue *)(intptr_t)id;
-    if (!enter(&queue->waiters, wait)) {
-        return false;
-    }
-    while (wait && !queue->first && !queue->closed) {
-        if (!wait_for_change(&queue->waiters, true)) {
-            check(pthread_mutex_unlock(&queue->waiters.lock));
-            return false;
-        }
-    }
+static bool dequeue(Queue *queue, void *result) {
     Message *message = queue->first;
     if (message) {
         queue->first = message->next;
@@ -474,10 +465,36 @@ HILEN_CALL bool hilen_receive(int64_t id, void *result, int32_t wait) {
     return true;
 }
 
+HILEN_CALL bool hilen_receive(int64_t id, void *result, int32_t wait) {
+    Queue *queue = (Queue *)(intptr_t)id;
+    if (!enter(&queue->waiters, wait)) {
+        return false;
+    }
+    while (wait && !queue->first && !queue->closed) {
+        if (!wait_for_change(&queue->waiters, true)) {
+            check(pthread_mutex_unlock(&queue->waiters.lock));
+            return false;
+        }
+    }
+    return dequeue(queue, result);
+}
+
+HILEN_CALL bool hilen_select_receive(int64_t id, void *output, bool *received) {
+    Queue *queue = (Queue *)(intptr_t)id;
+    check(pthread_mutex_lock(&queue->waiters.lock));
+    if (!queue->first && !queue->closed) {
+        check(pthread_mutex_unlock(&queue->waiters.lock));
+        return false;
+    }
+    *received = dequeue(queue, output);
+    return true;
+}
+
 HILEN_CALL void hilen_close(int64_t id) {
     Queue *queue = (Queue *)(intptr_t)id;
     check(pthread_mutex_lock(&queue->waiters.lock));
     queue->closed = true;
+    hilen_notify_selectors();
     wake(&queue->waiters, true);
     check(pthread_mutex_unlock(&queue->waiters.lock));
 }

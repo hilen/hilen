@@ -64,6 +64,9 @@ Resolver {
             if slot >= 0 {
                 return concrete[slot]
             }
+            if templates[specializing].bindings.bindings.contains(name.clone()) {
+                return templates[specializing].bindings.bindings[name]
+            }
         }
         if method_pattern.bindings.contains(name.clone()) {
             return method_pattern.bindings[name]

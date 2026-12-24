@@ -1,0 +1,327 @@
+test configured_sources_and_dependencies {
+    runs = project_runs([
+            "app/hilen.toml": `[package]
+            name = "app"
+            [features]
+            fast = true
+            [dependencies]
+            missing = { path = "../missing", feature = "unused" }
+            absent = { version = "1.2.3", feature = "offline" }
+            other = { path = "../other", os = "other" }
+            helpers = { path = "../helpers", test = true }`
+            "helpers/hilen.toml": `[package]
+            name = "helpers"`
+            "helpers/export.hl": "answer"
+            "helpers/helper.hl": "answer -> I64 = 42"
+            "app/main.hl": `[test] test works { expect(helpers.answer() == 42) }
+            [not test] main {
+                [feature: fast faster, os: linux macos windows] {
+                    value = 2
+                } else [feature: slow] {
+                    value = 3
+                } else {
+                    value = 4
+                }
+                print(value)
+            }
+            [feature: offline] {
+                import std.unknown
+                test absent { invalid() }
+            }
+            [feature: unused] bad { wrong() }`
+        ], [["run" "app"] ["run" "--features" "slow" "app"] ["run" "--features" "-" "app"] ["test" "app"] ["run" "--features" "unused" "app"]])!
+    for i = 0..4 {
+        expect(runs[i].code == 0)
+    }
+    expect(runs[0].output == "2\n")
+    expect(runs[1].output == "3\n")
+    expect(runs[2].output == "4\n")
+    expect(runs[3].output.contains("ok works"))
+    expect(runs[4].code != 0)
+}
+
+test configured_test_attributes {
+    runs = project_runs([
+            "tests.hl": `[case: 2 4]
+            [case: 3 6]
+            test double(x: I64, y: I64) { expect(x * 2 == y) }
+            [ignore: "needs hardware"] test skipped { expect(false) }
+            async test later { sleep(0.001).await }
+            bad -> Result { Err("expected") }
+            [expect_error] test failure -> Result { bad()? Ok }
+            [expect_error] test forced -> Result { bad()! Ok }
+            [expect_error] test success -> Result { Ok }
+            [expect_error] test crash -> Result { expect(false) Ok }
+            [timeout: 1, expect_error] test slow -> Result { sleep(4.0).join Err("late") }`
+        ], [["test" "tests.hl" "--list"] ["test" "tests.hl"] ["test" "tests.hl" "--include-ignored" "--filter" "skipped"]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output.contains("double.1\ndouble.2\nskipped ignored: needs hardware"))
+    expect(runs[1].code == 1)
+    expect(runs[1].output.contains("ok later"))
+    expect(runs[1].output.contains("ok failure"))
+    expect(runs[1].output.contains("failed slow: timeout"))
+    expect(runs[1].output.contains("4 passed, 4 failed"))
+    expect(runs[2].code == 1)
+    expect(runs[2].output.contains("failed skipped"))
+}
+
+test configured_reflection_properties {
+    runs = project_runs([
+            "props.hl": `[format: "item"]
+            Item { count: I64 = 3 [size: 8, skip] }
+            [tagged]
+            Color { Red [label: "red"] Blue }
+            main {
+                print(Item.type.properties.format)
+                print(Item.type.fields[0].properties.size)
+                print(Item.type.fields[0].properties.skip)
+                print(Color.type.properties.tagged)
+                print(Color.type.cases[0].properties.label)
+                values = [5 6]
+                print(values[1])
+            }`
+        ], [["run" "props.hl"]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "item\n8\ntrue\ntrue\nred\n6\n")
+}
+
+test configured_namespaces {
+    files = [
+        "app/hilen.toml": `[package]
+        name = "app"`
+        "app/a.hl": `namespace math.left
+        Item { text: Text }
+        value -> I64 = 3
+        test same { expect(twice() == 6) }`
+        "app/b.hl": `namespace math.left
+        twice -> I64 = value() * 2`
+        "app/c.hl": `namespace right
+        Item { number: I64 }
+        value -> I64 = 5
+        test same { expect(value() == 5) }`
+        "app/main.hl": `import math.left
+        import right as r
+        import right { value as other }
+        main {
+            item = Item { text: "hello" }
+            peer = r.Item { number: other() }
+            print(item.text)
+            print(peer.number + twice() + math.left.value() + r.value())
+        }`
+    ]
+    runs = project_steps(files, [
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Invoke(["test" "app"])
+            ProjectStep.Invoke(["c" "--ownership" "app"])
+            ProjectStep.Write("app/main.hl" "import math.left\nimport right\nmain \{ print(value()) }")
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("app/main.hl" "import right\nmain \{ print(other()) }")
+            ProjectStep.Invoke(["run" "app"])
+    ])!
+    expect(runs[0].output == "hello\n19\n")
+    expect(runs[1].output.contains("ok math.left.same"))
+    expect(runs[1].output.contains("ok right.same"))
+    expect(runs[2].output.starts_with("ownership 2\n"))
+    expect(runs[3].code != 0 and runs[3].errors.contains("ambiguous"))
+    expect(runs[4].code != 0)
+}
+
+test configured_imports_obey_exports {
+    files = [
+        "lib/hilen.toml": `[package]
+        name = "tools"`
+        "lib/export.hl": "answer\nsecond"
+        "lib/lib.hl": `namespace inner
+        answer -> I64 = hidden()
+        hidden -> I64 = 7
+        second -> I64 = 2`
+        "app/hilen.toml": `[package]
+        name = "app"
+        [dependencies]
+        tools = { path = "../lib" }`
+        "app/main.hl": `import tools { answer as found }
+        main { print(found()) }`
+    ]
+    runs = project_steps(files, [
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("app/main.hl" "import tools as t\nmain \{ print(t.answer()) }")
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("app/main.hl" "import tools \{ answer }\nmain \{ print(second()) }")
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("app/main.hl" "main \{ print(tools.hidden()) }")
+            ProjectStep.Invoke(["run" "app"])
+    ])!
+    expect(runs[0].output == "7\n")
+    expect(runs[1].output == "7\n")
+    expect(runs[2].code != 0)
+    expect(runs[3].code != 0)
+}
+
+test configured_invalid_attributes {
+    invalid = [
+        "[timeout: 0] test invalid \{}": "positive whole seconds"
+        "[case] test invalid \{}": "expected a test case value"
+        "[case: 1.5] test invalid(x: Text) \{}": "Text"
+        "[expect_error] test invalid \{ 42 }": "requires a Result"
+        "bad -> Result \{ Err(\"bad\") }\n[expect_error] test invalid \{ bad()? Err(3) }": "incompatible error type"
+        "[ignore] test invalid \{}": "ignore needs a reason"
+        "[case: 2] test invalid \{}": "wrong test case argument count"
+        "[case: missing] test invalid(x: I64) \{}": "unknown name"
+        "[test: 2] test invalid \{}": "test needs a boolean"
+        "[expect_error] test invalid \{}": "requires a Result"
+        "[label: 2, label: 3] Item \{}": "duplicate attribute"
+        "Item \{ x: I64 [label: 1.5] }": "unsupported attribute value"
+    ]
+    for code in invalid.keys {
+        runs = project_runs(["invalid.hl": code.clone()], [["test" "invalid.hl"]])!
+        expect(runs[0].code != 0)
+        expect(runs[0].errors.contains(invalid[code]))
+    }
+}
+
+test configured_qualified_tests_and_properties {
+    runs = project_runs([
+            "app/hilen.toml": `[package]
+            name = "app"`
+            "app/a.hl": `namespace model
+            [kind: "count"]
+            Item { value: I64 [width: 16] }
+            [test] expected -> I64 = 8
+            [case: 8]
+            test input(x: I64) { expect(x == expected()) }`
+            "app/main.hl": `import model as m
+            import model { Item as Entry }
+            main {
+                print(m.Item.type.properties.kind)
+                print(Entry.type.fields[0].properties.width)
+            }`
+        ], [["run" "app"] ["run" "app" "model.input.1"] ["test" "app" "--test-name" "model.input.1"]])!
+    expect(runs[0].output == "count\n16\n")
+    expect(runs[1].output == "ok model.input.1\n")
+    expect(runs[2].output == "ok model.input.1\n1 passed, 0 failed\n")
+}
+
+test configured_borrowed_cursor_and_mutation {
+    runs = project_runs([
+            "checks.hl": `namespace checks
+            [test] prefix Borrow<[I64]> -> Borrow<[I64]> = a.slice(0, 1)
+            [case: 2]
+            [case: 5]
+            test change(n: I64) {
+                items = [n 3]
+                view = prefix(items)
+                cursor = view.iter
+                expect(cursor.next! == n)
+                items.iter_mut(a * 2)
+                for item in items.get_mut(1) {
+                    item += 1
+                }
+                expect(items == [n * 2 7])
+            }`
+        ], [["test" "checks.hl"]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output.contains("ok checks.change.1"))
+    expect(runs[0].output.contains("ok checks.change.2"))
+    rejects_with(`prefix Borrow<[I64]> -> Borrow<[I64]> = a.slice(0, 1)
+    main {
+        items = [2 3]
+        view = prefix(items)
+        cursor = view.iter
+        for item in items.iter_mut {
+            item += 1
+        }
+        print(cursor.next)
+    }`, "borrow")
+}
+
+test configured_case_expressions {
+    runs = project_runs([
+            "app/hilen.toml": `[package]
+            name = "app"`
+            "app/helpers.hl": `namespace sample
+            [test] make(n: I64) = [n n + 1]
+            Row { label: Text }
+            Mode { First Last }`
+            "app/tests.hl": `namespace sample
+            [test] {
+                [case: -1.5 make(2) Row { label: "a" } First Some(2)]
+                [case: 2.5 [3 4] Row { label: "b" } Mode.Last None]
+                async test values(x: F64, items: [I64], row: Row, mode: Mode, count: I64?) {
+                    sleep(0.001).await
+                    if x < 0 {
+                        expect(row.label == "a")
+                        expect(items[0] == count.value_or(0))
+                        expect(mode == Mode.First)
+                    } else {
+                        expect(row.label == "b")
+                        expect(items[1] == 4)
+                        expect(mode == Mode.Last)
+                    }
+                }
+            }
+            [ignore: "manual", case: -2 -3, case: 1 + 1 4]
+            test signed(x: I64, y: I64) { expect(x < y or x < 0) }`
+        ], [["test" "app" "--list"] ["test" "app"] ["test" "app" "--include-ignored" "--test-name" "sample.signed.2"] ["run" "app" "sample.values.2"]])!
+    for run in runs {
+        print(run.errors)
+        print(run.output)
+        expect(run.code == 0)
+    }
+    expect(runs[0].output.contains("sample.signed.1 ignored: manual\nsample.signed.2 ignored: manual"))
+    expect(runs[1].output.contains("2 passed, 0 failed"))
+    expect(runs[2].output == "ok sample.signed.2\n1 passed, 0 failed\n")
+    expect(runs[3].output == "ok sample.values.2\n")
+}
+
+test configured_inferred_errors {
+    runs = project_runs([
+            "tests.hl": `bad -> Result<I64> { Err("bad") }
+            custom -> Result<I64, I64> { Err(7) }
+            [expect_error] test direct { Err("bad") }
+            [expect_error] test returned { return Err(42) }
+            [expect_error] test call { bad() }
+            [expect_error] test forward { _ = bad()? Ok }
+            [expect_error, case: true, case: false] async test later(fail: Bool) {
+                sleep(0.001).await
+                if fail {
+                    return Err("late")
+                }
+                Ok
+            }
+            [expect_error] test payload { value = custom()? Ok(value) }
+            [expect_error] test success { Ok(3) }
+            [expect_error] test forced { _ = bad()! Ok }
+            [expect_error] test stopped { exit(0) Err("bad") }
+            [expect_error] test assertion { expect(false) Err("bad") }`
+        ], [["test" "tests.hl"]])!
+    print(runs[0].errors)
+    print(runs[0].output)
+    expect(runs[0].code == 1)
+    expect(runs[0].output.contains("ok direct\nok returned\nok call\nok forward\nok later.1"))
+    expect(runs[0].output.contains("failed later.2\nfailed success\nfailed forced"))
+    expect(runs[0].output.contains("failed assertion"))
+    expect(runs[0].output.contains("ok payload"))
+    expect(runs[0].output.contains("failed stopped"))
+    expect(runs[0].output.contains("6 passed, 5 failed"))
+}
+
+test configured_timeout_owns_its_timer {
+    if platform != "windows" {
+        runs = project_runs([
+                "tests.hl": `import C <unistd.h> {
+                    alarm U32 -> U32
+                }
+                [timeout: 1, expect_error] test cancel {
+                    _ = alarm(0)
+                    sleep(2.0).join
+                    Err("too late")
+                }
+                [timeout: 1] test next { expect(true) }`
+            ], [["test" "tests.hl"]])!
+        print(runs[0].errors)
+        print(runs[0].output)
+        expect(runs[0].code == 1)
+        expect(runs[0].output.contains("failed cancel: timeout after 1 seconds"))
+        expect(runs[0].output.contains("1 passed, 1 failed"))
+    }
+}

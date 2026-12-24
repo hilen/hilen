@@ -810,6 +810,112 @@ test the_first_value_of_a_text_drops_nothing {
     expect(not c.contains(`message = (Text){0};`))
 }
 
+test text_search_returns_byte_offsets_in_either_direction {
+    source = `main {
+        text = "éababa" + "!"
+        part = text.part(0, 6)
+        at: U8 = 3
+        print(part.index_of("aba"))
+        print(part.index_of("aba", at))
+        print(part.last_index_of("aba"))
+        print(part.last_index_of("aba", at))
+        print(part.last_index_of("aba", 4))
+        print(part.index_of("a!"))
+        print(part.last_index_of("a!"))
+        print(part.index_of("é", 1))
+        print(part.last_index_of("é", 1))
+        print(part.index_of("", -1))
+        print(part.last_index_of("", 8))
+        print(part.index_of(""))
+        print(part.last_index_of(""))
+        print(part.index_of("", part.size))
+        print("".last_index_of(""))
+        print("".index_of("ab"))
+        print(("x" + letter(0) + "y").index_of(letter(0)))
+    }
+    `
+    freed(source.clone(), `Some(2)
+    Some(4)
+    Some(4)
+    Some(2)
+    Some(4)
+    None
+    None
+    None
+    None
+    None
+    None
+    Some(0)
+    Some(7)
+    Some(7)
+    Some(0)
+    None
+    Some(1)
+    `)
+    c = generated_c(source)
+    expect(c.contains("Text_index_of("))
+    expect(c.contains("Text_last_index_of("))
+}
+
+test text_search_repeat_and_limited_replace_own_their_results {
+    source = `main {
+        text = "éaaa" + "!"
+        part = text.part(0, 4)
+        count: U8 = 2
+        copies = part.repeat(count)
+        changed = part.replace("a", "x", count)
+        text += "?"
+        print(copies)
+        print(changed)
+        print(text)
+        print("xy".repeat(5))
+        print("".repeat(9223372036854775807).size)
+        print("x".repeat(0).size)
+        print(letter(0).repeat(3).size)
+        print("aaaaa".replace("aa", "b", 1))
+        print("aaaaa".replace("aa", "b", 8))
+        print("aa".replace("a", "aa", 1))
+        print("aa".replace("a", "x", 0))
+        print("aa".replace("", "x", 2))
+        print("éé".replace("é", "", 1))
+    }
+    `
+    freed(source.clone(), `éaaaéaaa
+    éxxa
+    éaaa!?
+    xyxyxyxyxy
+    0
+    0
+    3
+    baaa
+    bba
+    aaa
+    aa
+    aa
+    é
+    `)
+    c = generated_c(source)
+    expect(c.contains("Text_repeat("))
+    expect(c.contains("Text_replace_limited("))
+}
+
+test text_search_and_counts_reject_wrong_arguments {
+    rejects_with(`main { print("abc".index_of()) }`, "index_of takes a text and an optional byte offset")
+    rejects_with(`main { print("abc".last_index_of("a", 0, 1)) }`, "last_index_of takes a text and an optional byte offset")
+    rejects_with(`main { print("abc".repeat()) }`, "repeat takes a count")
+    rejects_with(`main { print("abc".replace("a", "b", 1, 2)) }`, "replace takes a pattern, a replacement and an optional count")
+    rejects_with(`main { print("abc".index_of(1)) }`, "a `Text` is needed")
+    rejects_with(`main { print("abc".last_index_of("a", true)) }`, "an `I64` is needed")
+    rejects_with(`main { print("abc".repeat("3")) }`, "an `I64` is needed")
+    rejects_with(`main { print("abc".replace("a", "b", "1")) }`, "an `I64` is needed")
+}
+
+test text_search_rejects_negative_counts_and_repeat_overflow {
+    stopped(`main { print("abc".repeat(-1)) }`, "main.hl:1: `repeat` takes a count from 0 on, not -1\n")
+    stopped(`main { print("abc".replace("a", "b", -1)) }`, "main.hl:1: `replace` takes a count from 0 on, not -1\n")
+    stopped(`main { print("ab".repeat(9223372036854775807)) }`, "main.hl:1: text too large\n")
+}
+
 test text_search_respects_slice_boundaries {
     freed(`main {
         text = "aabaaba!tail"

@@ -27,7 +27,12 @@ Resolver {
         }
         ty = program.types[program.expressions[base].ty].element
         site = site_at(index)
-        callable = named_callback(inputs[0])?
+        tag = node_at(inputs[0]).kind
+        callable = if tag == SyntaxKind.Block or tag == SyntaxKind.Lambda {
+            closure_body([ty], BOOL_TYPE, inputs[0])?
+        } else {
+            named_callback(inputs[0])?
+        }
         local_id = program.locals.count
         program.locals.append(ProgramLocal { name: "a" ty: ty site: site })
         active.append(local_id)

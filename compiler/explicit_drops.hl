@@ -162,7 +162,12 @@ ExplicitWriter {
             temporary(step)
         } else if step.kind == SyntaxKind.WhileLoop or step.kind == SyntaxKind.ForLoop or step.kind == SyntaxKind.EachLoop {
             part = node(step.site.node)
-            block_drops(part.parts[part.parts.count - 1], step.blocks[0], indent(part.token))
+            body = if step.kind == SyntaxKind.EachLoop {
+                part.parts[2]
+            } else {
+                part.parts[part.parts.count - 1]
+            }
+            block_drops(body, step.blocks[0], indent(part.token))
         } else if step.kind == SyntaxKind.Branch {
             part = node(step.site.node)
             if part.token > 0 and token(part.token - 1).kind == LexKind.Equals {

@@ -1,0 +1,377 @@
+import std.file
+
+test verbatim_structural_equality {
+    freed(`Row { title: Text values: [I64] }
+    Entry { Empty Full(Row) }
+    main {
+        a = Row { title: "x" values: [1 2] }
+        b = a.clone()
+        print(a == b)
+        expect(a.values == b.values)
+        expect(a.values != [1 3])
+        print(Entry.Full(a.clone()) == Entry.Full(b.clone()))
+        print(Entry.Empty != Entry.Full(b.clone()))
+        print(a.values == b.values.slice(0, 1))
+        b.values[0] = 3
+        print(a != b)
+        print(a.values)
+        print(b.values)
+        left = ["x": [1] "y": [2]]
+        right = ["y": [2] "x": [1]]
+        print(left == right)
+        right["y"] = [4]
+        print(left != right)
+        xs = Set<I64>()
+        ys = Set<I64>()
+        xs.insert(1)
+        xs.insert(2)
+        ys.insert(2)
+        ys.insert(1)
+        print(xs == ys)
+    }
+    `, `true
+    true
+    true
+    true
+    true
+    [1 2]
+    [3 2]
+    true
+    true
+    true
+    `)
+}
+
+test verbatim_shared_lifetime {
+    freed(`Item { name: Text }
+    main {
+        a: Shared<Item> = Shared.new(Item { name: "test" })
+        w = a.weak
+        b = a.clone()
+        a.drop()
+        print(w.alive)
+        print(b.name)
+        b.drop()
+        print(w.alive)
+    }
+    `, `true
+    test
+    false
+    `)
+    rejects_with(`main {
+        a = Shared.new(1)
+        print(a.take())
+    }
+    `, "cannot be taken")
+}
+
+test verbatim_select_ready_channels {
+    freed_with_workers(`async main {
+        a: Channel<Text> = Channel.new
+        b: Channel<Text> = Channel.new
+        a.send("one")
+        a.send("three")
+        b.send("two")
+        b.send("four")
+        for i = 0..2 {
+            select {
+                x = a.receive {
+                    print(x!)
+                }
+                y = b.receive {
+                    print(y!)
+                }
+            }
+        }
+        print(a.try_receive!)
+        print(b.try_receive!)
+    }
+    `, "1", `one
+    two
+    three
+    four
+    `)
+}
+
+test verbatim_mutable_iteration_and_lookup {
+    freed(`main {
+        xs = [1 2]
+        for x in xs.iter_mut {
+            x += 2
+        }
+        for x in xs.get_mut(0) {
+            x = 9
+        }
+        for x in xs.get_mut(2) {
+            x = 0
+        }
+        print(xs)
+        data = ["a": "test"]
+        for v in data.get_mut("a") {
+            v += "!"
+        }
+        for v in data.iter_mut {
+            v += "?"
+        }
+        print(data["a"])
+    }
+    `, `[9 4]
+    test!?
+    `)
+    rejects_with(`main {
+        xs = [1]
+        for x in xs.iter_mut {
+            print(xs)
+        }
+    }
+    `, "borrows")
+    rejects_with(`main {
+        xs = ["test"]
+        for x in xs.get_mut(0) {
+            saved = [x]
+            print(saved)
+        }
+    }
+    `, "cannot escape")
+}
+
+test verbatim_borrow_owners {
+    freed(`Row { title: Text }
+    title Borrow<Row> -> Borrow<Text> = a.title
+    first [Text] -> Borrow<Text?> = a.first
+    prefix [I64] -> Borrow<[I64]> = a.slice(0, 0)
+    pick(left: Text, right: Text, choose: Bool) -> Borrow<Text> {
+        if choose {
+            return left
+        }
+        right
+    }
+    main {
+        row = Row { title: "title" }
+        label = title(row)
+        print(label)
+        row.title += "!"
+        xs = ["one" "two"]
+        item = first(xs)
+        print(item)
+        numbers = [3 4]
+        part = prefix(numbers)
+        print(part)
+        left = "left"
+        right = "right"
+        view = pick(left, right, false)
+        print(view)
+        left += "!"
+        right += "!"
+        print(right)
+    }
+    `, `title
+    Some("one")
+    [3]
+    right
+    right!
+    `)
+    for name in ["left" "right"] {
+        rejects_with(`pick(left: Text, right: Text, choose: Bool) -> Borrow<Text> {
+            if choose {
+                return left
+            }
+            right
+        }
+        main {
+            left = "l"
+            right = "r"
+            view = pick(left, right, true)
+            OWNER += "!"
+            print(view)
+        }
+        `.replace("OWNER", name), "borrowed by")
+    }
+    rejects_with(`change Borrow<Text> {
+        a += "!"
+    }
+    main {}
+    `, "read only")
+}
+
+test verbatim_select_wait_cancel_and_close {
+    freed_with_workers(`async wait(a: Channel<Text>, b: Channel<Text>, ready: Channel<I64>) {
+        ready.send(1)
+        select {
+            x = a.receive {
+                print(x.value_or("closed"))
+                return
+            }
+            y = b.receive {
+                print(y.value_or("closed"))
+            }
+        }
+    }
+    stop(a: Channel<Text>, b: Channel<Text>, ready: Channel<I64>) {
+        job = spawn wait(a, b, ready)
+        print(ready.receive.join!)
+    }
+    main {
+        a: Channel<Text> = Channel.new
+        b: Channel<Text> = Channel.new
+        ready: Channel<I64> = Channel.new
+        stop(a, b, ready)
+        job = spawn wait(a, b, ready)
+        print(ready.receive.join!)
+        b.send("awake")
+        job.join
+        a.close
+        next = spawn wait(a, b, ready)
+        next.join
+    }
+    `, "1", `1
+    1
+    awake
+    closed
+    `)
+}
+
+test verbatim_nested_custom_equality {
+    freed(`Key { id: I64 label: Text }
+    Key {
+        == Key = id == a.id
+    }
+    main {
+        left = [Key { id: 1 label: "a" }]
+        right = [Key { id: 1 label: "b" }]
+        print(left == right)
+        print(left[0] != right[0])
+    }
+    `, "true\nfalse\n")
+    rejects_with(`main {
+        xs = [Shared.new(1)]
+        print(xs == xs)
+    }
+    `, "cannot compare")
+}
+
+test verbatim_select_task_and_error {
+    freed_with_workers(read_file("tests/sources/select_task.hl")!, "1", `Ok(7)
+    sent
+    Err("failed")
+    `)
+}
+
+test verbatim_borrow_chain_and_clone {
+    freed(`get Borrow<[Text]> -> Borrow<Text> = a[0]
+    forward [Text] -> Borrow<Text> = get(a)
+    main {
+        words = ["abc"]
+        copy = forward(words).clone()
+        part: Borrow<Text> = words[0]
+        print(part)
+        words[0] = "later"
+        print(copy)
+    }
+    `, "abc\nabc\n")
+    rejects_with(`main {
+        words = ["abc"]
+        part: Borrow<Text> = words[0]
+        words.append("new")
+        print(part)
+    }
+    `, "borrowed by")
+    rejects_with(`main {
+        view: Borrow<Text> = "abc"
+        print(view)
+    }
+    `, "named owner")
+}
+
+test verbatim_shared_mutation_and_thread_boundary {
+    freed(`Item { count: I64 }
+    main {
+        owner = Shared.new(Item { count: 1 })
+        other = owner.clone()
+        other.count += 2
+        print(owner.count)
+        link = other.weak
+        owner.drop()
+        print(link.count)
+        other.drop()
+        print(link.alive)
+    }
+    `, "3\n3\nfalse\n")
+    rejects_with(`main {
+        queue: Channel<Shared<Text>> = Channel.new
+        queue.close
+    }
+    `, "cannot be copied between threads")
+}
+
+test verbatim_mutable_borrow_conflicts {
+    rejects_with(`main {
+        xs = ["abc"]
+        view = xs.slice(0, 0)
+        for word in xs.iter_mut {
+            word += "!"
+        }
+        print(view)
+    }
+    `, "borrowed by")
+    rejects_with(`main {
+        xs = [1 2]
+        for x in xs.get_mut(0) {
+            xs.append(3)
+        }
+    }
+    `, "loop")
+}
+
+test ownership_edges_compare_empty_and_real_arrays {
+    freed(`main {
+        xs: [F64] = [1]
+        print(xs == xs)
+        print(xs == xs.clone())
+        empty: [F64] = []
+        print(xs != empty)
+        print(empty == xs.slice(0, -1))
+        print([1 2] != [2 1])
+    }
+    `, "true\ntrue\ntrue\ntrue\ntrue\n")
+}
+
+test ownership_edges_select_rejects_bad_operations {
+    rejects_with(`main {
+        a: Channel<I64> = Channel.new
+        select {
+            x = a.receive {}
+            y = a.receive {}
+        }
+    }
+    `, "async function")
+    rejects_with(`async main {
+        a: Channel<I64> = Channel.new
+        select {
+            x = a.try_receive {}
+            y = a.receive {}
+        }
+    }
+    `, "channel or a spawned task")
+}
+
+test ownership_edges_shared_final_release {
+    freed(`Resource { name: Text }
+    Resource {
+        drop {
+            print(name)
+        }
+    }
+    main {
+        a = Shared.new(Resource { name: "released" })
+        b = a.clone()
+        c = b.clone()
+        link = a.weak
+        b.drop()
+        a.drop()
+        print(link.alive)
+        c.drop()
+        print(link.alive)
+    }
+    `, "true\nreleased\nfalse\n")
+}

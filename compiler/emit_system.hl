@@ -93,8 +93,8 @@ CEmitter {
         source += line
         list = params.join(", ")
         call = "hilen_{name}({list})"
-        if name == "from_bytes" {
-            call = "Text_from_bytes({list})"
+        if name == "from_bytes" or name == "from_bytes_lossy" {
+            call = "Text_{name}({list})"
         }
         ty = type_name(expr.ty)
         if name == "eprint" {
@@ -115,11 +115,37 @@ CEmitter {
             source += "    hilen_set_failure_handler((HilenFailureHandler)\{0});\n"
         } else if name == "hash" {
             source += "    uint64_t t{id} = Text_hash({list});\n"
-        } else if name == "number" {
+        } else if name == "split_once" or name == "rsplit_once" {
+            text = "t{expr.args[0]}"
+            separator = "t{expr.args[1]}"
+            split = program.locals[program.types[expr.ty].payloads[0][0]].ty
+            fields = program.types[split].fields.clone()
+            search = if name == "split_once" {
+                "Text_index_of({list}, 0)"
+            } else {
+                "Text_last_index_of({list}, {text}.size)"
+            }
+            source += "    Option_I64 r{id} = {search};\n    {ty} t{id} = \{{empty_option(expr.ty)}};\n"
+            source += "    if (r{id}.tag == OPTION_SOME) \{\n        int64_t at{id} = r{id}.as.Some.value_0;\n"
+            before = "h_Text_part_view({text}, 0, at{id} - 1)"
+            after = "h_Text_part_view({text}, at{id} + {separator}.size, {text}.size - 1)"
+            pair = "({type_name(split)})\{.{field_path(split, fields[0])} = {before}, .{field_path(split, fields[1])} = {after}}"
+            source += "        {set_some(expr.ty, "t{id}", pair)}\n    }\n"
+        } else if name == "number" or name == "index_of" or name == "last_index_of" {
+            option = if name == "number" {
+                "Option_F64"
+            } else {
+                "Option_I64"
+            }
+            if name == "index_of" and params.count == 2 {
+                list += ", 0"
+            } else if name == "last_index_of" and params.count == 2 {
+                list += ", t{expr.args[0]}.size"
+            }
             some = case_name(expr.ty, 0)
             none = case_name(expr.ty, 1)
             field = program.types[expr.ty].payloads[0][0]
-            source += "    Option_F64 r{id} = Text_number({list});\n    {ty} t{id} = \{.tag = {none}};\n"
+            source += "    {option} r{id} = Text_{name}({list});\n    {ty} t{id} = \{.tag = {none}};\n"
             source += "    if (r{id}.tag == OPTION_SOME) \{\n        t{id}.tag = {some};\n        t{id}.f{field} = r{id}.as.Some.value_0;\n    }\n"
         } else if name == "env" or name == "read_line" {
             some = case_name(expr.ty, 0)
@@ -144,6 +170,10 @@ CEmitter {
                 call = "h_take_array(Text_characters({list}))"
             } else if name == "words" or name == "lines" or name == "split" {
                 call = "h_share_texts(Text_{name}_views({list}), t{expr.args[0]})"
+            } else if name == "repeat" {
+                call = "Text_repeat({list}, __FILE__, __LINE__)"
+            } else if name == "replace" and params.count == 4 {
+                call = "Text_replace_limited({list}, __FILE__, __LINE__)"
             } else if name == "lowercase" or name == "uppercase" or name == "replace" {
                 call = "Text_{name}({list})"
             } else if name == "is_letter" or name == "is_digit" or name == "is_alphanumeric" or name == "is_whitespace" {

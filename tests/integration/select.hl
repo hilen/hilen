@@ -1,0 +1,293 @@
+test select_timer_and_send {
+    freed_with_workers(`async main {
+        inbox: Channel<Text> = Channel.new
+        select {
+            elapsed = sleep(0.0) {
+                print(elapsed)
+            }
+            sent = inbox.send("lost") {
+                print(sent)
+            }
+        }
+        print(inbox.try_receive)
+        select {
+            item = inbox.receive {
+                print(item!)
+            }
+            sent = inbox.send("hello") {
+                print(sent)
+            }
+        }
+        print(inbox.try_receive!)
+        inbox.close
+        select {
+            sent = inbox.send("closed") {
+                print(sent)
+            }
+            elapsed = sleep(10.0).await {}
+        }
+    }
+    `, "1", "true\nNone\ntrue\nhello\nfalse\n")
+}
+
+test select_lazy_future_and_timeout {
+    freed_with_workers(`async delayed -> Text {
+        sleep(0.002).await
+        "done"
+    }
+    async choose(input: Channel<Text>) {
+        pending = input.receive
+        select {
+            item = pending.await {
+                print(item!!)
+            }
+            result = delayed().await {
+                print(result!)
+            }
+            elapsed = sleep(10.0) {}
+        }
+        input.send("kept")
+        print(input.try_receive!)
+        select {
+            item = input.receive {}
+            elapsed = sleep(0.002) {
+                print(elapsed)
+            }
+        }
+    }
+    async main {
+        input: Channel<Text> = Channel.new
+        task = spawn choose(input)
+        task.await
+    }
+    `, "1", "done\nkept\ntrue\n")
+}
+
+test select_ready_under_contention {
+    freed_with_workers(`async race(a: Channel<I64>, b: Channel<I64>, start: Channel<I64>) -> I64 {
+        gate = start.receive.await
+        wins = 0
+        for i = 0..2000 {
+            select {
+                sent = a.send(i) {
+                    wins += 1
+                }
+                sent = b.send(i) {}
+            }
+        }
+        wins
+    }
+    main {
+        a: Channel<I64> = Channel.new
+        b: Channel<I64> = Channel.new
+        start: Channel<I64> = Channel.new
+        one = spawn race(a, b, start)
+        two = spawn race(a, b, start)
+        three = spawn race(a, b, start)
+        four = spawn race(a, b, start)
+        start.close
+        print(one.join + two.join + three.join + four.join)
+        left = 0
+        right = 0
+        while a.try_receive != None {
+            left += 1
+        }
+        while b.try_receive != None {
+            right += 1
+        }
+        print(left)
+        print(right)
+    }
+    `, "4", "4000\n4000\n4000\n")
+}
+
+test select_cancels_nested_future_before_return {
+    freed_with_workers(`async nested(box: Mutex<I64>, input: Channel<Text>, ready: Channel<I64>) {
+        guard = box.lock.await
+        guard.store(42)
+        ready.send(1)
+        select {
+            x = input.receive {
+                print("unexpected message")
+            }
+            elapsed = sleep(15.0) {
+                print("unexpected timer")
+            }
+        }
+        print("unexpected return")
+    }
+    async choose(box: Mutex<I64>, input: Channel<Text>, ready: Channel<I64>) -> I64 {
+        select {
+            done = nested(box, input, ready) {}
+            value = ready.receive {
+                held = box.try_lock!
+                return held.load
+            }
+        }
+        return 0
+    }
+    async main {
+        input: Channel<Text> = Channel.new
+        ready: Channel<I64> = Channel.new
+        box = Mutex.new(0)
+        print(choose(box, input, ready).await)
+        input.send("kept")
+        print(input.try_receive!)
+    }
+    `, "1", "42\nkept\n")
+}
+
+test select_stops_pending_futures_on_parent_cancel {
+    freed_with_workers(`async hold(box: Mutex<I64>, start: Channel<I64>) {
+        held = box.lock.await
+        held.store(12)
+        start.send(1)
+        sleep(10.0).await
+        print("late")
+    }
+    async waiting(box: Mutex<I64>, start: Channel<I64>) {
+        select {
+            done = hold(box, start).await {}
+            elapsed = sleep(20.0) {}
+        }
+        print("continued")
+    }
+    stop(box: Mutex<I64>) {
+        ready: Channel<I64> = Channel.new
+        job = spawn waiting(box, ready)
+        print(ready.receive.join!)
+    }
+    main {
+        box = Mutex.new(0)
+        stop(box)
+        print(box.try_lock!.load)
+    }
+    `, "1", "1\n12\n")
+}
+
+test select_rejects_bad_send_and_timer {
+    rejects_with(`async main {
+        input: Channel<I64> = Channel.new
+        select {
+            sent = input.send("wrong") {}
+            elapsed = sleep(1.0) {}
+        }
+    }
+    `, "I64")
+    rejects_with(`async main {
+        select {
+            elapsed = sleep("wrong") {}
+            later = sleep(1.0) {}
+        }
+    }
+    `, "F64")
+}
+
+test select_lazy_error_and_unpolled_arm {
+    freed_with_workers(`async fail -> Result<Text> {
+        sleep(0.001).await
+        Err("failed")
+    }
+    async late -> I64 {
+        print("started")
+        9
+    }
+    async choose(input: Channel<Text>) -> Result<Text> {
+        select {
+            result = fail().await {
+                text = result!?
+                return Ok(text)
+            }
+            item = input.receive {
+                return Ok(item!)
+            }
+        }
+    }
+    async main {
+        input: Channel<Text> = Channel.new
+        print(choose(input).await)
+        pending = late()
+        select {
+            elapsed = sleep(0.0) {
+                print(pending.finished)
+            }
+            value = pending.await {}
+        }
+        print(pending.await)
+    }
+    `, "1", "Err(\"failed\")\nfalse\nstarted\n9\n")
+}
+
+test select_void_tasks_and_cancelled_results {
+    freed_with_workers(`async wait(input: Channel<I64>) {
+        value = input.receive.await
+    }
+    async main {
+        input: Channel<I64> = Channel.new
+        task = spawn wait(input)
+        task.cancel
+        select {
+            done = task.await {
+                print(done)
+            }
+            timeout = sleep(10.0) {}
+        }
+        input.close
+        select {
+            done = wait(input) {
+                print(done)
+            }
+            timeout = sleep(10.0) {}
+        }
+    }
+    `, "1", "false\ntrue\n")
+}
+
+test select_simultaneous_lazy_receives_keep_other_message {
+    freed_with_workers(`async read(input: Channel<Text>, ready: Channel<I64>) -> Text {
+        ready.send(1)
+        input.receive.await!
+    }
+    async choose(a: Channel<Text>, b: Channel<Text>, ready: Channel<I64>) -> Text {
+        select {
+            x = read(a, ready).await {
+                return x!
+            }
+            y = read(b, ready).await {
+                return y!
+            }
+        }
+    }
+    async send_both(a: Channel<Text>, b: Channel<Text>, ready: Channel<I64>) {
+        first = ready.receive.await
+        second = ready.receive.await
+        a.send("first")
+        b.send("second")
+    }
+    main {
+        a: Channel<Text> = Channel.new
+        b: Channel<Text> = Channel.new
+        ready: Channel<I64> = Channel.new
+        reader = spawn choose(a, b, ready)
+        writer = spawn send_both(a, b, ready)
+        print(reader.join)
+        writer.join
+        print(b.try_receive!)
+    }
+    `, "1", "first\nsecond\n")
+}
+
+test select_deadlines_outside_worker {
+    freed_with_workers(`async main {
+        start = clock
+        select {
+            late = sleep(12.0) {
+                print("late")
+            }
+            early = sleep(0.005) {
+                print(clock - start >= 0.005)
+            }
+        }
+    }
+    `, "1", "true\n")
+}

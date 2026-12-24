@@ -108,14 +108,22 @@ ExplicitWriter {
             } else {
                 ""
             }
-            params.append("{mode}{slot.name}: {type_label(slot.ty)}")
+            label = type_label(slot.ty)
+            if slot.read_only_borrow {
+                label = "Borrow<{label}>"
+            }
+            params.append("{mode}{slot.name}: {label}")
         }
         name = if item.name.starts_with("operator_") {
             spelling(source, token(syntax.token))
         } else {
             item.name.clone()
         }
-        head = "fn {name}({params.join(", ")}) -> {type_label(item.result)}"
+        output = type_label(item.result)
+        if item.borrow_result {
+            output = "Borrow<{output}>"
+        }
+        head = "fn {name}({params.join(", ")}) -> {output}"
         open = syntax.parts[4]
         if token(open).kind == LexKind.Equals {
             spaces = indent(first)

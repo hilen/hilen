@@ -1,4 +1,33 @@
 Resolver {
+    exchange_option(index: I64, base: I64, replace: Bool) -> Result<I64> {
+        owner = program.expressions[base].ty
+        node = node_at(index)
+        inputs: [I64] = []
+        if node.kind == SyntaxKind.MethodCall {
+            if not node_at(node.parts[1]).parts.is_empty {
+                return Err(error_at(index, "unsupported type arguments"))
+            }
+            inputs = node_at(node.parts[2]).parts
+        }
+        args = [base]
+        target = OPTION_TAKE
+        if replace {
+            if inputs.count != 1 {
+                return Err(error_at(index, "replace takes one value"))
+            }
+            inner = program.locals[program.types[owner].payloads[0][0]].ty
+            arg = expected_value(inputs[0], inner)?
+            require_type(inputs[0], inner, program.expressions[arg].ty)?
+            args.append(arg)
+            target = OPTION_REPLACE
+        } else if not inputs.is_empty {
+            return Err(error_at(index, "take takes no arguments"))
+        }
+        site = site_at(index)
+        program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: owner target: target args: args fields: [] })
+        Ok(program.expressions.count - 1)
+    }
+
     payload_field(site: SourceSite, ty: I64) -> I64 {
         id = program.locals.count
         program.locals.append(ProgramLocal { name: "" ty: ty site: site })
@@ -20,7 +49,7 @@ Resolver {
             part = node_at(node.parts[i])
             slots: [I64] = []
             for item in part.parts {
-                ty = type_at_node(item)?
+                ty = storage_type(item)?
                 if ty == id {
                     return Err(error_at(node.parts[i], "an enum cannot hold itself, its value would never end, but `{program.types[id].name}` holds itself through this case"))
                 }
@@ -29,6 +58,10 @@ Resolver {
                 }
                 site = site_at(item)
                 slot = payload_field(site, ty)
+                if borrow_storage(item)? {
+                    program.locals[slot].borrow_node = item
+                    program.locals[slot].read_only_borrow = true
+                }
                 fields.append(slot)
                 slots.append(slot)
             }
@@ -179,8 +212,10 @@ Resolver {
             }
             return Err(error_at(index, "a `{op}` stands behind a `Result` or an optional value, but this is {describe_number(owner)}"))
         }
-        if function_id != program.entry and not program.tests.contains(function_id) and program.functions[function_id].name != "main" and program.token(site_at(index)).kind == LexKind.Question {
-            if result <= UNIT_TYPE or program.types[result].family != family {
+        if function_id != program.entry and (not program.tests.contains(function_id) or result != UNIT_TYPE) and program.functions[function_id].name != "main" and program.token(site_at(index)).kind == LexKind.Question {
+            if result < 0 and family == "Result" and program.tests.contains(function_id) {
+                check_test_error(index, owner)?
+            } else if result <= UNIT_TYPE or program.types[result].family != family {
                 if result < 0 {
                     return Err(error_at(index, "incompatible return type for ?"))
                 }
@@ -190,7 +225,7 @@ Resolver {
                 }
                 return Err(error_at(index, "this `?` passes a `None` up, so `{name}` has to give an optional value, but it gives {describe_number(result)}"))
             }
-            if family == "Result" {
+            if family == "Result" and result > UNIT_TYPE {
                 from = holds(owner, 1)
                 to = holds(result, 1)
                 if from.count != to.count {

@@ -151,6 +151,7 @@ $(HL_BUILD)/seed/hl: $(wildcard bootstrap/compiler/*.[ch] bootstrap/compiler/std
 	cd bootstrap/compiler && "$(CURDIR)/$(HL_TOOLS)/cc" -std=c23 -pthread -ffunction-sections -fdata-sections $(SEED_STRIP) program.c std/*.c $(SEED_LIBRARIES) -o "$(CURDIR)/$@"
 
 test-driver: driver tls crypto sqlite
+	$(MAKE) wayland-bindings WAYLAND_HL="$(CURDIR)/$(HL_BUILD)/hl"
 	export HILEN_TEST_COMPILER="$(CURDIR)/$(HL_BUILD)/hl"; unset HILEN_COMPARE_RUNTIME; \
 	for package in $(HL_PACKAGES); do "$$HILEN_TEST_COMPILER" test "$$package" || exit 1; done
 
@@ -358,12 +359,13 @@ view-tests:
 include libraries/xml/native/inputs.mk libraries/regex/native/inputs.mk
 
 WAYLAND_XML ?= $(shell pkg-config --variable=pkgdatadir wayland-scanner)/wayland.xml
+WAYLAND_HL ?= hl
 
 .PHONY: wayland-bindings test-wayland
 wayland-bindings: xml
 	$(CC) -std=c23 -Istd -include libraries/xml/native/hilen_xml.h -c libraries/xml/native/engine.c -o target/wayland_xml.o
 	$(AR) rcs target/libwayland_xml.a target/wayland_xml.o
-	hl tools/wayland
+	"$(WAYLAND_HL)" tools/wayland
 
 test-wayland: wayland-bindings
 	hl test tools/wayland

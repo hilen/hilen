@@ -37,8 +37,10 @@ Resolver {
             ARRAY_APPLY
         }
         callable = named_callback(code)?
-        if callable < 0 {
-            node = node_at(code)
+        node = node_at(code)
+        if op == ARRAY_APPLY and (node.kind == SyntaxKind.Block or node.kind == SyntaxKind.Lambda and node.parts[2] < 0) {
+            callable = closure_body([element], NO_INDEX, code)?
+        } else if callable < 0 {
             output = BOOL_TYPE
             if op == ARRAY_APPLY {
                 if node.kind != SyntaxKind.Lambda {
@@ -48,7 +50,7 @@ Resolver {
                 if output <= UNIT_TYPE {
                     return Err(error_at(code, "map needs a function that gives a value"))
                 }
-            } else if op == ARRAY_PREDICATE and node.kind != SyntaxKind.Lambda {
+            } else if op == ARRAY_PREDICATE and node.kind != SyntaxKind.Lambda and node.kind != SyntaxKind.Block {
                 return Ok(NO_INDEX)
             }
             params = [element]

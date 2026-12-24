@@ -88,7 +88,7 @@ Resolver {
 
 standard_call(name: Text) -> Bool {
     given = ["print" "eprint" "expect" "refuse" "seed" "sleep" "json" "pretty_json" "from_json" "embed_text" "embed_bytes"
-        "from_bytes" "env" "args" "home" "platform" "read_input" "random" "now" "letter" "exit" "run" "run_with" "capture" "capture_with"
+        "from_bytes" "from_bytes_lossy" "env" "args" "home" "platform" "read_input" "random" "now" "letter" "exit" "run" "run_with" "capture" "capture_with"
         "is_symlink" "file_exists" "folder_exists" "file_name" "parent_folder" "extension" "join_path" "read_symlink" "resolve_path" "read_file" "read_bytes"
         "read_folder" "write_bytes" "append_bytes" "make_folder" "remove_folder" "remove_file" "write_file" "copy_file" "make_symlink" "rename"]
     given.contains(name)

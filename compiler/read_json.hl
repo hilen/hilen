@@ -2,7 +2,7 @@ CEmitter {
     read_json_type(ty: I64) -> Result {
         item = program.types[ty].clone()
         name = type_name(ty)
-        source += "\nstatic bool j_value{ty}(HJson *j, {name} *out) \{\n"
+        source += "\nstatic inline bool j_value{ty}(HJson *j, {name} *out) \{\n"
         if ty == TEXT_TYPE {
             source += "    return j_string(j, out);\n"
         } else if ty == BOOL_TYPE {

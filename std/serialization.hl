@@ -1,0 +1,361 @@
+wire_empty T -> Bool = T.type {
+    Text a.is_empty
+    Array(_) a.is_empty
+    Dict(_ _) a.keys.is_empty
+    Option(_) a {
+        Some(held) wire_empty(held)
+        None true
+    }
+    _ false
+}
+
+wire_reserved<F, T>(format: F) -> [Text] {
+    names: [Text] = []
+    T.type {
+        Struct(info) {
+            if info.wire_extras {
+                for field in info.wire_members {
+                    if field.wire_flatten {
+                        field.type {
+                            Enum(nested) names.append(nested.wire_tag)
+                            _ {}
+                        }
+                    } else {
+                        names.append(format.field_name(field.wire_name, field.wire_explicit))
+                        if not field.wire_explicit {
+                            names.append(field.name)
+                        }
+                        for alias in field.aliases {
+                            names.append(alias.name)
+                        }
+                    }
+                }
+            }
+        }
+        _ {}
+    }
+    names
+}
+
+wire_fields<W, T>(writer: W, data: T, reserved: [Text]) {
+    T.type {
+        Struct(info) {
+            for field in info.fields {
+                if field.wire_skip or field.wire_skip_serializing {
+                    continue
+                }
+                if field.wire_flatten {
+                    wire_fields(writer, field.get(data), reserved)
+                } else {
+                    key = writer.field_name(field.wire_name, field.wire_explicit)
+                    if not field.wire_skip_empty or not wire_empty(field.get(data)) {
+                        field.type {
+                            Option(_) field.get(data) {
+                                Some(held) {
+                                    writer.key(key)
+                                    writer.write(held)
+                                }
+                                None {
+                                    if field.wire_explicit_null {
+                                        writer.null_field(key)
+                                    }
+                                }
+                            }
+                            _ {
+                                writer.key(key)
+                                writer.write(field.get(data))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Enum(info) {
+            for case in info.cases {
+                if case.is(data) {
+                    writer.key(info.wire_tag)
+                    writer.write(case.wire_name)
+                    if not case.fields.is_empty {
+                        wire_fields(writer, case.fields[0].get(data), reserved)
+                    }
+                }
+            }
+        }
+        Dict(key _) key {
+            Text {
+                for name in data.keys {
+                    if not reserved.contains(name) {
+                        writer.key(name.clone())
+                        writer.write(data[name])
+                    }
+                }
+            }
+            _ refuse("flatten needs text dictionary keys")
+        }
+        _ refuse("flatten needs a struct or dictionary")
+    }
+}
+
+wire_payload<W, T>(writer: W, data: T, tag: Text) {
+    reserved = wire_reserved<W, T>(writer)
+    reserved.append(tag.clone())
+    wire_fields(writer, data, reserved)
+}
+
+wire_encode<W, T>(writer: W, data: T) {
+    T.type {
+        Struct(info) {
+            if info.wire_transparent {
+                writer.write(info.fields[0].get(data))
+            } else if info.wire_custom {
+                writer.write(data.serialize)
+            } else {
+                writer.open_record()
+                reserved = wire_reserved<W, T>(writer)
+                wire_fields(writer, data, reserved)
+                writer.close_record()
+            }
+        }
+        Enum(info) {
+            if info.wire_custom {
+                writer.write(data.serialize)
+                return
+            }
+            for case in info.cases {
+                if case.is(data) {
+                    if info.wire_tag == "" {
+                        if case.fields.is_empty {
+                            writer.write(case.wire_name)
+                        } else {
+                            writer.open_record()
+                            writer.key(case.wire_name)
+                        }
+                    } else {
+                        writer.open_record()
+                        writer.key(info.wire_tag)
+                        writer.write(case.wire_name)
+                        if not info.wire_internal and not case.fields.is_empty {
+                            writer.key(info.wire_content)
+                        }
+                    }
+                    if not case.fields.is_empty {
+                        if info.wire_internal {
+                            wire_payload(writer, case.fields[0].get(data), info.wire_tag)
+                        } else if case.fields.count == 1 {
+                            writer.write(case.fields[0].get(data))
+                        } else {
+                            writer.open_list()
+                            for field in case.fields {
+                                writer.next_item()
+                                writer.write(field.get(data))
+                            }
+                            writer.close_list()
+                        }
+                    }
+                    if info.wire_tag != "" or not case.fields.is_empty {
+                        writer.close_record()
+                    }
+                }
+            }
+        }
+        _ refuse("expected a struct or enum")
+    }
+}
+
+wire_position(primary: I64, alias: I64) -> I64 {
+    if primary < 0 {
+        return alias
+    }
+    if alias < 0 {
+        return primary
+    }
+    -2
+}
+
+wire_record<R, T>(reader: R, members: [Text: I64]) -> Result<T> {
+    reserved = wire_reserved<R, T>(reader)
+    wire_read_fields<R, T>(reader, members, reserved)
+}
+
+wire_read_fields<R, T>(reader: R, members: [Text: I64], reserved: [Text]) -> Result<T> = T.type {
+    Struct(info) {
+        draft = info.builder
+        for field in info.fields {
+            if field.wire_skip or field.wire_skip_deserializing {
+                continue
+            }
+            if field.wire_flatten {
+                draft.set(field, reader.flattened(members, reserved)?)
+            } else {
+                key = reader.field_name(field.wire_name, field.wire_explicit)
+                if not field.wire_explicit and members.contains(field.name) {
+                    key = field.name
+                }
+                child = members.get(key).value_or(-1)
+                for alias in field.aliases {
+                    child = wire_position(child, members.get(alias.name).value_or(-1))
+                    if child == -2 {
+                        return Err("duplicate field {key}")
+                    }
+                }
+                if child >= 0 {
+                    draft.set(field, reader.read(child)?)
+                } else {
+                    field.type {
+                        Option(_) {}
+                        _ draft.get(field) {
+                            Some(_) {}
+                            None {
+                                if field.wire_skip_empty {
+                                    field.type {
+                                        Text draft.set(field, "")
+                                        Array(_) draft.set(field, [])
+                                        Dict(_ _) draft.set(field, [:])
+                                        _ refuse("skip_empty needs text, an array, a dictionary or an option")
+                                    }
+                                } else {
+                                    return Err("missing key {key}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        draft.build {
+            Some(made) Ok(made)
+            None Err("skipped field needs a default in {info.name}")
+        }
+    }
+    Enum(info) {
+        if not members.contains(info.wire_tag) {
+            return Err("missing tag {info.wire_tag}")
+        }
+        name: Text = reader.read(members[info.wire_tag])?
+        selected = wire_variant<T>(name, -1)?
+        for case in info.cases {
+            if case.index == selected {
+                draft = case.builder
+                if not case.fields.is_empty {
+                    draft.set(case.fields[0], reader.flattened(members, reserved)?)
+                }
+                return Ok(draft.build!)
+            }
+        }
+        Err("unknown case {name} of {info.name}")
+    }
+    Dict(key _) key {
+        Text {
+            extra: T = [:]
+            for name in members.keys {
+                if not reserved.contains(name) {
+                    extra[name.clone()] = reader.read(members[name])?
+                }
+            }
+            Ok(extra)
+        }
+        _ refuse("flatten needs text dictionary keys")
+    }
+    _ refuse("flatten needs a struct or dictionary")
+}
+
+wire_decode<R, T>(reader: R, index: I64) -> Result<T> = T.type {
+    Struct(info) {
+        if info.wire_transparent {
+            draft = info.builder
+            draft.set(info.fields[0], reader.read(index)?)
+            return Ok(draft.build!)
+        } else if info.wire_custom {
+            return T.deserialize(reader.read(index)?)
+        } else {
+            members = reader.members(index)?
+            return wire_record(reader, members)
+        }
+    }
+    Enum(info) {
+        if info.wire_custom {
+            return T.deserialize(reader.read(index)?)
+        }
+        name = ""
+        payload = -1
+        members: [Text: I64] = [:]
+        if info.wire_tag == "" {
+            if reader.is_text(index) {
+                name = reader.read(index)?
+            } else {
+                entries = reader.members(index)?
+                if entries.keys.count != 1 {
+                    return Err("expected one case of {info.name}")
+                }
+                name = entries.keys[0].clone()
+                payload = entries[name]
+            }
+        } else {
+            entries = reader.members(index)?
+            if not entries.contains(info.wire_tag) {
+                return Err("missing tag {info.wire_tag}")
+            }
+            name = reader.read(entries[info.wire_tag])?
+            if info.wire_internal {
+                entries.remove(info.wire_tag)
+                members = entries
+            } else {
+                payload = entries.get(info.wire_content).value_or(-1)
+            }
+        }
+        selected = wire_variant<T>(name, payload)?
+        for case in info.cases {
+            if case.index == selected {
+                draft = case.builder
+                if case.fields.is_empty {
+                    return Ok(draft.build!)
+                } else if info.wire_internal {
+                    draft.set(case.fields[0], reader.record(members)?)
+                } else {
+                    if payload < 0 {
+                        return Err("missing payload for {name}")
+                    }
+                    if case.fields.count == 1 {
+                        draft.set(case.fields[0], reader.read(payload)?)
+                    } else {
+                        items = reader.sequence(payload)?
+                        if items.count != case.fields.count {
+                            return Err("wrong payload size for {name}")
+                        }
+                        for field in case.fields {
+                            draft.set(field, reader.read(items[field.index])?)
+                        }
+                    }
+                }
+                return Ok(draft.build!)
+            }
+        }
+        Err("unknown case {name} of {info.name}")
+    }
+    _ refuse("expected a struct or enum")
+}
+
+wire_variant<T>(name: Text, payload: I64) -> Result<I64> = T.type {
+    Enum(info) {
+        fallback = -1
+        for case in info.cases {
+            matches = name == case.wire_name
+            for alias in case.aliases {
+                if name == alias.name {
+                    matches = true
+                }
+            }
+            if matches {
+                if case.fields.is_empty and payload >= 0 {
+                    return Err("unexpected payload for {name}")
+                }
+                return Ok(case.index)
+            }
+            if case.wire_unknown {
+                fallback = case.index
+            }
+        }
+        Ok(fallback)
+    }
+    _ refuse("expected an enum")
+}

@@ -174,7 +174,7 @@ static inline bool h_contains(Text text, Text part) {
 }
 
 [[maybe_unused]] static void h_quote(HWriter stream, Text text) {
-    char buffer[256];
+    char buffer[256] = {0};
     size_t used = 0;
     buffer[used] = '"';
     used++;
@@ -781,6 +781,15 @@ static inline void j_space(HJson *j) {
     ++j->at;
     while (j->at < j->input.size) {
         unsigned char c = j_peek(j);
+        if (c >= 32 && c != '"' && c != '\\') {
+            size_t start = j->at;
+            do {
+                ++j->at;
+                c = j_peek(j);
+            } while (c >= 32 && c != '"' && c != '\\');
+            h_extend(text, j->input.bytes + start, j->at - start);
+            continue;
+        }
         if (c < 32) {
             char digits[2] = {(char)('0' + c / 10), (char)('0' + c % 10)};
             return j_error(j, "a text holds a byte below 32 only as an escape, found the byte %t", "", digits + (c < 10), 2 - (c < 10));

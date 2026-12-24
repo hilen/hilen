@@ -104,7 +104,7 @@ CEmitter {
             return Ok("{args[0]}.size == 0")
         }
         list = args.join(", ")
-        if name == "part" {
+        if name == "part" or name == "cursor_view" {
             return Ok("h_Text_part_view({list})")
         }
         Ok("h_{name}({list})")

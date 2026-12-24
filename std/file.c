@@ -813,7 +813,7 @@ HILEN_CALL void hl_folder_drop(HilenFolder *folder) {
 }
 
 HILEN_CALL const char *hl_folder_next(HilenFolder *folder) {
-    static thread_local char name[4096];
+    static thread_local char name[4096] = {0};
     pthread_mutex_lock(&folder->lock);
     name[0] = 0;
     for (;;) {
@@ -861,8 +861,8 @@ HILEN_CALL HilenEntry *hl_entry_info(const char *path) {
                              NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     }
     free(wide);
-    BY_HANDLE_FILE_INFORMATION info;
-    FILE_STANDARD_INFO sizes;
+    BY_HANDLE_FILE_INFORMATION info = {0};
+    FILE_STANDARD_INFO sizes = {0};
     if (handle == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(handle, &info) ||
         !GetFileInformationByHandleEx(handle, FileStandardInfo, &sizes, sizeof sizes)) {
         if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
@@ -880,7 +880,7 @@ HILEN_CALL HilenEntry *hl_entry_info(const char *path) {
     entry->inode = ((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow;
     entry->links = info.nNumberOfLinks;
 #else
-    struct stat info;
+    struct stat info = {0};
     if (lstat(path, &info)) {
         file_error = errno;
         free(entry);
@@ -905,7 +905,7 @@ HILEN_CALL void hl_entry_free(HilenEntry *entry) { free(entry); }
 #endif
 
 HILEN_CALL const char *hl_program_path(void) {
-    static thread_local char path[4096];
+    static thread_local char path[4096] = {0};
 #ifdef __APPLE__
     uint32_t size = sizeof path;
     if (!_NSGetExecutablePath(path, &size)) return path;
@@ -948,8 +948,8 @@ HILEN_CALL bool hl_can_replace(const char *path) {
 #ifdef _WIN32
     return false;
 #else
-    char temp[4096];
-    struct stat info;
+    char temp[4096] = {0};
+    struct stat info = {0};
     int fd = replacement(path, temp, sizeof temp, &info);
     if (fd < 0) return false;
     close(fd);
@@ -962,8 +962,8 @@ HILEN_CALL bool hl_replace_file(const char *path, const uint8_t *data, size_t co
     file_error = ENOSYS;
     return false;
 #else
-    char temp[4096];
-    struct stat info;
+    char temp[4096] = {0};
+    struct stat info = {0};
     int fd = replacement(path, temp, sizeof temp, &info);
     if (fd < 0) return false;
     int error = 0;
@@ -1021,7 +1021,7 @@ HILEN_CALL bool hl_remove_checked(const char *path, uint64_t device, uint64_t in
         parent = next;
         name = slash + 1;
     }
-    struct stat info;
+    struct stat info = {0};
     if (!error && fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW)) error = errno;
     if (!error && ((uint64_t)info.st_dev != device || (uint64_t)info.st_ino != inode ||
                    (bool)S_ISDIR(info.st_mode) != folder || (!folder && modified_ns(&info) != stamp))) {

@@ -50,7 +50,7 @@ const char *hl_window_error(void) {
 }
 
 const char *hl_window_key(HlWindow handle) {
-    static thread_local char key[128];
+    static thread_local char key[128] = {0};
     browser_key(handle, key, sizeof key);
     return key;
 }

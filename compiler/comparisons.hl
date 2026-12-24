@@ -1,0 +1,79 @@
+comparison_children(p: TypedProgram, ty: I64) -> [I64] {
+    item = p.types[ty]
+    if item.element >= 0 {
+        return [item.element]
+    }
+    if item.key >= 0 {
+        return [item.key item.mapped]
+    }
+    result: [I64] = []
+    for field in item.fields {
+        result.append(p.locals[field].ty)
+    }
+    result
+}
+
+Resolver {
+    check_comparison(index: I64, root: I64) -> Result {
+        seen = Set<I64>()
+        pending = [root]
+        while not pending.is_empty {
+            ty = pending.pop!
+            if ty <= LAST_BUILTIN or not seen.insert(ty) {
+                continue
+            }
+            if method_id(index, ty, "operator_EqualEqual", false)? >= 0 {
+                continue
+            }
+            item = program.types[ty]
+            if item.heap >= 0 or item.shared >= 0 or item.family == "Function" or item.fixed > 0 or not item.c_type.is_empty {
+                return Err(error_at(index, "cannot compare values containing `{item.name}`"))
+            }
+            for child in comparison_children(program, ty) {
+                pending.append(child)
+            }
+        }
+        Ok
+    }
+}
+
+CEmitter {
+    comparison_helpers {
+        pending: [I64] = []
+        for expr in program.expressions {
+            if expr.kind == SyntaxKind.Comparison {
+                pending.append(program.expressions[expr.args[0]].ty)
+            }
+        }
+        seen = Set<I64>()
+        while not pending.is_empty {
+            ty = pending.pop!
+            if ty <= LAST_BUILTIN or not seen.insert(ty) or equalities.contains(ty) {
+                continue
+            }
+            for child in comparison_children(program, ty) {
+                pending.append(child)
+            }
+            element = program.types[ty].element
+            if element < 0 and program.types[ty].key < 0 {
+                continue
+            }
+            head = "static bool h_equal_{ty}(Array *a, Array *b)"
+            header += "{head};\n"
+            source += "{head} \{\n    if (a->count != b->count) return false;\n"
+            if element >= 0 {
+                name = type_name(element)
+                same = same_key(element, "left[i]", "right[i]")
+                source += "    {name} *left = a->data;\n    {name} *right = b->data;\n"
+                source += "    for (int64_t i = 0; i < a->count; i++) \{\n        if (!({same})) return false;\n"
+            } else {
+                pair = pair_name(ty)
+                source += "    {pair} *left = a->data;\n    for (int64_t i = 0; i < a->count; i++) \{\n"
+                source += "        {pair} *right = {helper("find", ty)}(b, left[i].key);\n"
+                same = same_key(program.types[ty].mapped, "left[i].value", "right->value")
+                source += "        if (!right || !({same})) return false;\n"
+            }
+            source += "    }\n    return true;\n}\n\n"
+        }
+    }
+}

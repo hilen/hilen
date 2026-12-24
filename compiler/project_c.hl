@@ -147,6 +147,9 @@ CEmitter {
         if node.kind != SyntaxKind.Function {
             return ""
         }
+        if not unit.tree.space.is_empty {
+            return namespace_c_name(unit.package.clone(), unit.tree.space.clone(), func.name.clone())
+        }
         if not unit.package.is_empty {
             return "hilen_fn_{unit.package}_{func.name}"
         }

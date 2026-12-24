@@ -1,0 +1,348 @@
+wire_case(name: Text, style: Text) -> Text {
+    if style.is_empty {
+        return name.clone()
+    }
+    out = ""
+    boundary = true
+    for i = 0..name.size {
+        b = name.byte(i)
+        if b == '_' or b == '-' {
+            boundary = true
+            continue
+        }
+        if b >= 'A' and b <= 'Z' {
+            if i > 0 {
+                prior = name.byte(i - 1)
+                if prior >= 'a' and prior <= 'z' or prior >= '0' and prior <= '9' or i + 1 < name.size and name.byte(i + 1) >= 'a' and name.byte(i + 1) <= 'z' {
+                    boundary = true
+                }
+            }
+            b += 32
+        }
+        if boundary and not out.is_empty {
+            if style == "snake_case" or style == "SCREAMING_SNAKE_CASE" {
+                out += "_"
+            } else if style == "kebab-case" {
+                out += "-"
+            }
+        }
+        if b >= 'a' and b <= 'z' and (style == "UPPERCASE" or style == "SCREAMING_SNAKE_CASE" or boundary and (style == "PascalCase" or style == "camelCase" and not out.is_empty)) {
+            b = b - 32
+        }
+        out += letter(I64(b))
+        boundary = false
+    }
+    out
+}
+
+SyntaxParser {
+    wire_flag(id: I64, key: Text) -> Bool {
+        label = "{id}:{key}"
+        properties.contains(label) and (properties[label].is_empty or kind(properties[label][0]) == LexKind.True)
+    }
+
+    wire_text(id: I64, key: Text) -> Text {
+        label = "{id}:{key}"
+        if properties.contains(label) {
+            return tokens[properties[label][0]].value.clone()
+        }
+        ""
+    }
+
+    check_wire(id: I64) -> Result {
+        node = nodes[id].clone()
+        active = false
+        for key in ["skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown" "alias"] {
+            if properties.contains("{id}:{key}") {
+                return Err("{key} needs a field or case")
+            }
+        }
+        for key in ["rename_all" "tag" "content" "custom" "transparent" "internal"] {
+            if properties.contains("{id}:{key}") {
+                active = true
+            }
+        }
+        for i = 2..node.parts.count {
+            for key in ["rename_all" "tag" "content" "custom" "transparent" "internal"] {
+                if properties.contains("{node.parts[i]}:{key}") {
+                    return Err("{key} needs a type")
+                }
+            }
+            for key in ["rename" "alias" "skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown"] {
+                if properties.contains("{node.parts[i]}:{key}") {
+                    active = true
+                }
+            }
+        }
+        if not active {
+            return Ok
+        }
+        properties["{id}:@wire"] = []
+        cases = node.kind == SyntaxKind.Enumeration
+        style = wire_text(id, "rename_all")
+        if not style.is_empty and not ["snake_case" "kebab-case" "camelCase" "PascalCase" "SCREAMING_SNAKE_CASE" "lowercase" "UPPERCASE"].contains(style) {
+            return Err("unsupported rename_all style {style}")
+        }
+        tag = wire_text(id, "tag")
+        content = wire_text(id, "content")
+        if not tag.is_empty and not cases or not content.is_empty and tag.is_empty {
+            return Err("tag and content need a tagged enum")
+        }
+        internal = wire_flag(id, "internal")
+        if internal and (tag.is_empty or not content.is_empty) {
+            return Err("internal needs a tag without content")
+        }
+        if not internal and not tag.is_empty and (tag == content or tag == "content" and content.is_empty) {
+            return Err("tag and content need different names")
+        }
+        if wire_flag(id, "transparent") and (cases or node.parts.count != 3 or wire_flag(id, "custom")) {
+            return Err("transparent needs a single field and no custom representation")
+        }
+        if wire_flag(id, "custom") and (not style.is_empty or not tag.is_empty) {
+            return Err("custom conflicts with rename_all and tag")
+        }
+        fallback = false
+        names = Set<Text>()
+        for i = 2..node.parts.count {
+            child = node.parts[i]
+            for key in ["rename" "alias" "skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown"] {
+                if properties.contains("{child}:{key}") {
+                    if wire_flag(id, "custom") or wire_flag(id, "transparent") {
+                        return Err("a custom or transparent representation cannot use {key}")
+                    }
+                    if cases and (key.starts_with("skip") or key == "explicit_null") {
+                        return Err("{key} needs a field")
+                    }
+                }
+            }
+            name = wire_text(child, "rename")
+            if name.is_empty {
+                name = wire_case(tokens[nodes[child].token].value, style)
+            }
+            if wire_flag(child, "unknown") {
+                if not cases or fallback or not nodes[child].parts.is_empty {
+                    return Err("unknown needs a single case without payload")
+                }
+                fallback = true
+            }
+            if wire_flag(child, "explicit_null") and (wire_flag(child, "skip") or wire_flag(child, "skip_empty") or wire_flag(child, "skip_serializing") or wire_flag(child, "flatten")) {
+                return Err("explicit_null conflicts with skipping or flattening")
+            }
+            if wire_flag(child, "skip") and (wire_flag(child, "skip_serializing") or wire_flag(child, "skip_deserializing") or wire_flag(child, "skip_empty") or wire_flag(child, "flatten")) {
+                return Err("conflicting skip rules")
+            }
+            if wire_flag(child, "flatten") {
+                if cases or properties.contains("{child}:rename") or properties.contains("{child}:alias") or wire_flag(child, "skip_empty") {
+                    return Err("flatten conflicts with a name, alias or skip_empty")
+                }
+                continue
+            }
+            if not names.insert(name.clone()) {
+                return Err("duplicate serialized name {name}")
+            }
+            if properties.contains("{child}:alias") {
+                for token in properties["{child}:alias"] {
+                    alias = tokens[token].value
+                    if not names.insert(alias.clone()) {
+                        return Err("duplicate serialized name {alias}")
+                    }
+                }
+            }
+        }
+        Ok
+    }
+}
+
+Resolver {
+    wire_metadata(item: Known, name: Text) -> FoldValue {
+        owner = Known { shape: "Type" owner: item.owner }
+        if name == "wire_extras" {
+            for field in wire_members(item.owner) {
+                if property(field, "flatten").number != 0 {
+                    return fold_boolean(true)
+                }
+            }
+            return fold_boolean(false)
+        }
+        if name == "wire_name" or name == "wire_explicit" {
+            renamed = property(item, "rename").text
+            style = property(owner, "rename_all").text
+            if name == "wire_explicit" {
+                return fold_boolean(not renamed.is_empty or not style.is_empty)
+            }
+            if not renamed.is_empty {
+                return fold_string(renamed.clone())
+            }
+            return fold_string(wire_case(reflected_name(item), style))
+        }
+        if name == "wire_tag" or name == "wire_content" {
+            if name == "wire_tag" {
+                return fold_string(property(owner, "tag").text)
+            }
+            content = property(owner, "content").text
+            if content.is_empty {
+                return fold_string("content")
+            }
+            return fold_string(content.clone())
+        }
+        for key in ["skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown" "transparent" "custom" "internal"] {
+            if name == "wire_{key}" {
+                return fold_boolean(property(item, key).number != 0)
+            }
+        }
+        unfolded
+    }
+
+    wire_members(owner: I64) -> [Known] {
+        fields: [Known] = []
+        for field in reflected_items(Known { shape: "fields" owner: owner }) {
+            ty = program.locals[field.item].ty
+            if property(field, "flatten").number != 0 and describe_type(ty) == "Struct" {
+                fields += wire_members(ty)
+            } else {
+                fields.append(field.clone())
+                if property(field, "flatten").number != 0 and describe_type(ty) == "Enum" {
+                    for payload in program.types[ty].payloads {
+                        if payload.count == 1 {
+                            fields += wire_members(program.locals[payload[0]].ty)
+                        }
+                    }
+                }
+            }
+        }
+        fields
+    }
+
+    wire_names(owner: I64, used: Set<Text>) -> Result {
+        for field in reflected_items(Known { shape: "fields" owner: owner }) {
+            slot = program.locals[field.item]
+            if property(field, "explicit_null").number != 0 and describe_type(slot.ty) != "Option" {
+                return Err(program.problem(slot.site, "explicit_null needs an option"))
+            }
+            if property(field, "flatten").number != 0 {
+                if describe_type(slot.ty) == "Dict" {
+                    if program.types[slot.ty].key != TEXT_TYPE {
+                        return Err(program.problem(slot.site, "flatten needs text dictionary keys"))
+                    }
+                    if not used.insert("") {
+                        return Err(program.problem(slot.site, "only one flattened dictionary can collect extra keys"))
+                    }
+                    continue
+                }
+                nested = Known { shape: "Type" owner: slot.ty }
+                if describe_type(slot.ty) == "Enum" and property(nested, "internal").number != 0 {
+                    tag = property(nested, "tag").text
+                    if not used.insert(tag.clone()) {
+                        return Err(program.problem(slot.site, "duplicate serialized name {tag}"))
+                    }
+                    wire_payloads(slot.ty, tag, used)?
+                    continue
+                }
+                if describe_type(slot.ty) != "Struct" or property(nested, "transparent").number != 0 or property(nested, "custom").number != 0 {
+                    return Err(program.problem(slot.site, "flatten needs a struct with named fields, an internally tagged enum or a text dictionary"))
+                }
+                wire_names(slot.ty, used)?
+                continue
+            }
+            name = wire_metadata(field, "wire_name").text
+            if not used.insert(name.clone()) {
+                return Err(program.problem(slot.site, "duplicate serialized name {name}"))
+            }
+            for alias in reflected_items(Known { shape: "aliases" owner: owner item: field.item }) {
+                label = reflected_name(alias)
+                if not used.insert(label.clone()) {
+                    return Err(program.problem(slot.site, "duplicate serialized name {label}"))
+                }
+            }
+        }
+        Ok
+    }
+
+    wire_payloads(owner: I64, tag: Text, outer: Set<Text>) -> Result {
+        payload_names = Set<Text>()
+        for fields in program.types[owner].payloads {
+            if fields.is_empty {
+                continue
+            }
+            slot = program.locals[fields[0]]
+            payload = Known { shape: "Type" owner: slot.ty }
+            if fields.count != 1 or describe_type(slot.ty) != "Struct" or property(payload, "transparent").number != 0 or property(payload, "custom").number != 0 {
+                return Err(program.problem(slot.site, "internal needs one struct with named fields per payload"))
+            }
+            used = Set<Text>()
+            used.insert(tag.clone())
+            wire_names(slot.ty, used)?
+            for name in used {
+                if name != tag {
+                    if outer.contains(name) {
+                        if name.is_empty {
+                            return Err(program.problem(slot.site, "only one flattened dictionary can collect extra keys"))
+                        }
+                        return Err(program.problem(slot.site, "duplicate serialized name {name}"))
+                    }
+                    payload_names.insert(name.clone())
+                }
+            }
+        }
+        for name in payload_names {
+            outer.insert(name.clone())
+        }
+        Ok
+    }
+
+    validate_wire -> Result {
+        for ty = 0..program.types.count {
+            item = program.types[ty]
+            if item.builder >= 0 or item.record < 0 and not type_sites.contains(ty) {
+                continue
+            }
+            site = if item.record >= 0 {
+                records[item.record].site
+            } else {
+                type_sites[ty]
+            }
+            if program.files[site.file].tree.properties.contains("{site.node}:@wire") {
+                if item.variants.is_empty {
+                    used = Set<Text>()
+                    wire_names(ty, used)?
+                } else if property_at(site, "internal", -1).number != 0 {
+                    wire_payloads(ty, property_at(site, "tag", -1).text, Set<Text>())?
+                }
+            }
+        }
+        Ok
+    }
+
+    wire_type(root: I64) -> Bool {
+        pending = [root]
+        seen = Set<I64>()
+        while not pending.is_empty {
+            ty = pending.pop!
+            if ty <= LAST_BUILTIN or not seen.insert(ty) {
+                continue
+            }
+            item = program.types[ty]
+            for child in [item.heap item.element item.key item.mapped] {
+                if child >= 0 {
+                    pending.append(child)
+                }
+            }
+            for field in item.fields {
+                pending.append(program.locals[field].ty)
+            }
+            if item.record < 0 and not type_sites.contains(ty) {
+                continue
+            }
+            site = if item.record >= 0 {
+                records[item.record].site
+            } else {
+                type_sites[ty]
+            }
+            tree = program.files[site.file].tree
+            if tree.properties.contains("{site.node}:@wire") {
+                return true
+            }
+        }
+        false
+    }
+}

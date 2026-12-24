@@ -1,0 +1,103 @@
+build_conditions(identity: Text, testing: Bool) -> Result<[Text]> {
+    os = platform
+    machine = identity.clone()
+    if machine.is_empty {
+        if os == "windows" {
+            machine = env("PROCESSOR_ARCHITECTURE").value_or("")
+        } else {
+            capture("uname", ["-m"]) {
+                Ok(host) {
+                    if host.code != 0 {
+                        return Err(host.errors)
+                    }
+                    machine = host.output.trim.clone()
+                }
+                Err(_) {
+                    host = capture(native_tools.cc, ["-dumpmachine"])?
+                    if host.code != 0 {
+                        return Err(host.errors)
+                    }
+                    machine = host.output.trim.clone()
+                }
+            }
+        }
+    } else if machine.starts_with("web-") {
+        os = "web"
+    } else if machine.contains("windows") {
+        os = "windows"
+    } else if machine.starts_with("hl-mobile-") {
+        os = machine.split("-")[2].clone()
+    } else if machine.contains("linux") {
+        os = "linux"
+    } else if machine.contains("darwin") {
+        os = "macos"
+    }
+    arch = if machine.contains("arm64") or machine.contains("aarch64") or machine == "ARM64" {
+        "arm64"
+    } else if machine.contains("wasm32") {
+        "wasm32"
+    } else if machine.contains("x86_64") or machine == "AMD64" {
+        "x64"
+    } else {
+        machine
+    }
+    Ok(["os:{os}" "arch:{arch}" "test:{testing}"])
+}
+
+Manifest {
+    configure_features(reader: TomlReader, index: I64) -> Result {
+        table = reader.nodes[index].clone()
+        if table.kind != "table" and table.kind != "inline" {
+            return Err(reader.problem(table.start, "expected a features table"))
+        }
+        for key in table.children.keys.sorted {
+            value = reader.nodes[table.children[key]].clone()
+            if key == "default" and value.kind == "array" {
+                for item in value.items.clone() {
+                    feature = reader.nodes[item].clone()
+                    if feature.kind != "text" or not project_name(feature.scalar.clone()) {
+                        return Err(reader.problem(feature.start, "expected a feature name"))
+                    }
+                    defaults.append(feature.scalar.clone())
+                }
+            } else if project_name(key.clone()) and value.kind == "bool" {
+                if value.scalar == "true" {
+                    defaults.append(key.clone())
+                }
+            } else {
+                return Err(reader.problem(value.start, "expected a boolean feature or default list"))
+            }
+        }
+        Ok
+    }
+
+    select_features(base: [Text], selection: Text) -> Result<[Text]> {
+        active = base.clone()
+        features = if selection.is_empty {
+            defaults.clone()
+        } else if selection == "-" {
+            []
+        } else {
+            selection.split(",")
+        }
+        for feature in features {
+            if not project_name(feature.clone()) {
+                return Err("invalid feature name {feature}")
+            }
+            if not active.contains("feature:{feature}") {
+                active.append("feature:{feature}")
+            }
+        }
+        for key in conditions.keys {
+            for condition in conditions[key] {
+                if not active.contains(condition) {
+                    paths.remove(key)
+                    versions.remove(key)
+                    binaries.remove(key)
+                    break
+                }
+            }
+        }
+        Ok(active)
+    }
+}

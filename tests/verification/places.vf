@@ -1,0 +1,42 @@
+
+@@declarations
+typedef struct PlaceStep_value {
+STEP_FIELDS
+} PlaceStep_value;
+
+typedef struct Place_value {
+PLACE_FIELDS
+} Place_value;
+
+/*@
+predicate place_path(Array *path; list<pair<int,int> > steps);
+
+fixpoint bool compatible_paths(list<pair<int,int> > xs, list<pair<int,int> > ys) {
+    switch (xs) {
+        case nil: return true;
+        case cons(x, rest): return ys == nil ||
+            fst(x) == fst(head(ys)) &&
+            (snd(x) < 0 || snd(head(ys)) < 0 || snd(x) == snd(head(ys))) &&
+            compatible_paths(rest, tail(ys));
+    }
+}
+@*/
+
+PlaceStep_value read_step(Array *path, int64_t i);
+    //@ requires [?f]place_path(path, ?xs) &*& 0 <= i &*& i < length(xs);
+    //@ ensures [f]place_path(path, xs) &*& result.FIELD == fst(nth(i, xs)) &*& result.INDEX == snd(nth(i, xs));
+
+
+@@int32_t place_overlaps(Place_value self_2, Place_value other_2)
+    /*@ requires [?f]place_path(self_2.PATH, ?xs) &*& [f]self_2.PATH->count |-> length(xs) &*&
+        [?g]place_path(other_2.PATH, ?ys) &*& [g]other_2.PATH->count |-> length(ys); @*/
+    /*@ ensures [f]place_path(self_2.PATH, xs) &*& [f]self_2.PATH->count |-> length(xs) &*&
+        [g]place_path(other_2.PATH, ys) &*& [g]other_2.PATH->count |-> length(ys) &*&
+        (result != 0) == (self_2.LOCAL == other_2.LOCAL && compatible_paths(xs, ys)); @*/
+after i_2++) => invariant [f]place_path(self_2.PATH, xs) &*& [f]self_2.PATH->count |-> length(xs) &*&
+after i_2++) => [g]place_path(other_2.PATH, ys) &*& [g]other_2.PATH->count |-> length(ys) &*&
+after i_2++) => 0 <= i_2 &*& i_2 <= length(xs) &*& i_2 <= length(ys) &*&
+after i_2++) => compatible_paths(xs, ys) == compatible_paths(drop(i_2, xs), drop(i_2, ys));
+after i_2++) => @*/ /*@ decreases length(xs) - i_2;
+before if (i_2 == => drop_n_plus_one(i_2, xs);
+before PlaceStep_value left_step => drop_n_plus_one(i_2, ys);

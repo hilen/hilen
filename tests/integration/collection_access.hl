@@ -1,0 +1,250 @@
+test collection_phase_loops {
+    freed(`Rows { items: [Text] }
+    main {
+        rows = Rows { items: ["one" "two" "three"] }
+        for word in rows.items.first_mut {
+            word += "!"
+        }
+        for word in rows.items.last_mut {
+            word += "?"
+        }
+        for i, word in rows.items.iter_mut {
+            word += "{i}"
+        }
+        for i, word in rows.items {
+            if i == 1 {
+                continue
+            }
+            print(word)
+        }
+        empty: [I64] = []
+        for x in empty.first_mut {
+            print(x)
+        }
+        for x in empty.last_mut {
+            print(x)
+        }
+        data = ["one": 1 "two": 2]
+        for key, value in data.iter_mut {
+            value += key.size
+        }
+        sum = 0
+        for key, value in data {
+            sum += value * key.size
+        }
+        print(sum)
+    }
+    `, `one!0
+    three?2
+    27
+    `)
+    rejects_with(`main {
+        xs = [1 2]
+        for i, x in xs {
+            i += 1
+        }
+    }
+    `, "read-only")
+    rejects_with(`main {
+        data = ["a": 1]
+        for key, value in data.iter_mut {
+            key += "!"
+        }
+    }
+    `, "read-only")
+    rejects_with(`main {
+        xs = [1]
+        for x in xs.last_mut {
+            xs.append(2)
+        }
+    }
+    `, "cannot change")
+}
+
+test collection_phase_default_index {
+    freed(`initial -> I64 {
+        print("miss")
+        5
+    }
+    bump(counts: [Text: I64], key: Text) {
+        counts[key, default: initial()] += 2
+    }
+    main {
+        counts: [Text: I64] = [:]
+        name = "item{1}"
+        bump(counts, name)
+        bump(counts, name)
+        print(counts[name, default: initial()])
+        print(counts["new", default: initial()])
+        print(counts.count)
+        groups: [I64: [Text]] = [:]
+        for i = 0..50 {
+            groups[i, default: []].append("v{i}")
+        }
+        groups[20, default: []].append("again")
+        print(groups[20])
+    }
+    `, `miss
+    9
+    miss
+    5
+    2
+    ["v20" "again"]
+    `)
+    rejects_with(`main {
+        xs = [1]
+        print(xs[0, default: 42])
+    }
+    `, "needs a dictionary")
+    rejects_with(`main {
+        data = ["a": 1]
+        for key, value in data {
+            print(data["b", default: 2])
+        }
+    }
+    `, "cannot change")
+}
+
+test collection_phase_storage {
+    freed(`main {
+        words = ["ccc" "a" "aa" "b" "zz" "a"]
+        words.reserve(100)
+        space = words.capacity
+        words.sort_by_key(a.size)
+        print(words)
+        words.sort_by(a > b)
+        print(words)
+        words.sort()
+        words.dedup()
+        print(words)
+        print(words.splice(1, 4, ["x" "y"]))
+        print(words)
+        print(words.drain_filter(a != "y"))
+        print(words)
+        print(words.capacity == space)
+    }
+    `, `["a" "b" "a" "aa" "zz" "ccc"]
+    ["zz" "ccc" "b" "aa" "a" "a"]
+    ["a" "aa" "b" "ccc" "zz"]
+    Some(["aa" "b" "ccc"])
+    ["a" "x" "y" "zz"]
+    ["a" "x" "zz"]
+    ["y"]
+    true
+    `)
+}
+
+test collection_phase_nested_mutation {
+    freed(`key -> Text {
+        print("key")
+        "name{1}"
+    }
+    create -> Result<Text> {
+        print("created")
+        Ok("value{1}")
+    }
+    main {
+        data: [Text: Text] = [:]
+        data[key(), default: create()?] += "!"
+        data[key(), default: create()?] += "?"
+        for value in data.values_mut {
+            value += "."
+        }
+        print(data["name1"])
+        rows = [[1 2] [3 4]]
+        for x in rows[1].first_mut {
+            x += 10
+        }
+        for x in rows[0].get_mut(1) {
+            x += 20
+        }
+        print(rows)
+        groups: [Text: [I64]] = [:]
+        for x in groups["new", default: [7]].last_mut {
+            x += 1
+        }
+        print(groups["new"])
+    }
+    `, `key
+    created
+    key
+    value1!?.
+    [[1 22] [13 4]]
+    [8]
+    `)
+    rejects_with(`main {
+        xs = [1 2]
+        for x in xs.get_mut(xs.remove(0)) {
+            print(x)
+        }
+    }
+    `, "borrowed")
+}
+
+test collection_phase_default_error {
+    freed(`fail -> Result<Text> {
+        Err("missing")
+    }
+    load(data: [Text: Text], key: Text) -> Result {
+        data[key, default: fail()?] += "!"
+        Ok
+    }
+    main {
+        data = ["ok": "yes"]
+        print(load(data, "item{1}"))
+        print(load(data, "ok"))
+        print(data.count)
+        print(data["ok"])
+    }
+    `, `Err("missing")
+    Ok
+    1
+    yes!
+    `)
+}
+
+test collection_phase_ordered_storage {
+    freed(`main {
+        map = OrderedMap<Text, I64> {}
+        for i = 0..30 {
+            map.insert("key{29 - i}", i)
+        }
+        map.remove("key1")
+        map.insert("key2", 99)
+        print(map.keys.is_sorted)
+        print(map.keys.count)
+        print(map.get("key2"))
+        map.clear()
+        print(map.keys)
+        set = OrderedSet<Text> {}
+        set.insert("b")
+        set.insert("a")
+        set.remove("b")
+        set.insert("c")
+        print(set.values)
+        set.clear()
+        print(set.values)
+    }
+    `, `true
+    29
+    Some(99)
+    []
+    ["a" "c"]
+    []
+    `)
+}
+
+test collection_phase_generated_access {
+    code = generated_c(`main {
+        counts: [Text: I64] = [:]
+        counts["a", default: 10] += 1
+        for key, value in counts.iter_mut {
+            value += key.size
+        }
+        print(counts)
+    }`)
+    expect(code.contains("if (!pair"))
+    expect(code.contains("->count - 1]"))
+    expect(code.contains("].key;"))
+    expect(code.contains("].value;"))
+}

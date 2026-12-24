@@ -113,7 +113,7 @@ typedef struct HilenFile {
     bool closed;
 } HilenFile;
 
-static thread_local const char *problem;
+static thread_local const char *problem = NULL;
 const char *hl_file_problem(void) { return problem ? problem : NO_FILES; }
 HilenFile *hl_file_open(const char *path, const char *mode) {
     TextView name = {path, strlen(path)};

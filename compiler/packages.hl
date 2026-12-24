@@ -1,19 +1,38 @@
 Resolver {
-    scoped(name: Text) -> Text {
-        package = program.files[file].package
-        if package.is_empty {
-            return name
+    index_exports() {
+        for id = 0..program.files.count {
+            unit = program.files[id]
+            if unit.package.is_empty {
+                continue
+            }
+            for name in unit.exports {
+                if not exporters.contains(name) {
+                    exporters[name.clone()] = [id]
+                } else if exporters[name].last! != id {
+                    exporters[name].append(id)
+                }
+            }
         }
-        "{package}.{name}"
+    }
+
+    scoped(name: Text) -> Text {
+        unit = program.files[file]
+        if program.types.count <= LAST_BUILTIN or name == "main" {
+            return namespace_symbol(unit.package.clone(), "", name)
+        }
+        namespace_symbol(unit.package.clone(), unit.tree.space.clone(), name)
     }
 
     imported(index: I64, family: I64, owner: I64) -> Result<I64> {
         name = name_at(index)
         if owner < 0 {
             key = scoped(name.clone())
-            local_id = names.find(family, key)
+            local_id = names.find(family, key.clone())
             if local_id >= 0 {
                 return Ok(local_id)
+            }
+            if family == -2 and names.find(0, key) >= 0 {
+                return Ok(NO_INDEX)
             }
             if family == 0 {
                 primitive = names.find(0, name.clone())
@@ -22,22 +41,67 @@ Resolver {
                 }
             }
         }
+        unit_here = program.files[file]
+        tree = unit_here.tree
+        qualifier = ""
+        if owner >= 0 {
+            qualifier = tree.tokens[owner].value.clone()
+            if tree.aliases.contains(qualifier) {
+                qualifier = tree.aliases[qualifier].clone()
+            }
+        } else if tree.selections.contains(name) {
+            qualifier = tree.selections[name][0].clone()
+            name = tree.selections[name][1].clone()
+        }
         found = NO_INDEX
         first = ""
-        for unit in program.files {
-            if unit.package.is_empty {
-                continue
+        if not qualifier.is_empty {
+            symbol = namespace_symbol(unit_here.package.clone(), qualifier.clone(), name.clone())
+            local_id = names.find(family, symbol)
+            if local_id >= 0 {
+                return Ok(local_id)
             }
+        } else {
+            for path in tree.opened {
+                symbol = namespace_symbol(unit_here.package.clone(), path.clone(), name.clone())
+                candidate = names.find(family, symbol)
+                if candidate >= 0 {
+                    if found >= 0 and candidate != found {
+                        return Err(error_at(index, "ambiguous {name}, write {first}.{name} or {path}.{name}"))
+                    }
+                    found = candidate
+                    first = path.clone()
+                }
+            }
+        }
+        if not exporters.contains(name) {
+            return Ok(found)
+        }
+        for id_file in exporters[name] {
+            unit = program.files[id_file]
             if unit.package != "std" and not program.files[file].imports.contains(unit.package) {
                 continue
             }
-            if owner >= 0 and unit.package != program.files[file].tree.tokens[owner].value {
+            if not qualifier.is_empty and unit.package != qualifier {
                 continue
             }
-            if not unit.exports.contains(name.clone()) {
-                continue
+            if qualifier.is_empty and not tree.opened.contains(unit.package) {
+                restricted = false
+                for alias in tree.aliases.keys {
+                    if tree.aliases[alias] == unit.package {
+                        restricted = true
+                    }
+                }
+                for alias in tree.selections.keys {
+                    if tree.selections[alias][0] == unit.package {
+                        restricted = true
+                    }
+                }
+                if restricted {
+                    continue
+                }
             }
-            key = "{unit.package}.{name}"
+            key = namespace_symbol(unit.package.clone(), unit.tree.space.clone(), name.clone())
             id = names.find(family, key)
             if id < 0 {
                 continue
@@ -61,7 +125,16 @@ Resolver {
         if lookup(name.clone(), active) >= 0 {
             return NO_INDEX
         }
+        tree = program.files[file].tree
+        if tree.aliases.contains(name) or tree.opened.contains(name) {
+            return base.token
+        }
         if name != "std" and not program.files[file].imports.contains(name) {
+            for unit in program.files {
+                if unit.package == program.files[file].package and unit.tree.space == name {
+                    return base.token
+                }
+            }
             return NO_INDEX
         }
         for unit in program.files {

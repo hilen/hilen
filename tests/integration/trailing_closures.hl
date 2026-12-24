@@ -1,0 +1,97 @@
+test trailing_closures_take_arguments_and_capture_outer_values {
+    freed(`apply(n: I64, f: I64 -> I64) = f(n)
+    pair(f: (I64, I64) -> I64) = f(3, 4)
+
+    main {
+        print(pair { a * b })
+        print(pair() { left: I64, right: I64 in left - right })
+        print(apply(5) { a + 1 })
+        offset = 2
+        print([1 2 3].filter { a > 1 }.map { x in
+            factor = x + offset
+            apply(3) { factor * a }
+        }.fold(0) { a + b })
+        print([[1 2] [3]].map { a.map { a * 2 } })
+    }
+    `, `12
+    -1
+    6
+    27
+    [[2 4] [6]]
+    `)
+}
+
+test trailing_closures_propagate_errors_and_keep_matches {
+    freed(`checked(n: I64) -> Result<I64> {
+        if n < 0 {
+            return Err("negative")
+        }
+        Ok(n)
+    }
+
+    run(n: I64, f: I64 -> Result<I64>) -> Result<I64> = f(n)
+
+    compute(n: I64) -> Result<I64> {
+        value = run(n) { x in
+            y = checked(x)?
+            Ok(y + 1)
+        }?
+        Ok(value * 2)
+    }
+
+    main {
+        for n in [2 -1] {
+            compute(n) {
+                Ok(value) print(value)
+                Err(reason) print(reason)
+            }
+        }
+        print(run(4) { Ok(a + 1) }!)
+        print([1 2].find { a > 1 } { Some(x) x _ 0 })
+    }
+    `, `6
+    negative
+    5
+    2
+    `)
+}
+
+test trailing_closures_check_the_callback_signature {
+    rejects_with(`main { print([1 2].map { x, y in x + y }) }`, "wrong parameter count")
+    rejects_with(`main { print([1 2].fold(0) { x, x in x }) }`, "duplicate parameter")
+    rejects_with(`main { print([1 2].filter { a + 1 }) }`, "Bool")
+}
+
+test trailing_closures_read_known_fields_and_capture_in_predicates {
+    freed(`Point { x: I64 y: I64 }
+
+    main {
+        Point.type {
+            Struct(info) print(info.fields.map { a.name })
+            _ {}
+        }
+        limit = 2
+        print([1 2 3].filter { item => item > limit })
+        print([1 2 3].any { a == limit })
+        print([1 2 3].all { a < limit })
+    }
+    `, `["x" "y"]
+    [3]
+    true
+    false
+    `)
+}
+
+test trailing_closures_infer_template_and_zero_argument_callbacks {
+    freed(`produce(f: () -> I64) = f()
+    transform<T, U>(input: T, f: T -> U) -> U = f(input)
+
+    main {
+        seed_value = 5
+        print(produce { seed_value + 1 })
+        print(transform(4) { "value {a}" })
+    }
+    `, `6
+    value 4
+    `)
+}

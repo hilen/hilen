@@ -58,11 +58,31 @@ source_command(words: [Text]) -> Result<U8> {
         }
         return Ok(0)
     }
-    certify = words.count == 3 and words[0] == "c" and words[1] == "--ownership"
-    if words.count != 2 and not certify {
+    certify = false
+    binary = ""
+    features = ""
+    at = 1
+    while at < words.count {
+        if words[at] == "--features" {
+            at++
+            if at == words.count or words[at].is_empty or not features.is_empty {
+                return Err("expected one comma-separated feature list")
+            }
+            features = words[at].clone()
+        } else if words[at] == "--bin" {
+            at++
+            binary = binary_argument(words, at, binary)?
+        } else if words[at] == "--ownership" and words[0] == "c" and not certify {
+            certify = true
+        } else {
+            break
+        }
+        at++
+    }
+    if words.count != at + 1 {
         return Err("expected a source file")
     }
-    project = load_project(words.last!.clone())?
+    project = read_project(words[at].clone(), [:], "", "", binary, features, false, true)?
     project.add_readers?
     start = if words[0] == "c" and (project.has_main or not project.has_manifest and editor_has_main(project.files[0].tree)) {
         "main"
@@ -87,7 +107,7 @@ source_command(words: [Text]) -> Result<U8> {
         return Ok(0)
     }
     if words[0] == "explicit" {
-        path = resolve_path(words[1].clone())?
+        path = resolve_path(words[at].clone())?
         for i = 0..program.files.count {
             if program.files[i].package.is_empty and resolve_path(program.files[i].path.clone())? == path {
                 code = read_file(path)?

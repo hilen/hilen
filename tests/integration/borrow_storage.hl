@@ -1,0 +1,413 @@
+test stored_borrow_fields_and_clone {
+    source = `Pair { first: Borrow<Text> last: Borrow<Text> }
+    main {
+        left = "ab" + "c"
+        right = "de" + "f"
+        pair = Pair { first: left last: right.part(0, 1) }
+        print(pair.first)
+        copy = pair.clone()
+        left += "!"
+        right += "!"
+        print(copy.last)
+        print(left)
+        print(right)
+    }
+    `
+    freed(source, "abc\nde\nabc!\ndef!\n")
+    for owner in ["left" "right"] {
+        rejects_with(`Pair { first: Borrow<Text> last: Borrow<Text> }
+        main {
+            left = "abc"
+            right = "def"
+            pair = Pair { first: left last: right }
+            OWNER += "!"
+            print(pair)
+        }
+        `.replace("OWNER", owner), "borrowed by")
+    }
+}
+
+test stored_borrow_collections {
+    source = `main {
+        left = "a" + "b"
+        right = "c" + "d"
+        values: [Borrow<Text>] = [left right left]
+        names: [Text: Borrow<Text>] = ["key": right]
+        print(values)
+        print(names["key"])
+        copy = values[1].clone()
+        right += "!"
+        print(copy)
+        print(right)
+    }
+    `
+    freed(source, "[\"ab\" \"cd\" \"ab\"]\ncd\ncd\ncd!\n")
+    rejects_with(`main {
+        words = ["abc"]
+        views: [Borrow<Text>] = [words[0]]
+        words.append("new")
+        print(views)
+    }
+    `, "borrowed by")
+}
+
+test stored_borrow_returns {
+    freed(`Label { name: Borrow<Text> }
+    wrap Text = Label { name: a }
+    relay(left: Text, right: Text) = wrap(left)
+    main {
+        word = "a" + "b"
+        unused = "c"
+        view = relay(word, unused)
+        unused += "!"
+        print(view.name)
+        word += "!"
+        print(word)
+    }
+    `, "ab\nab!\n")
+    rejects_with(`Label { name: Borrow<Text> }
+    wrong {
+        local = "abc"
+        Label { name: local }
+    }
+    main {}
+    `, "part of its parameter")
+}
+
+test stored_borrow_option_and_pattern {
+    freed(`Label { name: Borrow<Text>? }
+    main {
+        word = "a" + "b"
+        label = Label { name: Some(word) }
+        label.name {
+            Some(item) { print(item) }
+            None {}
+        }
+        value = label.name else { return }
+        print(value)
+        word += "!"
+        print(word)
+    }
+    `, "ab\nab\nab!\n")
+    rejects_with(`main {
+        word = "abc"
+        saved: Borrow<Text>? = Some(word)
+        item = saved else { return }
+        word += "!"
+        print(item)
+    }
+    `, "borrowed by")
+    rejects_with(`main {
+        word = "abc"
+        saved: Borrow<Text>? = Some(word)
+        saved {
+            Some(item) {
+                word += "!"
+                print(item)
+            }
+            None {}
+        }
+    }
+    `, "borrowed by")
+}
+
+test stored_borrow_collection_updates {
+    source = `main {
+        word = "a" + "b"
+        other = "c" + "d"
+        values: [Borrow<Text>] = []
+        values.append(word)
+        values.insert(0, other)
+        names: [Text: Borrow<Text>] = [:]
+        names["key"] = word
+        print(names["key"])
+        for item in values {
+            print(item)
+        }
+        word += "!"
+        other += "!"
+        print(word)
+        print(other)
+    }
+    `
+    freed(source.clone(), "ab\ncd\nab\nab!\ncd!\n")
+    copies(source, 0)
+    rejects_with(`main {
+        word = "abc"
+        values: [Borrow<Text>] = []
+        values.append(word)
+        word += "!"
+        print(values)
+    }
+    `, "borrowed by")
+    rejects_with(`main {
+        names: [Text: Borrow<Text>] = [:]
+        if true {
+            word = "abc"
+            names["key"] = word
+        }
+        print(names)
+    }
+    `, "outlive")
+}
+
+test stored_borrow_nested_owners {
+    freed(`Label<T> { value: Borrow<T> }
+    labels(left: Text, right: Text) -> [Borrow<Text>] {
+        [left right]
+    }
+    main {
+        left = "ab" + "c"
+        right = "de" + "f"
+        pair = labels(left, right)
+        list = [Label<Text> { value: left } Label<Text> { value: right }]
+        print(list[1].value)
+        owned = pair.clone()
+        left += "!"
+        right += "!"
+        owned[0] += "?"
+        print(owned)
+    }
+    `, "def\n[\"abc?\" \"def\"]\n")
+    rejects_with(`main {
+        word = "abc"
+        values: [Borrow<Text>] = [word]
+        values[0] += "!"
+    }
+    `, "clone")
+    rejects_with(`main {
+        word = "abc"
+        values: [Borrow<Text>] = [word]
+        for item in values {
+            return_item = [item]
+            print(return_item)
+        }
+    }
+    `, "clone")
+}
+
+test stored_borrow_safety {
+    rejects_with(`Label { value: Borrow<Text> }
+    main {
+        word = "abc"
+        label = Label { value: word }
+        label.value += "!"
+    }
+    `, "clone")
+    rejects_with(`Label { value: Borrow<Text> }
+    main {
+        label = Label { value: "a" + "b" }
+        print(label)
+    }
+    `, "named owner")
+    rejects_with(`Label { value: Borrow<Text> }
+    change Text {
+        a += "!"
+    }
+    main {
+        word = "abc"
+        label = Label { value: word }
+        change(word)
+        print(label)
+    }
+    `, "borrowed by")
+    rejects_with(`main {
+        word = "abc"
+        values: [Borrow<Text>] = [word]
+        for item in values {
+            values.append(word)
+            print(item)
+        }
+    }
+    `, "cannot change")
+    rejects_with(`main {
+        words = ["abc"]
+        values: [Borrow<Text>] = words
+        values.append(words[0])
+    }
+    `, "clone")
+    rejects_with(`main {
+        word = "abc"
+        names: [Text: Borrow<Text>] = [:]
+        names["key"] = word
+        word += "!"
+        print(names)
+    }
+    `, "borrowed by")
+}
+
+test stored_borrow_return_aliases {
+    for owner in ["one" "two" "three"] {
+        rejects_with(`select_name(left: Text, right: Text, first: Bool) -> Borrow<Text> {
+            if first {
+                return left
+            }
+            right
+        }
+        main {
+            one = "one"
+            two = "two"
+            three = "three"
+            a = select_name(one, two, false)
+            b = select_name(one, three, false)
+            values: [Borrow<Text>] = [a b]
+            OWNER += "!"
+            print(values)
+        }
+        `.replace("OWNER", owner), "borrowed by")
+    }
+    rejects_with(`wrong Text -> [Borrow<Text>] {
+        local = "abc"
+        views: [Borrow<Text>] = [a local]
+        views
+    }
+    main {}
+    `, "part of its parameter")
+}
+
+test stored_borrow_container_aliases {
+    rejects_with(`main {
+        word = "abc"
+        values: [Borrow<Text>] = [word]
+        part = values.slice(0, 0)
+        values.append(word)
+        print(part)
+    }
+    `, "borrowed by")
+    rejects_with(`main {
+        word = "abc"
+        names: [Text: Borrow<Text>] = ["key": word]
+        value = names.get("key")
+        word += "!"
+        print(value)
+    }
+    `, "borrowed by")
+    rejects_with(`main {
+        word = "abc"
+        values: [Borrow<Text>] = []
+        word += "!"
+        values.append(word)
+        view = values[0]
+        word += "?"
+        print(view)
+    }
+    `, "borrowed by")
+    freed(`Label { name: Borrow<Text> }
+    main {
+        word = "a" + "b"
+        names: [Label] = []
+        word += "!"
+        names.append(Label { name: word })
+        print(names[0].name)
+        word += "?"
+        print(word)
+    }
+    `, "ab!\nab!?\n")
+}
+
+test stored_borrow_loop_and_forwarding {
+    source = `Label { value: Borrow<Text> }
+    prefix Text -> Borrow<Text> = a.part(0, 0)
+    wrap Text = Label { value: a }
+    first_letter Text = wrap(prefix(a))
+    main {
+        words = ["abc" "def"]
+        labels: [Borrow<Text>] = []
+        for word in words {
+            labels.append(word)
+        }
+        print(labels)
+        letter = first_letter(words[1])
+        print(letter.value)
+        words.append("ghi")
+        print(words.count)
+    }
+    `
+    freed(source.clone(), "[\"abc\" \"def\"]\nd\n3\n")
+    copies(source, 0)
+    rejects_with(`main {
+        words = ["abc"]
+        labels: [Borrow<Text>] = []
+        for word in words {
+            labels.append(word)
+        }
+        words.append("def")
+        print(labels)
+    }
+    `, "borrowed by")
+}
+
+test stored_borrow_enum_and_keys {
+    freed(`Value { Missing Named(Borrow<Text>) }
+    main {
+        word = "a" + "bc"
+        value = Value.Named(word)
+        value {
+            Named(name) { print(name) }
+            Missing {}
+        }
+        table: [Borrow<Text>: I64] = [word: 3]
+        print(table[word])
+        word += "!"
+        print(word)
+    }
+    `, "abc\n3\nabc!\n")
+    rejects_with(`main {
+        word = "abc"
+        table: [Borrow<Text>: I64] = [:]
+        table[word] = 3
+        word += "!"
+        print(table)
+    }
+    `, "borrowed by")
+}
+
+test stored_borrow_owned_clone_return {
+    freed(`Label { name: Borrow<Text> }
+    copy Label = a.clone()
+    main {
+        word = "a" + "b"
+        label = Label { name: word }
+        owned = copy(label)
+        word += "!"
+        owned.name += "?"
+        print(owned.name)
+        print(word)
+    }
+    `, "ab?\nab!\n")
+}
+
+test stored_borrow_derived_values {
+    for expression in ["table.keys" "values.find(a == word)" "values.filter(a == word)" "values.map(a)" "values.set" "values.first.value_or(\"none\")"] {
+        rejects_with(`main {
+            word = "abc"
+            table: [Borrow<Text>: I64] = [word: 3]
+            values: [Borrow<Text>] = [word]
+            result = EXPR
+            word += "!"
+            print(result)
+        }
+        `.replace("EXPR", expression), "borrowed by")
+    }
+    freed(`main {
+        key = "a" + "b"
+        word = "c" + "d"
+        table: [Borrow<Text>: Borrow<Text>] = [:]
+        print(table.insert(key, word))
+        print(table[key])
+        key += "!"
+        word += "!"
+        print(key)
+        print(word)
+    }
+    `, "None\ncd\nab!\ncd!\n")
+    rejects_with(`main {
+        first = "abc"
+        second = "def"
+        table: [Text: Borrow<Text>] = ["key": first]
+        previous = table.insert("key", second)
+        first += "!"
+        print(previous)
+    }
+    `, "borrowed by")
+}

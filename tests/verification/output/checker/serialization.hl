@@ -1,0 +1,19 @@
+import std.file
+
+Trial {
+    verify_serialization -> Result {
+        source = tools.generate("tests/sources/serialization.hl")?
+        if not source.contains(" = wire_position(child, ") {
+            return Err("missing alias lookup in generated decoder")
+        }
+        template = read_file("{ROOT}/serialization.vf")?
+        signature = "static int64_t wire_position(int64_t primary, int64_t alias)"
+        proof = annotate(source, template, "POSITION", signature)?
+        record = tools.prove_function("wire_position", "serialization", proof)?
+        reject_proof("serialization", record, "return alias;", "return primary;", "Cannot prove")?
+        reject_proof("serialization", record, "return primary;", "return alias;", "Cannot prove")?
+        reject_proof("serialization", record, "return -2;", "return primary;", "Cannot prove")?
+        print("verified alias lookup on {record.layouts.join(" ")} and rejected 3 changes")
+        Ok
+    }
+}

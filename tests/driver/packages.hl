@@ -243,7 +243,7 @@ test a_local_library_passes_on_native_registry_paths {
         driver_case([
                 "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nlocal = \{ path = '../local' }\n"
                 "app/main.hl": "main \{ local.close() }\n"
-                "local/hilen.toml": "[package]\nname = 'local'\n[dependencies]\ntls = '1.2.0'\n"
+                "local/hilen.toml": "[package]\nname = 'local'\n[dependencies]\ntls = '1.2.2'\n"
                 "local/export.hl": "close\n"
                 "local/local.hl": "close \{ tls.close_idle(\"localhost\", 443, \"\") }\n"
             ], native_package_case)!
@@ -253,7 +253,7 @@ test a_local_library_passes_on_native_registry_paths {
 test published_tls_needs_no_dynamic_openssl {
     if platform == "macos" or platform == "linux" {
         driver_case([
-                "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ntls = '1.2.0'\n"
+                "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ntls = '1.2.2'\n"
                 "app/main.hl": "main \{ tls.close_idle(\"localhost\", 443, \"\") }\n"
             ], native_package_case)!
     }

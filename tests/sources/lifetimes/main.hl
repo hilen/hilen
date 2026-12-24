@@ -233,7 +233,13 @@ test each_ownership {
 }
 
 test each_cleanup {
-    sample("work(xs: [[I64]], flag: Bool) -> Result \{ for item in xs \{ if flag \{ break }\n if flag \{ continue }\n if flag \{ return Ok }\n status: Result = Ok\n status? }\n Ok }\nmain \{}") {
+    source = "work(xs: [[I64]], flag: Bool) -> Result \{ for item in xs \{ if flag \{ break }\n if flag \{ continue }\n if flag \{ return Ok }\n status: Result = Ok\n status? }\n Ok }\nmain \{}"
+    borrowed = sample(source.clone())!
+    block = borrowed.blocks[borrowed.functions[0].body]
+    walk = borrowed.statements[block.statements[0]]
+    expect(borrowed.ownership.borrowed.contains(walk.local))
+    expect(not borrowed.ownership.drops[walk.blocks[0]].contains(walk.local))
+    sample(source.replace("status?", "status?\n if item.count == 0 \{ kept = item }")) {
         Ok(p) {
             entry = p.blocks[p.functions[0].body]
             loop = p.statements[entry.statements[0]]

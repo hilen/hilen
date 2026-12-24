@@ -141,7 +141,43 @@ CEmitter {
         owner = program.expressions[expr.args[0]].ty
         family = program.types[owner].family.clone()
         inner = program.types[owner].shared
-        if name == "seed" {
+        if name == "select" {
+            choices: [Text] = []
+            at = 0
+            for i = 1..expr.fields.count {
+                local = expr.fields[i]
+                binding = program.locals[local].ty
+                arg = expr.args[at]
+                at += 1
+                input = program.expressions[arg].ty
+                channel = program.types[input].family == "Channel"
+                source += "    {type_name(binding)} h_choice{local} = \{0};\n"
+                if input == REAL_TYPE {
+                    choices.append("\{.kind = H_TIMER, .seconds = t{arg}}")
+                } else if channel and binding == BOOL_TYPE {
+                    choices.append("\{.kind = H_SEND, .id = t{arg}, .input = &t{expr.args[at]}}")
+                    at += 1
+                } else {
+                    kind = if channel {
+                        "H_RECEIVE"
+                    } else {
+                        "H_WAIT"
+                    }
+                    output = "NULL"
+                    if binding != BOOL_TYPE {
+                        field = program.types[binding].payloads[0][0]
+                        output = "&h_choice{local}.f{field}"
+                    }
+                    choices.append("\{.kind = {kind}, .id = t{arg}, .output = {output}}")
+                }
+            }
+            source += "    bool h_received{id} = false;\n"
+            source += "    static _Atomic uint64_t h_turn{id} = 0;\n"
+            source += "    int64_t t{id} = hilen_select((HChoice[])\{{choices.join(", ")}}, {choices.count}, &h_turn{id}, &h_received{id});\n"
+            source += "    if (t{id} < 0) \{\n"
+            cancelled(id, expr)
+            source += "    }\n"
+        } else if name == "seed" {
             source += "    hilen_seed({base});\n"
         } else if name == "clone" {
             source += "    {ty} t{id} = {base};\n    {helper("retain", owner)}(t{id});\n"

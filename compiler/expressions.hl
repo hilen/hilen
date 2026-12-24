@@ -353,6 +353,84 @@ SyntaxParser {
         }
     }
 
+    match_start -> Bool {
+        first = at + 1
+        if not arms(first) {
+            return empty_matches and kind(first) == LexKind.RightBrace
+        }
+        if not capital(first) or kind(first + 1) != LexKind.LeftParen or not tight(first + 1) {
+            return true
+        }
+        // A constructor alone has no arm body.
+        depth = 1
+        next = first + 2
+        while depth > 0 and next < tokens.count {
+            if kind(next) == LexKind.LeftParen {
+                depth++
+            } else if kind(next) == LexKind.RightParen {
+                depth = depth - 1
+            }
+            next++
+        }
+        kind(next) != LexKind.RightBrace
+    }
+
+    trailing_closure -> Result<I64> {
+        open = at
+        at++
+        next = at + 1
+        if kind(next) == LexKind.Colon {
+            next = after_type(next + 1)
+        }
+        if peek != LexKind.Ident or (kind(next) != LexKind.In and kind(next) != LexKind.Comma and kind(next) != LexKind.FatArrow) {
+            return block_items(open)
+        }
+        names: [I64] = []
+        while true {
+            id = name?
+            ty = NO_INDEX
+            type_start = id
+            if take(Colon) {
+                type_start = at
+                ty = read_type(true)?
+            }
+            names.append(node(Parameter, id, [ty id type_start]))
+            if not take(Comma) {
+                break
+            }
+        }
+        if not take(FatArrow) {
+            need(In)?
+        }
+        params = group(names)
+        body = block_items(open)?
+        Ok(node(Lambda, open, [NO_INDEX params NO_INDEX body]))
+    }
+
+    trailing_call(base: I64) -> Result<I64> {
+        begin = at
+        closure = trailing_closure?
+        callee = nodes[base].clone()
+        if callee.kind == SyntaxKind.Variable or callee.kind == SyntaxKind.Member {
+            written = group([])
+            args = group([closure])
+            if callee.kind == SyntaxKind.Variable {
+                return Ok(node(Call, callee.token, [written args begin]))
+            }
+            return Ok(node(MethodCall, callee.token, [callee.parts[0] written args]))
+        }
+        slot = if callee.kind == SyntaxKind.Call {
+            1
+        } else {
+            2
+        }
+        args = callee.parts[slot]
+        nodes[args].parts.append(closure)
+        nodes[args].end = at
+        nodes[base].end = at
+        Ok(base)
+    }
+
     postfix -> Result<I64> {
         start = at
         if (word(at, "spawn") or word(at, "detach")) and (kind(at + 1) == LexKind.Ident or kind(at + 1) == LexKind.SelfValue) {
@@ -363,16 +441,31 @@ SyntaxParser {
         base = atom?
         while true {
             index = at
-            if peek == LexKind.LeftBrace and not mode.bare and not newline and (arms(at + 1) or empty_matches and kind(at + 1) == LexKind.RightBrace) and nodes[base].kind != SyntaxKind.Branch {
+            if peek == LexKind.LeftBrace and not mode.bare and not newline and match_start and nodes[base].kind != SyntaxKind.Branch {
                 base = matching(base)?
+            } else if peek == LexKind.LeftBrace and not mode.bare and not newline {
+                tag = nodes[base].kind
+                if tag != SyntaxKind.Variable and tag != SyntaxKind.Member and tag != SyntaxKind.Call and tag != SyntaxKind.MethodCall {
+                    break
+                }
+                base = trailing_call(base)?
             } else if peek == LexKind.LeftBracket and tight(at) {
                 mark(IndexBracket)
                 at++
                 saved = enter(false)
                 item = expression?
+                parts = [base item]
+                if take(Comma) {
+                    if not word(at, "default") {
+                        return Err("expected default: after the dictionary key")
+                    }
+                    at++
+                    need(Colon)?
+                    parts.append(expression?)
+                }
                 mode = saved
                 need(RightBracket)?
-                base = node(Index, index, [base item])
+                base = node(Index, index, parts)
             } else if (peek == LexKind.Question or peek == LexKind.Exclamation) and tight(at) {
                 at++
                 base = node(Unary, index, [base])

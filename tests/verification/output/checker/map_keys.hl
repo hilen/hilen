@@ -57,8 +57,8 @@ Analysis {
             return Err("unsupported sort callback")
         }
         tag = suffix[2]
-        less = "static HILEN_CALL int32_t h_less{tag}(const void *left, const void *right)"
-        copy = "static HILEN_CALL void h_sort_copy{tag}(void *ptr, const hilen_type *inner)"
+        less = "static inline HILEN_CALL int32_t h_less{tag}(const void *left, const void *right)"
+        copy = "static inline HILEN_CALL void h_sort_copy{tag}(void *ptr, const hilen_type *inner)"
         template = annotate(unit.source, read_file("{ROOT}/map-sort.vf")?, "LESS", less)?
         template = annotate(unit.source, template, "COPY", copy)?
         template = template.replace("*(Text*)ptr = h_copy_text(*(Text*)ptr);", "Text duplicate = h_copy_text(*(Text*)ptr);\n    *(Text*)ptr = duplicate;")

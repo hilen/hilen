@@ -53,9 +53,10 @@ HilenStack *hilen_stack_new(void (*entry)()) {
 
 void hilen_stack_enter(HilenStack *stack) {
     void *pointer = stack_pointer();
+    HilenStack *parent = running;
     running = stack;
     hilen_host_enter(stack);
-    running = nullptr;
+    running = parent;
     move_stack_pointer(pointer);
     if (*stack->memory != STACK_END) {
         hilen_stop("a task used more than its stack");

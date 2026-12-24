@@ -15,6 +15,8 @@ and permission prompts separate from automated browser tests.
 
 ## Other roadmap items
 
+- [Verbatim Rust ports](verbatim.md) covers the porting rules, proposed language and library support, and verification impact.
+
 - [Project C files](c-build.md) Compile C sources and search project library folders.
 - [Native graphics](graphics.md#desktop-and-device-work-still-open) Verify physical displays, Wayland and device services.
 - [Browser builds](webassembly.md) Extend supported imports, the web client and storage.

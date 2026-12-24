@@ -1,0 +1,31 @@
+test trailing_closures_are_final_arguments_before_a_match {
+    tree = compiler.parse_source(`main {
+        if ready() {
+            apply(3) { x in x + 1 } {
+                Ok(n) print(n)
+                _ print(0)
+            }
+        }
+    }`)?
+    calls = 0
+    matches = 0
+    for node in tree.nodes {
+        if node.kind == compiler.SyntaxKind.Call {
+            args = tree.nodes[node.parts[1]]
+            if tree.tokens[node.token].value == "ready" {
+                expect(args.parts.is_empty)
+            }
+            if tree.tokens[node.token].value == "apply" {
+                expect(args.parts.count == 2)
+                expect(tree.nodes[args.parts[1]].kind == compiler.SyntaxKind.Lambda)
+                calls++
+            }
+        }
+        if node.kind == compiler.SyntaxKind.MatchValue {
+            expect(tree.nodes[node.parts[0]].kind == compiler.SyntaxKind.Call)
+            expect(node.parts.count == 4)
+            matches++
+        }
+    }
+    expect(calls == 1 and matches == 1)
+}

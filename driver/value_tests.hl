@@ -442,8 +442,8 @@ test a_list_has_its_type_and_its_elements_have_theirs {
 
 test a_dot_behind_a_list_offers_its_methods {
     ix = index_source(INDEX_LISTS, true, [])
-    expect(ix.behind("xs.", 0).labels == "set count is_empty append sorted reversed first last remove insert pop reserve shrink_to_fit contains index_of slice map filter sorted_by find any all fold join")
-    expect(ix.behind("bits.", 0).labels == "count is_empty keys contains get remove")
+    expect(ix.behind("xs.", 0).labels == "set count is_empty append sorted reversed first last remove insert pop reserve iter capacity swap shrink_to_fit contains index_of slice map filter sorted_by find any all fold join get unique dedup reverse sum windows chunks position last_position count_where clear truncate resize fill rotate_left rotate_right retain drain drain_range splice splice_owned drain_filter split_at copy_from_slice binary_search is_sorted sort sort_by sorted_by_key sort_by_key partition find_last min max min_by_key max_by_key take skip take_while skip_while step_by chain flatten flat_map filter_map find_map map_while chunk_by push_front push_back pop_front pop_back zip enumerate update_at update_first update_last iter_mut into_iter")
+    expect(ix.behind("bits.", 0).labels == "values get_or_insert_with retain update_at pairs count is_empty keys clear contains get insert remove")
 }
 
 test a_list_with_its_long_names_has_its_type {
@@ -462,4 +462,20 @@ test a_list_with_its_long_names_has_its_type {
     expect(ix.description("0.age") == "age: F64")
     expect(ix.marked(2).filter(a == "Array" or a == "Dictionary").count == 4)
     expect(ix.marked(3).filter(a == "new" or a == "empty").count == 3)
+}
+
+test collection_phase_loop_types {
+    ix = index_source(`visit(items: [Text], data: [Text: I64]) {
+        for index, word in items.iter_mut {
+            word += "!"
+        }
+        for key, value in data {
+            print(value)
+        }
+    }
+    `, false, [])
+    expect(ix.description("0.index") == "index: I64")
+    expect(ix.description("0.word") == "word: Text")
+    expect(ix.description("0.key") == "key: Text")
+    expect(ix.description("0.value") == "value: I64")
 }

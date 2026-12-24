@@ -4,6 +4,7 @@ TemplateHead {
     owner: I64
     open: [I64]
     slots: [[I64]]
+    bindings: Candidate = Candidate {}
 }
 
 Resolver {
@@ -127,7 +128,7 @@ Resolver {
             names.define(-family - 3, symbol, templates.count)
         }
         site = site_at(index)
-        templates.append(TemplateHead { site: site owner: owner parameters: parameters open: open slots: slots })
+        templates.append(TemplateHead { bindings: method_pattern.clone() site: site owner: owner parameters: parameters open: open slots: slots })
         Ok(true)
     }
 
@@ -142,7 +143,7 @@ Resolver {
                 return Ok(id)
             }
         }
-        if specialization_depth >= 48 {
+        if specialization_depth >= MAX_SPECIALIZATION_DEPTH {
             return Err(error_at(index, "recursive template expansion"))
         }
         prior_file = file
@@ -173,6 +174,7 @@ Resolver {
         }
         signature(head.site.node, head.owner)?
         id = program.functions.count - 1
+        method_patterns[id] = head.bindings.clone()
         scope = extension_package
         specialization_scopes[id] = scope
         specializing = prior_template

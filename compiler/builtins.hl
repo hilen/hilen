@@ -85,10 +85,10 @@ Resolver {
         } else if name == "net_wait" {
             params = [I32_TYPE BOOL_TYPE REAL_TYPE]
             output = shared_type("Future", I32_TYPE)
-        } else if name == "from_bytes" {
+        } else if name == "from_bytes" or name == "from_bytes_lossy" {
             params.append(array_type(BYTE_TYPE))
             output = TEXT_TYPE
-            fallible = true
+            fallible = name == "from_bytes"
         } else if name == "file_info" {
             params.append(TEXT_TYPE)
             output = file_info_type(index)
@@ -211,7 +211,7 @@ Resolver {
 }
 
 system_module(name: Text) -> Text {
-    if name == "from_bytes" or name == "letter" or name == "eprint" or name == "exit" {
+    if name == "from_bytes" or name == "from_bytes_lossy" or name == "letter" or name == "eprint" or name == "exit" {
         return ""
     }
     if name == "tcp_send" or name == "tcp_receive" or name == "tcp_error" or name == "net_wait" {

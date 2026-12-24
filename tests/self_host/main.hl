@@ -76,7 +76,7 @@ link_tools(folder: Text, names: [Text]) -> Result {
 }
 
 build_generations(root: Text, compiler: Text) -> Result {
-    for folder in ["driver" "driver/mobile" "compiler" "std" "std/web" "std/windows"] {
+    for folder in ["driver" "driver/apple" "driver/mobile" "compiler" "std" "std/web" "std/windows"] {
         count = copy_inputs(root, folder.clone())?
         print("{folder}: {count} inputs")
     }
@@ -95,15 +95,26 @@ build_generations(root: Text, compiler: Text) -> Result {
     final_compiler = join_path(root, "c/program")
     reference = env("HILEN_COMPARE_RUNTIME").value_or(compiler)
     compare_programs(root, reference, final_compiler.clone())?
+    for folder in ["libraries/tls" "libraries/tls/native" "libraries/db" "libraries/db/native" "target/release-sqlite" "target/release-sqlite/native"] {
+        copy_inputs(root, folder.clone())?
+    }
     copy_inputs(root, "tests/driver")?
     copy_inputs(root, "tests/sources/database")?
     more = ["git" "mktemp" "rm" "ar" "chmod" "cmp" "stat" "nm" "mkfifo" "sleep" "uname"]
+    if platform == "macos" {
+        more.append("clang")
+    }
     if platform == "linux" {
         more.append("sha256sum")
         if env("HILEN_CLANG").value_or("").is_empty {
             more.append("clang")
         }
     }
+    pkg = capture("which", ["pkg-config"])?
+    if pkg.code != 0 {
+        return Err("pkg-config is required for native source tests")
+    }
+    make_symlink(pkg.output.trim, join_path(tools, "pkg-config"))?
     link_tools(tools, more)?
     cases = join_path(root, "cases")
     make_folder(cases)?

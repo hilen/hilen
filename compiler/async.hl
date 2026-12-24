@@ -14,7 +14,7 @@ Resolver {
                 continue
             }
             item = program.types[id]
-            if item.c_options.contains("ownership") or item.family == "Weak" or item.family == "Heap" or item.family == "MutexGuard" {
+            if item.c_options.contains("ownership") or item.heap >= 0 or item.family == "MutexGuard" {
                 return false
             }
             if item.element >= 0 {
@@ -68,7 +68,7 @@ Resolver {
                     continue
                 }
                 ty = program.types[inner]
-                if inner == TEXT_TYPE or ty.element >= 0 or ty.key >= 0 or ty.shared >= 0 or ty.family == "Weak" or ty.family == "Heap" {
+                if inner == TEXT_TYPE or ty.element >= 0 or ty.key >= 0 or ty.shared >= 0 or ty.heap >= 0 {
                     why = "an atomic value needs a plain type"
                     for local in program.locals {
                         if local.ty == id {

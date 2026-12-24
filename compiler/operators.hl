@@ -97,7 +97,7 @@ Resolver {
         base = step.parts[0]
         name = "operator_PlusEquals"
         if step.kind == SyntaxKind.Assign {
-            if target.kind != SyntaxKind.Index {
+            if target.kind != SyntaxKind.Index or target.parts.count == 3 {
                 return Ok(NO_INDEX)
             }
             base = target.parts[0]

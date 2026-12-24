@@ -11,11 +11,13 @@ editor_books -> [EditorBook] {
         EditorBook { name: "option.hl" text: embed_text("../std/option.hl") }
         EditorBook { name: "result.hl" text: embed_text("../std/result.hl") }
         EditorBook { name: "heap.hl" text: embed_text("../std/heap.hl") }
+        EditorBook { name: "event.hl" text: embed_text("../std/event.hl") }
         EditorBook { name: "calendar.hl" text: embed_text("../std/calendar.hl") }
         EditorBook { name: "time.hl" text: embed_text("../std/time.hl") }
         EditorBook { name: "unicode.hl" text: embed_text("../std/unicode.hl") }
         EditorBook { name: "text.hl" text: embed_text("../std/text.hl") }
         EditorBook { name: "array.hl" text: embed_text("../std/array.hl") }
+        EditorBook { name: "operations.hl" text: embed_text("../std/operations.hl") }
         EditorBook { name: "dictionary.hl" text: embed_text("../std/dictionary.hl") }
         EditorBook { name: "number.hl" text: embed_text("../std/number.hl") }
         EditorBook { name: "random.hl" text: embed_text("../std/random.hl") }
@@ -25,6 +27,7 @@ editor_books -> [EditorBook] {
         EditorBook { name: "stream.hl" text: embed_text("../std/stream.hl") }
         EditorBook { name: "file.hl" text: embed_text("../std/file.hl") }
         EditorBook { name: "json.hl" text: embed_text("../std/json.hl") }
+        EditorBook { name: "serialization.hl" text: embed_text("../std/serialization.hl") }
         EditorBook { name: "toml.hl" text: embed_text("../std/toml.hl") }
         EditorBook { name: "semaphore.hl" text: SEMAPHORE_SOURCE }
         EditorBook { name: "process.hl" text: PROCESS_SOURCE }
@@ -63,7 +66,7 @@ EditorOffers {
         }
     }
 
-    declarations(tree: compiler.SyntaxTree) {
+    declarations(tree: compiler.SyntaxTree, operations: Bool) {
         entries: [I64] = []
         for id in tree.nodes[tree.nodes.count - 1].parts {
             node = tree.nodes[id]
@@ -83,6 +86,9 @@ EditorOffers {
                     continue
                 }
                 key = tree.tokens[node.token].value.clone()
+                if operations and (node.kind == compiler.SyntaxKind.Function or key.ends_with("Input") or key == "IntoCursor" or key == "LazyCursor") {
+                    continue
+                }
                 if kind == 22 {
                     if node.kind == compiler.SyntaxKind.Structure or node.kind == compiler.SyntaxKind.Handle {
                         add(key, kind)
@@ -125,7 +131,7 @@ editor_completion(program: compiler.TypedProgram, file: I64, at: I64) -> Text {
     offers = index.offers(at, true)
     for i = 0..program.files.count {
         if i != file and program.files[i].package.is_empty {
-            offers.declarations(program.files[i].tree)
+            offers.declarations(program.files[i].tree, false)
         }
     }
     json(offers.items)

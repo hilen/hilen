@@ -54,6 +54,9 @@ Resolver {
     }
 
     capture_type(index: I64, local_id: I64) -> Result<I64> {
+        if program.locals[local_id].mutable_item {
+            return Err(error_at(index, "a closure cannot keep a mutable loop item"))
+        }
         ty = program.locals[local_id].ty
         if program.types[ty].family == "Heap" {
             inner = program.types[ty].heap
@@ -154,10 +157,15 @@ Resolver {
             location = site
             if not explicit.is_empty {
                 name = name_at(explicit[i])
+                if lookup(name, params) >= 0 {
+                    return Err(error_at(explicit[i], "duplicate parameter"))
+                }
                 location = site_at(explicit[i])
                 parameter = node_at(explicit[i])
-                written = type_at_node(parameter.parts[0])?
-                require_type(explicit[i], ty, written)?
+                if parameter.parts[0] >= 0 {
+                    written = type_at_node(parameter.parts[0])?
+                    require_type(explicit[i], ty, written)?
+                }
             }
             params.append(program.locals.count)
             program.locals.append(ProgramLocal { name: name ty: ty site: location })
@@ -173,8 +181,13 @@ Resolver {
         program.functions.append(ProgramFunction { lambda: true name: "closure" params: params result: output body: -2 site: site })
         first = program.expressions.count
         first_stmt = program.statements.count
-        if node.kind == SyntaxKind.Lambda {
-            block = body(node.parts[3], true)?
+        if node.kind == SyntaxKind.Lambda or node.kind == SyntaxKind.Block {
+            body_index = if node.kind == SyntaxKind.Block {
+                index
+            } else {
+                node.parts[3]
+            }
+            block = body(body_index, true)?
             if output < 0 {
                 output = if result < 0 {
                     UNIT_TYPE

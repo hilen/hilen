@@ -1,7 +1,46 @@
 ARRAY_READ = -12
 ARRAY_CHANGE = -13
 
+CURSOR_VALUE = -114
+
+cursor_lends(p: TypedProgram, owner: I64) -> Bool {
+    current = owner
+    while p.types[current].name.starts_with("LazyCursor<") and p.types[current].arguments.count == 2 {
+        node = p.types[p.types[current].arguments[1]]
+        if node.name.starts_with("MapInput<") or node.name.starts_with("MaybeInput<") {
+            return false
+        }
+        if node.name.starts_with("WindowInput<") or node.name.starts_with("RollingInput<") or node.name.starts_with("ZipInput<") or node.name.starts_with("ChainInput<") {
+            return true
+        }
+        if node.arguments.is_empty {
+            return false
+        }
+        current = node.arguments[0]
+    }
+    p.types[current].name == "TextCursor" or p.types[current].name.starts_with("ArrayCursor<")
+}
+
 Resolver {
+    cursor_value(index: I64, base: I64) -> Result<I64> {
+        owner = program.expressions[base].ty
+        cursor = names.find(0, "std.TextCursor")
+        if owner != TEXT_TYPE {
+            head = names.find(-2, "std.ArrayCursor")
+            if head < 0 {
+                return Err(error_at(index, "missing ArrayCursor declaration"))
+            }
+            cursor = record_type(index, head, [program.types[owner].element])?
+        }
+        if cursor < 0 {
+            return Err(error_at(index, "missing TextCursor declaration"))
+        }
+        site = site_at(index)
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: cursor target: CURSOR_VALUE args: [base] fields: [] })
+        Ok(id)
+    }
+
     array_call(index: I64, name: Text, parts: [I64], args: [I64], base: I64) -> Result<I64> {
         owner = program.expressions[base].ty
         element = program.types[owner].element
@@ -27,6 +66,9 @@ Resolver {
                 return Err(error_at(index, "`sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `{program.types[owner].name}`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`"))
             }
             output = owner
+        } else if name == "cursor_item" and program.files[file].package == "std" and program.files[file].path == "std/operations.hl" {
+            params.append(INT_TYPE)
+            output = wrapped(index, "Option", element, UNIT_TYPE)
         } else if name == "pop" or name == "first" or name == "last" {
             output = wrapped(index, "Option", element, UNIT_TYPE)
         } else if name == "contains" or name == "index_of" {
@@ -48,12 +90,19 @@ Resolver {
             }
             params.append(TEXT_TYPE)
             output = TEXT_TYPE
-        } else if name == "slice" {
+        } else if name == "swap" {
+            params = [INT_TYPE INT_TYPE]
+        } else if name == "slice" or name == "cursor_view" and program.files[file].package == "std" and program.files[file].path == "std/operations.hl" {
             params = [INT_TYPE INT_TYPE]
             output = owner
         } else if name == "insert" {
             params = [INT_TYPE element]
+        } else if name == "capacity" {
+            output = INT_TYPE
+        } else if name == "shrink_to_fit" {
+            output = UNIT_TYPE
         } else if name == "remove" {
+            output = element
             params.append(INT_TYPE)
         } else {
             return Err(error_at(index, "an array has no method `{name}`"))

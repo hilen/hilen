@@ -35,7 +35,7 @@ nested_heaps(p: TypedProgram, ty: I64, weak: Bool) -> [I64] {
             continue
         }
         item = p.types[id]
-        if item.heap >= 0 and (weak or item.family == "Heap") {
+        if item.heap >= 0 and (weak or item.family == "Heap" or item.family == "Shared") {
             if not found.contains(item.heap) {
                 found.append(item.heap)
             }
@@ -103,7 +103,7 @@ LifetimePlan {
                 }
             }
             if item.heap >= 0 {
-                if item.family == "Heap" {
+                if item.family == "Heap" or item.family == "Shared" {
                     pending.append(item.heap)
                 }
                 continue

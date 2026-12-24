@@ -87,6 +87,51 @@ Resolver {
             }
         }
         kind {
+            Select {
+                if not program.functions[function_id].asynchronous or node.parts.count < 2 {
+                    return Err(error_at(index, "select needs an async function and at least two operations"))
+                }
+                operations: [I64] = []
+                fields = [function_id]
+                for part in node.parts {
+                    arm = node_at(part)
+                    input = arm.parts[0]
+                    operation = node_at(input)
+                    await_call = operation.kind == SyntaxKind.Member and name_at(input) == "await"
+                    if await_call {
+                        input = operation.parts[0]
+                    }
+                    source = value(input)?
+                    expr = program.expressions[source].clone()
+                    family = program.types[expr.ty].family
+                    inner = program.types[expr.ty].shared
+                    builtin = expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL
+                    ty = BOOL_TYPE
+                    if builtin and (name_at(input) == "send" and not await_call or name_at(input) == "receive" or name_at(input) == "sleep") {
+                        program.expressions.pop!
+                        operations += expr.args
+                        if name_at(input) == "receive" {
+                            ty = inner
+                        }
+                    } else if family == "Future" or await_call and (family == "Task" or family == "DetachedTask") {
+                        operations.append(source)
+                        if inner != UNIT_TYPE {
+                            ty = wrapped(input, "Option", inner, UNIT_TYPE)
+                        }
+                    } else {
+                        return Err(error_at(input, "select needs a channel or a spawned task, timer or future"))
+                    }
+                    binding = program.locals.count
+                    program.locals.append(local(part, ty))
+                    fields.append(binding)
+                    bindings.append([binding])
+                    active.append(binding)
+                    blocks.append(body(arm.parts[1], tail)?)
+                    active.pop!;
+                }
+                args.append(async_op(index, INT_TYPE, operations, fields))
+                kind = SyntaxKind.Branch
+            }
             Guard { return guard_statement(index) }
             Assign {
                 destination = destination_at(node.parts[0])?
@@ -140,7 +185,12 @@ Resolver {
                 if lookup(key.clone(), active) >= 0 {
                     return Err(error_at(index, "`{key}` is already defined in this function"))
                 }
-                want = annotation(node.parts[0])?
+                borrowed = borrow_storage(node.parts[0])?
+                want = if borrowed {
+                    storage_type(node.parts[0])?
+                } else {
+                    annotation(node.parts[0])?
+                }
                 check_implicit(index, key)?
                 if want >= 0 and program.types[want].family == "Function" and node_at(node.parts[1]).kind == SyntaxKind.Atom {
                     literal = value(node.parts[1])?
@@ -164,6 +214,10 @@ Resolver {
                 }
                 slot = program.locals.count
                 item = local(index, ty)
+                item.read_only_borrow = borrowed
+                if borrowed {
+                    item.borrow_node = node.parts[0]
+                }
                 program.locals.append(item)
                 active.append(slot)
                 args.append(rhs)
@@ -223,9 +277,41 @@ Resolver {
                 }
             }
             EachLoop {
-                collection = value(node.parts[1])?
+                input = node.parts[1]
+                walk = node_at(input)
+                lookup = walk.kind == SyntaxKind.MethodCall and name_at(input) == "get_mut"
+                edge = walk.kind == SyntaxKind.Member and (name_at(input) == "first_mut" or name_at(input) == "last_mut")
+                values = walk.kind == SyntaxKind.Member and name_at(input) == "values_mut"
+                mutable = lookup or edge or values or walk.kind == SyntaxKind.Member and name_at(input) == "iter_mut"
+                paired = node.parts.count == 4
+                if mutable {
+                    input = walk.parts[0]
+                }
+                collection = value(input)?
                 owner = program.expressions[collection].ty
                 element = program.types[owner].element
+                if values and program.types[owner].mapped < 0 {
+                    return Err(error_at(input, "values_mut needs a dictionary"))
+                }
+                if edge and element < 0 {
+                    return Err(error_at(input, "first_mut and last_mut need an array"))
+                }
+                if mutable {
+                    if program.types[owner].family == "Set" or not writable_collection(collection) or element < 0 and program.types[owner].mapped < 0 {
+                        return Err(error_at(input, "mutable iteration needs a named array or dictionary"))
+                    }
+                    if element < 0 {
+                        element = program.types[owner].mapped
+                    }
+                }
+                if paired {
+                    if lookup or edge or program.types[owner].family == "Set" or element < 0 and program.types[owner].mapped < 0 {
+                        return Err(error_at(input, "two loop names need an array or dictionary traversal"))
+                    }
+                    if program.types[owner].mapped >= 0 {
+                        element = program.types[owner].mapped
+                    }
+                }
                 if program.types[owner].family == "Set" {
                     element = program.types[owner].key
                 }
@@ -244,16 +330,49 @@ Resolver {
                     }
                 }
                 args.append(collection)
+                if lookup {
+                    inputs = node_at(walk.parts[2]).parts
+                    if inputs.count != 1 {
+                        return Err(error_at(index, "get_mut needs one index or key"))
+                    }
+                    key = if program.types[owner].key >= 0 {
+                        program.types[owner].key
+                    } else {
+                        INT_TYPE
+                    }
+                    arg = expected_value(inputs[0], key)?
+                    require_type(inputs[0], key, program.expressions[arg].ty)?
+                    args.append(arg)
+                }
+                if paired {
+                    first = node.parts[3]
+                    if name_at(first) == name_at(index) {
+                        return Err(error_at(first, "loop names must be different"))
+                    }
+                    key_type = if program.types[owner].mapped >= 0 {
+                        program.types[owner].key
+                    } else {
+                        INT_TYPE
+                    }
+                    key_slot = program.locals.count
+                    program.locals.append(local(first, key_type))
+                    bindings.append([key_slot])
+                    active.append(key_slot)
+                }
                 iterator = program.locals.count
                 program.locals.append(ProgramLocal { name: "" ty: owner site: site })
                 slot = program.locals.count
                 item = local(index, element)
+                item.mutable_item = mutable
                 program.locals.append(item)
                 active.append(slot)
                 loops++
                 blocks.append(body(node.parts[2], false)?)
                 loops = loops - 1
-                active.pop!;
+                active.pop!
+                if paired {
+                    active.pop!;
+                }
             }
             ForLoop {
                 check_case(index, "local")?
@@ -376,6 +495,10 @@ Resolver {
                         }
                     }
                     expr = expected_value(node.parts[0], want)?
+                    operation = program.expressions[expr]
+                    if operation.kind == SyntaxKind.MethodCall and (operation.target == ARRAY_CHANGE or operation.target == -17 and operation.ty != BOOL_TYPE) and name_at(node.parts[0]) == "remove" and (kind == SyntaxKind.Evaluate or kind == SyntaxKind.Tail and (not returns or program.functions[function_id].name == "main")) {
+                        program.expressions[expr].ty = UNIT_TYPE
+                    }
                     args.append(expr)
                     if kind == SyntaxKind.Discard and program.expressions[expr].ty == UNIT_TYPE {
                         return Err(error_at(index, "this gives no value, so no `;` stands behind it"))
@@ -463,7 +586,7 @@ Resolver {
                 return Err(missing_result(node.end - 1))
             }
             last = program.statements[items[items.count - 1]]
-            if last.kind != SyntaxKind.Leave and last.kind != SyntaxKind.MatchValue and (last.kind != SyntaxKind.Branch or last.blocks.count != 2) {
+            if last.kind != SyntaxKind.Leave and last.kind != SyntaxKind.MatchValue and (last.kind != SyntaxKind.Branch or last.blocks.count != 2 and last.bindings.is_empty) {
                 return Err(missing_result(node.end - 1))
             }
         }
@@ -545,6 +668,7 @@ Resolver {
         loops = 0
         node = node_at(site.node)
         body_index = if node.kind == SyntaxKind.Test {
+            test_failure = NO_INDEX
             node.parts[3]
         } else {
             node.parts[5]
@@ -563,6 +687,12 @@ Resolver {
             UNIT_TYPE
         } else {
             result
+        }
+        if node.kind == SyntaxKind.Test and program.functions[id].inferred {
+            if result < 0 or program.types[result].family != "Result" {
+                return Err(program.problem(site, "expect_error requires a Result return type"))
+            }
+            check_test_error(site.node, result)?
         }
         if node.kind != SyntaxKind.Test and node.kind != SyntaxKind.Constant and constrained(node.parts[3])? {
             check_limit(node.parts[3], program.functions[id].result)?
@@ -585,6 +715,7 @@ Resolver {
     }
 
     resolve -> Result {
+        index_exports()
         collect?
         check_template_names?
         if testing {
@@ -632,6 +763,7 @@ Resolver {
         }
         check_public_names?
         validate_keys?
+        validate_wire?
         validate_atomics?
         validate_closures?
         Ok

@@ -337,8 +337,8 @@ HILEN_CALL HilenVolume *hl_volume_next(HilenVolume *v) {
 #endif
 
 static bool add_volume(HilenVolume **head, const char *source, const char *path, const char *format) {
-    struct stat id;
-    struct statvfs space;
+    struct stat id = {0};
+    struct statvfs space = {0};
     if (stat(path, &id) || !S_ISDIR(id.st_mode) || statvfs(path, &space)) return true;
     HilenVolume *v = calloc(1, sizeof *v);
     if (!v) return false;
@@ -376,8 +376,8 @@ HILEN_CALL HilenVolume *hl_volumes(void) {
 #else
     FILE *mounts = setmntent("/proc/self/mounts", "r");
     if (!mounts) return NULL;
-    struct mntent m;
-    char buffer[65536];
+    struct mntent m = {0};
+    char buffer[65536] = {0};
     while (ok && getmntent_r(mounts, &m, buffer, sizeof buffer)) {
         ok = add_volume(&head, m.mnt_fsname, m.mnt_dir, m.mnt_type);
     }

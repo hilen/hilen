@@ -273,6 +273,9 @@ EditorIndex {
                 put(entry.name.clone(), entry)
             }
         }
+        if home.is_empty and names.is_empty {
+            parameters.remove(owner)
+        }
         if not names.is_empty {
             parameters[owner] = names
         }

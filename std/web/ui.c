@@ -31,7 +31,7 @@ UI(void, camera_drop, (Handle camera), (camera))
 IMPORT(camera_open) Handle browser_camera_open(char *error, size_t capacity);
 IMPORT(camera_next) Handle browser_camera_next(Handle camera, char *error, size_t capacity);
 
-static thread_local char camera_error[256];
+static thread_local char camera_error[256] = {0};
 Handle hl_camera_open(void) { return browser_camera_open(camera_error, sizeof camera_error); }
 Handle hl_camera_next(Handle camera) { return browser_camera_next(camera, camera_error, sizeof camera_error); }
 const char *hl_camera_error(void) { return camera_error; }
@@ -53,7 +53,7 @@ UI(bool, screen_awake, (void), ())
 IMPORT(events_key) void browser_events_key(Handle events, bool physical, char *out, size_t size);
 
 const char *hl_events_key(Handle events, bool physical) {
-    static thread_local char names[2][128];
+    static thread_local char names[2][128] = {0};
     browser_events_key(events, physical, names[physical], sizeof names[0]);
     return names[physical];
 }
@@ -62,8 +62,8 @@ IMPORT(events_file) void browser_events_file(Handle events, char *out, size_t si
 IMPORT(events_pick) bool browser_events_pick(Handle events, char *out, size_t size, char *error, size_t capacity);
 IMPORT(events_copy) bool browser_events_copy(Handle events, const uint8_t *data, size_t count, bool image, char *error, size_t capacity);
 
-static thread_local char event_error[256];
-static thread_local char event_path[4096];
+static thread_local char event_error[256] = {0};
+static thread_local char event_path[4096] = {0};
 
 const char *hl_events_file(Handle events) {
     browser_events_file(events, event_path, sizeof event_path);
@@ -88,7 +88,7 @@ IMPORT(font_info) void browser_font_info(const uint8_t *data, size_t count, cons
     int field, char *out, size_t size);
 
 const char *hl_font_info(const uint8_t *data, size_t count, const char *value, int64_t byte, int field) {
-    static thread_local char info[512];
+    static thread_local char info[512] = {0};
     browser_font_info(data, count, value, byte, field, info, sizeof info);
     return info;
 }
@@ -228,7 +228,7 @@ int32_t hl_color_difference(int32_t a, int32_t b) {
 }
 
 int64_t hl_render_frame(bool advance) {
-    static int64_t frame;
+    static int64_t frame = 0;
     return advance ? __atomic_add_fetch(&frame, 1, __ATOMIC_RELAXED) : __atomic_load_n(&frame, __ATOMIC_RELAXED);
 }
 

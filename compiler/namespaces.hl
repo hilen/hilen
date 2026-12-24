@@ -1,0 +1,85 @@
+SyntaxParser {
+    namespace_path -> Result<Text> {
+        path = tokens[name?].value.clone()
+        while peek == LexKind.Dot and kind(at + 1) == LexKind.Ident and not newline {
+            at++
+            path += ".{tokens[name?].value}"
+        }
+        Ok(path)
+    }
+
+    use_namespace(enabled: Bool) -> Result {
+        at++
+        path = namespace_path?
+        if word(at, "as") {
+            at++
+            alias = tokens[name?].value.clone()
+            if enabled {
+                if aliases.contains(alias) or selections.contains(alias) {
+                    return Err("duplicate import alias {alias}")
+                }
+                aliases[alias] = path.clone()
+            }
+        } else if take(LeftBrace) {
+            while not take(RightBrace) {
+                original = tokens[name?].value.clone()
+                alias = original.clone()
+                if word(at, "as") {
+                    at++
+                    alias = tokens[name?].value.clone()
+                }
+                if enabled {
+                    if selections.contains(alias) or aliases.contains(alias) {
+                        return Err("duplicate import alias {alias}")
+                    }
+                    selections[alias] = [path.clone() original]
+                }
+                if take(Comma) {}
+            }
+        } else if enabled {
+            opened.append(path.clone())
+        }
+        if not ended {
+            return Err("expected the end of the line")
+        }
+        if enabled and path.contains(".") {
+            parts = path.split(".")
+            i = at
+            while i + parts.count * 2 < tokens.count {
+                if word(i, parts[0].clone()) and kind(i - 1) != LexKind.Import and kind(i - 1) != LexKind.Dot {
+                    j = 1
+                    while j < parts.count and kind(i + 2 * j - 1) == LexKind.Dot and word(i + 2 * j, parts[j].clone()) {
+                        j++
+                    }
+                    if j == parts.count and kind(i + 2 * j - 1) == LexKind.Dot {
+                        tokens[i].value = path.clone()
+                        tokens[i].end = tokens[i + 2 * j - 2].end
+                        for k = 1..(2 * j - 1) {
+                            tokens.remove(i + 1)
+                        }
+                    }
+                }
+                i++
+            }
+        }
+        Ok
+    }
+}
+
+namespace_symbol(package: Text, space: Text, name: Text) -> Text {
+    if not space.is_empty {
+        name = "{space}/{name}"
+    }
+    if package.is_empty {
+        return name
+    }
+    "{package}.{name}"
+}
+
+namespace_c_name(package: Text, space: Text, name: Text) -> Text {
+    prefix = "h_namespace_{package.size}_{package}"
+    for part in space.split(".") {
+        prefix += "_{part.size}_{part}"
+    }
+    "{prefix}_0_{name}"
+}

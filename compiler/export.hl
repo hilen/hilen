@@ -10,6 +10,7 @@ parse_tokens
 SyntaxTree
 parse_source
 parse_document
+parse_configured
 DeclarationKey
 Declarations
 Lookup
@@ -129,5 +130,6 @@ explicit_source
 explicit_code
 ExplicitCode
 check_tests
+test_name
 generate_project
 generate_build

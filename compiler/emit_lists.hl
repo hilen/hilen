@@ -7,7 +7,7 @@ CEmitter {
 
     sort_copy(element: I64) {
         item = type_name(element)
-        source += "static HILEN_CALL void h_sort_copy{element}(void *ptr, const hilen_type *inner) \{\n"
+        source += "static inline HILEN_CALL void h_sort_copy{element}(void *ptr, const hilen_type *inner) \{\n"
         copy_member(element, "*({item}*)ptr")
         source += "}\n\n"
     }
@@ -34,7 +34,7 @@ CEmitter {
                 }
             }
         }
-        source += "static HILEN_CALL int32_t h_less{element}(const void *left, const void *right) \{\n    return {less};\n}\n\n"
+        source += "static inline HILEN_CALL int32_t h_less{element}(const void *left, const void *right) \{\n    return {less};\n}\n\n"
     }
 
     sorted_array(id: I64, element: I64, base: Text, callback: Text) {
@@ -75,7 +75,7 @@ CEmitter {
         for i = 1..expr.args.count {
             arg = expr.args[i]
             value(arg)?
-            hold(arg, name == "insert" and i == 2)
+            hold(arg, name == "insert" and (i == 2 or element < 0))
         }
         source += line
         items = "(({item}*){base}->data)"
@@ -91,12 +91,20 @@ CEmitter {
             if owning.contains(key) {
                 source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) {helper("drop", key)}((({pair_name(owner)}*){base}->data)[h_i].key);\n"
             }
-            source += "    {base}->count = 0;\n"
+            mapped = program.types[owner].mapped
+            if owning.contains(mapped) {
+                source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) {helper("drop", mapped)}((({pair_name(owner)}*){base}->data)[h_i].value);\n"
+            }
+            source += "    hl_free({base}->owner);\n    {base}->owner = NULL;\n    {base}->count = 0;\n"
         } else if name == "reversed" {
             source += "    Array *t{id} = {helper("copy", owner)}({base});\n"
             source += "    for (int64_t h_i = 0; h_i < t{id}->count / 2; h_i++) \{\n"
             source += "        {item} *h_data = t{id}->data; int64_t h_j = t{id}->count - 1 - h_i;\n"
             source += "        {item} h_tmp = h_data[h_i]; h_data[h_i] = h_data[h_j]; h_data[h_j] = h_tmp;\n    }\n"
+        } else if name == "capacity" {
+            source += "    int64_t t{id} = {base}->capacity;\n"
+        } else if name == "shrink_to_fit" {
+            source += "    if ({base}->capacity > {base}->count) Array_resize({base}, {base}->count, sizeof({item}));\n"
         } else if name == "reserve" {
             source += "    h_reserve({base}, t{expr.args[1]}, sizeof({item}));\n"
         } else if name == "pop" and element == BYTE_TYPE {
@@ -108,6 +116,14 @@ CEmitter {
             source += "        t{id}.f{field} = {items}[{base}->count];\n    }\n"
         } else if name == "pop" {
             array_option(id, expr.ty, "{base}->count > 0", "{items}[--{base}->count]")
+        } else if name == "cursor_item" {
+            at = "t{expr.args[1]}"
+            found = "{at} >= 0 && {at} < {base}->count"
+            array_option(id, expr.ty, found, "{items}[{at}]")
+            if owning.contains(element) {
+                field = program.types[expr.ty].payloads[0][0]
+                source += "    if ({found}) {helper("retain", element)}(t{id}.f{field});\n"
+            }
         } else if name == "first" or name == "last" {
             at = if name == "first" {
                 "0"
@@ -133,10 +149,27 @@ CEmitter {
         } else if name == "join" {
             separator = "t{expr.args[1]}"
             source += "    Text t{id} = Array_join({base}, h_view({separator}));\n"
-        } else if name == "slice" {
+        } else if name == "swap" {
+            first = "t{expr.args[1]}"
+            second = "t{expr.args[2]}"
+            source += "    h_check_index({first}, {base}->count);\n    h_check_index({second}, {base}->count);\n"
+            source += "    \{ {item} h_tmp = {items}[{first}]; {items}[{first}] = {items}[{second}]; {items}[{second}] = h_tmp; }\n"
+        } else if name == "slice" or name == "cursor_view" {
             first = "t{expr.args[1]}"
             last = "t{expr.args[2]}"
             source += "    Array *t{id} = h_Array_slice_view({base}, {first}, {last}, sizeof({item}));\n"
+        } else if name == "insert" and element < 0 {
+            key = "t{expr.args[1]}"
+            fresh = "t{expr.args[2]}"
+            pair = pair_name(owner)
+            source += "    {pair} *found{id} = {helper("find", owner)}({base}, {key});\n"
+            source += "    {type_name(expr.ty)} t{id} = \{{empty_option(expr.ty)}};\n    if (found{id}) \{\n"
+            source += "        {set_some(expr.ty, "t{id}", "found{id}->value")}\n"
+            if owning.contains(program.types[owner].key) {
+                source += "        {helper("drop", program.types[owner].key)}({key});\n"
+            }
+            source += "        found{id}->value = {fresh};\n    } else \{\n"
+            source += "        h_append({base}, &({pair})\{.key = {key}, .value = {fresh}}, sizeof({pair}));\n    }\n"
         } else if name == "insert" {
             at = "t{expr.args[1]}"
             fresh = "t{expr.args[2]}"
@@ -145,7 +178,9 @@ CEmitter {
         } else if name == "remove" {
             at = "t{expr.args[1]}"
             source += "    h_check_index({at}, {base}->count);\n"
-            if owning.contains(element) {
+            if expr.ty != UNIT_TYPE {
+                source += "    {item} t{id} = {items}[{at}];\n"
+            } else if owning.contains(element) {
                 source += "    {helper("drop", element)}({items}[{at}]);\n"
             }
             source += "    Array_remove_at({base}, {at}, sizeof({item}));\n"

@@ -1,0 +1,23 @@
+typedef struct Array {@array@} Array;
+
+@signature@
+    /*@ requires [?f]a->data |-> ?p &*& [f]a->count |-> ?n &*&
+        [?g]b->data |-> ?q &*& [g]b->count |-> ?m &*&
+        [?r]integers_(p, 1, false, n, ?xs) &*& [?s]integers_(q, 1, false, m, ?ys) &*&
+        (n == 0 || has_type(p, &typeid(uint8_t))) &*& (m == 0 || has_type(q, &typeid(uint8_t))); @*/
+    /*@ ensures [f]a->data |-> p &*& [f]a->count |-> n &*&
+        [g]b->data |-> q &*& [g]b->count |-> m &*&
+        [r]integers_(p, 1, false, n, xs) &*& [s]integers_(q, 1, false, m, ys) &*&
+        result == (xs == ys); @*/
+{
+@start@
+        /*@ invariant [f]a->data |-> p &*& [f]a->count |-> n &*&
+            [g]b->data |-> q &*& [g]b->count |-> m &*&
+            [r]integers_(p, 1, false, n, xs) &*& [s]integers_(q, 1, false, m, ys) &*&
+            0 <= i &*& i <= n &*& (xs == ys) == (drop(i, xs) == drop(i, ys)); @*/
+        //@ decreases n - i;
+    {
+        //@ drop_n_plus_one(i, xs);
+        //@ drop_n_plus_one(i, ys);
+@end@
+}

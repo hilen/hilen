@@ -1,0 +1,151 @@
+test named_targets_share_sources_and_keep_separate_builds {
+    runs = project_steps([
+            `app/hilen.toml`: `[package]
+            name = "app"
+            [targets]
+            first = "first.hl"
+            second = "src/bin/second.hl"
+            broken = "src/broken.hl"
+            `
+            `app/first.hl`: `main { print(double(value())) }
+            value -> I64 = 2
+            test first_only { expect(value() == 2) }
+            `
+            `app/src/bin/second.hl`: `main { print(double(value())) }
+            value -> I64 = 3
+            test second_only { expect(value() == 3) }
+            `
+            `app/src/broken.hl`: `main {`
+            `app/src/math.hl`: `double I64 = a * 2`
+            `app/shared.hl`: `test shared { expect(double(2) == 4) }`
+        ], [
+            ProjectStep.Invoke(["--bin" "first" "app"])
+            ProjectStep.CheckFile("app/target/first")
+            ProjectStep.Invoke(["run" "--bin" "second" "app"])
+            ProjectStep.CheckFile("app/target/second")
+            ProjectStep.Write("app/src/bin/second.hl" "main \{")
+            ProjectStep.Invoke(["run" "--bin" "first" "app"])
+            ProjectStep.Invoke(["test" "app" "--bin" "first" "--list"])
+            ProjectStep.Invoke(["c" "--bin" "first" "--ownership" "app"])
+            ProjectStep.Invoke(["run" "--bin" "broken" "app"])
+    ])!
+    for i = 0..5 { expect(runs[i].code == 0) }
+    expect(runs[1].output == "6\n")
+    expect(runs[2].output == "4\n")
+    expect(runs[2].errors.starts_with("no change since the last build"))
+    expect(runs[3].output == "first_only\nshared\n2 tests\n")
+    expect(runs[4].output.starts_with("ownership 2\n"))
+    expect(runs[4].output.contains("end ownership\n"))
+    expect(runs[5].code != 0 and runs[5].errors.contains("app/src/broken.hl"))
+}
+
+test named_targets_accept_an_explicit_entry_outside_src {
+    runs = project_steps([
+            `app/hilen.toml`: `[package]
+            name = "app"
+            [targets]
+            tool = "tools/command.hl"
+            `
+            `app/tools/command.hl`: `main { print(message()) }`
+            `app/tools/other.hl`: `main {`
+            `app/shared.hl`: `message -> Text = "hello"`
+        ], [
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.CheckFile("app/target/tool")
+            ProjectStep.Invoke(["run" "--bin" "tool" "app"])
+    ])!
+    for run in runs {
+        expect(run.code == 0)
+        expect(run.output == "hello\n")
+    }
+}
+
+test named_targets_keep_dependency_entries_out_of_the_build {
+    runs = project_runs([
+            `lib/hilen.toml`: `[package]
+            name = "utility"
+            [targets]
+            tool = "src/tool.hl"
+            `
+            `lib/export.hl`: `double`
+            `lib/shared.hl`: `double I64 = a * 2`
+            `lib/src/tool.hl`: `main {`
+            `app/hilen.toml`: `[package]
+            name = "app"
+            [targets]
+            utility = "src/run.hl"
+            other = "src/other.hl"
+            [dependencies]
+            utility = { path = "../lib" }
+            `
+            `app/src/run.hl`: `main { print(utility.double(3)) }
+            test doubles { expect(utility.double(2) == 4) }
+            `
+            `app/src/other.hl`: `main { print(10) }`
+        ], [
+            ["run" "app/src/run.hl"]
+            ["test" "--bin" "utility" "app"]
+            ["explicit" "--bin" "utility" "app/src/run.hl"]
+    ])!
+    for run in runs { expect(run.code == 0) }
+    expect(runs[0].output == "6\n")
+    expect(runs[1].output == "ok doubles\n1 passed, 0 failed\n")
+    expect(runs[2].output.contains("double"))
+}
+
+test named_targets_reject_invalid_selection {
+    runs = project_runs([
+            `app/hilen.toml`: `[package]
+            name = "app"
+            [targets]
+            bad = "bad.hl"
+            missing = "missing.hl"
+            nested = "src/sub/main.hl"
+            `
+            `app/bad.hl`: `helper -> I64 = 2`
+            `app/shared.hl`: `main { print("shared") }`
+            `app/src/sub/hilen.toml`: `[package]
+            name = "sub"`
+            `app/src/sub/main.hl`: `main { print("nested") }`
+            `file.hl`: `main {}`
+        ], [
+            ["app"]
+            ["--bin" "unknown" "app"]
+            ["run" "--bin" "missing" "app"]
+            ["test" "app" "--bin" "bad"]
+            ["c" "--bin" "nested" "app"]
+            ["run" "--bin" "bad" "--bin" "missing" "app"]
+            ["test" "app" "--bin"]
+            ["--bin" "bad" "file.hl"]
+    ])!
+    for run in runs { expect(run.code != 0) }
+    expect(runs[0].errors.contains("choose a target with --bin"))
+    expect(runs[1].errors.contains("unknown target unknown"))
+    expect(runs[2].errors.contains("app/missing.hl"))
+    expect(runs[3].errors.contains("app/bad.hl: target bad needs a main function"))
+    expect(runs[4].errors.contains("another package"))
+    expect(runs[5].errors.contains("only one --bin"))
+    expect(runs[6].errors.contains("expected a name after --bin"))
+    expect(runs[7].errors.contains("--bin needs a project"))
+}
+
+test named_targets_reject_invalid_manifest_entries {
+    base = `[package]
+    name = "app"
+    [targets]
+    `
+    invalid = [
+        `Bad = "app.hl"`: "invalid target name"
+        `app = false`: "expected a relative .hl"
+        `app = "export.hl"`: "expected a relative .hl"
+        `app = "/outside.hl"`: "invalid target path"
+        `app = "src/../other.hl"`: "invalid target path"
+        `app = "src/a.hl"
+        other = "src/a.hl"`: "duplicate target path"
+    ]
+    for entry in invalid.keys {
+        runs = project_runs(["app/hilen.toml": base + entry], [["app"]])!
+        expect(runs[0].code != 0)
+        expect(runs[0].errors.contains(invalid[entry]))
+    }
+}

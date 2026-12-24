@@ -1,0 +1,6 @@
+main {
+    values = ["one" "two" "three" "one" "four"]
+    print(values.drain())
+    print(values.count)
+    print(values.drain())
+}

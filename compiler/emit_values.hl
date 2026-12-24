@@ -120,6 +120,20 @@ CEmitter {
             }
             if program.types[container].key >= 0 {
                 hold(index, false)
+                if expr.args.count == 3 {
+                    pair = pair_name(container)
+                    fallback = expr.args[2]
+                    source += "{line}    {pair} *pair{id} = {helper("find", container)}({base}, t{index});\n"
+                    source += "    if (!pair{id}) \{\n"
+                    value(fallback)?
+                    key = program.types[container].key
+                    if owning.contains(key) {
+                        source += "        {helper("retain", key)}(t{index});\n"
+                    }
+                    source += "        h_append({base}, &({pair})\{.key = t{index}, .value = t{fallback}}, sizeof({pair}));\n"
+                    source += "        pair{id} = &(({pair}*){base}->data)[{base}->count - 1];\n    }\n"
+                    return Ok("pair{id}->value")
+                }
                 source += "{line}    {pair_name(container)} *pair{id} = h_found({helper("find", container)}({base}, t{index}));\n"
                 return Ok("pair{id}->value")
             }
@@ -409,8 +423,13 @@ CEmitter {
             source += "{line}    {type_name(expr.ty)} t{id} = \{.data = \{{list}}};\n"
             return Ok
         }
-        if expr.target == PLACE_READ {
-            source += "{line}    {type_name(expr.ty)} t{id} = {places[id]};\n"
+        if expr.target == CURSOR_SAVED or expr.target == PLACE_READ {
+            base = if expr.target == CURSOR_SAVED {
+                place(expr.args[0])?
+            } else {
+                places[id].clone()
+            }
+            source += "{line}    {type_name(expr.ty)} t{id} = {base};\n"
             if owning.contains(expr.ty) {
                 source += "    {helper("retain", expr.ty)}(t{id});\n"
             }
@@ -435,6 +454,42 @@ CEmitter {
             source += "{line}    double t{id} = {PI};\n"
             return Ok
         }
+        if expr.kind == SyntaxKind.MethodCall and (expr.target == OPTION_TAKE or expr.target == OPTION_REPLACE) {
+            heap_writes.insert(heap_base(expr.args[0]))
+            base = place(expr.args[0])?
+            if expr.target == OPTION_REPLACE {
+                value(expr.args[1])?
+                hold(expr.args[1], true)
+            }
+            option_name = type_name(expr.ty)
+            source += "{line}    {option_name} t{id} = {base};\n"
+            if expr.target == OPTION_REPLACE {
+                source += "    {set_some(expr.ty, base, "t{expr.args[1]}")}\n"
+            } else {
+                source += "    {base} = ({option_name})\{{empty_option(expr.ty)}};\n"
+            }
+            return Ok
+        }
+        if expr.kind == SyntaxKind.MethodCall and expr.target == CURSOR_VALUE {
+            base = place(expr.args[0])?
+            owner = program.expressions[expr.args[0]].ty
+            fields = program.types[expr.ty].fields.clone()
+            data = field_path(expr.ty, fields[0])
+            back = field_path(expr.ty, fields[2])
+            source += line
+            if owner == TEXT_TYPE {
+                source += "    {type_name(expr.ty)} t{id} = \{.{data} = h_share({base}, h_view({base})), .{back} = {base}.size};\n"
+            } else {
+                item = type_name(program.types[owner].element)
+                step = field_path(expr.ty, fields[3])
+                view = "h_Array_slice_view({base}, 0, {base}->count - 1, sizeof({item}))"
+                source += "    {type_name(expr.ty)} t{id} = \{.{data} = {view}, .{back} = {base}->count, .{step} = 1};\n"
+            }
+            return Ok
+        }
+        if expr.kind == SyntaxKind.MethodCall and expr.target == INTEGER_METHOD {
+            return emit_integer(id, expr, token.value, line)
+        }
         if expr.kind == SyntaxKind.Call and expr.target == MATH_CALL {
             return emit_math(id, expr, token.value, line)
         }
@@ -444,7 +499,7 @@ CEmitter {
         if makes_task(expr) {
             return launch(id, expr, line)
         }
-        if expr.target <= HEAP_NEW and expr.target >= EXPLICIT_DROP {
+        if expr.target <= HEAP_NEW and expr.target >= WEAK_OWNER_KEY {
             return heap_value(id, expr, line)
         }
         if expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL {
@@ -757,13 +812,6 @@ CEmitter {
                     text = "__builtin_fmod(t{first}, t{second})"
                 } else if expr.ty == TEXT_TYPE {
                     text = "h_join(t{first}, t{second})"
-                } else if not program.types[program.expressions[first].ty].payloads.is_empty and expr.kind == SyntaxKind.Comparison {
-                    equal = same_key(program.expressions[first].ty, "t{first}", "t{second}")
-                    text = if token.kind == LexKind.NotEqual {
-                        "!({equal})"
-                    } else {
-                        "({equal})"
-                    }
                 } else {
                     text = comparison_test(first, second, op)
                 }

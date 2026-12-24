@@ -3,6 +3,13 @@
 _O_WRONLY = "_O_WRONLY"
 flateStream = "flateStream"
 EVP_des_ede3_cbc = "EVP_des_ede3_cbc"
+ParmVarDecl = "ParmVarDecl"
+REG_ESPACE = "REG_ESPACE"
+aND = "aND"
+
+# Protocol identifiers, ownership traces and native regex symbols.
+[default]
+extend-ignore-re = ['"ot(u)?"', '"(trak|seeked)"', 'MIGH[A-Za-z0-9+/]{60}', '\b(hl_)?(tre|TRE)(_|\.|-)']
 
 [default.extend-words]
 feld = "feld"

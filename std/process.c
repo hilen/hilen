@@ -536,7 +536,7 @@ HILEN_CALL char *hl_filter(const char *program, const char *operation, const uin
         }
         for (int i = 0; i < 2; i++) {
             if (!fds[i].revents) continue;
-            uint8_t bytes[16384];
+            uint8_t bytes[16384] = {0};
             int64_t n = hl_child_read(child, i, bytes, sizeof bytes);
             if (n == -1) goto done;
             if (!n) fds[i].fd = -1;

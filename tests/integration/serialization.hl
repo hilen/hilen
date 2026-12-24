@@ -1,0 +1,261 @@
+test serialization_across_formats {
+    freed(embed_text("../sources/serialization.hl"), `seen
+    private
+    {"firstName":"a","count":3,"key":9,"action":{"kind":"move_to","data":[1,"here"]},"id":"test","distance":400,"source":"local"}
+    firstName="a"
+    count=3
+    key=9
+    action={kind="move_to",data=[1,"here"]}
+    id="test"
+    distance=400
+    source="local"
+    {"firstName":"a","count":3,"key":9,"action":{"kind":"move_to","data":[1,"here"]},"id":"test","distance":400,"source":"local"}
+    4
+    true
+    true
+    [{"kind":"other"},{"kind":"wait"}]
+    `)
+}
+
+test serialization_properties_and_external_tags {
+    freed(`[rename_all: "kebab-case", enabled: false]
+    Event {
+        FileReady(Text) [alias: "file" "ready", rank: 7]
+        Stop
+        Missing [unknown]
+    }
+    Data<T> {
+        entry: T [rename: "item", alias: "old"]
+    }
+    main {
+        print(Event.type.properties.has("enabled"))
+        print(Event.type.properties.enabled)
+        print(Event.type.properties.has("absent"))
+        print(Event.type.cases[0].properties.rank)
+        print(Event.type.cases[2].properties.unknown)
+        print(Event.type.cases[0].aliases[1].name)
+        value = from_toml<Data<Event>>("old=\{ready='x'}")?
+        print(json(value))
+        print(toml(from_json<Data<Event>>(json(value))?))
+        print(json(from_toml<Data<Event>>("item='future'")?))
+    }`, `true
+    false
+    false
+    7
+    true
+    ready
+    {"item":{"file-ready":"x"}}
+    item={file-ready="x"}
+    {"item":"missing"}
+    `)
+}
+
+test serialization_rejects_conflicting_rules {
+    invalid = [
+        "Item \{ x: Text [explicit_null] }": "explicit_null needs an option"
+        "Item \{ x: Text? [explicit_null, skip_empty] }": "explicit_null conflicts"
+        "Item \{ x: Text? [explicit_null: 1] }": "explicit_null needs a boolean"
+        "Item \{ One [explicit_null] Two }": "explicit_null needs a field"
+        "Item \{ x: Step [flatten] }\n[tag: \"t\"] Step \{ One Two }": "flatten needs a struct"
+        "Item \{ t: Text x: Step [flatten] }\n[tag: \"t\", internal] Step \{ One Two }": "duplicate serialized name t"
+        "Item \{ x: Step [flatten] y: Text }\n[tag: \"t\", internal] Step \{ One Two(Data) }\nData \{ z: Text [alias: \"y\"] }": "duplicate serialized name y"
+        "Item \{ a: [Text: Text] [flatten] x: Step [flatten] }\n[tag: \"t\", internal] Step \{ One Two(Data) }\nData \{ b: [Text: Text] [flatten] }": "only one flattened dictionary"
+        "Item \{ x: Text [alias: \"y\"] y: Text }": "duplicate serialized name"
+        "Item \{ x: Text [skip, skip_serializing] }": "conflicting skip rules"
+        "[rename_all: \"invalid\"] Item \{ x: Text }": "unsupported rename_all"
+        "Item \{ x: Text [rename: 7] }": "rename needs a name"
+        "Item \{ x: Text [flatten, alias: \"a\"] }": "flatten conflicts"
+        "Item \{ x: Text [flatten] }": "flatten needs a struct"
+        "Item \{ extra: [I64: Text] [flatten] }": "flatten needs text dictionary keys"
+        "Item \{ a: [Text: Text] [flatten] b: [Text: I64] [flatten] }": "only one flattened dictionary"
+        "Item \{ x: Text nested: Child [flatten] }\nChild \{ x: Text }": "duplicate serialized name"
+        "Item \{ One [unknown] Two [unknown] }": "unknown needs a single case"
+        "[tag: \"t\", content: \"t\"] Item \{ One Two }": "different names"
+        "[internal] Item \{ One }": "internal needs a tag"
+        "[tag: \"t\", internal, content: \"data\"] Item \{ One }": "internal needs a tag"
+        "[tag: \"t\", internal: 1] Item \{ One }": "internal needs a boolean"
+        "[tag: \"t\", internal] Item \{ One(Text) }": "internal needs one struct"
+        "[tag: \"t\", internal] Item \{ One(Child Child) }\nChild \{ x: Text }": "internal needs one struct"
+        "[tag: \"t\", internal] Item \{ One(Child) }\nChild \{ t: Text }": "duplicate serialized name t"
+        "[tag: \"t\", internal] Item \{ One(Child) }\nChild \{ x: Text [alias: \"t\"] }": "duplicate serialized name t"
+        "[tag: \"t\", internal] Item \{ One(Child) }\n[transparent] Child \{ x: Text }": "internal needs one struct"
+        "[transparent] Item \{ x: Text y: Text }": "transparent needs a single field"
+    ]
+    for code in invalid.keys {
+        runs = project_runs(["invalid.hl": code.clone()], [["test" "invalid.hl"]])!
+        expect(runs[0].code != 0)
+        expect(runs[0].errors.contains(invalid[code]))
+    }
+}
+
+test serialization_rejects_malformed_input {
+    freed(`[tag: "type"]
+    Command { Set(Text I64) End Unknown [unknown] }
+    Data { name: Text [alias: "old"] }
+    main {
+        print(from_json<Data>("\{\"old\":\"a\",\"name\":\"b\"}"))
+        print(from_toml<Data>("old='a'\nname='b'"))
+        print(from_json<Command>("\{\"type\":\"Set\",\"content\":[1]}"))
+        print(from_toml<Command>("type='Set'"))
+        print(from_json<Command>("\{\"type\":\"End\",\"content\":5}"))
+        print(from_toml<Command>("content=5"))
+        print(from_json<Data>("\{\"name\":\"a\"} true"))
+    }`, `Err("duplicate field name")
+    Err("duplicate field name")
+    Err("wrong payload size for Set")
+    Err("missing payload for Set")
+    Err("unexpected payload for End")
+    Err("missing tag type")
+    Err("expected the end of the text")
+    `)
+}
+
+test serialization_custom_format {
+    freed(`import std.serialization
+
+    Profile {
+        first_name: Text [rename: "first", alias: "given"]
+        last_name: Text = "" [skip_empty]
+    }
+
+    Columns {
+        keys: [Text] = []
+        values: [Text] = []
+    }
+
+    Columns {
+        field_name(name: Text, explicit: Bool) = name.clone()
+        open_record {}
+        close_record {}
+        key Text { keys.append(a.clone()) }
+        write Text { values.append(a.clone()) }
+
+        members(index: I64) -> Result<[Text: I64]> {
+            entries: [Text: I64] = [:]
+            for i = 0..keys.count {
+                entries[keys[i].clone()] = i
+            }
+            Ok(entries)
+        }
+
+        read(index: I64) -> Result<Text> = Ok(values[index].clone())
+    }
+
+    main {
+        input = Columns { keys: ["given"] values: ["Ada"] }
+        user: Profile = wire_decode<Columns, Profile>(input, 0)?
+        output = Columns {}
+        wire_encode(output, user)
+        print(output.keys.join(","))
+        print(output.values.join(","))
+    }`, "first\nAda\n")
+}
+
+test serialization_flattened_dictionary {
+    freed(`Profile {
+        details: Details [flatten]
+        first_name: Text [alias: "given"]
+        internal: Text = "" [skip]
+    }
+    Details {
+        extra: [Text: I64] [flatten]
+        title: Text [rename: "role"]
+    }
+    main {
+        user = from_json<Profile>("\{\"given\":\"Ada\",\"role\":\"owner\",\"internal\":\"ignored\",\"n\":7}")?
+        print(user.details.extra.count)
+        print(user.details.extra["n"])
+        print(toml(user))
+        other = from_toml<Profile>("first-name='Jo'\nrole='reader'\nx=9")?
+        other.details.extra["role"] = 1
+        other.details.extra["given"] = 2
+        print(json(other))
+        print(from_json<Profile>("\{\"first_name\":\"x\",\"role\":\"x\",\"x\":false}"))
+    }`, `1
+    7
+    n=7
+    role="owner"
+    first-name="Ada"
+    {"x":9,"role":"reader","first_name":"Jo"}
+    Err("1:1: expected a number, found \"f\"")
+    `)
+}
+
+test serialization_internal_tags {
+    freed(embed_text("../sources/internal_tags.hl"), `{"type":"terminal_resize","stream":18446744073709551615,"rows":3,"cols":3}
+    {"type":"terminal_resize","stream":18446744073709551615,"rows":3,"cols":3}
+    {"type":"terminal_resize","stream":4,"rows":5,"cols":3,"note":"x"}
+    {"type":"terminal_resize","stream":7,"rows":4,"cols":3}
+    {"type":"unknown"}
+    {"type":"ping"}
+    [{"stage":"writing"},{"stage":"clearing","from":"x"},{"stage":"clearing"},{"stage":"failed","error":"x"}]
+    {"type":"Send","content":"x"}
+    Err("missing key rows")
+    Err("duplicate field type")
+    Err("missing tag type")
+    Err("unknown case bad of Handoff")
+    `)
+}
+
+test serialization_flattened_steps_and_nullable_fields {
+    freed(embed_text("../sources/wire_formats.hl"), `{"config_dir":"/h/.claude-my-2","step":"start"}
+    {"config_dir":"/h/.claude-my-2","step":"code","code":"abc#def"}
+    {"config_dir":"/h/.claude-my-2","step":"cancel"}
+    {"config_dir":"/h/.claude-my-2","step":"read"}
+    {"state":"waiting","url":"x","local_url":null}
+    {"state":"waiting","url":"x","local_url":null}
+    {"state":"waiting","url":"x","local_url":"y"}
+    {"visible":null}
+    {"visible":0,"hidden":""}
+    {"n":3,"config_dir":"x","step":"code","code":"ok"}
+    Err("missing tag step")
+    Err("missing key code")
+    Err("unknown case bad of LoginStep")
+    Err("duplicate field step")
+    `)
+}
+
+test serialization_internal_reader_without_flatten {
+    freed(`import std.serialization
+    import std.json
+
+    [tag: "kind", internal]
+    Action { Send(Message) }
+    Message { body: Text }
+    Input { value: Text }
+    Input {
+        members(index: I64) -> Result<[Text: I64]> = Ok(["kind": 0 "body": 1])
+        read(index: I64) -> Result<Text> {
+            if index == 0 {
+                return Ok("Send")
+            }
+            Ok(value.clone())
+        }
+        record(fields: [Text: I64]) -> Result<Message> = Ok(Message { body: read(fields["body"])? })
+    }
+    main {
+        input = Input { value: "hi" }
+        print(json(wire_decode<Input, Action>(input, 0)?))
+    }`, `{"kind":"Send","body":"hi"}
+    `)
+}
+
+test serialization_flattened_cases_share_payload_names {
+    freed(`[tag: "kind", internal]
+    Event { First(Data) Second(Data) Unknown [unknown] }
+    Data {
+        value: Text
+        extra: [Text: I64] [flatten]
+    }
+    Row {
+        event: Event [flatten]
+        label: Text [alias: "title"]
+    }
+    main {
+        row = from_json<Row>("\{\"title\":\"a\",\"value\":\"b\",\"n\":1,\"kind\":\"Second\"}")?
+        print(json(row))
+        print(json(from_json<Row>("\{\"kind\":\"future\",\"label\":\"c\"}")?))
+    }`, `{"kind":"Second","value":"b","n":1,"label":"a"}
+    {"kind":"Unknown","label":"c"}
+    `)
+}

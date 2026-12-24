@@ -172,7 +172,7 @@ Analysis {
 
     sort_helper(id: I64, tools: Tools) -> Result {
         node = unit.nodes[id].clone()
-        head = "static HILEN_CALL int32_t {function}(const void *left, const void *right)"
+        head = "static inline HILEN_CALL int32_t {function}(const void *left, const void *right)"
         if unit.line(id) == "{head} \{ return *(int64_t*)left < *(int64_t*)right; }" {
             program = annotate(unit.source, read_file("{ROOT}/sort-number.vf")?, "LESS", head)?
             program = program.replace("return *(int64_t*)left < *(int64_t*)right;", "int64_t first = *(int64_t*)left;\n    return first < *(int64_t*)right;")
@@ -180,8 +180,8 @@ Analysis {
             scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
             return scan.leaf(unit, id, "number ordering", [])
         }
-        head = "static HILEN_CALL void {function}(void *ptr, const hilen_type *inner)"
-        copy = groups(unit.line(id), `static HILEN_CALL void h_sort_copy[0-9]+\(void \*ptr, const hilen_type \*inner\) \{ \*\(([[:alnum:]_]+)\*\)ptr = h_copy_([[:alnum:]_]+)\(\*\(([[:alnum:]_]+)\*\)ptr\); \}`)?
+        head = "static inline HILEN_CALL void {function}(void *ptr, const hilen_type *inner)"
+        copy = groups(unit.line(id), `static inline HILEN_CALL void h_sort_copy[0-9]+\(void \*ptr, const hilen_type \*inner\) \{ \*\(([[:alnum:]_]+)\*\)ptr = h_copy_([[:alnum:]_]+)\(\*\(([[:alnum:]_]+)\*\)ptr\); \}`)?
         if not copy.is_empty and copy[1] == copy[2] and copy[1] == copy[3] and unit.records.contains(copy[1]) {
             ty = copy[1]
             if not proof.copies.any(a.function == "clone_{ty}") {

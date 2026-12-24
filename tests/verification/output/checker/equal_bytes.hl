@@ -1,0 +1,24 @@
+import std.file
+
+Trial {
+    verify_equal_bytes -> Result {
+        source = tools.generate("tests/verification/output/equal_bytes.hl")?
+        heads = source.lines.filter(a.starts_with("static bool h_equal_") and a.ends_with(" \{"))
+        if heads.count != 1 {
+            return Err("expected one array comparison")
+        }
+        head = heads[0]
+        body = between(source, "{head}\n", "\n}\n")?
+        parts = body.split("i++) \{\n")
+        if parts.count != 2 {
+            return Err("expected one array comparison loop")
+        }
+        template = read_file("{ROOT}/equal-bytes.vf")?.replace("@array@", array_fields(tools.directory)?)
+        proof = template.replace("@signature@", head.part(0, head.size - 3)).replace("@start@", parts[0] + "i++)").replace("@end@", parts[1])
+        name = head.split("(")[0].split(" ").last!
+        record = tools.prove_function(name, "equal-bytes", tools.scalar_template? + proof)?
+        reject_proof("equal-bytes", record, "left[i] == right[i]", "left[i] == left[i]", "Cannot prove")?
+        print(record.layouts.join(" "))
+        Ok
+    }
+}

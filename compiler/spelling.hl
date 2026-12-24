@@ -129,7 +129,7 @@ CEmitter {
             return "h_{kind}_{small_letters(item.family)}"
         }
         if kind == "retain" {
-            if item.family == "Heap" {
+            if item.family == "Heap" or item.family == "Shared" {
                 return "h_retain_heap"
             }
             if item.element >= 0 or item.key >= 0 {

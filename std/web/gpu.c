@@ -3,7 +3,7 @@
 typedef void *HlDevice;
 typedef void *HlPipeline;
 
-static thread_local char error[512];
+static thread_local char error[512] = {0};
 
 #define GPU(name) __attribute__((import_module("hilen_gpu"), import_name(#name)))
 GPU(request) HlDevice browser_request(char *);

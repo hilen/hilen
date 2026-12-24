@@ -55,6 +55,9 @@ ProgramType {
 }
 
 ProgramLocal {
+    borrow_node: I64 = -1
+    read_only_borrow: Bool = false
+    mutable_item: Bool = false
     c_ref: Bool = false
     c_take: Bool = false
     c_write: Bool = false
@@ -67,6 +70,8 @@ ProgramLocal {
 }
 
 ProgramFunction {
+    borrow_node: I64 = -1
+    borrow_result: Bool = false
     extension_owner: Text = ""
     static_owner: I64 = -1
     deferred: Bool = false

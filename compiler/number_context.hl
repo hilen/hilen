@@ -89,7 +89,7 @@ Resolver {
     }
 
     check_loop_write(index: I64, slot: I64) -> Result {
-        if slot < 0 {
+        if slot < 0 or program.locals[slot].mutable_item {
             return Ok
         }
         site = program.locals[slot].site

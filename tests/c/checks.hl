@@ -133,8 +133,76 @@ prepare_libraries(compiler: Text, root: Text) -> Result {
     copy_project("tests/sources/portable", join_path(root, "tests/sources/portable"))
 }
 
+fixture_source(root: Text, file: Text) -> Result<Text> {
+    parent = parent_folder(file)
+    if parent.starts_with("tests/sources/wayland/generated-") {
+        side = file_name(parent).split("-").last!
+        folder = join_path(root, "protocol-{side}")
+        copy_project(parent, folder.clone())?
+        data = capture("pkg-config", ["--variable=pkgdatadir" "wayland-scanner"])?
+        if data.code != 0 {
+            return Err(data.errors)
+        }
+        generated = capture("tools/wayland/target/wayland_bindings", ["{data.output.trim}/wayland.xml" side.clone() "wayland-{side}.h" "{folder}/protocol.hl"])?
+        if generated.code != 0 {
+            return Err(generated.errors)
+        }
+        return Ok(folder)
+    }
+    libs: [Text] = []
+    if parent == "tests/sources/crypto" {
+        libs = ["crypto" "jwt" "otp"]
+    } else if parent == "tests/sources/format_checks" {
+        libs = ["archive" "diff" "formats" "html" "pdf" "plist"]
+    } else if parent == "tests/sources/database/login" or parent == "tests/sources/database/persistence" {
+        libs = ["db" "sqlite" "postgres"]
+    } else if parent == "tests/sources/graphics" {
+        if file_name(file) == "roundtrip.hl" or file_name(file) == "geometry.hl" {
+            libs = ["gm"]
+            if file_name(file) == "roundtrip.hl" {
+                libs.append("relay")
+            }
+        } else {
+            libs = ["gm" "window" "gpu" "ui"]
+        }
+    } else {
+        return resolve_path(file)
+    }
+    folder = join_path(root, file)
+    make_folder(folder)?
+    copy_file(file, join_path(folder, "main.hl"))?
+    if file == "tests/sources/graphics/typing.hl" {
+        for font in ["Roboto.ttf" "NotoSansThai.ttf" "DroidSansMono.ttf"] {
+            copy_file("../ui/tests/ports/{font}", join_path(folder, font.clone()))?
+        }
+    }
+    manifest = "[package]\nname = 'fixture'\n[dependencies]\n"
+    for lib in libs {
+        if lib == "window" or lib == "gpu" {
+            manifest += "{lib} = '0.3.0'\n"
+        } else {
+            directory = if lib == "relay" {
+                join_path(root, "relay")
+            } else if lib == "ui" {
+                "../ui"
+            } else if lib == "gm" {
+                "../libs/gm"
+            } else {
+                "libraries/{lib}"
+            }
+            manifest += "{lib} = \{ path = '{resolve_path(directory)?}' }\n"
+        }
+    }
+    write_file(join_path(folder, "hilen.toml"), manifest)?
+    Ok(folder)
+}
+
 check_generated(compiler: Text, root: Text, kind: Check) -> Result {
     prepare_libraries(compiler, root.clone())?
+    relay = join_path(root, "relay")
+    copy_project("tests/sources/graphics/relay", relay.clone())?
+    gm = resolve_path("../libs/gm")?
+    write_file(join_path(relay, "hilen.toml"), "[package]\nname = 'relay'\n[dependencies]\ngm = \{ path = '{gm}' }\n")?
     files: [Text] = []
     folders = ["tests/sources" "examples"]
     if kind != Check.Values {
@@ -143,12 +211,14 @@ check_generated(compiler: Text, root: Text, kind: Check) -> Result {
     for folder in folders {
         for file in files_in(folder.clone(), ["hl"])? {
             parent = parent_folder(file)
-            if file.starts_with("tests/sources/debug_library/") or parent == "tests/sources/pipeline" or parent == "tests/sources/service" {
+            if parent == "tests/sources/graphics/relay" {
+                files.append(join_path(relay, file_name(file)))
+            } else if file.starts_with("tests/sources/debug_library/") or parent == "tests/sources/pipeline" or parent == "tests/sources/service" {
                 files.append(join_path(root, "target/portable-test/{file_name(parent)}/{file_name(file)}"))
             } else if file.starts_with("tests/sources/portable/") {
                 files.append(join_path(root, file.clone()))
             } else if parent_folder(file) != "examples/libraries/gm" {
-                files.append(resolve_path(file)?)
+                files.append(fixture_source(root, file)?)
             }
         }
     }
@@ -163,7 +233,8 @@ check_generated(compiler: Text, root: Text, kind: Check) -> Result {
                 "XDG_CACHE_HOME": root.clone()
         ])?
         if output.code != 0 {
-            return Err("{file}: {output.errors}")
+            failures.append("{file}: {output.errors}")
+            continue
         }
         check_file(file.clone(), output.output, kind) {
             Ok {}

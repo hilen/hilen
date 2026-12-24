@@ -212,7 +212,7 @@ Analysis {
         if lines.count < 3 or lines.last! != "}" or node.children.count != 3 {
             return Err("unsupported reader signature")
         }
-        head = groups(lines[0], `static bool j_(value|read)([0-9]+)\(HJson \*j, ([[:alnum:]_]+|Array \*) \*out\) \{`)?
+        head = groups(lines[0], `static (inline bool j_value|bool j_read)([0-9]+)\(HJson \*j, ([[:alnum:]_]+|Array \*) \*out\) \{`)?
         if head.is_empty {
             return Err("unsupported reader header")
         }
@@ -220,7 +220,7 @@ Analysis {
         body = lines.slice(1, lines.count - 2).join("\n")
         calls: [Text] = []
         program = ""
-        if head[1] == "read" {
+        if head[1] == "bool j_read" {
             value = "j_value{head[2]}"
             if not proof.readers.any(a.function == value) or not body.contains("bool valid = {value}(j, out);") {
                 return Err("unverified reader body {value}")

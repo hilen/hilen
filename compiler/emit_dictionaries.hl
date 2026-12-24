@@ -1,5 +1,8 @@
 CEmitter {
     same_key(ty: I64, first: Text, second: Text) -> Text {
+        if program.types[ty].element >= 0 or program.types[ty].key >= 0 {
+            return "h_equal_{ty}({first}, {second})"
+        }
         if equalities.contains(ty) {
             return "same_{type_name(ty)}(&({first}), &({second}))"
         }

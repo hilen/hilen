@@ -1,0 +1,56 @@
+[rename_all: "camelCase"]
+Message {
+    first_name: Text [alias: "old" "legacy"]
+    count: I64 = 3
+    secret: Text = "private" [skip]
+    note: Text?
+    extra: Detail [flatten]
+    action: Action
+    flags: [Text] [skip_empty]
+    id: Identity
+    distance: Distance = Distance { meters: 4 }
+    source: Text = "local" [skip_deserializing]
+    input: Text = "unset" [skip_serializing]
+}
+
+Detail {
+    code: I64 [rename: "key"]
+}
+
+[tag: "kind", content: "data", rename_all: "snake_case"]
+Action {
+    MoveTo(I64 Text) [alias: "move"]
+    Wait
+    Other [unknown]
+}
+
+[transparent]
+Identity { value: Text }
+
+main {
+    item = from_json<Message>("\{\"source\":\"remote\",\"input\":\"seen\",\"secret\":\"hidden\",\"old\":\"a\",\"key\":9,\"action\":\{\"kind\":\"move\",\"data\":[1,\"here\"]},\"id\":\"test\"}")?
+    print(item.input)
+    print(item.secret)
+    print(json(item))
+    print(toml(item))
+    back = from_toml<Message>(toml(item))?
+    print(json(back))
+    print(back.distance.meters)
+    print(json(from_toml<Message>(pretty_toml(item))?) == json(item))
+    print(json(from_json<Message>(pretty_json(item))?) == json(item))
+    print(json(from_json<[Action]>("[\{\"kind\":\"new\",\"data\":5},\{\"kind\":\"wait\"}]")?))
+}
+
+[custom]
+Distance { meters: I64 }
+
+Distance {
+    serialize = meters * 100
+
+    static deserialize(value: I64) -> Result<Distance> {
+        if value < 0 {
+            return Err("negative distance")
+        }
+        Ok(Distance { meters: value / 100 })
+    }
+}

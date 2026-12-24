@@ -1,0 +1,27 @@
+test combined_cursor_over_stored_borrows {
+    freed(`main {
+        word = "a" + "b"
+        words: [Borrow<Text>] = []
+        words.append(word)
+        other = ["cd"]
+        pairs = words.iter.zip(other)
+        pair = pairs.next!
+        print(pair.first)
+        print(pair.second)
+        word += "!"
+        print(word)
+    }
+    `, "ab\ncd\nab!\n")
+    for owner in ["word" "other[0]"] {
+        rejects_with(`main {
+            word = "a" + "b"
+            words: [Borrow<Text>] = []
+            words.append(word)
+            other = ["cd"]
+            pairs = words.iter.zip(other)
+            OWNER += "!"
+            print(pairs.next)
+        }
+        `.replace("OWNER", owner), "borrow")
+    }
+}

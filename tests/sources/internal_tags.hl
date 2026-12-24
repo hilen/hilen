@@ -1,0 +1,43 @@
+[tag: "type", internal, rename_all: "snake_case"]
+Request {
+    Ping
+    TerminalResize(Size) [alias: "resize"]
+    Unknown [unknown]
+}
+
+Size {
+    stream: U64
+    rows: I64 [alias: "height"]
+    cols: I64 = 3
+    more: [Text: Text] [flatten]
+}
+
+[tag: "stage", internal, rename_all: "snake_case"]
+Handoff {
+    Writing
+    Clearing(Source)
+    Failed(Failure)
+}
+
+Source { from: Text? }
+Failure { error: Text }
+
+[tag: "type"]
+Adjacent { Send(Text) }
+
+main {
+    request = from_json<Request>(`{"height":3,"type":"resize","stream":18446744073709551615}`)?
+    print(json(request))
+    print(json(from_toml<Request>(toml(request))?))
+    extra = from_json<Request>(`{"type":"terminal_resize","stream":4,"rows":5,"note":"x"}`)?
+    print(json(extra))
+    print(json(Request.TerminalResize(Size { stream: 7 rows: 4 more: ["type": "ping"] })))
+    print(json(from_json<Request>(`{"type":"future","note":7}`)?))
+    print(json(from_json<Request>(`{"type":"ping"}`)?))
+    print(json(from_json<[Handoff]>(`[{"stage":"writing"},{"stage":"clearing","from":"x"},{"stage":"clearing"},{"stage":"failed","error":"x"}]`)?))
+    print(json(Adjacent.Send("x")))
+    print(from_json<Request>(`{"type":"terminal_resize","stream":2}`))
+    print(from_json<Request>(`{"type":"ping","type":"ping"}`))
+    print(from_json<Request>(`{"other":"ping"}`))
+    print(from_json<Handoff>(`{"stage":"bad"}`))
+}

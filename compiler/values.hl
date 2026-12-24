@@ -1,3 +1,6 @@
+CURSOR_SAVED = -117
+OPTION_TAKE = -115
+OPTION_REPLACE = -116
 NATIVE_FIELD = -105
 CANCEL_SUBSCRIPTION = -103
 NATIVE_ALIVE = -104
@@ -114,7 +117,12 @@ Resolver {
                 return Ok(computed.expr)
             }
         }
-        if node.kind == SyntaxKind.TypeOf or not known.is_empty and (node.kind == SyntaxKind.Member or node.kind == SyntaxKind.MethodCall or node.kind == SyntaxKind.Index or node.kind == SyntaxKind.Variable or node.kind == SyntaxKind.Comparison) {
+        property_access = false
+        if node.kind == SyntaxKind.Member or node.kind == SyntaxKind.MethodCall {
+            base = node_at(node.parts[0])
+            property_access = base.kind == SyntaxKind.Member and name_at(node.parts[0]) == "properties" or base.kind == SyntaxKind.Index and metadata(node.parts[0]).shape == "Alias"
+        }
+        if node.kind == SyntaxKind.TypeOf or property_access or not known.is_empty and (node.kind == SyntaxKind.Member or node.kind == SyntaxKind.MethodCall or node.kind == SyntaxKind.Index or node.kind == SyntaxKind.Variable or node.kind == SyntaxKind.Comparison) {
             reflected = reflected_value(index)?
             if reflected >= 0 {
                 return Ok(reflected)
@@ -171,7 +179,7 @@ Resolver {
                 base_node = node_at(node.parts[0])
                 if base_node.kind == SyntaxKind.Variable {
                     family = name_at(node.parts[0])
-                    if family == "Heap" or family == "Weak" {
+                    if family == "Heap" or family == "Shared" or family == "Weak" {
                         return heap_constructor(index, family, expected)
                     }
                 }
@@ -180,7 +188,10 @@ Resolver {
                 }
                 owner = NO_INDEX
                 if base_node.kind == SyntaxKind.Variable {
-                    owner = imported(node.parts[0], 0, NO_INDEX)?
+                    owner = bound_type(name_at(node.parts[0]))
+                    if owner < 0 {
+                        owner = imported(node.parts[0], 0, NO_INDEX)?
+                    }
                 }
                 qualifier = NO_INDEX
                 if base_node.kind == SyntaxKind.Member {
@@ -196,7 +207,10 @@ Resolver {
                     }
                 }
                 if owner >= 0 {
-                    if owner == TEXT_TYPE and name == "from_bytes" and node.kind == SyntaxKind.MethodCall {
+                    if integer_type(owner) and (name == "from_be_bytes" or name == "from_le_bytes") {
+                        return integer_bytes(index, owner)
+                    }
+                    if owner == TEXT_TYPE and (name == "from_bytes" or name == "from_bytes_lossy") and node.kind == SyntaxKind.MethodCall {
                         inputs = node_at(node.parts[2])
                         return builtin(index, name, inputs.parts)
                     }
@@ -261,7 +275,35 @@ Resolver {
                             return dynamic_call(index, callable, node.parts[2])
                         }
                     }
-                    if owner == TEXT_TYPE and (name == "hash" or name == "bytes" or name == "utf16_length" or name == "lowercase" or name == "uppercase" or name == "replace" or name == "is_letter" or name == "is_digit" or name == "is_alphanumeric" or name == "is_whitespace" or name == "characters" or name == "words" or name == "lines" or name == "trim" or name == "number" or name == "split") {
+                    if program.types[owner].family == "Result" and (name == "is_ok" or name == "is_err") {
+                        if node.kind == SyntaxKind.MethodCall and (not node_at(node.parts[1]).parts.is_empty or not node_at(node.parts[2]).parts.is_empty) {
+                            return Err(error_at(index, "{name} takes no arguments"))
+                        }
+                        variant = if name == "is_ok" {
+                            0
+                        } else {
+                            1
+                        }
+                        program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: BOOL_TYPE target: CASE_IS args: [base_id] fields: [variant] })
+                        return Ok(program.expressions.count - 1)
+                    }
+                    if name == "cursor_saved" and program.types[owner].family == "Option" and program.files[file].package == "std" and program.files[file].path == "std/operations.hl" {
+                        program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: owner target: CURSOR_SAVED args: [base_id] fields: [] })
+                        return Ok(program.expressions.count - 1)
+                    }
+                    if program.types[owner].family == "Option" and (name == "take" or name == "replace") {
+                        return exchange_option(index, base_id, name == "replace")
+                    }
+                    if name == "iter" and (owner == TEXT_TYPE or program.types[owner].element >= 0) {
+                        if node.kind == SyntaxKind.MethodCall and (not node_at(node.parts[1]).parts.is_empty or not node_at(node.parts[2]).parts.is_empty) {
+                            return Err(error_at(index, "iter takes no arguments"))
+                        }
+                        return cursor_value(index, base_id)
+                    }
+                    if integer_type(owner) and integer_method(name.clone()) {
+                        return integer_call(index, base_id, name)
+                    }
+                    if owner == TEXT_TYPE and (name == "hash" or name == "bytes" or name == "utf16_length" or name == "lowercase" or name == "uppercase" or name == "replace" or name == "repeat" or name == "split_once" or name == "rsplit_once" or name == "index_of" or name == "last_index_of" or name == "is_letter" or name == "is_digit" or name == "is_alphanumeric" or name == "is_whitespace" or name == "characters" or name == "words" or name == "lines" or name == "trim" or name == "number" or name == "split") {
                         return text_builtin(index, base_id, name)
                     }
                     target = method_id(index, owner, name.clone(), false)?
@@ -473,9 +515,13 @@ Resolver {
             }
             Variable {
                 target = lookup(name.clone(), active)
-                if target < 0 and expected >= 0 and program.types[expected].variants.contains(name.clone()) {
+                variant_type = expected
+                if target < 0 and expected < 0 and name == "Ok" and program.tests.contains(function_id) and program.functions[function_id].inferred {
+                    variant_type = wrapped(index, "Result", UNIT_TYPE, test_error_type)
+                }
+                if target < 0 and variant_type >= 0 and program.types[variant_type].variants.contains(name.clone()) {
                     node.kind = SyntaxKind.CaseValue
-                    ty = expected
+                    ty = variant_type
                     target = variant_at(index, ty)?
                     if not holds(ty, target).is_empty {
                         return Err(error_at(index, "missing case argument"))
@@ -657,7 +703,7 @@ Resolver {
                 }
             }
             Unary {
-                if token.kind == LexKind.Question and function_id >= 0 and program.functions[function_id].lambda {
+                if token.kind == LexKind.Question and function_id >= 0 and program.functions[function_id].lambda and program.token(program.functions[function_id].site).kind != LexKind.LeftBrace {
                     return Err(error_at(index, "a `?` leaves a named function, a function written in place has none"))
                 }
                 hint = NO_INDEX
@@ -770,15 +816,10 @@ Resolver {
                 if op == Operation.Ordering and a == BOOL_TYPE {
                     return Err(error_at(node.parts[0], "a number is needed here, but this is a `Bool`"))
                 }
-                if program.types[a].element >= 0 or program.types[a].key >= 0 {
-                    return Err(error_at(node.parts[0], "`{c_operator(token.kind)}` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `{program.types[a].name}`"))
-                }
                 rule = expression_rule(op, operand(a), operand(b), true, false)
-                if not program.types[a].variants.is_empty {
-                    if not program.types[a].payloads.is_empty {
-                        key_sites.append(site)
-                        key_types.append(a)
-                    }
+                if a > LAST_BUILTIN and op == Operation.Equality {
+                    check_comparison(index, a)?
+                } else if not program.types[a].variants.is_empty {
                     if op != Operation.Equality {
                         return Err(error_at(index, "enum comparison needs equality"))
                     }
@@ -919,6 +960,14 @@ Resolver {
             Index {
                 base = value(node.parts[0])?
                 owner = program.expressions[base].ty
+                if node.parts.count == 3 {
+                    if program.types[owner].mapped < 0 {
+                        return Err(error_at(index, "a default index needs a dictionary"))
+                    }
+                    if not writable_collection(base) {
+                        return Err(error_at(index, "a default index needs a writable dictionary"))
+                    }
+                }
                 method = method_id(index, owner, "operator_LeftBracket", false)?
                 if method >= 0 {
                     params = program.functions[method].params.clone()
@@ -953,6 +1002,11 @@ Resolver {
                 require_type(node.parts[1], key, actual)?
                 args.append(base)
                 args.append(offset)
+                if node.parts.count == 3 {
+                    fallback = expected_value(node.parts[2], ty)?
+                    require_type(node.parts[2], ty, program.expressions[fallback].ty)?
+                    args.append(fallback)
+                }
             }
             MethodCall {
                 if not node_at(node.parts[1]).parts.is_empty {
@@ -1001,7 +1055,7 @@ Resolver {
                     fallback = expected_value(inputs.parts[0], ty)?
                     require_type(index, ty, program.expressions[fallback].ty)?
                     args = [base fallback]
-                } else if name == "clear" and program.types[owner].family == "Set" {
+                } else if name == "clear" and program.types[owner].key >= 0 {
                     if not inputs.parts.is_empty {
                         return Err(error_at(index, "`clear` takes no value"))
                     }
@@ -1018,6 +1072,25 @@ Resolver {
                 } else if owner == TEXT_TYPE {
                     target = -10
                     ty = text_call(index, name, inputs.parts, args, base)?
+                } else if name == "insert" and program.types[owner].mapped >= 0 and program.types[owner].family != "Set" {
+                    if inputs.parts.count != 2 {
+                        return Err(error_at(index, "insert takes a key and a value"))
+                    }
+                    key = program.types[owner].key
+                    mapped = program.types[owner].mapped
+                    target = ARRAY_CHANGE
+                    ty = wrapped(index, "Option", mapped, UNIT_TYPE)
+                    args.append(base)
+                    for i = 0..2 {
+                        want = if i == 0 {
+                            key
+                        } else {
+                            mapped
+                        }
+                        arg = expected_value(inputs.parts[i], want)?
+                        require_type(inputs.parts[i], want, program.expressions[arg].ty)?
+                        args.append(arg)
+                    }
                 } else if element >= 0 and name != "append" {
                     if name == "any" or name == "all" or name == "filter" {
                         return array_callback(index, base, inputs.parts, name)
@@ -1035,7 +1108,7 @@ Resolver {
                         }
                         return array_callback(index, base, inputs.parts, name)
                     }
-                    target = if name == "insert" or name == "remove" or name == "reserve" or name == "pop" {
+                    target = if name == "insert" or name == "swap" or name == "remove" or name == "reserve" or name == "pop" or name == "shrink_to_fit" {
                         ARRAY_CHANGE
                     } else {
                         ARRAY_READ
@@ -1060,6 +1133,7 @@ Resolver {
                         }
                     } else if program.types[owner].key >= 0 and name == "remove" {
                         target = -17
+                        ty = wrapped(index, "Option", program.types[owner].mapped, UNIT_TYPE)
                         element = program.types[owner].key
                     } else if program.types[owner].key >= 0 and (name == "contains" or name == "get") {
                         element = program.types[owner].key
@@ -1123,7 +1197,7 @@ Resolver {
                 } else if key >= 0 and (name == "keys" and program.types[owner].family != "Set" or name == "values" and program.types[owner].family == "Set") {
                     target = -2
                     ty = array_type(key)
-                } else if program.types[owner].element >= 0 and (name == "set" or name == "pop" or name == "reversed" or name == "sorted" or name == "first" or name == "last") {
+                } else if program.types[owner].element >= 0 and (name == "capacity" or name == "set" or name == "pop" or name == "reversed" or name == "sorted" or name == "first" or name == "last") {
                     target = if name == "pop" {
                         ARRAY_CHANGE
                     } else {

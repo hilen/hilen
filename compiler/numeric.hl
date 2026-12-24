@@ -143,3 +143,201 @@ CEmitter {
         source += "    {ty} t{id} = {checked(expr.ty, "^", "t{left}", "t{right}")};\n"
     }
 }
+
+INTEGER_METHOD = -113
+
+integer_method(name: Text) = ["checked_add" "checked_sub" "checked_mul" "checked_div" "checked_rem"
+    "saturating_add" "saturating_sub" "saturating_mul" "saturating_div"
+    "wrapping_add" "wrapping_sub" "wrapping_mul" "wrapping_div" "wrapping_rem"
+    "div_ceil" "div_floor" "div_euclid" "rem_euclid" "swap_bytes" "to_be" "to_le"
+    "to_be_bytes" "to_le_bytes"].contains(name)
+
+Resolver {
+    integer_bytes(index: I64, owner: I64) -> Result<I64> {
+        node = node_at(index)
+        if node.kind != SyntaxKind.MethodCall or not node_at(node.parts[1]).parts.is_empty or node_at(node.parts[2]).parts.count != 1 {
+            return Err(error_at(index, "expected one byte array"))
+        }
+        part = node_at(node.parts[2]).parts[0]
+        bytes = array_type(BYTE_TYPE)
+        arg = expected_value(part, bytes)?
+        require_type(part, bytes, program.expressions[arg].ty)?
+        ty = wrapped(index, "Option", owner, UNIT_TYPE)
+        id = program.expressions.count
+        site = site_at(index)
+        program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: ty target: INTEGER_METHOD args: [arg] fields: [] })
+        Ok(id)
+    }
+
+    integer_call(index: I64, base: I64, name: Text) -> Result<I64> {
+        node = node_at(index)
+        args = [base]
+        inputs: [I64] = []
+        if node.kind == SyntaxKind.MethodCall {
+            if not node_at(node.parts[1]).parts.is_empty {
+                return Err(error_at(index, "unsupported type arguments"))
+            }
+            inputs = node_at(node.parts[2]).parts
+        }
+        unary = name == "swap_bytes" or name.starts_with("to_")
+        if unary and not inputs.is_empty or not unary and inputs.count != 1 {
+            return Err(error_at(index, "wrong argument count to {name}"))
+        }
+        ty = program.expressions[base].ty
+        if not unary {
+            arg = expected_value(inputs[0], ty)?
+            require_type(inputs[0], ty, program.expressions[arg].ty)?
+            args.append(arg)
+        }
+        if name.starts_with("checked_") {
+            ty = wrapped(index, "Option", ty, UNIT_TYPE)
+        } else if name.starts_with("to_") and name.ends_with("_bytes") {
+            ty = array_type(BYTE_TYPE)
+        }
+        id = program.expressions.count
+        site = site_at(index)
+        program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: ty target: INTEGER_METHOD args: args fields: [] })
+        Ok(id)
+    }
+}
+
+CEmitter {
+    emit_integer(id: I64, expr: ProgramExpr, name: Text, line: Text) -> Result {
+        for arg in expr.args {
+            value(arg)?
+        }
+        source += line
+        owner = program.expressions[expr.args[0]].ty
+        left = "t{expr.args[0]}"
+        if name == "from_le_bytes" or name == "from_be_bytes" {
+            hold(expr.args[0], false)
+            inner = program.locals[program.types[expr.ty].payloads[0][0]].ty
+            width = integer_spec(inner).bits / 8
+            offset = if name == "from_le_bytes" {
+                "{width - 1} - h_i"
+            } else {
+                "h_i"
+            }
+            source += "    {type_name(expr.ty)} t{id} = \{{empty_option(expr.ty)}};\n"
+            source += "    if ({left}->count == {width}) \{\n        unsigned __int128 h_bits = 0;\n"
+            source += "        for (int h_i = 0; h_i < {width}; h_i++) h_bits = (h_bits << 8) | ((uint8_t*){left}->data)[{offset}];\n"
+            source += "        {set_some(expr.ty, "t{id}", "({type_name(inner)})h_bits")}\n    }\n"
+            return Ok
+        }
+        spec = integer_spec(owner)
+        ty = type_name(owner)
+        if expr.args.count == 1 {
+            bytes = spec.bits / 8
+            if name.starts_with("to_") and name.ends_with("_bytes") {
+                source += "    Array *t{id} = h_array();\n"
+                for i = 0..bytes {
+                    shift = if name == "to_le_bytes" {
+                        i * 8
+                    } else {
+                        (bytes - 1 - i) * 8
+                    }
+                    source += "    h_append(t{id}, &(uint8_t)\{(uint8_t)((unsigned __int128){left} >> {shift})}, 1);\n"
+                }
+            } else {
+                source += "    {ty} t{id} = {left};\n"
+                if name != "swap_bytes" {
+                    order = if name == "to_be" {
+                        "__ORDER_LITTLE_ENDIAN__"
+                    } else {
+                        "__ORDER_BIG_ENDIAN__"
+                    }
+                    source += "#if __BYTE_ORDER__ == {order}\n"
+                }
+                source += "    for (int h_i = 0; h_i < {bytes}; h_i++) ((unsigned char *)&t{id})[h_i] = ((unsigned char *)&{left})[{bytes - 1} - h_i];\n"
+                if name != "swap_bytes" {
+                    source += "#endif\n"
+                }
+            }
+            return Ok
+        }
+        right = "t{expr.args[1]}"
+        low = "0"
+        high = "(({ty})-1)"
+        if spec.signed {
+            low = integer_min(owner)
+            high = "(-(({low}) + 1))"
+        }
+        check = name.starts_with("checked_")
+        clamp = name.starts_with("saturating_")
+        dest = "t{id}"
+        if check {
+            dest = "r{id}"
+            source += "    {type_name(expr.ty)} t{id} = \{{empty_option(expr.ty)}};\n"
+        }
+        source += "    {ty} {dest} = 0;\n"
+        if name.ends_with("_add") or name.ends_with("_sub") or name.ends_with("_mul") {
+            op = name.part(name.size - 3, name.size - 1).clone()
+            overflow = "__builtin_{op}_overflow({left}, {right}, &{dest})"
+            if check {
+                source += "    if (!{overflow}) \{ {set_some(expr.ty, "t{id}", dest)} }\n"
+            } else if clamp {
+                bound = high.clone()
+                if spec.signed {
+                    negative = if op == "mul" {
+                        "(({left} < 0) != ({right} < 0))"
+                    } else {
+                        "({left} < 0)"
+                    }
+                    bound = "{negative} ? {low} : {high}"
+                } else if op == "sub" {
+                    bound = "0"
+                }
+                source += "    if ({overflow}) {dest} = {bound};\n"
+            } else {
+                source += "    (void){overflow};\n"
+            }
+            return Ok
+        }
+        overflow = if spec.signed {
+            "({left} == {low} && {right} == -1)"
+        } else {
+            "false"
+        }
+        remainder = name.ends_with("_rem") or name == "rem_euclid"
+        op = if remainder {
+            "%"
+        } else {
+            "/"
+        }
+        if check {
+            source += "    if ({right} && !{overflow}) \{\n        {dest} = {left} {op} {right};\n        {set_some(expr.ty, "t{id}", dest)}\n    }\n"
+            return Ok
+        }
+        source += "    if (!{right}) h_error(\"division by zero\");\n"
+        exceptional = if remainder {
+            "{dest} = 0"
+        } else if clamp {
+            "{dest} = {high}"
+        } else if name == "wrapping_div" {
+            "{dest} = {low}"
+        } else {
+            "h_error(\"integer overflow\")"
+        }
+        source += "    if ({overflow}) \{ {exceptional}; } else \{\n        {dest} = {left} {op} {right};\n"
+        rem = "({left} % {right})"
+        if name == "div_ceil" or name == "div_floor" {
+            same = if name == "div_ceil" {
+                "=="
+            } else {
+                "!="
+            }
+            adjust = if name == "div_ceil" {
+                "++"
+            } else {
+                "--"
+            }
+            source += "        if ({rem} && (({left} < 0) {same} ({right} < 0))) {dest}{adjust};\n"
+        } else if spec.signed and name == "div_euclid" {
+            source += "        if ({rem} < 0) {dest} += {right} < 0 ? 1 : -1;\n"
+        } else if spec.signed and name == "rem_euclid" {
+            source += "        if ({dest} < 0) {dest} = {right} < 0 ? {dest} - {right} : {dest} + {right};\n"
+        }
+        source += "    }\n"
+        Ok
+    }
+}

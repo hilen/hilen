@@ -1,0 +1,294 @@
+SyntaxParser {
+    save_properties(id: I64, values: [Text: [I64]]) {
+        for key in values.keys {
+            if not key.starts_with("case:") {
+                properties["{id}:{key}"] = values[key].clone()
+            }
+        }
+    }
+
+    conditional -> Bool {
+        if peek != LexKind.LeftBracket {
+            return false
+        }
+        key = at + 1
+        if kind(key) == LexKind.Not or kind(key) == LexKind.Exclamation {
+            key++
+        }
+        if not word(key, "test") and (kind(key + 1) != LexKind.Colon or
+            not (word(key, "feature") or word(key, "arch") or word(key, "os"))) {
+            return false
+        }
+        end = at
+        while kind(end) == LexKind.LeftBracket {
+            end++
+            while kind(end) != LexKind.End and kind(end) != LexKind.RightBracket {
+                if kind(end) == LexKind.LeftBracket {
+                    return false
+                }
+                end++
+            }
+            end++
+        }
+        kind(end) != LexKind.RightBrace and kind(end) != LexKind.Dot
+    }
+
+    attributes(values: [Text: [I64]]) -> Result<Bool> {
+        need(LeftBracket)?
+        enabled = true
+        while true {
+            negative = take(Not) or take(Exclamation)
+            key = tokens[name?].value.clone()
+            condition = key == "os" or key == "arch" or key == "feature" or key == "test"
+            if negative and not condition {
+                return Err("only a build condition can be negated")
+            }
+            if key == "case" {
+                n = 1
+                while values.contains("case:{n}") {
+                    n++
+                }
+                key = "case:{n}"
+            }
+            if values.contains(key) {
+                return Err("duplicate attribute {key}")
+            }
+            ids: [I64] = []
+            matches = false
+            if take(Colon) {
+                while peek != LexKind.Comma and peek != LexKind.RightBracket {
+                    if key.starts_with("case:") {
+                        saved = enter(true)
+                        ids.append(expression?)
+                        mode = saved
+                        continue
+                    }
+                    if peek != LexKind.Ident and peek != LexKind.Text and peek != LexKind.Whole and peek != LexKind.True and peek != LexKind.False {
+                        return Err("unsupported attribute value")
+                    }
+                    if condition and key == "test" and peek != LexKind.True and peek != LexKind.False {
+                        return Err("test needs a boolean")
+                    }
+                    if condition and key != "test" and peek != LexKind.Ident and peek != LexKind.Text {
+                        return Err("expected a name for {key}")
+                    }
+                    if condition and conditions.contains("{key}:{tokens[at].value}") {
+                        matches = true
+                    }
+                    ids.append(at)
+                    at++
+                }
+                if ids.is_empty {
+                    return Err("expected an attribute value")
+                }
+            } else if key.starts_with("case:") {
+                return Err("expected a test case value")
+            } else if condition {
+                if key != "test" {
+                    return Err("expected a value for {key}")
+                }
+                matches = conditions.contains("test:true")
+            }
+            if key == "test" and ids.count > 1 {
+                return Err("test needs one boolean")
+            }
+            if condition and matches == negative {
+                enabled = false
+            }
+            if ["rename" "rename_all" "alias" "tag" "content"].contains(key) {
+                if ids.is_empty {
+                    return Err("{key} needs a name")
+                }
+                for token in ids {
+                    if (kind(token) != LexKind.Text and kind(token) != LexKind.Ident) or tokens[token].value.is_empty {
+                        return Err("{key} needs a name")
+                    }
+                }
+            }
+            if ["skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown" "transparent" "custom" "internal"].contains(key) and not ids.is_empty and kind(ids[0]) != LexKind.True and kind(ids[0]) != LexKind.False {
+                return Err("{key} needs a boolean")
+            }
+            if not condition and key != "alias" and ids.count > 1 and not key.starts_with("case:") {
+                return Err("expected one value for {key}")
+            }
+            values[key] = ids
+            if not take(Comma) {
+                break
+            }
+        }
+        need(RightBracket)?
+        Ok(enabled)
+    }
+
+    selected(items: [I64], top: Bool, active: Bool) -> Result {
+        matched = false
+        while true {
+            values: [Text: [I64]] = [:]
+            enabled = active and not matched
+            while peek == LexKind.LeftBracket and (top or conditional) {
+                if not attributes(values)? {
+                    enabled = false
+                }
+            }
+            if not values.keys.is_empty and take(LeftBrace) {
+                group_items: [I64] = []
+                while not take(RightBrace) {
+                    selected(group_items, top, enabled)?
+                }
+                if enabled and not matched {
+                    items += group_items
+                    matched = true
+                }
+                if not take(Else) {
+                    return Ok
+                }
+                if peek == LexKind.LeftBrace {
+                    at++
+                    fallback: [I64] = []
+                    while not take(RightBrace) {
+                        selected(fallback, top, active and not matched)?
+                    }
+                    if not matched {
+                        items += fallback
+                    }
+                    return Ok
+                }
+                if not conditional {
+                    return Err("expected a condition or fallback group")
+                }
+                continue
+            }
+            if top and peek == LexKind.Import and word(at + 1, "std") {
+                if kind(at + 2) != LexKind.Dot or kind(at + 3) != LexKind.Ident {
+                    return Err("expected import std.name")
+                }
+                if enabled {
+                    modules.append(at)
+                }
+                at += 4
+                if not ended {
+                    return Err("expected the end of the line")
+                }
+                return Ok
+            }
+            if top and peek == LexKind.Import and kind(at + 1) == LexKind.Ident and not capital(at + 1) {
+                return use_namespace(enabled)
+            }
+            id = if top {
+                item?
+            } else {
+                statement?
+            }
+            if enabled {
+                if nodes[id].kind == SyntaxKind.Test {
+                    return test_cases(id, values, items)
+                }
+                if values.contains("case:1") or values.contains("expect_error") or values.contains("ignore") or values.contains("timeout") {
+                    return Err("test attributes need a test")
+                }
+                if not values.keys.is_empty {
+                    save_properties(id, values)
+                }
+                if nodes[id].kind == SyntaxKind.Structure or nodes[id].kind == SyntaxKind.Enumeration {
+                    if not properties.keys.is_empty {
+                        check_wire(id)?
+                    }
+                }
+                items.append(id)
+            }
+            return Ok
+        }
+        Ok
+    }
+
+    test_cases(id: I64, values: [Text: [I64]], items: [I64]) -> Result {
+        original = nodes[id].clone()
+        params = nodes[original.parts[4]].parts.clone()
+        for key in values.keys {
+            args = values[key]
+            if key == "timeout" and (args.count != 1 or kind(args[0]) != LexKind.Whole or tokens[args[0]].whole == 0 or tokens[args[0]].whole > 4294967) {
+                return Err("timeout needs positive whole seconds")
+            }
+            if key == "ignore" and (args.count != 1 or kind(args[0]) != LexKind.Text or tokens[args[0]].value.is_empty) {
+                return Err("ignore needs a reason")
+            }
+            if key == "expect_error" and not args.is_empty {
+                return Err("expect_error is a flag")
+            }
+        }
+        if not values.contains("case:1") {
+            if not params.is_empty {
+                return Err("a test with parameters needs cases")
+            }
+            if not values.keys.is_empty {
+                save_properties(id, values)
+            }
+            items.append(id)
+            return Ok
+        }
+        n = 1
+        while values.contains("case:{n}") {
+            args = values["case:{n}"]
+            if args.count != params.count {
+                return Err("wrong test case argument count")
+            }
+            body = nodes[original.parts[3]].clone()
+            statements: [I64] = []
+            for i = 0..args.count {
+                param = nodes[params[i]].clone()
+                statements.append(node(Declare, param.token, [param.parts[0] args[i]]))
+            }
+            statements += body.parts
+            block_id = node(Block, body.token, statements)
+            parts = original.parts.clone()
+            parts[3] = block_id
+            parts[5] = n
+            instance = node(Test, original.token, parts)
+            save_properties(instance, values)
+            items.append(instance)
+            n++
+        }
+        Ok
+    }
+}
+
+Resolver {
+    property(item: Known, key: Text) -> FoldValue {
+        if item.shape == "Field" {
+            return property_at(program.locals[item.item].site, key, -1)
+        }
+        if item.shape == "Type" or item.shape == "Struct" or item.shape == "Enum" or item.shape == "Case" {
+            record = program.types[item.owner].record
+            if record >= 0 {
+                return property_at(records[record].site, key, item.variant)
+            }
+            if type_sites.contains(item.owner) {
+                return property_at(type_sites[item.owner], key, item.variant)
+            }
+        }
+        unfolded
+    }
+
+    property_at(site: SourceSite, key: Text, variant: I64) -> FoldValue {
+        tree = program.files[site.file].tree
+        id = site.node
+        if variant >= 0 {
+            id = tree.nodes[id].parts[variant + 2]
+        }
+        if not tree.properties.contains("{id}:{key}") {
+            return unfolded
+        }
+        args = tree.properties["{id}:{key}"]
+        if args.is_empty {
+            return fold_boolean(true)
+        }
+        token = tree.tokens[args[0]]
+        if token.kind == LexKind.Whole {
+            return fold_integer(I128(token.whole))
+        }
+        if token.kind == LexKind.False or token.kind == LexKind.True {
+            return fold_boolean(token.kind == LexKind.True)
+        }
+        fold_string(token.value.clone())
+    }
+}

@@ -81,6 +81,7 @@ SyntaxKind {
     Requirement
     Intersection
     UnionGroup
+    Select
 }
 
 SyntaxNode {
@@ -97,6 +98,13 @@ ParseMode {
 }
 
 SyntaxParser {
+    space: Text = ""
+    opened: [Text] = []
+    aliases: [Text: Text] = [:]
+    selections: [Text: [Text]] = [:]
+    conditions: [Text] = []
+    modules: [I64] = []
+    properties: [Text: [I64]] = [:]
     native_calls: Set<Text> = Set<Text>()
     empty_matches: Bool = false
     tokens: [Lexeme]

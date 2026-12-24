@@ -1,3 +1,4 @@
+EMPTY_VIEW = -3
 TEMPORARY_VIEW = -2
 SLICE_ERROR = "a slice is borrowed, use `.clone()` to keep or change it"
 
@@ -10,8 +11,15 @@ array_edge(p: TypedProgram, expr: ProgramExpr) -> Bool {
 }
 
 slice_call(p: TypedProgram, expr: ProgramExpr) -> Bool {
+    if expr.kind == SyntaxKind.Call and expr.target == SYSTEM_CALL {
+        name = p.token(expr.site).value
+        return name == "split_once" or name == "rsplit_once"
+    }
     if expr.kind != SyntaxKind.MethodCall {
         return false
+    }
+    if expr.target == CURSOR_VALUE {
+        return true
     }
     if expr.target == ARRAY_READ {
         return p.token(expr.site).value == "slice"
@@ -20,6 +28,427 @@ slice_call(p: TypedProgram, expr: ProgramExpr) -> Bool {
 }
 
 LifetimePlan {
+    storage_types(p: TypedProgram) {
+        changed = true
+        while changed {
+            changed = false
+            for ty = 0..p.types.count {
+                if aggregates.contains(ty) {
+                    continue
+                }
+                item = p.types[ty]
+                if aggregates.contains(item.element) or aggregates.contains(item.key) or aggregates.contains(item.mapped) {
+                    changed = aggregates.insert(ty)
+                    continue
+                }
+                for field in item.fields {
+                    slot = p.locals[field]
+                    if slot.read_only_borrow or aggregates.contains(slot.ty) {
+                        changed = aggregates.insert(ty)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    storage_input(p: TypedProgram, id: I64, file: I64, index: I64) -> Bool {
+        tree = p.files[file].tree
+        node = tree.nodes[index]
+        if node.kind == SyntaxKind.TypeName and tree.tokens[node.token].value == "Borrow" {
+            stored.insert(id)
+            return true
+        }
+        parts = node.parts.clone()
+        if node.kind == SyntaxKind.TypeName {
+            name = tree.tokens[node.token].value
+            if not ["Array" "Dictionary" "Option"].contains(name) {
+                return false
+            }
+            parts = tree.nodes[node.parts[2]].parts.clone()
+        } else if node.kind != SyntaxKind.ArrayType and node.kind != SyntaxKind.DictionaryType and node.kind != SyntaxKind.OptionalType {
+            return false
+        }
+        expr = p.expressions[id]
+        if expr.kind == SyntaxKind.Branch or expr.kind == SyntaxKind.MatchValue {
+            for at = 1..expr.args.count {
+                storage_input(p, expr.args[at], file, index);
+            }
+        } else if expr.kind == SyntaxKind.ArrayValue or expr.kind == SyntaxKind.DictionaryValue or expr.kind == SyntaxKind.CaseValue {
+            _ = containers.insert(id)
+            for at = 0..expr.args.count {
+                storage_input(p, expr.args[at], file, parts[at % parts.count]);
+            }
+        }
+        stored.insert(id)
+        true
+    }
+
+    collection_write(p: TypedProgram, target: I64, arg: I64, key: I64) {
+        local = places[target].local
+        if local < 0 or roles[local] != LocalRole.Owned {
+            return
+        }
+        slot = p.locals[local]
+        if not local_storage.contains(local) {
+            return
+        }
+        if slot.borrow_node < 0 {
+            if aggregates.contains(p.expressions[arg].ty) {
+                _ = stored.insert(arg)
+                additions[arg] = target
+            }
+            if key >= 0 and aggregates.contains(p.expressions[key].ty) {
+                _ = stored.insert(key)
+                additions[key] = target
+            }
+            writes.insert(target)
+            return
+        }
+        tree = p.files[slot.site.file].tree
+        node = tree.nodes[slot.borrow_node]
+        parts = node.parts.clone()
+        if node.kind == SyntaxKind.TypeName {
+            name = tree.tokens[node.token].value
+            if name != "Array" and name != "Dictionary" {
+                return
+            }
+            parts = tree.nodes[node.parts[2]].parts.clone()
+        } else if node.kind != SyntaxKind.ArrayType and node.kind != SyntaxKind.DictionaryType {
+            return
+        }
+        if storage_input(p, arg, slot.site.file, parts[parts.count - 1]) {
+            additions[arg] = target
+        }
+        if key >= 0 and parts.count == 2 and storage_input(p, key, slot.site.file, parts[0]) {
+            additions[key] = target
+        }
+        writes.insert(target);
+    }
+
+    check_additions(p: TypedProgram) -> Result {
+        if additions.keys.is_empty {
+            return Ok
+        }
+        scopes: [I64: I64] = [:]
+        parents: [I64: I64] = [:]
+        for block = 0..p.blocks.count {
+            for id in p.blocks[block].statements {
+                step = p.statements[id]
+                if step.kind == SyntaxKind.Declare or step.kind == SyntaxKind.Guard and step.guard_new {
+                    scopes[step.local] = block
+                }
+                target = step.destination
+                if target < 0 and not step.args.is_empty {
+                    expr = p.expressions[step.args[0]]
+                    if expr.kind == SyntaxKind.MethodCall and not expr.args.is_empty {
+                        target = expr.args[0]
+                    }
+                }
+                if writes.contains(target) and scopes.get(places[target].local).value_or(NO_INDEX) == block {
+                    write_step[target] = id
+                }
+                for child in step.blocks {
+                    parents[child] = block
+                }
+            }
+        }
+        for arg in additions.keys {
+            target = places[additions[arg]].local
+            roots: [I64] = []
+            add_roots(origins[arg], roots)
+            for root in roots {
+                owner = places[root].local
+                if roles[owner] == LocalRole.Parameter or roles[owner] == LocalRole.Receiver {
+                    continue
+                }
+                block = scopes.get(target).value_or(NO_INDEX)
+                while block >= 0 and block != scopes.get(owner).value_or(NO_INDEX) {
+                    block = parents.get(block).value_or(NO_INDEX)
+                }
+                if block < 0 or owner == target {
+                    return Err(p.problem(p.expressions[arg].site, "the collection can outlive the borrowed value"))
+                }
+            }
+        }
+        Ok
+    }
+
+    collect_returns(p: TypedProgram) {
+        storage_types(p)
+        assigned = Set<I64>()
+        for step in p.statements {
+            if step.kind == SyntaxKind.Assign and step.destination >= 0 and p.expressions[step.destination].kind == SyntaxKind.Index {
+                assigned.insert(step.destination);
+            }
+            if step.kind == SyntaxKind.Declare and (p.locals[step.local].read_only_borrow or aggregates.contains(p.locals[step.local].ty)) {
+                input = p.expressions[step.args[0]]
+                if input.kind == SyntaxKind.ArrayValue or input.kind == SyntaxKind.DictionaryValue {
+                    local_storage.insert(step.local);
+                }
+            }
+        }
+        for id = 0..p.expressions.count {
+            expr = p.expressions[id]
+            if expr.kind == SyntaxKind.Index and expr.args.count == 3 and not assigned.contains(id) and
+                p.expressions[expr.args[0]].kind == SyntaxKind.Variable {
+                collection_write(p, expr.args[0], expr.args[2], expr.args[1])
+            }
+            if expr.kind == SyntaxKind.MethodCall and (expr.target == NO_INDEX or expr.target == ARRAY_CHANGE) and
+                not expr.args.is_empty and p.expressions[expr.args[0]].kind == SyntaxKind.Variable {
+                name = p.token(expr.site).value
+                if name == "append" or name == "insert" {
+                    key = if expr.args.count == 3 and p.types[p.expressions[expr.args[0]].ty].mapped >= 0 {
+                        expr.args[1]
+                    } else {
+                        NO_INDEX
+                    }
+                    collection_write(p, expr.args[0], expr.args[expr.args.count - 1], key)
+                }
+            }
+            if not aggregates.contains(expr.ty) {
+                continue
+            }
+            if expr.kind == SyntaxKind.Literal or expr.kind == SyntaxKind.CaseValue or
+                expr.kind == SyntaxKind.ArrayValue or expr.kind == SyntaxKind.DictionaryValue {
+                _ = containers.insert(id)
+                for i = 0..expr.args.count {
+                    arg = expr.args[i]
+                    field = NO_INDEX
+                    if expr.kind == SyntaxKind.Literal {
+                        field = expr.fields[i]
+                    } else if expr.kind == SyntaxKind.CaseValue {
+                        field = p.types[expr.ty].payloads[expr.target][i]
+                    }
+                    if field >= 0 and p.locals[field].read_only_borrow {
+                        slot = p.locals[field]
+                        storage_input(p, arg, slot.site.file, slot.borrow_node);
+                    } else if aggregates.contains(p.expressions[arg].ty) {
+                        stored.insert(arg);
+                    }
+                }
+            }
+        }
+        for step in p.statements {
+            if step.kind == SyntaxKind.Declare and p.locals[step.local].read_only_borrow {
+                slot = p.locals[step.local]
+                storage_input(p, step.args[0], slot.site.file, slot.borrow_node);
+            } else if step.kind == SyntaxKind.Assign and step.destination >= 0 {
+                dest = p.expressions[step.destination]
+                if dest.kind == SyntaxKind.Index and p.expressions[dest.args[0]].kind == SyntaxKind.Variable {
+                    collection_write(p, step.destination, step.args[0], dest.args[1])
+                }
+            }
+        }
+        results: [I64: [I64]] = [:]
+        for index = 0..p.functions.count {
+            f = p.functions[index]
+            if not f.borrow_result and not aggregates.contains(f.result) or f.foreign or f.deferred {
+                continue
+            }
+            returns: [I64] = []
+            blocks = [f.body]
+            while not blocks.is_empty {
+                block = blocks.pop!
+                for statement in p.blocks[block].statements {
+                    step = p.statements[statement]
+                    blocks += step.blocks
+                    if step.kind != SyntaxKind.Leave or step.args.is_empty {
+                        continue
+                    }
+                    id = step.args[0]
+                    if f.borrow_result {
+                        storage_input(p, id, f.site.file, f.borrow_node);
+                    }
+                    returns.append(id)
+                    borrowed_returns.insert(id);
+                }
+            }
+            results[index] = returns
+            borrowed_inputs[index] = []
+        }
+        // A caller can precede its callee or forward a view through recursion.
+        changed = true
+        while changed {
+            collect_slices(p)
+            changed = false
+            for index in results.keys {
+                f = p.functions[index]
+                inputs = borrowed_inputs[index].clone()
+                for id in results[index] {
+                    roots: [I64] = []
+                    add_roots(origins[id], roots)
+                    if origins[id] == TEMPORARY_VIEW or origins[id] == NO_INDEX and f.borrow_result {
+                        if not inputs.contains(NO_INDEX) {
+                            inputs.append(NO_INDEX)
+                        }
+                    }
+                    for root in roots {
+                        place = places[root]
+                        slot = f.params.index_of(place.local).value_or(NO_INDEX)
+                        if place.through_heap {
+                            slot = NO_INDEX
+                        }
+                        if not inputs.contains(slot) {
+                            inputs.append(slot)
+                        }
+                    }
+                }
+                if inputs.count != borrowed_inputs[index].count {
+                    changed = true
+                    borrowed_inputs[index] = inputs
+                }
+            }
+        }
+        for index in results.keys {
+            if not p.functions[index].borrow_result and borrowed_inputs[index].is_empty {
+                borrowed_inputs.remove(index)
+                changed = true
+            }
+        }
+        if changed {
+            collect_slices(p)
+        }
+    }
+
+    add_roots(root: I64, roots: [I64]) {
+        if root < 0 {
+            return
+        }
+        if other_sources.contains(root) {
+            for source in other_sources[root] {
+                if not roots.contains(source) {
+                    roots.append(source)
+                }
+            }
+        } else if not roots.contains(root) {
+            roots.append(root)
+        }
+    }
+
+    combine(id: I64, inputs: [I64]) -> I64 {
+        possible: [I64] = []
+        for base in inputs {
+            root = origins[base]
+            if root == TEMPORARY_VIEW {
+                return TEMPORARY_VIEW
+            }
+            if root == NO_INDEX {
+                if places[base].local < 0 {
+                    return TEMPORARY_VIEW
+                }
+                root = base
+            }
+            add_roots(root, possible)
+        }
+        if possible.is_empty {
+            return EMPTY_VIEW
+        }
+        if possible.count == 1 {
+            return possible[0]
+        }
+        other_sources[id] = possible
+        id
+    }
+
+    check_view_returns(p: TypedProgram) -> Result {
+        check_additions(p)?
+        for index = 0..p.functions.count {
+            f = p.functions[index]
+            for param in f.params {
+                if (f.name == "operator_EqualEqual" or f.name == "operator_NotEqual") and modes[param] != AccessMode.Read {
+                    return Err(p.problem(f.site, "equality must preserve both operands"))
+                }
+                if p.locals[param].read_only_borrow and (modes[param] != AccessMode.Read or f.asynchronous or f.foreign) {
+                    return Err(p.problem(f.site, "a Borrow parameter must be read only"))
+                }
+            }
+            if not borrowed_inputs.contains(index) {
+                continue
+            }
+            if f.asynchronous or f.borrow_result and borrowed_inputs[index].is_empty or borrowed_inputs[index].contains(NO_INDEX) {
+                return Err(p.problem(f.site, "a borrowed result must be part of its parameter"))
+            }
+            for slot in borrowed_inputs[index] {
+                if modes[f.params[slot]] != AccessMode.Read {
+                    return Err(p.problem(f.site, "a borrowed result needs a read-only parameter"))
+                }
+            }
+        }
+        for step in p.statements {
+            if step.kind == SyntaxKind.Declare and p.locals[step.local].read_only_borrow {
+                id = step.args[0]
+                if views[step.local] == TEMPORARY_VIEW or places[id].through_heap {
+                    return Err(p.problem(step.site, "a Borrow local needs a named owner"))
+                }
+            }
+        }
+        for id = 0..p.expressions.count {
+            if not stored.contains(id) {
+                continue
+            }
+            if borrowed_returns.contains(id) {
+                continue
+            }
+            if origins[id] == TEMPORARY_VIEW {
+                return Err(p.problem(p.expressions[id].site, "a stored borrow needs a named owner"))
+            }
+            roots: [I64] = []
+            add_roots(origins[id], roots)
+            for root in roots {
+                if places[root].through_heap {
+                    return Err(p.problem(p.expressions[id].site, "a stored borrow cannot escape a heap"))
+                }
+            }
+        }
+        if borrowed_inputs.keys.is_empty {
+            return Ok
+        }
+        bound = Set<I64>()
+        named = Set<I64>()
+        for step in p.statements {
+            if step.kind == SyntaxKind.Declare {
+                bound.insert(step.args[0])
+                named.insert(step.local)
+            }
+        }
+        for expr in p.expressions {
+            if expr.kind == SyntaxKind.MethodCall and expr.target == -11 {
+                bound.insert(expr.args[0])
+            }
+        }
+        for id = 0..p.expressions.count {
+            expr = p.expressions[id]
+            if expr.target < 0 or expr.kind != SyntaxKind.Call and expr.kind != SyntaxKind.Lambda and expr.kind != SyntaxKind.Schedule or not borrowed_inputs.contains(expr.target) {
+                continue
+            }
+            if expr.kind != SyntaxKind.Call {
+                return Err(p.problem(expr.site, "call a function returning a borrow directly"))
+            }
+            if uses[id] != AccessMode.Read and not bound.contains(id) and not borrowed_returns.contains(id) and not stored.contains(id) {
+                return Err(p.problem(expr.site, "bind the borrowed result to a new local"))
+            }
+            for slot in borrowed_inputs[expr.target] {
+                base = expr.args[slot]
+                roots: [I64] = []
+                if origins[base] >= 0 {
+                    add_roots(origins[base], roots)
+                } else {
+                    roots.append(base)
+                }
+                for root in roots {
+                    place = places[root]
+                    local = place.local
+                    if local < 0 or place.through_heap or elements[local] >= 0 or
+                        not named.contains(local) and roles[local] != LocalRole.Parameter and roles[local] != LocalRole.Receiver {
+                        return Err(p.problem(expr.site, "a borrowed result needs a named text or collection owner"))
+                    }
+                }
+            }
+        }
+        Ok
+    }
+
     loaned_element(id: I64) -> Bool {
         place = places[id]
         place.local >= 0 and (not place.indices.is_empty or elements[place.local] >= 0)
@@ -36,19 +465,118 @@ LifetimePlan {
         name
     }
 
+    cursor_origin(p: TypedProgram, expr: ProgramExpr) -> I64 {
+        if expr.kind != SyntaxKind.Call or expr.target < 0 or expr.args.is_empty {
+            return NO_INDEX
+        }
+        method = p.functions[expr.target]
+        if method.receiver < 0 or method.site.file < 0 or p.files[method.site.file].package != "std" or
+            p.files[method.site.file].path != "std/operations.hl" {
+            return NO_INDEX
+        }
+        receiver = expr.args[0]
+        owner = p.expressions[receiver].ty
+        name = p.types[owner].name
+        if name != "TextCursor" and not name.starts_with("ArrayCursor<") and not name.starts_with("LazyCursor<") and not name.starts_with("IntoCursor<") {
+            return NO_INDEX
+        }
+        adapter = p.types[expr.ty].name.starts_with("LazyCursor<")
+        text_pull = name == "TextCursor" and method.name == "pull"
+        if adapter or text_pull or ["advance" "next" "next_back" "nth" "reverse" "skip" "take" "step_by" "collect" "any" "all" "find_map" "peek"].contains(method.name) {
+            cursor_steps.insert(receiver);
+        }
+        root = origins[receiver]
+        if not adapter {
+            if not owning[expr.ty] {
+                return NO_INDEX
+            }
+            if method.name == "peek" {
+                if places[receiver].local >= 0 and not name.starts_with("ArrayCursor<") and (root == NO_INDEX or not cursor_lends(p, owner)) {
+                    return receiver
+                }
+                return root
+            }
+            if text_pull or ["next" "next_back" "nth"].contains(method.name) and cursor_lends(p, owner) {
+                if root == NO_INDEX and places[receiver].local >= 0 and p.files[expr.site.file].package != "std" {
+                    return receiver
+                }
+                return root
+            }
+            return NO_INDEX
+        }
+        if method.name != "zip" and method.name != "chain" {
+            return root
+        }
+        right = expr.args[1]
+        second = origins[right]
+        if second == NO_INDEX and places[right].local >= 0 {
+            second = right
+        }
+        if root < 0 {
+            return second
+        }
+        if second >= 0 and root != second {
+            others = other_sources.get(root).value_or([])
+            others.append(second)
+            if other_sources.contains(second) {
+                others += other_sources[second]
+            }
+            other_sources[root] = others
+        }
+        root
+    }
+
     collect_slices(p: TypedProgram) {
+        origins = []
+        other_sources = [:]
+        for local = 0..views.count {
+            views[local] = NO_INDEX
+        }
+        projections: [I64: I64] = [:]
+        items = Set<I64>()
         bindings: [I64] = []
         for i = 0..p.expressions.count { bindings.append(NO_INDEX) }
         for step in p.statements {
-            if step.kind == SyntaxKind.Declare {
+            if step.kind == SyntaxKind.Declare or step.kind == SyntaxKind.Guard and step.guard_new {
                 bindings[step.args[0]] = step.local
+            } else if step.kind == SyntaxKind.EachLoop {
+                projections[step.local] = step.args[0]
+                if not p.locals[step.local].mutable_item {
+                    items.insert(step.local);
+                }
+            } else if step.kind == SyntaxKind.MatchValue {
+                for arm in step.bindings {
+                    for local in arm {
+                        if local >= 0 {
+                            projections[local] = step.args[0]
+                        }
+                    }
+                }
             }
         }
         for id = 0..p.expressions.count {
             expr = p.expressions[id]
-            root = NO_INDEX
+            root = cursor_origin(p, expr)
             if expr.kind == SyntaxKind.Variable {
                 root = views[expr.target]
+                if local_storage.contains(expr.target) and not writes.contains(id) and not borrowed_returns.contains(id) {
+                    roots = [id]
+                    add_roots(root, roots)
+                    other_sources[id] = roots
+                    root = id
+                }
+                subject = projections.get(expr.target).value_or(subjects[expr.target])
+                if subject >= 0 and subject < id and owning[expr.ty] and origins[subject] != NO_INDEX {
+                    root = origins[subject]
+                    views[expr.target] = root
+                }
+                if root == NO_INDEX and stored.contains(id) and items.contains(expr.target) and places[subject].local >= 0 {
+                    root = subject
+                    views[expr.target] = root
+                }
+                if root == NO_INDEX and (p.locals[expr.target].read_only_borrow or aggregates.contains(expr.ty) and roles[expr.target] != LocalRole.Owned) {
+                    root = id
+                }
             } else if expr.kind == SyntaxKind.Call and expr.target >= 0 and p.functions[expr.target].foreign and p.functions[expr.target].c_options.contains("borrow_index") {
                 for i = 0..expr.args.count {
                     if p.functions[expr.target].c_options["borrow_index"] == "{i}" {
@@ -58,6 +586,50 @@ LifetimePlan {
                         }
                     }
                 }
+            } else if expr.kind == SyntaxKind.Call and borrowed_inputs.contains(expr.target) {
+                inputs: [I64] = []
+                for slot in borrowed_inputs[expr.target] {
+                    if slot >= 0 and slot < expr.args.count {
+                        inputs.append(expr.args[slot])
+                    }
+                }
+                root = combine(id, inputs)
+            } else if containers.contains(id) {
+                inputs: [I64] = []
+                for arg in expr.args {
+                    if stored.contains(arg) {
+                        inputs.append(arg)
+                    }
+                }
+                root = combine(id, inputs)
+            } else if expr.kind == SyntaxKind.Branch or expr.kind == SyntaxKind.MatchValue {
+                inputs: [I64] = []
+                for i = 1..expr.args.count {
+                    arg = expr.args[i]
+                    if stored.contains(id) or origins[arg] != NO_INDEX and owning[expr.ty] {
+                        inputs.append(arg)
+                    }
+                }
+                if not inputs.is_empty {
+                    root = combine(id, inputs)
+                }
+            } else if expr.kind == SyntaxKind.MethodCall and expr.target == -16 and owning[expr.ty] {
+                inputs: [I64] = []
+                for arg in expr.args {
+                    if origins[arg] != NO_INDEX {
+                        inputs.append(arg)
+                    }
+                }
+                if not inputs.is_empty {
+                    root = combine(id, inputs)
+                }
+            } else if expr.kind == SyntaxKind.MethodCall and expr.target == ARRAY_MAP and owning[expr.ty] {
+                if p.token(expr.site).value == "filter" or places[expr.args[1]].local == expr.fields[0] {
+                    root = origins[expr.args[0]]
+                }
+            } else if expr.kind == SyntaxKind.MethodCall and expr.target == ARRAY_CHANGE and
+                writes.contains(expr.args[0]) and expr.ty != UNIT_TYPE {
+                root = origins[expr.args[0]]
             } else if slice_call(p, expr) {
                 base = expr.args[0]
                 root = origins[base]
@@ -68,21 +640,63 @@ LifetimePlan {
                         TEMPORARY_VIEW
                     }
                 }
-            } else if expr.kind == SyntaxKind.Index or expr.kind == SyntaxKind.Member and expr.target >= 0 or array_edge(p, expr) {
+            } else if expr.kind == SyntaxKind.Unary and (p.token(expr.site).kind == LexKind.Exclamation or p.token(expr.site).kind == LexKind.Question) {
                 root = origins[expr.args[0]]
+            } else if expr.kind == SyntaxKind.Index or expr.kind == SyntaxKind.Member and (expr.target >= 0 or expr.target == -2) or
+                array_edge(p, expr) or expr.kind == SyntaxKind.MethodCall and
+                (expr.target == -3 or expr.target == ARRAY_FIND or expr.target == ARRAY_READ and p.token(expr.site).value == "set") {
+                root = origins[expr.args[0]]
+                if expr.kind == SyntaxKind.Index and expr.args.count == 3 and writes.contains(expr.args[0]) {
+                    root = views[places[expr.args[0]].local]
+                }
+            }
+            if root == NO_INDEX and stored.contains(id) {
+                root = if places[id].local >= 0 {
+                    id
+                } else {
+                    TEMPORARY_VIEW
+                }
             }
             origins.append(root)
-            if bindings[id] >= 0 and owning[expr.ty] {
-                views[bindings[id]] = root
+            if additions.contains(id) {
+                target = additions[id]
+                owner = places[target].local
+                roots: [I64] = []
+                if views[owner] != target {
+                    previous_view[target] = views[owner]
+                }
+                add_roots(views[owner], roots)
+                add_roots(root, roots)
+                other_sources[target] = roots
+                views[owner] = target
+            }
+            local = bindings[id]
+            if local >= 0 and (owning[expr.ty] or p.locals[local].read_only_borrow or aggregates.contains(expr.ty)) {
+                views[local] = root
             }
         }
     }
 
-    slice_conflict(lent: I64, local: I64, target: I64) -> Bool {
+    slice_conflict(lent: I64, local: I64, target: I64, current: I64) -> Bool {
         source = views[lent]
+        while write_step.contains(source) and write_step[source] > current and previous_view.contains(source) {
+            source = previous_view[source]
+        }
         if source < 0 {
             return false
         }
+        if other_sources.contains(source) {
+            for other in other_sources[source] {
+                if owner_conflict(other, local, target) {
+                    return true
+                }
+            }
+            return false
+        }
+        owner_conflict(source, local, target)
+    }
+
+    owner_conflict(source: I64, local: I64, target: I64) -> Bool {
         place = places[source]
         if place.local == local {
             return target < 0 or place.overlaps(places[target])

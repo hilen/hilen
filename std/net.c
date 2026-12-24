@@ -187,7 +187,7 @@ HILEN_CALL int32_t hl_net_retry(void) {
 }
 
 HILEN_CALL int32_t hl_net_idle(int32_t fd) {
-    char byte;
+    char byte = 0;
     if (recv(fd, &byte, 1, MSG_PEEK) >= 0) return 0;
     int error = socket_error();
     return error == EAGAIN || error == EWOULDBLOCK;

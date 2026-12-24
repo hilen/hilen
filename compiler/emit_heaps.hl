@@ -113,6 +113,8 @@ CEmitter {
             source += "    HHeap *t{id} = t{arg};\n    {helper("retain", expr.ty)}(t{id});\n"
             hold(arg, false)
             return Ok
+        } else if op == WEAK_OWNER_KEY {
+            source += "    int64_t t{id} = (int64_t)(intptr_t)t{arg};\n"
         } else if op == HEAP_ALIVE {
             source += "    bool t{id} = t{arg} && t{arg}->alive;\n"
         } else if op == HEAP_GET {

@@ -1,18 +1,28 @@
-has_test(project: Project, name: Text) -> Bool {
+has_test(project: Project, name: Text) -> Result<Bool> {
+    active = project.conditions.clone()
+    active[2] = "test:true"
     for unit in project.files {
         if not unit.package.is_empty {
             continue
         }
-        for id in unit.tree.nodes[unit.tree.nodes.count - 1].parts {
-            if unit.tree.nodes[id].kind == compiler.SyntaxKind.Test and unit.tree.tokens[unit.tree.nodes[id].token].value == name {
-                return true
+        for node in unit.tree.nodes {
+            if node.kind != compiler.SyntaxKind.Test or not name.contains(unit.tree.tokens[node.token].value) {
+                continue
             }
+            tree = compiler.parse_configured(unit.tree.source.clone(), false, active.clone())?
+            for id in tree.nodes[tree.nodes.count - 1].parts {
+                if tree.nodes[id].kind == compiler.SyntaxKind.Test and compiler.test_name(tree, id) == name {
+                    return Ok(true)
+                }
+            }
+            break
         }
     }
-    false
+    Ok(false)
 }
 
 TestSelection {
+    include_ignored: Bool = false
     list: Bool = false
     build_only: Bool = false
     filter: Text = ""
@@ -27,6 +37,8 @@ run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U
     }
     indices: [I64] = []
     names: [Text] = []
+    ignored: [I64: Text] = [:]
+    limits: [I64: I64] = [:]
     for i = 0..program.tests.count {
         names.append(program.functions[program.tests[i]].name.clone())
         name = names[i]
@@ -36,15 +48,32 @@ run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U
         if not selection.filter.is_empty and not name.contains(selection.filter) {
             continue
         }
+        site = program.functions[program.tests[i]].site
+        tree = program.files[site.file].tree
+        if tree.properties.contains("{site.node}:ignore") {
+            ignored[i] = tree.tokens[tree.properties["{site.node}:ignore"][0]].value.clone()
+        }
+        if tree.properties.contains("{site.node}:timeout") {
+            limits[i] = I64(tree.tokens[tree.properties["{site.node}:timeout"][0]].whole)
+        }
         indices.append(i)
     }
     if indices.is_empty {
         return Err("no tests match {selection.exact}{selection.filter}")
     }
     if selection.list {
-        for i in indices { print(names[i]) }
+        for i in indices {
+            if ignored.contains(i) {
+                print("{names[i]} ignored: {ignored[i]}")
+            } else {
+                print(names[i])
+            }
+        }
         print("{indices.count} tests")
         return Ok(0)
+    }
+    if selection.build_only and ignored.contains(indices[0]) and not selection.include_ignored {
+        return Err("ignored test needs --include-ignored")
     }
     project.prepare_links(program)?
     generated = compiler.generate_c(program)?
@@ -64,6 +93,10 @@ run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U
     failures: [Text] = []
     for i in indices {
         name = names[i]
+        if ignored.contains(i) and not selection.include_ignored {
+            print("ignored {name}: {ignored[i]}")
+            continue
+        }
         if selection.interactive {
             status = run(cached.program, ["{i}"])?
             if status == 0 {
@@ -77,6 +110,9 @@ run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U
             passed++
         } else {
             report = "failed {name}"
+            if result.code == 124 and limits.contains(i) {
+                report += ": timeout after {limits[i]} seconds"
+            }
             for line in result.output.lines { report += "\n    {line}" }
             for line in result.errors.lines { report += "\n    {line}" }
             failures.append(report)
@@ -93,12 +129,25 @@ run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U
 test_command(words: [Text]) -> Result<U8> {
     selection = TestSelection {}
     input = ""
+    binary = ""
+    features = ""
     at = 1
     while at < words.count {
         word = words[at]
         at++
         if word == "--list" {
             selection.list = true
+        } else if word == "--include-ignored" {
+            selection.include_ignored = true
+        } else if word == "--features" {
+            if at == words.count or words[at].is_empty or not features.is_empty {
+                return Err("expected one comma-separated feature list")
+            }
+            features = words[at].clone()
+            at++
+        } else if word == "--bin" {
+            binary = binary_argument(words, at, binary)?
+            at++
         } else if word == "--build-only" {
             selection.build_only = true
         } else if word == "--filter" or word == "--test-name" {
@@ -129,7 +178,7 @@ test_command(words: [Text]) -> Result<U8> {
     if selection.build_only and (selection.list or selection.exact.is_empty) {
         return Err("--build-only needs --test-name and cannot list tests")
     }
-    project = load_project(input)?
+    project = project_with_sources(input, [:], "", "", binary, features, true)?
     project.add_readers?
     project.profiles.debug.resolve_flags?
     flags = project.profiles.debug.arguments.clone()

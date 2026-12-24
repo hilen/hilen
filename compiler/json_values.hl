@@ -141,6 +141,16 @@ Resolver {
             }
             root = program.expressions[arg].ty
         }
+        if wire_type(root) {
+            template = names.find(-4, "std.wire_{name}")
+            if template < 0 {
+                return Err(error_at(index, "missing serialization library"))
+            }
+            target = specialize(index, template, [root])?
+            id = program.expressions.count
+            program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: target args: [arg] fields: [] })
+            return Ok(id)
+        }
         types: [I64] = []
         json_types(program, root, read) {
             Err(why) { return Err(error_at(index, why)) }

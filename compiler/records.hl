@@ -50,6 +50,10 @@ Resolver {
                 depth = nested
             }
         }
+        // The adapter and its cursor form one level of a pipeline.
+        if item.record == names.find(-2, "std.LazyCursor") {
+            return depth - 1
+        }
         depth
     }
 
@@ -145,7 +149,7 @@ Resolver {
                 return Ok(i)
             }
         }
-        if specialization_depth >= 48 {
+        if specialization_depth >= MAX_SPECIALIZATION_DEPTH {
             return Err(error_at(index, "recursive type expansion"))
         }
         labels: [Text] = []
@@ -178,11 +182,15 @@ Resolver {
             fields: [I64] = []
             for i = 2..node.parts.count {
                 field = node.parts[i]
-                ty = type_at_node(node_at(field).parts[0])?
+                ty = storage_type(node_at(field).parts[0])?
                 if ty == id {
                     return Err(error_at(field, "a struct cannot hold itself, but `{head.name}` holds itself through this field"))
                 }
                 slot = local(field, ty)
+                if borrow_storage(node_at(field).parts[0])? {
+                    slot.borrow_node = node_at(field).parts[0]
+                    slot.read_only_borrow = true
+                }
                 fields.append(program.locals.count)
                 program.locals.append(slot)
             }

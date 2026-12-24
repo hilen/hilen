@@ -77,17 +77,17 @@ tools() {
     printf 'int main(void) { return 0; }\n' > "$probe/main.c"
     if [ "$(uname -s)" = Linux ]; then
         libraries=-latomic
-        if ! find_compiler >/dev/null || ! links_cxx "$(find_compiler)" || ! command -v "${HILEN_CLANG:-clang}" >/dev/null || [ ! -x /usr/bin/ar ] || ! command -v cmp >/dev/null; then
+        if ! find_compiler >/dev/null || ! links_cxx "$(find_compiler)" || ! command -v "${HILEN_CLANG:-clang}" >/dev/null || ! command -v ar >/dev/null || ! command -v cmp >/dev/null; then
             install_packages
         fi
-        [ -x /usr/bin/ar ] || fail "hilen needs /usr/bin/ar"
+        command -v ar >/dev/null || fail "hilen needs ar"
     else
         libraries=
     fi
     compiler=$(find_compiler) || fail "no C compiler knows -std=c23, install GCC 14 or newer, or on a Mac the newest Xcode command line tools"
     mkdir -p "$folder"
     ln -sfn "$compiler" "$folder/cc"
-    for name in as ld cat; do
+    for name in ar as ld cat; do
         path=$(command -v "$name") || fail "$name is missing"
         ln -sfn "$path" "$folder/$name"
     done

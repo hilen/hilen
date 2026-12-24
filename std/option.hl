@@ -4,6 +4,10 @@ Option {
 }
 
 Option {
+    take -> T? { import C }
+
+    replace(value: T) -> T? { import C }
+
     value_or T = self {
         Some(value) value
         None a

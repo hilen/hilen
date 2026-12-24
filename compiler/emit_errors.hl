@@ -12,7 +12,7 @@ CEmitter {
         cleanup(locals)
         fields = program.types[owner].payloads[1].clone()
         forced = program.token(expr.site).kind == LexKind.Exclamation
-        if expr.target == program.entry or program.tests.contains(expr.target) or program.functions[expr.target].name == "main" or forced {
+        if expr.target == program.entry or program.tests.contains(expr.target) and program.functions[expr.target].result == UNIT_TYPE or program.functions[expr.target].name == "main" or forced {
             source += "    hl_flush(HILEN_STREAM_OUTPUT);\n"
             if program.types[owner].family == "Option" or forced {
                 op = if forced {

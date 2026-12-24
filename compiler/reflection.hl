@@ -58,34 +58,19 @@ Resolver {
             return known_name(name_at(index))
         }
         if node.kind == SyntaxKind.TypeOf {
-            name = name_at(index)
-            if node.parts[0] >= 0 {
-                package = program.files[file].tree.tokens[node.parts[0]].value
-                if not program.files[file].imports.contains(package) {
-                    return Known {}
+            if node.parts[0] < 0 {
+                binding = bound_type(name_at(index))
+                if binding >= 0 {
+                    return Known { shape: "Type" owner: binding }
                 }
-                for unit in program.files {
-                    if unit.package != package or not unit.exports.contains(name.clone()) {
-                        continue
-                    }
-                    owner = names.find(0, "{package}.{name}")
+            }
+            imported(index, 0, node.parts[0]) {
+                Ok(owner) {
                     if owner >= 0 {
                         return Known { shape: "Type" owner: owner }
                     }
                 }
-                return Known {}
-            }
-            binding = bound_type(name)
-            if binding >= 0 {
-                return Known { shape: "Type" owner: binding }
-            }
-            key = scoped(name.clone())
-            ty = names.find(0, key)
-            if ty < 0 {
-                ty = names.find(0, name)
-            }
-            if ty >= 0 {
-                return Known { shape: "Type" owner: ty }
+                Err(_) { return Known {} }
             }
         }
         if node.kind == SyntaxKind.Member {
@@ -94,7 +79,13 @@ Resolver {
                 return Known {}
             }
             name = name_at(index)
-            if name == "fields" or name == "methods" or name == "cases" or name == "params" {
+            if name == "aliases" and (base.shape == "Field" or base.shape == "Case") {
+                return Known { shape: "aliases" owner: base.owner variant: base.variant item: base.item }
+            }
+            if name == "properties" {
+                return Known { shape: "Properties" owner: base.owner }
+            }
+            if name == "fields" or name == "wire_members" or name == "methods" or name == "cases" or name == "params" {
                 return Known { shape: name owner: base.owner variant: base.variant item: base.item }
             }
             if name == "type" and base.shape == "Field" {
@@ -124,7 +115,30 @@ Resolver {
             return items
         }
         owner = list.owner
-        if list.shape == "fields" or list.shape == "params" {
+        if list.shape == "wire_members" {
+            return wire_members(owner)
+        }
+        if list.shape == "aliases" {
+            site = if list.variant < 0 {
+                program.locals[list.item].site
+            } else if program.types[owner].record >= 0 {
+                records[program.types[owner].record].site
+            } else if type_sites.contains(owner) {
+                type_sites[owner]
+            } else {
+                return items
+            }
+            tree = program.files[site.file].tree
+            id = site.node
+            if list.variant >= 0 {
+                id = tree.nodes[id].parts[list.variant + 2]
+            }
+            if tree.properties.contains("{id}:alias") {
+                for token in tree.properties["{id}:alias"] {
+                    items.append(Known { shape: "Alias" owner: owner item: site.file value: token index: items.count })
+                }
+            }
+        } else if list.shape == "fields" or list.shape == "params" {
             fields = program.types[owner].fields.clone()
             if list.variant >= 0 {
                 fields = holds(owner, list.variant)
@@ -158,6 +172,9 @@ Resolver {
     }
 
     reflected_name(item: Known) -> Text {
+        if item.shape == "Alias" {
+            return program.files[item.item].tree.tokens[item.value].value.clone()
+        }
         if item.shape == "Field" {
             if item.variant >= 0 {
                 return "{item.index}"
@@ -230,6 +247,16 @@ Resolver {
         }
         if node.kind == SyntaxKind.Member or node.kind == SyntaxKind.MethodCall {
             name = name_at(index)
+            if name == "has" and node.kind == SyntaxKind.MethodCall and metadata(node.parts[0]).shape == "Properties" {
+                inputs = node_at(node.parts[2])
+                if inputs.parts.count == 1 {
+                    key = known_value(inputs.parts[0])
+                    if key.kind == FoldKind.StringValue {
+                        subject = metadata(node_at(node.parts[0]).parts[0])
+                        return fold_boolean(property(subject, key.text).kind != FoldKind.Unknown)
+                    }
+                }
+            }
             if name == "trim" or name == "starts_with" or name == "ends_with" or name == "contains" {
                 base = known_value(node.parts[0])
                 if base.kind == FoldKind.StringValue {
@@ -249,6 +276,13 @@ Resolver {
                 return unfolded
             }
             name = name_at(index)
+            if base.shape == "Properties" {
+                subject = metadata(node_at(node.parts[0]).parts[0])
+                return property(subject, name)
+            }
+            if name.starts_with("wire_") {
+                return wire_metadata(base, name)
+            }
             if name == "is_empty" {
                 return fold_boolean(reflected_items(base).is_empty)
             }

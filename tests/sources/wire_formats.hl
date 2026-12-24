@@ -1,0 +1,57 @@
+[tag: "step", internal, rename_all: "snake_case"]
+LoginStep {
+    Start
+    Code(Answer) [alias: "submit"]
+    Cancel
+    Read
+}
+
+Answer { code: Text [alias: "answer"] }
+LoginRequest {
+    config_dir: Text
+    step: LoginStep [flatten]
+}
+
+[tag: "state", internal, rename_all: "snake_case"]
+LoginState { Waiting(WaitingLogin) }
+WaitingLogin {
+    url: Text
+    local_url: Text? [explicit_null]
+}
+
+Fields {
+    visible: I64? [explicit_null]
+    hidden: Text? [explicit_null: false]
+}
+
+Envelope {
+    extra: [Text: I64] [flatten]
+    request: LoginRequest [flatten]
+}
+
+main {
+    for step in [LoginStep.Start LoginStep.Code(Answer { code: "abc#def" }) LoginStep.Cancel LoginStep.Read] {
+        request = LoginRequest { config_dir: "/h/.claude-my-2" step: step }
+        encoded = json(request)
+        print(encoded)
+        expect(json(from_json<LoginRequest>(encoded)?) == encoded)
+        expect(json(from_toml<LoginRequest>(toml(request))?) == encoded)
+    }
+    for input in [`{"state":"waiting","url":"x"}` `{"state":"waiting","url":"x","local_url":null}` `{"state":"waiting","url":"x","local_url":"y"}`] {
+        print(json(from_json<LoginState>(input)?))
+    }
+    empty = from_json<Fields>(`{"hidden":null}`)?
+    print(json(empty))
+    expect(toml(empty).is_empty)
+    expect(json(from_json<Fields>(pretty_json(empty))?) == json(empty))
+    print(json(from_json<Fields>(`{"visible":0,"hidden":""}`)?))
+    entry = from_json<Envelope>(`{"answer":"ok","config_dir":"x","step":"submit","n":3}`)?
+    expect(entry.extra.count == 1)
+    entry.extra["step"] = 4
+    entry.extra["code"] = 5
+    print(json(entry))
+    print(from_json<LoginRequest>(`{"config_dir":"x"}`))
+    print(from_json<LoginRequest>(`{"config_dir":"x","step":"code"}`))
+    print(from_json<LoginRequest>(`{"config_dir":"x","step":"bad"}`))
+    print(from_json<LoginRequest>(`{"step":"start","step":"read","config_dir":"x"}`))
+}

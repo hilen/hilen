@@ -1,0 +1,473 @@
+test lazy_cursor_unique_items {
+    freed(`Item { n: I64 }
+    main {
+        xs = [Heap.new(Item { n: 1 }) Heap.new(Item { n: 2 }) Heap.new(Item { n: 3 })]
+        read = xs.iter
+        print(read.peek!.n)
+        print(read.next!.n)
+        print(read.next_back!.n)
+        it = xs.into_iter
+        first = it.next!
+        print(first.take.n)
+        last = it.next_back!
+        print(last.take.n)
+        rest = it.collect
+        print(rest[0].n)
+    }
+    `, `1
+    1
+    3
+    1
+    3
+    2
+    `)
+}
+
+test lazy_cursor_short_circuit {
+    freed(`twice I64 {
+        print(a)
+        a * 2
+    }
+    main {
+        xs = [1 2 3 4]
+        it = xs.iter.map(twice).filter(a > 2)
+        print("ready")
+        print(it.next)
+        it.take(1)
+        print(it.collect)
+        print(xs)
+    }
+    `, `ready
+    1
+    2
+    Some(4)
+    3
+    [6]
+    [1 2 3 4]
+    `)
+}
+
+test lazy_cursor_predicates {
+    freed(`odd I64 -> I64? {
+        print(a)
+        if a % 2 == 0 {
+            return None
+        }
+        Some(a)
+    }
+    main {
+        xs = [1 2 3 4]
+        it = xs.iter.filter_map(odd)
+        print(it.nth(1))
+        stopped = xs.iter.map_while(odd)
+        print(stopped.collect)
+        print(stopped.next)
+        find = xs.iter
+        print(find.find_map(odd))
+        print(find.next)
+        mid = xs.iter.skip_while(a < 2).take_while(a < 4)
+        print(mid.collect)
+        print(mid.next)
+    }
+    `, `1
+    2
+    3
+    Some(3)
+    1
+    2
+    [1]
+    None
+    1
+    Some(1)
+    Some(2)
+    [2 3]
+    None
+    `)
+}
+
+test lazy_cursor_ranges {
+    freed(`main {
+        xs = [1 2 3 4 5]
+        pairs = xs.iter.windows(2)
+        print(pairs.next)
+        print(pairs.next)
+        parts = xs.iter.chunks(2)
+        print(parts.collect)
+        backwards = xs.iter
+        backwards.reverse()
+        backwards.step_by(2)
+        windows = backwards.windows(2)
+        print(windows.collect)
+        none = xs.iter.windows(0)
+        print(none.next)
+        more = xs.into_iter.chunks(3)
+        print(more.collect)
+    }
+    `, `Some([1 2])
+    Some([2 3])
+    [[1 2] [3 4] [5]]
+    [[5 3] [3 1]]
+    None
+    [[1 2 3] [4 5]]
+    `)
+}
+
+test lazy_cursor_join {
+    freed(`main {
+        xs = [1 2 3]
+        ys = ["a" "b"]
+        zipped = xs.iter.zip(ys)
+        first = zipped.next!
+        print(first.second)
+        print(zipped.next!.first)
+        print(zipped.next.is_none)
+        both = xs.iter.chain(xs)
+        print(both.collect)
+        groups = xs.iter.chain([3 2 2]).chunk_by(a == b)
+        print(groups.collect)
+    }
+    `, `a
+    2
+    true
+    [1 2 3 1 2 3]
+    [[1] [2] [3 3] [2 2]]
+    `)
+}
+
+test lazy_cursor_nested {
+    freed(`repeat I64 {
+        print(a)
+        [a a]
+    }
+    main {
+        xs = [1 2 3]
+        it = xs.iter.flat_map(repeat)
+        print("ready")
+        it.take(3)
+        print(it.collect)
+        rows: [[I64]] = [[] [4 5] [] [6]]
+        flat = rows.iter.flatten
+        print(flat.collect)
+    }
+    `, `ready
+    1
+    2
+    [1 1 2]
+    [4 5 6]
+    `)
+}
+
+test lazy_cursor_protects_sources {
+    rejects_with(`main {
+        xs = ["a" "b"]
+        c = xs.iter
+        item = c.next!
+        xs.clear()
+        print(item)
+    }`, "borrow")
+    rejects_with(`main {
+        xs = [1 2]
+        ys = ["a" "b"]
+        c = xs.iter.zip(ys)
+        ys.append("c")
+        print(c.next)
+    }`, "borrow")
+    rejects_with(`main {
+        xs = [1 2]
+        c = xs.iter.windows(2)
+        window = c.next!
+        xs.append(3)
+        print(window)
+    }`, "borrow")
+}
+
+test lazy_cursor_materializes_independent_rows {
+    freed(`main {
+        xs = [1 2 3]
+        it = xs.iter.windows(2)
+        rows = it.collect
+        rows[0][1] = 9
+        print(rows)
+        print(xs)
+        data = [[4] [5]]
+        kept = data.iter.filter(a.count > 0)
+        copy = kept.collect
+        copy[0].append(6)
+        print(copy)
+        print(data)
+    }
+    `, `[[1 9] [2 3]]
+    [1 2 3]
+    [[4 6] [5]]
+    [[4] [5]]
+    `)
+}
+
+test lazy_cursor_peek_step {
+    freed(`trace I64 {
+        print(a)
+        a
+    }
+    main {
+        xs = [1 2 3 4 5 6]
+        it = xs.iter.map(trace)
+        it.skip(1)
+        it.step_by(2)
+        print("ready")
+        print(it.peek)
+        print(it.peek)
+        print(it.next)
+        it.skip(1)
+        print(it.next)
+        print(it.peek)
+        print(it.next)
+    }
+    `, `ready
+    1
+    2
+    Some(2)
+    Some(2)
+    Some(2)
+    3
+    4
+    5
+    6
+    Some(6)
+    None
+    None
+    `)
+}
+
+test lazy_cursor_no_payload_copies {
+    source = `main {
+        data = [["a" + "!"] ["b" + "!"] ["c" + "!"]]
+        read = data.iter
+        print(read.next!)
+        print(read.next_back!)
+        it = data.into_iter
+        it.skip(1)
+        print(it.collect)
+    }
+    `
+    freed(source.clone(), `["a!"]
+    ["c!"]
+    [["b!"] ["c!"]]
+    `)
+    copies(source, 0)
+}
+
+test lazy_cursor_guards_and_escape {
+    rejects_with(`main {
+        xs = ["a" "b"]
+        it = xs.iter
+        item = it.next else {
+            return
+        }
+        xs.clear()
+        print(item)
+    }`, "borrow")
+    rejects_with(`main {
+        xs = [Heap.new("a")]
+        it = xs.iter
+        owner = it.next!
+        print(owner.take)
+    }`, "borrow")
+    rejects_with(`main {
+        xs = [Heap.new("a")]
+        it = xs.into_iter
+        owner = it.peek!
+        print(it.next)
+        print(owner)
+    }`, "borrow")
+    rejects_with(`escape {
+        xs = ["a" "b"]
+        it = xs.iter.filter(a.size > 0)
+        it.next
+    }
+    main {
+        print(escape)
+    }`, "borrow")
+}
+
+test lazy_cursor_drops_remaining_items {
+    freed(`Item { n: I64 }
+    Item {
+        drop {
+            print(n)
+        }
+    }
+    run {
+        xs = [Item { n: 1 } Item { n: 2 } Item { n: 3 }]
+        it = xs.into_iter
+        it.skip(1)
+        item = it.next!
+        print(item.n)
+    }
+    main {
+        run()
+    }
+    `, `2
+    1
+    3
+    2
+    `)
+}
+
+test lazy_cursor_consumes_filtered_heap {
+    freed(`Item { n: I64 }
+    main {
+        xs = [Heap.new(Item { n: 1 }) Heap.new(Item { n: 2 })]
+        it = xs.into_iter.filter(a.n > 1)
+        print(it.peek!.n)
+        item = it.next!
+        print(item.take.n)
+        print(it.next.is_none)
+    }
+    `, `2
+    2
+    true
+    `)
+}
+
+test lazy_cursor_callback_capture {
+    freed(`main {
+        xs = [1 2 3]
+        delta = 3
+        it = xs.iter.map(a + delta)
+        print(it.collect)
+    }
+    `, `[4 5 6]
+    `)
+}
+
+test lazy_cursor_text_views {
+    source = `main {
+        text = "é" + "日a"
+        chars = text.iter
+        print(chars.next)
+        print(chars.next_back)
+        print(chars.next)
+        print(chars.next)
+        lengths = text.iter.map(a.size)
+        print(lengths.collect)
+    }
+    `
+    freed(source.clone(), `Some("é")
+    Some("a")
+    Some("日")
+    None
+    [2 3 1]
+    `)
+    copies(source, 0)
+}
+
+test lazy_cursor_four_adapters {
+    freed(`main {
+        xs = [1 2 3 4]
+        it = xs.iter.map(a * 2).filter(a > 2).skip_while(a < 6).take_while(a < 8)
+        print(it.collect)
+    }
+    `, `[6]
+    `)
+}
+
+test lazy_cursor_rolling_windows {
+    freed(`trace I64 {
+        print(a)
+        a
+    }
+    main {
+        xs = [1 2 3 4]
+        windows = xs.into_iter.map(trace).windows(2)
+        print("ready")
+        print(windows.next)
+        print(windows.next)
+        values = [5 6 7]
+        it = values.iter.map(trace)
+        print(it.any(a == 5))
+        print(it.all(a < 6))
+        print(it.next)
+    }
+    `, `ready
+    1
+    2
+    Some([1 2])
+    3
+    Some([2 3])
+    5
+    true
+    6
+    false
+    7
+    Some(7)
+    `)
+}
+
+test lazy_cursor_peek_holds_mapped_result {
+    rejects_with(`main {
+        xs = [1 2]
+        it = xs.iter.map([a])
+        view = it.peek!
+        item = it.next!
+        item.append(3)
+        print(view)
+    }`, "borrow")
+}
+
+test lazy_cursor_borrowed_heap_callbacks {
+    freed(`Item { n: I64 }
+    main {
+        xs = [Heap.new(Item { n: 1 }) Heap.new(Item { n: 2 })]
+        it = xs.iter.filter(a.n > 1).map(a.n)
+        print(it.collect)
+        print(xs[0].n)
+        print(xs[1].n)
+    }
+    `, `[2]
+    1
+    2
+    `)
+}
+
+test lazy_cursor_displaced_tail {
+    freed(`main {
+        for size = 0..12 {
+            xs: [I64] = []
+            for n = 0..size {
+                xs.append(n)
+            }
+            it = xs.into_iter
+            for n = 0..size {
+                expect(it.peek! == n)
+                expect(it.next! == n)
+            }
+            expect(it.next.is_none)
+        }
+        xs = [1 2 3 4 5 6 7 8 9 10]
+        it = xs.into_iter
+        print(it.next)
+        print(it.next)
+        print(it.next_back)
+        print(it.peek)
+        it.reverse()
+        print(it.peek)
+        print(it.next)
+        it.skip(1)
+        it.step_by(2)
+        print(it.next_back)
+        print(it.collect)
+        names = [["a"] ["b"] ["c"] ["d"] ["e"]]
+        values = names.into_iter
+        print(values.collect)
+    }
+    `, `Some(1)
+    Some(2)
+    Some(10)
+    Some(3)
+    Some(9)
+    Some(9)
+    Some(3)
+    [7 5]
+    [["a"] ["b"] ["c"] ["d"] ["e"]]
+    `)
+}

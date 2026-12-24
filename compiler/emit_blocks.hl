@@ -277,6 +277,29 @@ CEmitter {
                 source += "\n"
             }
             Branch {
+                if not stmt.bindings.is_empty {
+                    for i = 0..stmt.blocks.count {
+                        local = stmt.bindings[i][0]
+                        option = program.locals[local].ty
+                        if i + 1 == stmt.blocks.count {
+                            source += "    else \{\n"
+                        } else {
+                            if i > 0 {
+                                source += "    else "
+                            }
+                            source += "    if ({arg} == {i}) \{\n"
+                        }
+                        source += "    {type_name(option)} {local_symbol(local)} = h_choice{local};\n"
+                        if option == BOOL_TYPE {
+                            source += "    {local_symbol(local)} = h_received{stmt.args[0]};\n"
+                        } else if not heap_option(option) {
+                            source += "    {local_symbol(local)}.tag = h_received{stmt.args[0]} ? {case_name(option, 0)} : {case_name(option, 1)};\n"
+                        }
+                        block(stmt.blocks[i])?
+                        source += "    }\n"
+                    }
+                    return Ok
+                }
                 source += "    if ({arg}) \{\n"
                 block(stmt.blocks[0])?
                 if stmt.blocks.count == 2 {
@@ -301,10 +324,63 @@ CEmitter {
                 item = local_symbol(stmt.local)
                 ty = program.locals[stmt.local].ty
                 name = type_name(ty)
-                source += "    Array *{base} = {arg};\n"
-                source += "    for (int64_t {offset} = 0; {offset} < {base}->count; {offset}++) \{\n"
+                source += "    Array *{base} = t{stmt.args[0]};\n"
                 owner = program.locals[stmt.iterator].ty
-                if program.types[owner].family == "Set" {
+                map = program.types[owner].mapped >= 0 and program.types[owner].family != "Set"
+                binding = ""
+                if not stmt.bindings.is_empty {
+                    key = stmt.bindings[0][0]
+                    field = if map {
+                        "(({pair_name(owner)}*){base}->data)[{offset}].key"
+                    } else {
+                        offset.clone()
+                    }
+                    binding = "    {type_name(program.locals[key].ty)} {local_symbol(key)} = {field};\n"
+                }
+                if program.locals[stmt.local].mutable_item {
+                    tree = program.files[stmt.site.file].tree
+                    walk = tree.nodes[tree.nodes[stmt.site.node].parts[1]]
+                    member = tree.tokens[walk.token].value
+                    edge = member == "first_mut" or member == "last_mut"
+                    if stmt.args.count == 2 {
+                        key = stmt.args[1]
+                        if map {
+                            source += "    {pair_name(owner)} *h_entry{index} = {helper("find", owner)}({base}, t{key});\n"
+                            release(key)
+                            source += "    do \{\n        if (!h_entry{index}) break;\n        {name} *{item} = &h_entry{index}->value;\n"
+                        } else {
+                            source += "    do \{\n        if (t{key} < 0 || t{key} >= {base}->count) break;\n        {name} *{item} = &(({name}*){base}->data)[t{key}];\n"
+                        }
+                    } else if edge {
+                        at = if member == "first_mut" {
+                            "0"
+                        } else {
+                            "{base}->count - 1"
+                        }
+                        source += "    do \{\n        if (!{base}->count) break;\n        {name} *{item} = &(({name}*){base}->data)[{at}];\n"
+                    } else {
+                        source += "    for (int64_t {offset} = 0; {offset} < {base}->count; {offset}++) \{\n{binding}"
+                        if map {
+                            source += "    {name} *{item} = &(({pair_name(owner)}*){base}->data)[{offset}].value;\n"
+                        } else {
+                            source += "    {name} *{item} = &(({name}*){base}->data)[{offset}];\n"
+                        }
+                    }
+                    block(stmt.blocks[0])?
+                    if edge or stmt.args.count == 2 {
+                        source += "    } while (false);\n"
+                    } else {
+                        source += "    }\n"
+                    }
+                    finish_loop(index)
+                    cleanup([stmt.iterator])
+                    return Ok
+                }
+                source += "    for (int64_t {offset} = 0; {offset} < {base}->count; {offset}++) \{\n"
+                source += binding
+                if map {
+                    source += "    {name} {item} = (({pair_name(owner)}*){base}->data)[{offset}].value;\n"
+                } else if program.types[owner].family == "Set" {
                     source += "    {name} {item} = (({pair_name(owner)}*){base}->data)[{offset}].key;\n"
                 } else {
                     source += "    {name} {item} = (({name}*){base}->data)[{offset}];\n"
@@ -383,7 +459,7 @@ CEmitter {
                 source += "    Text h_separator{stmt.iterator} = t{input.args[1]};\n"
                 "Text_next_part(h_view({base}), h_view(h_separator{stmt.iterator})"
             }
-            source += "    int64_t h_at{stmt.iterator} = 0;\n    TextView h_piece{index};\n"
+            source += "    int64_t h_at{stmt.iterator} = 0;\n    TextView h_piece{index} = \{0};\n"
             source += "    while ({next}, &h_at{stmt.iterator}, &h_piece{index})) \{\n"
             source += "        Text {item} = \{.view = h_piece{index}, .owner = {base}.owner};\n"
             if not program.ownership.borrowed.contains(stmt.local) {

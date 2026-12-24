@@ -1,0 +1,17 @@
+test drain_transfers_repeated_text_owners {
+    freed(`main {
+        word = "a" + "b"
+        values = [word.clone() "middle" word.clone() "end" "last"]
+        moved = values.drain()
+        print(values.drain())
+        values.append("fresh")
+        print(values.drain())
+        print(moved)
+        print(word)
+    }
+    `, `[]
+    ["fresh"]
+    ["ab" "middle" "ab" "end" "last"]
+    ab
+    `)
+}

@@ -102,12 +102,12 @@ typedef ucontext_t Stack;
 
 struct HilenStack {
     Stack context;
+    Stack caller;
     void *memory;
     void (*entry)();
     bool started;
 };
 
-static thread_local Stack caller = {};
 static thread_local HilenStack *running = nullptr;
 
 static void begin() {
@@ -143,24 +143,25 @@ HilenStack *hilen_stack_new(void (*entry)()) {
 }
 
 void hilen_stack_enter(HilenStack *stack) {
+    HilenStack *parent = running;
     running = stack;
 #if defined(__aarch64__) || defined(__x86_64__)
     void (*first)() = stack->started ? nullptr : begin;
     stack->started = true;
-    hilen_switch_stack(&caller, stack->context, first);
+    hilen_switch_stack(&stack->caller, stack->context, first);
 #else
-    if (swapcontext(&caller, &stack->context)) {
+    if (swapcontext(&stack->caller, &stack->context)) {
         hilen_stop("task operation failed");
     }
 #endif
-    running = nullptr;
+    running = parent;
 }
 
 void hilen_stack_leave() {
 #if defined(__aarch64__) || defined(__x86_64__)
-    hilen_switch_stack(&running->context, caller, nullptr);
+    hilen_switch_stack(&running->context, running->caller, nullptr);
 #else
-    if (swapcontext(&running->context, &caller)) {
+    if (swapcontext(&running->context, &running->caller)) {
         hilen_stop("task operation failed");
     }
 #endif

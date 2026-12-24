@@ -1,0 +1,26 @@
+async compute -> I64 = 7
+
+fail -> Result<I64> = Err("failed")
+
+async choose(input: Channel<Text>) -> Result<I64> {
+    task = spawn compute()
+    select {
+        message = input.receive {
+            print(message!)
+            value = fail?
+            return Ok(value)
+        }
+        number = task.await {
+            return Ok(number!)
+        }
+    }
+}
+
+async main {
+    input: Channel<Text> = Channel.new
+    first = choose(input).await
+    print(first)
+    input.send("sent")
+    second = choose(input).await
+    print(second)
+}

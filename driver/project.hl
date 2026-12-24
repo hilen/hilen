@@ -17,6 +17,7 @@ source_paths(directory: Text, root: Bool) -> Result<[Text]> {
 }
 
 Project {
+    conditions: [Text] = []
     portable_c: [Text: Text] = [:]
     build_version: Text = ""
     identity: Text = ""
@@ -99,15 +100,16 @@ export_names(path: Text, package: Text, code: Text, declared: Set<Text>) -> Resu
 }
 
 source_unit(path: Text, code: Text) -> Result<compiler.SourceUnit> {
-    compiler.parse_source(code) {
+    configured_unit(path, code, ["test:false" "os:{platform}"])
+}
+
+configured_unit(path: Text, code: Text, active: [Text]) -> Result<compiler.SourceUnit> {
+    compiler.parse_configured(code, false, active) {
         Ok(tree) {
             modules: [Text] = []
-            for i = 0..tree.tokens.count {
-                if tree.tokens[i].kind != compiler.LexKind.Import or i + 3 >= tree.tokens.count or tree.tokens[i + 1].value != "std" {
-                    continue
-                }
+            for i in tree.modules {
                 module = tree.tokens[i + 3].value.clone()
-                known = ["text" "terminal" "process" "file" "system" "thread" "random" "net" "json" "toml" "cli" "time" "math"]
+                known = ["text" "terminal" "process" "file" "system" "thread" "event" "random" "net" "json" "toml" "serialization" "cli" "time" "math"]
                 if not known.contains(module) {
                     return Err("{path}:{tree.tokens[i].start.line}: unknown standard library {module}")
                 }
@@ -198,6 +200,7 @@ Project {
             dependency = read_manifest(library, "")?
             first_native = dependency.profiles.debug.flags.count
             dependency.identity = identity.clone()
+            dependency_conditions = dependency.select_features([conditions[0].clone() conditions[1].clone() "test:false"], "")?
             resolve_versions(library, dependency)?
             for i = first_native..dependency.profiles.debug.flags.count {
                 flag = dependency.profiles.debug.flags[i]
@@ -213,7 +216,7 @@ Project {
             }
             sources[join_path(library, "hilen.toml")] = dependency.source.clone()
             begin = files.count
-            add_sources(library, dependency.name.clone())?
+            add_sources(library, dependency.name.clone(), dependency.targets, "", dependency_conditions)?
             if not dependency.version.is_empty {
                 for i = begin..files.count { files[i].explicit_std = true }
             }
@@ -225,7 +228,7 @@ Project {
 
     add_file(path: Text, code: Text) -> Result {
         sources[path.clone()] = code.clone()
-        unit = source_unit(path, code)?
+        unit = configured_unit(path, code, conditions.clone())?
         unit.bindings = read_native_headers(unit.tree, profiles.debug.flags)?
         files.append(unit)
         Ok
@@ -262,12 +265,34 @@ Project {
         read_native_headers(tree, flags)
     }
 
-    add_sources(directory: Text, package: Text) -> Result {
+    add_sources(directory: Text, package: Text, targets: [Text: Text], selected: Text, active: [Text]) -> Result {
         first = files.count
         declared = Set<Text>()
         export_path = join_path(directory, "export.hl")
-        for path in source_paths(directory, true)? {
-            if path == export_path {
+        paths = source_paths(directory, true)?
+        skipped = Set<Text>()
+        entry = ""
+        for key in targets.keys {
+            if key != selected {
+                skipped.insert(join_path(directory, targets[key].clone()))
+                continue
+            }
+            entry = directory.clone()
+            for part in targets[key].split("/") {
+                entry = join_path(entry, part.clone())
+                if is_symlink(entry) or file_exists(join_path(entry, "hilen.toml")) {
+                    return Err("{entry}: target {selected} cannot cross a symlink or another package")
+                }
+            }
+            if not paths.contains(entry) {
+                if not file_exists(entry) and not buffers.contains(entry) {
+                    return Err("{entry}: entry file for {selected} not found")
+                }
+                paths.append(entry.clone())
+            }
+        }
+        for path in paths {
+            if path == export_path or skipped.contains(path) {
                 continue
             }
             code = if buffers.contains(path) {
@@ -276,10 +301,16 @@ Project {
                 read_file(path)?
             }
             if script_source(code) {
+                if path == entry {
+                    return Err("{path}: target {selected} cannot be a script")
+                }
                 continue
             }
             sources[path.clone()] = code.clone()
-            unit = source_unit(path, code)?
+            unit = configured_unit(path.clone(), code, active.clone())?
+            if path == entry and not editor_has_main(unit.tree) {
+                return Err("{path}: target {selected} needs a main function")
+            }
             unit.bindings = package_bindings(directory, unit.tree)?
             unit.package = package.clone()
             library_names(unit, declared)
@@ -296,7 +327,7 @@ Project {
         if package.is_empty {
             has_main = declared.contains("main")
         }
-        if not package.is_empty or not script and file_exists(export_path) {
+        if not package.is_empty or not script and entry.is_empty and file_exists(export_path) {
             if declared.contains("main") {
                 if not file_exists(export_path) {
                     return Err("{input}: {directory}: `{label}` has a `main`, so it is a program and no library")
@@ -357,14 +388,38 @@ source_folder(folder: Text) -> Text {
 }
 
 project_files(input: Text, buffers: [Text: Text]) -> Result<Project> {
-    project_for_target(input, buffers, "")
+    project_with_sources(input, buffers, "", "", "", "", false)
 }
 
-project_for_target(input: Text, buffers: [Text: Text], identity: Text) -> Result<Project> {
-    project_with_sources(input, buffers, identity, "")
+project_for_target(input: Text, identity: Text, binary: Text) -> Result<Project> {
+    project_with_sources(input, [:], identity, "", binary, "", false)
 }
 
-project_with_sources(input: Text, buffers: [Text: Text], identity: Text, sources: Text) -> Result<Project> {
+select_binary(directory: Text, input: Text, targets: [Text: Text], requested: Text) -> Result<Text> {
+    if not requested.is_empty {
+        if not targets.contains(requested) {
+            return Err("{directory}/hilen.toml: unknown target {requested}")
+        }
+        return Ok(requested)
+    }
+    if targets.is_empty {
+        return Ok("")
+    }
+    names = targets.keys.sorted
+    for key in names {
+        if names.count == 1 or input == join_path(directory, targets[key].clone()) {
+            return Ok(key.clone())
+        }
+    }
+    choices = names.join(", ")
+    Err("{directory}/hilen.toml: choose a target with --bin from {choices}")
+}
+
+project_with_sources(input: Text, buffers: [Text: Text], identity: Text, sources: Text, binary: Text, features: Text, testing: Bool) -> Result<Project> {
+    read_project(input, buffers, identity, sources, binary, features, testing, false)
+}
+
+read_project(input: Text, buffers: [Text: Text], identity: Text, sources: Text, binary: Text, features: Text, testing: Bool, source_only: Bool) -> Result<Project> {
     directory = folder_exists(input)
     if not directory and not buffers.contains(input) and not file_exists(input) {
         return Err("{input}: file not found")
@@ -391,29 +446,49 @@ project_with_sources(input: Text, buffers: [Text: Text], identity: Text, sources
         folder = source_folder(folder)
     }
     manifest_path = join_path(folder, "hilen.toml")
+    if not binary.is_empty and (script or not file_exists(manifest_path)) {
+        return Err("{input}: --bin needs a project")
+    }
     project = Project { input: input.clone() folder: folder.clone() name: "" files: [] script: script buffers: buffers identity: identity }
-    if file_exists(manifest_path) {
+    manifest_exists = file_exists(manifest_path)
+    // Cached builds include the architecture even when no declaration tests it.
+    project.conditions = if source_only and not manifest_exists and project.identity.is_empty and not code.contains("arch") {
+        ["os:{platform}" "arch:" "test:{testing}"]
+    } else {
+        build_conditions(project.identity, testing)?
+    }
+    if manifest_exists {
         project.has_manifest = true
         manifest = read_manifest(folder, "")?
+        selected = if script {
+            ""
+        } else {
+            select_binary(folder, input, manifest.targets, binary)?
+        }
         manifest.identity = project.identity.clone()
+        project.conditions = manifest.select_features(project.conditions, features)?
         resolve_versions(folder, manifest)?
         project.build_version = manifest.version.clone()
         project.profiles = manifest.profiles.clone()
-        project.name = manifest.name.clone()
+        project.name = if selected.is_empty {
+            manifest.name.clone()
+        } else {
+            selected.clone()
+        }
         project.sources[manifest_path] = manifest.source.clone()
         project.add_sources(if sources.is_empty {
                 folder
             } else {
                 sources
-            }, "")?
+            }, "", manifest.targets, selected, project.conditions)?
         if script {
             project.add_file(input.clone(), code.clone())?
         }
         if not manifest.version.is_empty or not manifest.versions.keys.is_empty {
             for i = 0..project.files.count { project.files[i].explicit_std = true }
         }
-        project.loaded[project.name.clone()] = resolve_path(folder)?
-        project.visiting[project.name.clone()] = true
+        project.loaded[manifest.name.clone()] = resolve_path(folder)?
+        project.visiting[manifest.name.clone()] = true
         project.dependencies(folder, manifest, 0)?
     } else {
         if directory {
@@ -430,11 +505,14 @@ project_with_sources(input: Text, buffers: [Text: Text], identity: Text, sources
             }
             project.name = stem
         }
+        empty_manifest = Manifest { name: "" source: "" paths: [:] profiles: Profiles {} }
+        project.conditions = empty_manifest.select_features(project.conditions, features)?
         project.add_file(input.clone(), code)?
     }
     if script {
         project.name = "script"
         project.folder = join_path(cache_folder?, "hilen/scripts/{input.hash}")
     }
+    project.sources["build configuration"] = project.name + " " + project.conditions.join(" ")
     Ok(project)
 }

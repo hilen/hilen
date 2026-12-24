@@ -7,7 +7,11 @@ Text {
 
     uppercase -> Text { import C }
 
+    replace(pattern: Text, replacement: Text, count: I64) -> Text { import C }
+
     replace(pattern: Text, replacement: Text) -> Text { import C }
+
+    repeat(count: I64) -> Text { import C }
 
     is_letter -> Bool { import C }
 
@@ -20,6 +24,8 @@ Text {
     characters -> [Text] { import C }
 
     bytes -> [U8] { import C }
+
+    static from_bytes_lossy(bytes: [U8]) -> Text { import C }
 
     static from_bytes(bytes: [U8]) -> Result<Text> { import C }
 
@@ -37,9 +43,21 @@ Text {
 
     size -> I64 { import C }
 
+    split_once(separator: Text) -> TextSplit? { import C }
+
+    rsplit_once(separator: Text) -> TextSplit? { import C }
+
     split(separator: Text) -> [Text] { import C }
 
     contains(part: Text) -> Bool { import C }
+
+    index_of(part: Text, start: I64) -> I64? { import C }
+
+    index_of(part: Text) -> I64? { import C }
+
+    last_index_of(part: Text, start: I64) -> I64? { import C }
+
+    last_index_of(part: Text) -> I64? { import C }
 
     starts_with(part: Text) -> Bool { import C }
 
@@ -56,6 +74,8 @@ Text {
     == Text -> Bool { import C }
 
     < Text -> Bool { import C }
+
+    iter -> TextCursor { import C }
 
     hash -> U64 { import C }
 }

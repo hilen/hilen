@@ -1,7 +1,7 @@
 import std.file
 
 Tools {
-    heap_source(source: Text, ty: Text, member: Text, client: Text) -> Result<Text> {
+    heap_source(source: Text, family: Text, ty: Text, member: Text, client: Text) -> Result<Text> {
         values = read_file("{directory}/std/values.h")?
         memory = read_file("{directory}/std/memory.h")?
         fields = between(memory, "typedef struct HHeap \{", "} HHeap;")?
@@ -16,7 +16,7 @@ Tools {
         template = annotate(values, template, "RETAIN_WEAK", "static inline void h_retain_weak(HHeap *heap)")?
         template = annotate(values, template, "DROP_WEAK", "static inline void h_drop_weak(HHeap *heap)")?
         template = annotate(values, template, "PLACE", "static inline void *h_heap_place(HHeap *heap, const char *name, bool change, const char *file, int line)")?
-        template = annotate(source, template, "DROP_STRONG", "static inline void h_drop_Heap_{ty}(HHeap * value)")?
+        template = annotate(source, template, "DROP_STRONG", "static inline void h_drop_{family}_{ty}(HHeap * value)")?
         template = template.replace("++*count;", "(*count)++;")
         Ok(scalar_template? + template.replace("@type@", ty).replace("@member@", member).replace("@client@", client))
     }
@@ -66,7 +66,7 @@ Analysis {
         lines[1] = "{ty} {item} = \{{start[2]}};"
         lines[2] = lines[2].replace("typeof({item})", ty)
         lines[7] = "{ty} *read_back = h_inside({ty}, {owner[1]}, \"{ty}\", false);\n    //@ assert read_back->{member} == {start[2]} + {add[1]};\n    hilen_print_int64_line(read_back->{member});"
-        code = tools.heap_source(unit.source, ty, member, lines.slice(1, 9).join("\n"))?
+        code = tools.heap_source(unit.source, "Heap", ty, member, lines.slice(1, 9).join("\n"))?
         proof.records.append(tools.prove_function("hilen_main", "heap", code)?)
         scan.tree(unit, top[0], "record fields")?
         for i = 1..5 {
@@ -103,5 +103,33 @@ Analysis {
         finish(state, "fallthrough", Frame {})?
         proof.coverage = scan.inventory.clone()
         Ok(proof.clone())
+    }
+}
+
+Trial {
+    verify_shared -> Result {
+        source = tools.generate("tests/verification/output/shared.hl")?
+        code = source.lines.filter(not a.starts_with("#line ")).join("\n")
+        copy = "static HHeap * h_copy_Shared_Counter(HHeap * value)"
+        body = between(code, "{copy} \{\n", "\n}")?
+        client = between(code, "static void hilen_main() \{\n", "\n}")?
+        if not client.contains("owner = (HHeap *)\{0};") or not client.contains("h_drop_Shared_Counter(other);") {
+            return Err("unsupported shared client")
+        }
+        client = client.replace("(Counter)\{.value = 1}", "\{1}").replace("typeof(t1)", "Counter")
+        client = client.replace("owner = (HHeap *)\{0};", "owner = 0;")
+        client = client.replace("hilen_print_int64_line(h_inside(Counter, other, \"Counter\", false)->value);",
+            "Counter *read_back = h_inside(Counter, other, \"Counter\", false);\n    //@ assert read_back->value == 1;\n    hilen_print_int64_line(read_back->value);")
+        contract = `    //@ requires heap_state(value, ?s, ?w, 0, false) &*& s > 0;
+            //@ ensures heap_state(value, s + 1, w, 0, false) &*& result == value;
+        `
+        proof = tools.heap_source(code, "Shared", "Counter", "value", client)?
+        proof = proof.replace("static void hilen_main()", "{copy}\n{contract}\n\{\n{body}\n}\n\nstatic void hilen_main()")
+        record = tools.prove_function("hilen_main", "shared", proof)?
+        reject_proof("shared", record, "h_drop_Shared_Counter(other);", "(void)other;", "leaks heap chunks")?
+        record.function = "h_copy_Shared_Counter"
+        reject_proof("shared", record, "h_retain_heap(value);", "(void)value;", "Cannot prove")?
+        print(record.layouts.join(" "))
+        Ok
     }
 }

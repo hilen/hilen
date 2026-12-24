@@ -1,6 +1,39 @@
 check_tests(files: [SourceUnit]) -> Result<TypedProgram> = check_unit(files, "", true)
 
+test_name(tree: SyntaxTree, index: I64) -> Text {
+    node = tree.nodes[index]
+    name = tree.tokens[node.token].value.clone()
+    if node.parts[5] > 0 {
+        name += ".{node.parts[5]}"
+    }
+    if tree.space.is_empty {
+        return name
+    }
+    "{tree.space}.{name}"
+}
+
 Resolver {
+    test_error_type -> I64 {
+        if test_failure < 0 {
+            return TEXT_TYPE
+        }
+        test_failure
+    }
+
+    check_test_error(index: I64, owner: I64) -> Result {
+        fields = holds(owner, 1)
+        failure = if fields.is_empty {
+            UNIT_TYPE
+        } else {
+            program.locals[fields[0]].ty
+        }
+        if test_failure >= 0 and test_failure != failure {
+            return Err(error_at(index, "incompatible error type in expect_error test"))
+        }
+        test_failure = failure
+        Ok
+    }
+
     collect_tests -> Result {
         seen = Set<Text>()
         for unit = 0..program.files.count {
@@ -26,18 +59,28 @@ Resolver {
                 if lower != name {
                     return Err(error_at(index, "test `{name}` is written in small letters, like `{lower}`"))
                 }
+                name = test_name(program.files[file].tree, index)
                 if not seen.insert(name.clone()) {
                     return Err(error_at(index, "test `{name}` is defined twice"))
                 }
-                if names.find(1, name.clone()) >= 0 {
+                if names.find(1, scoped(name_at(index))) >= 0 {
                     return Err(error_at(index, "test `{name}` has the name of a function, `hl run` would start the function"))
                 }
-                if type_at_node(node.parts[1])? != UNIT_TYPE {
+                result_type = type_at_node(node.parts[1])?
+                tree = program.files[file].tree
+                expected = tree.properties.contains("{index}:expect_error")
+                asynchronous = tree.tokens[node.parts[0]].value == "async" or tree.tokens[node.parts[0] + 1].value == "async"
+                if expected and node.parts[1] < 0 {
+                    result_type = NO_INDEX
+                } else if expected and program.types[result_type].family != "Result" {
+                    return Err(error_at(index, "expect_error requires a Result return type"))
+                }
+                if result_type != UNIT_TYPE and not expected {
                     return Err(error_at(node.parts[1], "test `{name}` gives no value, so its head writes `-> Void` or nothing"))
                 }
                 site = site_at(index)
                 program.tests.append(program.functions.count)
-                program.functions.append(ProgramFunction { name: name params: [] result: UNIT_TYPE body: -1 site: site })
+                program.functions.append(ProgramFunction { name: name params: [] inferred: result_type < 0 asynchronous: asynchronous result: result_type body: -1 site: site })
             }
         }
         Ok
@@ -46,6 +89,52 @@ Resolver {
 
 CEmitter {
     test_entry() {
+        limits: [I64: I64] = [:]
+        checks_error = false
+        for id in program.tests {
+            if program.functions[id].result != UNIT_TYPE {
+                checks_error = true
+            }
+            site = program.functions[id].site
+            tree = program.files[site.file].tree
+            if tree.properties.contains("{site.node}:timeout") {
+                limits[id] = I64(tree.tokens[tree.properties["{site.node}:timeout"][0]].whole)
+            }
+        }
+        if checks_error or not limits.keys.is_empty {
+            if platform == "windows" {
+                source += "#include \"std/entry.h\"\n"
+            } else {
+                source += "#include <stdlib.h>\n"
+            }
+        }
+        if checks_error and platform != "windows" {
+            source += `static atomic_bool h_test_returned;
+            static void h_test_check_return(void) {
+                if (!h_test_returned) {
+                    hl_flush(HILEN_STREAM_OUTPUT);
+                    hl_flush(HILEN_STREAM_ERRORS);
+                    _Exit(1);
+                }
+            }
+            `
+        }
+        if not limits.keys.is_empty and platform != "windows" {
+            source += `#include <pthread.h>
+            static double h_test_deadline;
+            static void *h_test_expired(void *data) {
+                double left;
+                while ((left = h_test_deadline - hilen_clock()) > 0) hilen_sleep(left);
+                _Exit(124);
+            }
+            static void h_test_limit(unsigned seconds) {
+                pthread_t timer;
+                h_test_deadline = hilen_clock() + seconds;
+                if (pthread_create(&timer, NULL, h_test_expired, NULL)) exit(1);
+                pthread_detach(timer);
+            }
+            `
+        }
         source += "int main(int argc, char **argv) \{\n    if (argc != 2) return 1;\n"
         source += "    hilen_keep_args(argc, argv, 1);\n"
         source += "    int64_t test = 0;\n    if (!*argv[1]) return 1;\n"
@@ -54,7 +143,31 @@ CEmitter {
         source += "        test = test * 10 + (*digit - '0');\n    }\n    switch (test) \{\n"
         for i = 0..program.tests.count {
             id = program.tests[i]
-            source += "    case {i}: {symbol_name(id)}(); return 0;\n"
+            result = program.functions[id].result
+            source += "    case {i}: "
+            if limits.contains(id) {
+                source += "h_test_limit({limits[id]}); "
+            }
+            if result == UNIT_TYPE {
+                source += "{symbol_name(id)}(); return 0;\n"
+            } else {
+                if platform == "windows" {
+                    source += "\{\n        h_test_expect_error();\n"
+                } else {
+                    source += "\{\n        if (atexit(h_test_check_return)) return 1;\n"
+                }
+                source += "        {type_name(result)} value = {symbol_name(id)}();\n"
+                source += "        bool failed = {case_selector(result, "value")} == {case_name(result, 1)};\n"
+                if owning.contains(result) {
+                    source += "        {helper("drop", result)}(value);\n"
+                }
+                if platform == "windows" {
+                    source += "        h_test_complete();\n"
+                } else {
+                    source += "        h_test_returned = true;\n"
+                }
+                source += "        return failed ? 0 : 1;\n    }\n"
+            }
         }
         source += "    default: return 1;\n    }\n}\n"
     }

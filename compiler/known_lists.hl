@@ -58,16 +58,19 @@ Resolver {
 
     lambda_value(index: I64) -> Result<I64> {
         node = node_at(index)
-        if node.kind != SyntaxKind.Lambda {
+        body_index = index
+        if node.kind == SyntaxKind.Lambda {
+            params = node_at(node.parts[1])
+            if params.parts.count != 1 or known.is_empty {
+                return Err(error_at(index, "expected one field parameter"))
+            }
+            binding = name_at(params.parts[0])
+            known[known.count - 1].name = binding
+            body_index = node.parts[3]
+        } else if node.kind != SyntaxKind.Block {
             return Ok(index)
         }
-        params = node_at(node.parts[1])
-        if params.parts.count != 1 or known.is_empty {
-            return Err(error_at(index, "expected one field parameter"))
-        }
-        binding = name_at(params.parts[0])
-        known[known.count - 1].name = binding
-        block = node_at(node.parts[3])
+        block = node_at(body_index)
         if block.parts.count == 1 {
             step = node_at(block.parts[0])
             if step.kind == SyntaxKind.Tail or step.kind == SyntaxKind.Leave {

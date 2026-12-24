@@ -202,6 +202,16 @@ run_checker -> Result {
         evidence: BuildEvidence = from_json(read_file("{args[1]}.json")?)?
         return tools.check_build(args[1], evidence)
     }
+    if args.count == 1 and args[0] == "verify-serialization" {
+        trial = Trial { tools: tools }
+        return trial.verify_serialization
+    }
+    if args.count == 1 and args[0] == "verify-ownership" {
+        trial = Trial { tools: tools }
+        trial.verify_equal_bytes?
+        trial.verify_drain?
+        return trial.verify_shared
+    }
     if args.count == 1 and args[0] == "verify-helpers" {
         trial = Trial { tools: tools }
         return trial.check_driver_helpers

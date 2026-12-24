@@ -29,17 +29,15 @@ toml_pair(key: Text, data: T, pretty: Bool) -> Text {
 toml_table(data: T, pretty: Bool, inline: Bool) -> Text {
     parts: [Text] = []
     T.type {
-        Struct(info) {
-            for field in info.fields {
-                key = field.name.split("_").join("-")
-                field.type {
-                    Option(_) field.get(data) {
-                        Some(item) parts.append(toml_pair(key, item, pretty))
-                        None {}
-                    }
-                    _ parts.append(toml_pair(key, field.get(data), pretty))
-                }
-            }
+        Struct(_) {
+            writer = TomlFormat { pretty: pretty inline: inline }
+            writer.write(data)
+            return writer.out
+        }
+        Enum(_) {
+            writer = TomlFormat { pretty: pretty inline: inline }
+            writer.write(data)
+            return writer.out
         }
         Dict(key _) key {
             Text {
@@ -62,6 +60,7 @@ toml_table(data: T, pretty: Bool, inline: Bool) -> Text {
 }
 
 toml_value(data: T, pretty: Bool) -> Text = T.type {
+    Enum(_) toml_table(data, pretty, true)
     Struct(_) toml_table(data, pretty, true)
     Dict(_ _) toml_table(data, pretty, true)
     Array(_) {
@@ -667,27 +666,11 @@ TomlReader {
                 }
                 _ refuse("a TOML table needs text keys")
             }
-            Struct(info) {
-                if table_value {
-                    draft = info.builder
-                    for field in info.fields {
-                        name = field.name.split("_").join("-")
-                        if nodes[index].children.contains(field.name) {
-                            name = field.name
-                        }
-                        nodes[index].children.get(name) {
-                            Some(child) draft.set(field, decode(child)?)
-                            None field.type {
-                                Option(_) {}
-                                _ { return Err(problem(start, "missing key {name}")) }
-                            }
-                        }
-                    }
-                    draft.build {
-                        Some(data) { return Ok(data) }
-                        None { return Err(problem(start, "incomplete table")) }
-                    }
-                }
+            Struct(_) {
+                return wire_decode(self, index)
+            }
+            Enum(_) {
+                return wire_decode(self, index)
             }
             _ refuse("cannot read {T.type} from TOML")
         }
@@ -827,4 +810,121 @@ TomlDocument {
     }
 
     save(path: Text) -> Result = write_file(path, text)
+}
+
+TomlFormat {
+    out: Text = ""
+    pretty: Bool
+    inline: Bool
+    first: Bool = true
+    depth: I64 = 0
+}
+
+TomlFormat {
+    field_name(name: Text, explicit: Bool) = if explicit {
+        name.clone()
+    } else {
+        name.split("_").join("-")
+    }
+
+    open_record {
+        if inline or depth > 0 {
+            out += "\{"
+        }
+        depth++
+        first = true
+    }
+
+    close_record {
+        depth = depth - 1
+        if inline or depth > 0 {
+            if pretty and not first {
+                out += " "
+            }
+            out += "}"
+        }
+        first = false
+    }
+
+    null_field(name: Text) {}
+
+    key Text {
+        if inline or depth > 1 {
+            if not first {
+                out += ","
+            }
+            if pretty {
+                out += " "
+            }
+        } else if not first {
+            out += "\n"
+        }
+        first = false
+        out += toml_key(a)
+        if pretty {
+            out += " = "
+        } else {
+            out += "="
+        }
+    }
+
+    open_list {
+        out += "["
+        first = true
+    }
+
+    next_item {
+        if not first {
+            out += ","
+            if pretty {
+                out += " "
+            }
+        }
+        first = false
+    }
+
+    close_list {
+        out += "]"
+        first = false
+    }
+
+    write T {
+        T.type {
+            Struct(_) wire_encode(self, a)
+            Enum(_) wire_encode(self, a)
+            _ {
+                out += toml_value(a, pretty)
+            }
+        }
+    }
+}
+
+TomlReader {
+    field_name(name: Text, explicit: Bool) = if explicit {
+        name.clone()
+    } else {
+        name.split("_").join("-")
+    }
+
+    record(fields: [Text: I64]) -> Result<T> = wire_record(self, fields)
+
+    flattened(fields: [Text: I64], reserved: [Text]) -> Result<T> = wire_read_fields(self, fields, reserved)
+
+    read(index: I64) -> Result<T> = decode(index)
+
+    is_text(index: I64) = nodes[index].kind == "text"
+
+    members(index: I64) -> Result<[Text: I64]> {
+        if nodes[index].kind != "table" and nodes[index].kind != "inline" {
+            return Err(problem(nodes[index].start, "expected a table"))
+        }
+        Ok(nodes[index].children.clone())
+    }
+
+    sequence(index: I64) -> Result<[I64]> {
+        if nodes[index].kind != "array" {
+            return Err(problem(nodes[index].start, "expected an array"))
+        }
+        Ok(nodes[index].items.clone())
+    }
 }

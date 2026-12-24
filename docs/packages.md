@@ -24,6 +24,17 @@ Hilen reads source files beside `hilen.toml` and in subfolders under `src`.
 All files share one package. Keep `export.hl` beside the manifest.
 Folders with their own manifest belong to separate projects.
 
+Use a file namespace to separate names within a package. A namespace can
+span files. Imports can select names or introduce an alias. See
+[configuration examples](../tests/integration/configuration.hl).
+
+In `[targets]`, map each executable name to its entry file. Select one
+with `--bin NAME`. All ordinary sources are shared. Unselected entry files
+are excluded. In `[features]`, declare defaults. Use `--features a,b` to
+replace the defaults or `--features -` to clear them. Conditional dependencies
+can specify `feature`, `os` and `test`. Excluded dependencies are skipped
+before resolution. See [target tests](../tests/integration/targets.hl).
+
 The language server searches project symbols in the root folder and under `src`.
 It matches letters in order, ignores case for English letters and returns up to
 500 declarations. It includes fields and methods and skips function parameters.

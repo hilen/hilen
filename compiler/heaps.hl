@@ -6,6 +6,7 @@ HEAP_TAKE = -55
 HEAP_DEREF = -56
 WEAK_EMPTY = -57
 EXPLICIT_DROP = -58
+WEAK_OWNER_KEY = -59
 
 Resolver {
     heap_type(family: Text, inner: I64) -> I64 {
@@ -42,7 +43,7 @@ Resolver {
             if name == "new" and inputs.count == 1 {
                 arg = value(inputs[0])?
                 ty = program.expressions[arg].ty
-                if program.types[ty].family != "Heap" {
+                if program.types[ty].family != "Heap" and program.types[ty].family != "Shared" {
                     actual = program.types[ty].name
                     return Err(error_at(inputs[0], "a `Heap<T>` is needed here, but this is {type_article(actual)} `{actual}`"))
                 }
@@ -68,7 +69,7 @@ Resolver {
         if inner == UNIT_TYPE {
             return Err(error_at(index, "Heap.new needs a value"))
         }
-        ty = heap_type("Heap", inner)
+        ty = heap_type(family, inner)
         Ok(heap_node(site, HEAP_NEW, ty, arg))
     }
 
@@ -83,6 +84,9 @@ Resolver {
             return Ok(NO_INDEX)
         }
         if family == "Weak" {
+            if name == "owner_key" and program.files[file].path == "std/event.hl" and program.files[file].package == "std" {
+                return Ok(heap_node(site, WEAK_OWNER_KEY, INT_TYPE, base))
+            }
             if name == "alive" {
                 return Ok(heap_node(site, HEAP_ALIVE, BOOL_TYPE, base))
             }
@@ -95,6 +99,9 @@ Resolver {
             }
         } else {
             if name == "take" {
+                if family == "Shared" {
+                    return Err(error_at(index, "a shared value cannot be taken"))
+                }
                 return Ok(heap_node(site, HEAP_TAKE, inner, base))
             }
             if name == "weak" {
