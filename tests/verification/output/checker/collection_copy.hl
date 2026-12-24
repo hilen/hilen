@@ -1,0 +1,139 @@
+import std.file
+
+Unit {
+    list_element(name: Text) -> Result<Text> {
+        if name == "I64" {
+            return Ok("int64_t")
+        }
+        if name == "U64" {
+            return Ok("uint64_t")
+        }
+        if name == "U8" {
+            return Ok("uint8_t")
+        }
+        if name.ends_with("_list") {
+            return Ok("Array *")
+        }
+        if name == "Text" or records.contains(name) {
+            return Ok(name.clone())
+        }
+        Err("unsupported list item {name}")
+    }
+
+    copy_helper(ty: Text, field: Text, name: Text) -> Result<Text> {
+        if ty == "Text" {
+            return Ok("h_copy_text")
+        }
+        if ty == "Array *" {
+            if field == "key" or not name.starts_with("Text_") and not name.starts_with("I64_") {
+                return Err("unsupported map copy {name}")
+            }
+            inner = name.part(name.split("_")[0].size + 1, name.size - 5)
+            if not inner.ends_with("_list") and not inner.ends_with("_map") {
+                return Err("unsupported mapped container {inner}")
+            }
+            return Ok("h_copy_{inner}")
+        }
+        if records.contains(ty) and (not records[ty].order.is_empty or not records[ty].handles.is_empty) {
+            return Ok("h_copy_{ty}")
+        }
+        Ok("")
+    }
+}
+
+Analysis {
+    collection_copy(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        name = function.part(7, function.size - 1).clone()
+        is_map = unit.layouts.contains("{name}_pair")
+        element = ""
+        key = ""
+        item = ""
+        if is_map {
+            pair = unit.pair_layout(name)?
+            element = "{name}_pair"
+            key = unit.copy_helper(pair.key, "key", name)?
+            item = unit.copy_helper(pair.value, "value", name)?
+        } else if name.ends_with("_list") and name.size > 5 {
+            inner = name.part(0, name.size - 6)
+            element = unit.list_element(inner)?
+            item = if element == "Array *" {
+                "h_copy_{inner}"
+            } else {
+                unit.copy_helper(element, "value", name)?
+            }
+        } else {
+            return Err("unsupported collection copy {name}")
+        }
+        head = "static Array * {function}(Array * value)"
+        source = "{head} \{ if (!value) return NULL; if (value->data) hilen_clones++; Array *out = h_array(); "
+        source += "for (int64_t i = 0; i < value->count; i++) \{ {element} next = (({element}*)value->data)[i]; "
+        inputs: [Text] = []
+        outputs: [Text] = []
+        helpers = ""
+        copies = ""
+        calls = ["h_array"]
+        for field in ["key" "value"] {
+            helper = if field == "key" {
+                key.clone()
+            } else {
+                item.clone()
+            }
+            if helper.is_empty {
+                outputs.append("next.{field} == old.{field}")
+                continue
+            }
+            target = if is_map {
+                "next.{field}"
+            } else {
+                "next"
+            }
+            if helper != "h_copy_text" and not unit.prototypes.contains(helper) and not proof.functions.contains(helper) {
+                return Err("missing item copy {helper}")
+            }
+            source += "{target} = {helper}({target}); "
+            calls.append(helper.clone())
+            kind = calls.count
+            helpers += "uintptr_t copy_{field}(uintptr_t token);\n    //@ requires borrowed(token, {kind});\n"
+            helpers += "    //@ ensures borrowed(token, {kind}) &*& cloned(result, token, {kind});\n"
+            inputs.append("borrowed(cell.{field}, {kind})")
+            outputs.append("cloned(next.{field}, old.{field}, {kind})")
+            copies += "        uintptr_t fresh_{field} = copy_{field}(next.{field});\n        next.{field} = fresh_{field};\n"
+        }
+        source += "h_append(out, &next, sizeof next); } return out; }"
+        if unit.line(id) != source {
+            return Err("unsupported copy loop {function}")
+        }
+        if inputs.is_empty {
+            inputs.append("true")
+        }
+        calls.append("Array_push")
+        program = read_file("{ROOT}/collection-copy.vf")?.replace("@signature@", head).replace("@array@", array_fields(tools.directory)?)
+        program = program.replace("@inputs@", inputs.join(" &*& ")).replace("@outputs@", outputs.join(" &*& "))
+        program = program.replace("@helpers@", helpers).replace("@copies@", copies)
+        proof.copies.append(tools.prove_function(function.clone(), "collection-copy", program)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "map or list copy", calls)
+    }
+}
+
+Unit {
+    plain_collection(helper: Text) -> Result<Bool> {
+        if not helper.starts_with("h_copy_") or helper.size <= 12 {
+            return Ok(false)
+        }
+        name = helper.part(7, helper.size - 1)
+        if name.ends_with("_list") {
+            item = list_element(name.part(0, name.size - 6))?
+            if item == "Array *" or item == "Text" {
+                return Ok(false)
+            }
+            return Ok(not records.contains(item) or records[item].order.is_empty and records[item].handles.is_empty)
+        }
+        if name.ends_with("_map") {
+            shape = pair_layout(name)?
+            return Ok(shape.drop_key.is_empty and shape.drop_value.is_empty)
+        }
+        Ok(false)
+    }
+}

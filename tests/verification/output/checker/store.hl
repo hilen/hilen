@@ -1,0 +1,191 @@
+import std.file
+
+Unit {
+    store_size_source(id: I64, tools: Tools) -> Result<Text> {
+        func = nodes[id]
+        lines = raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        if lines.count != 6 or func.children.count != 3 or lines[4] != "}" or lines[5] != "}" {
+            return Err("unsupported length writer")
+        }
+        head = groups(lines[0], `static void ([[:alnum:]_]+)\(([[:alnum:]_]+) \*([[:alnum:]_]+), int64_t \*([[:alnum:]_]+)\) \{`)?
+        loop = groups(lines[1], `for \(int64_t ([[:alnum:]_]+) = 0; ([[:alnum:]_]+) < 8; ([[:alnum:]_]+)\+\+\) \{`)?
+        if head.is_empty or loop.is_empty or not records.contains(head[2]) or loop[1] != loop[2] or loop[1] != loop[3] {
+            return Err("incorrect length loop")
+        }
+        record = records[head[2]]
+        if record.arrays.count != 1 or record.drops.get(record.arrays[0]).value_or("") != "h_drop_list" {
+            return Err("expected byte storage")
+        }
+        field = record.arrays[0]
+        if lines[2] != "h_push(uint8_t, {head[3]}->{field}, uint8_from_int128(int64_rem((*{head[4]}), 256)));" or
+            lines[3] != "(*{head[4]}) = int64_div((*{head[4]}), 256);" {
+            return Err("invalid length byte")
+        }
+        template = read_file("{ROOT}/store.vf")?.replace("@array@", array_fields(tools.directory)?).replace("@record@", record.layout)
+        template = template.replace("@head@", lines[0].part(0, lines[0].size - 3)).replace("@loop@", lines[1].part(0, lines[1].size - 3))
+        Ok(template.replace("@field@", field).replace("@size@", head[4]).replace("@receiver@", head[3]).replace("@index@", loop[1]))
+    }
+}
+
+Analysis {
+    store_bytes(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        lines = unit.raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        if node.children.count != 3 or lines.count != 8 or lines[6] != "}" or lines[7] != "}" {
+            return Err("unsupported byte writer")
+        }
+        receiver = unit.nodes[node.children[0]].name.clone()
+        bytes = unit.nodes[node.children[1]].name.clone()
+        ty = unit.nodes[node.children[0]].ty.split(" ")[0].clone()
+        length = groups(lines[1], `int64_t ([[:alnum:]_]+) = ([[:alnum:]_]+)->count;`)?
+        call = lines[2].split("(")[0].clone()
+        loop = groups(lines[3], `for \(int64_t ([[:alnum:]_]+) = 0; ([[:alnum:]_]+) < ([[:alnum:]_]+)->count; ([[:alnum:]_]+)\+\+\) \{`)?
+        item = groups(lines[4], `uint8_t ([[:alnum:]_]+) = \(\(uint8_t\*\)([[:alnum:]_]+)->data\)\[([[:alnum:]_]+)\];`)?
+        if length.is_empty or length[2] != bytes or loop.is_empty or loop[1] != loop[2] or loop[1] != loop[4] or loop[3] != bytes or
+            item.is_empty or item[2] != bytes or item[3] != loop[1] or not lengths.contains(call) or not unit.records.contains(ty) or
+            lines[2] != "{call}(&(*{receiver}), &{length[1]});" or lines[0] != "static void {function}({ty} *{receiver}, Array *{bytes}) \{" {
+            return Err("wrong byte writer inputs")
+        }
+        record = unit.records[ty]
+        if record.arrays.count != 1 or lines[5] != "h_push(uint8_t, {receiver}->{record.arrays[0]}, {item[1]});" {
+            return Err("incorrect byte push")
+        }
+        template = read_file("{ROOT}/store-bytes.vf")?.replace("@head@", lines[0].part(0, lines[0].size - 3))
+        template = template.replace("@length@", lines[1]).replace("@call@", lines[2]).replace("@loop@", lines[3].part(0, lines[3].size - 3))
+        template = template.replace("@load@", lines[4]).replace("@index@", loop[1]).replace("@byte@", item[1])
+        template = template.replace("@field@", record.arrays[0]).replace("@receiver@", receiver).replace("@bytes@", bytes)
+        proof.records.append(tools.prove_function(function.clone(), "store-bytes", lengths[call] + template)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "byte writer", [call "Array_push"])?
+        proof.loops++
+        parameters(id, Signature { inputs: ["change" "bytes"] borrow: true })
+    }
+
+    store_size(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        program = unit.store_size_source(id, tools)?
+        proof.records.append(tools.prove_function(function.clone(), "store-size", program.clone())?)
+        lengths[function.clone()] = program
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "length writer", ["int64_rem_at" "uint8_from_int128_at" "Array_push" "int64_div_at"])?
+        proof.loops++
+        parameters(id, Signature { inputs: ["change" "change"] })
+    }
+}
+
+Unit {
+    frame_source(name: Text, data: Text, at: Text, numbers: [Text], texts: [Text]) -> Result<Text> {
+        number = "{name}_number_2"
+        frame = "{name}_frame_2"
+        text = "{name}_text_2"
+        code = raw(unique_definition(number)?).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        if code.count != 14 {
+            return Err("unsupported length decoder")
+        }
+        self_name = nodes[nodes[unique_definition(number)?].children[0]].name.clone()
+        list = "{self_name}->{data}"
+        cursor = "{self_name}->{at}"
+        variable = groups(code[4], `int64_t ([[:alnum:]_]+) = 0;`)?
+        loop = groups(code[5], `for \(int64_t ([[:alnum:]_]+) = 0; .*\) \{`)?
+        if variable.is_empty or loop.is_empty {
+            return Err("unsupported length accumulator")
+        }
+        value = variable[1]
+        i = loop[1]
+        expected = ["static Result_I64 {number}({name} *{self_name}) \{"
+            "if (int64_sub({list}->count, {cursor}) < 8) \{"
+            "return (Result_I64)\{.tag = RESULT_ERR, .{numbers[1]} = h_text(\"truncated library length\")};" "}"
+            code[4].clone() "for (int64_t {i} = 0; {i} < 8; {i}++) \{"
+            "{value} = int64_add(int64_mul({value}, 256), int64_from_int128(h_item(uint8_t, {list}, int64_sub(int64_add({cursor}, 7), {i}))));"
+            "if ({value} > {list}->count) \{" "return (Result_I64)\{.tag = RESULT_ERR, .{numbers[1]} = h_text(\"invalid library length\")};"
+            "}" "}" "{cursor} = int64_add({cursor}, 8);" "return (Result_I64)\{.tag = RESULT_OK, .{numbers[0]} = {value}};" "}"]
+        if code.join("\n") != expected.join("\n") {
+            return Err("unmatched length decoder")
+        }
+        frame_body = raw(unique_definition(frame)?).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        if frame_body.count != 11 {
+            return Err("unsupported frame decoder")
+        }
+        result = frame_body[1].words[1]
+        size = frame_body[5].words[1]
+        expected = ["static Result_I64 {frame}({name} *{self_name}) \{"
+            "Result_I64 {result} = {number}(&(*{self_name}));" "if ({result}.tag == RESULT_ERR) \{"
+            "return (Result_I64)\{.tag = RESULT_ERR, .{numbers[1]} = {result}.{numbers[1]}};" "}"
+            "int64_t {size} = {result}.{numbers[0]};" "if ({size} > int64_sub({list}->count, {cursor})) \{"
+            "return (Result_I64)\{.tag = RESULT_ERR, .{numbers[1]} = h_text(\"truncated library field\")};" "}"
+            "return (Result_I64)\{.tag = RESULT_OK, .{numbers[0]} = {size}};" "}"]
+        if frame_body.join("\n") != expected.join("\n") {
+            return Err("wrong frame bounds")
+        }
+        lines = raw(unique_definition(text)?).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        if lines.count != 23 {
+            return Err("unsupported text decoder")
+        }
+        result = lines[1].words[1]
+        size = lines[5].words[1]
+        start = lines[9].words[1]
+        slice = groups(lines[11], `Array \*([[:alnum:]_]+) = .*;`)?
+        if slice.is_empty {
+            return Err("missing frame view")
+        }
+        part = slice[1]
+        native = lines[12].words[1]
+        reply = lines[13].words[1]
+        expected = ["static Result_Text_2 {text}({name} *{self_name}) \{"
+            "Result_I64 {result} = {frame}(&(*{self_name}));" "if ({result}.tag == RESULT_ERR) \{"
+            "return (Result_Text_2)\{.tag = RESULT_ERR, .{texts[1]} = {result}.{numbers[1]}};" "}"
+            "int64_t {size} = {result}.{numbers[0]};" "if ({size} == 0) \{"
+            "return (Result_Text_2)\{.tag = RESULT_OK, .{texts[0]} = h_text(\"\")};" "}"
+            "int64_t {start} = {cursor};" "{cursor} = int64_add({cursor}, {size});"
+            "Array *{part} = h_Array_slice_view({list}, {start}, int64_sub({cursor}, 1), sizeof(uint8_t));"
+            "Result_Text {native} = Text_from_bytes({part});" "Result_Text_2 {reply} = \{.tag = RESULT_OK};"
+            "if ({native}.tag == RESULT_ERR) \{" "{reply}.tag = RESULT_ERR;"
+            "{reply}.{texts[1]} = {native}.as.Err.value_0;" "} else \{" "{reply}.{texts[0]} = {native}.as.Ok.value_0;" "}"
+            "h_drop_list({part});" "return {reply};" "}"]
+        if lines.join("\n") != expected.join("\n") {
+            return Err("wrong frame slice or text result")
+        }
+        program = read_file("{ROOT}/frame.vf")? + read_file("{ROOT}/frame-text.vf")?
+        program = program.replace("@type@", name).replace("@number@", number).replace("@frame@", frame).replace("@text@", text)
+        Ok(program.replace("@data@", data).replace("@cursor@", at))
+    }
+
+    unique_definition(name: Text) -> Result<I64> {
+        ids = nodes[root].children.filter(nodes[a].kind == "FunctionDecl" and nodes[a].name == name and
+            not nodes[a].children.is_empty and nodes[nodes[a].children.last!].kind == "CompoundStmt")
+        if ids.count != 1 {
+            return Err("expected one definition of {name}")
+        }
+        Ok(ids[0])
+    }
+}
+
+Analysis {
+    archive_reader(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        ty = "LibraryFile_value"
+        if not unit.records.contains(ty) or not lengths.contains("{ty}_store_size_2") {
+            return Err("unverified library writer")
+        }
+        record = unit.records[ty]
+        if record.declaration_order.count != 2 or record.arrays.count != 1 or record.members[record.declaration_order[1]] != "int64_t" {
+            return Err("unmatched library record")
+        }
+        numbers = unit.result_fields("Result_I64", "int64_t")?
+        texts = unit.result_fields("Result_Text_2", "Text")?
+        readers = unit.frame_source(ty, record.arrays[0], record.declaration_order[1], numbers, texts)?
+        writer = lengths["{ty}_store_size_2"].clone()
+        program = writer.replace("typedef struct Array ", tools.scalar_template? + "\ntypedef struct Array ") + readers
+        proof.readers.append(tools.prove_function(function.clone(), "frame", program)?)
+        calls = if function == "{ty}_number_2" {
+            ["int64_sub_at" "int64_mul_at" "int64_add_at" "int64_sub_at" "h_slot" "int64_from_int128_at" "int64_add_at" "int64_add_at"]
+        } else if function == "{ty}_frame_2" {
+            ["{ty}_number_2" "int64_sub_at"]
+        } else {
+            ["{ty}_frame_2" "int64_add_at" "int64_sub_at" "h_Array_slice_at" "Text_from_bytes" "h_drop_list"]
+        }
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "library reader", calls)?
+        parameters(id, Signature { inputs: ["change"] })
+    }
+}

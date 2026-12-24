@@ -51,11 +51,11 @@ lemma void restore_word(nat steps, char *p, int n, int i, int lenAt, int ownerAt
 
 @@static void borrow_direct(Array *words, size_t lenAt, size_t ownerAt)
     /*@ requires words->count |-> ?n &*& words->data |-> ?p &*& 0 <= n &*&
-        pointer_within_limits(p) == true &*& pointer_within_limits((Text *)p + n) == true &*&
-        field_alignment(p, ownerAt, pointer_alignment()) == true &*& field_alignment(p, lenAt, length_alignment()) == true &*&
+        (n == 0 || pointer_within_limits(p) && pointer_within_limits((Text *)p + n) &&
+        field_alignment(p, ownerAt, pointer_alignment()) && field_alignment(p, lenAt, length_alignment())) &*&
         release_queue(p, n, lenAt, ownerAt, ?cost, ?all); @*/
     /*@ ensures words->count |-> n &*& words->data |-> p &*& release_queue(p, n, lenAt, ownerAt, cost, all); @*/
-before for (int64_t => div_rem_nonneg_unique(0, pointer_alignment(), 0, 0);
+before char *slot => div_rem_nonneg_unique(0, pointer_alignment(), 0, 0);
 after i++) => invariant words->count |-> n &*& words->data |-> p &*& 0 <= i &*& i <= n &*&
 after i++) => release_queue(p, n, lenAt, ownerAt, cost, all);
 before char *slot => mul_mono_l(0, i, sizeof(Text));

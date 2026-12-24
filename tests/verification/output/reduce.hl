@@ -1,0 +1,13 @@
+reduce(bytes: [U8]) -> I64 {
+    value = 0
+    for byte in bytes {
+        value = (value * 257 + I64(byte)) % 2147483647
+    }
+    value
+}
+
+main {
+    bytes = "ab".bytes
+    sum = reduce(bytes)
+    print(sum)
+}

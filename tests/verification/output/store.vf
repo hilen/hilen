@@ -1,0 +1,56 @@
+#include <stdint.h>
+#include <stddef.h>
+//@ #include <nat.gh>
+//@ #include <listex.gh>
+
+typedef struct Array {@array@} Array;
+@record@
+
+/*@
+predicate output_bytes(Array *a, list<int> contents);
+
+fixpoint int quotient(int value, nat steps) {
+    switch (steps) {
+        case zero: return value;
+        case succ(n): return quotient(value, n) / 256;
+    }
+}
+
+fixpoint list<int> little_endian(int value, nat steps) {
+    switch (steps) {
+        case zero: return nil;
+        case succ(n): return append(little_endian(value, n), cons(quotient(value, n) % 256, nil));
+    }
+}
+
+lemma void next_digit(int n)
+    requires n >= 0;
+    ensures nat_of_int(n + 1) == succ(nat_of_int(n));
+{
+    succ_int(n);
+}
+@*/
+
+void append_byte(Array *a, uint8_t byte);
+    //@ requires output_bytes(a, ?xs);
+    //@ ensures output_bytes(a, append(xs, cons(byte, nil)));
+
+@head@
+    //@ requires @receiver@->@field@ |-> ?dest &*& output_bytes(dest, ?xs) &*& *@size@ |-> ?n &*& 0 <= n;
+    /*@ ensures @receiver@->@field@ |-> dest &*& output_bytes(dest, append(xs, little_endian(n, nat_of_int(8)))) &*&
+        *@size@ |-> quotient(n, nat_of_int(8)); @*/
+{
+    //@ append_nil(xs);
+    @loop@
+        /*@ invariant @receiver@->@field@ |-> dest &*& 0 <= @index@ &*& @index@ <= 8 &*&
+            *@size@ |-> ?left &*& 0 <= left &*& left == quotient(n, nat_of_int(@index@)) &*&
+            output_bytes(dest, append(xs, little_endian(n, nat_of_int(@index@)))); @*/
+        //@ decreases 8 - @index@;
+    {
+        //@ div_rem_nonneg(left, 256);
+        //@ next_digit(@index@);
+        append_byte(@receiver@->@field@, (uint8_t)(*@size@ % 256));
+        *@size@ = *@size@ / 256;
+        //@ append_assoc(xs, little_endian(n, nat_of_int(@index@)), cons(left % 256, nil));
+    }
+}

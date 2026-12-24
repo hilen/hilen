@@ -146,3 +146,49 @@ Tools {
         Ok(read_file("{ROOT}/scalar.vf")?.replace("@arithmetic@", math))
     }
 }
+
+Analysis {
+    byte_fold(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        lines = unit.raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        if node.children.count != 2 or lines.count != 8 or lines[5] != "}" or lines[7] != "}" {
+            return Err("unsupported numeric reduction")
+        }
+        list = unit.nodes[node.children[0]].name.clone()
+        start = groups(lines[1], `int64_t ([[:alnum:]_]+) = 0;`)?
+        loop = groups(lines[2], `for \(int64_t ([[:alnum:]_]+) = 0; ([[:alnum:]_]+) < ([[:alnum:]_]+)->count; ([[:alnum:]_]+)\+\+\) \{`)?
+        item = groups(lines[3], `uint8_t ([[:alnum:]_]+) = \(\(uint8_t\*\)([[:alnum:]_]+)->data\)\[([[:alnum:]_]+)\];`)?
+        step = groups(lines[4], `([[:alnum:]_]+) = int64_rem\(int64_add\(int64_mul\(([[:alnum:]_]+), ([1-9][0-9]*)\), int64_from_int128\(([[:alnum:]_]+)\)\), ([1-9][0-9]*)\);`)?
+        if start.is_empty or loop.is_empty or item.is_empty or step.is_empty or
+            loop[1] != loop[2] or loop[1] != loop[4] or list != loop[3] or list != item[2] or loop[1] != item[3] or
+            start[1] != step[1] or start[1] != step[2] or item[1] != step[4] or lines[6] != "return {start[1]};" or
+            lines[0] != "static int64_t {function}(Array *{list}) \{" {
+            return Err("incorrect byte reduction operands")
+        }
+        folder = temp_path(true)?
+        checked = tools.preprocess("{folder}/number.c", "#include \"std/std.h\"\n")
+        remove_tree(folder)?
+        header = read_file("{tools.directory}/std/number.h")?
+        if not header.contains("#define int64_rem(a, b) int64_rem_at(a, b, __FILE__, __LINE__)\n") or
+            not header.contains("#define int64_from_int128(value) int64_from_int128_at(value, __FILE__, __LINE__)\n") {
+            return Err("changed remainder or widening operation")
+        }
+        rem = between(checked?, "static inline int64_t int64_rem_at(int64_t a, int64_t b, const char *file, int line) \{ ", " } static inline ")?
+        tail = "return (int64_t)(a % (b == -1 ? 1 : b));"
+        if not rem.ends_with(tail) {
+            return Err("unsupported remainder body")
+        }
+        expanded = rem.replace(tail, "int64_t divisor = b == -1 ? (int64_t)1 : b;\n    //@ div_rem_nonneg(a, divisor);\n    return (int64_t)(a % divisor);")
+        template = read_file("{ROOT}/byte-fold.vf")?.replace("@array@", array_fields(tools.directory)?).replace("@remainder@", expanded)
+        template = template.replace("@list@", list).replace("@index@", loop[1]).replace("@acc@", start[1]).replace("@byte@", item[1])
+        template = template.replace("@factor@", step[3]).replace("@modulus@", step[5]).replace("@signature@", lines[0].part(0, lines[0].size - 3))
+        template = template.replace("@start@", lines[1] + "\n" + lines[2].part(0, lines[2].size - 3)).replace("@load@", lines[3])
+        proof.readers.append(tools.prove_function(function.clone(), "byte-fold", tools.scalar_template? + template)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "byte reduction", ["int64_mul_at" "int64_from_int128_at" "int64_add_at" "int64_rem_at"])?
+        sig = Signature { inputs: ["bytes"] output: "int" borrow: true }
+        signatures[function.clone()] = sig.clone()
+        proof.loops++
+        parameters(id, sig)
+    }
+}

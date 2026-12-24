@@ -238,3 +238,61 @@ numeric_loop(tools: Tools, code: Text, head: Text, list: Text, index: Text, sign
     template = template.replace("@list@", list).replace("@index@", index)
     indexed_loop("\n{code}\n", template, "PRINT", head, index)
 }
+
+Analysis {
+    release_rows(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        inner = function.part(7, function.size - 6).clone()
+        drop = if inner == "Text_list" {
+            "h_drop_texts"
+        } else if inner == "I64_list" or inner == "U8_list" {
+            "h_drop_list"
+        } else if proof.records.any(a.function == "h_drop_{inner}") {
+            "h_drop_{inner}"
+        } else {
+            return Err("unsupported row type {inner}")
+        }
+        code = read_file("{ROOT}/fields.vf")?.replace("@array@", array_fields(tools.directory)?)
+        template = read_file("{ROOT}/row-release.vf")?.replace("@drop@", drop).replace("@kind@", if drop == "h_drop_texts" {
+                "1"
+            } else if drop != "h_drop_list" {
+                "2"
+            } else {
+                "0"
+        })
+        head = "static inline void {function}(Array * value)"
+        body = annotate(unit.source, template, "ROWS", head)?
+        read = "((Array **)value->data)[i]"
+        guard = "    for (int64_t i = 0; i < value->count; i++)"
+        loop = "{guard} {drop}({read});"
+        if not body.contains(loop) {
+            return Err("unsupported nested list release")
+        }
+        checked = `
+            //@ assert value->count |-> ?n &*& value->capacity |-> ?cap &*& value->data |-> ?p;
+            //@ close chars_((char *)p, 0, nil);
+            @guard@
+                /*@ invariant value->data |-> p &*& value->count |-> n &*& 0 <= i &*& i <= n &*&
+                    chars_((char *)p, i * sizeof(Array *), _) &*& row_slots((Array **)p + i, n - i, ?cost) &*&
+                    cost >= 0 &*& hilen_live |-> left + cost + (cap == 0 ? 0 : 1); @*/
+                //@ decreases n - i;
+            {
+                //@ mul_mono_l(0, i, sizeof(Array *));
+                //@ mul_mono_l(i + 1, cap, sizeof(Array *));
+                //@ open row_slots((Array **)p + i, n - i, cost);
+                @release@
+                //@ pointer_to_chars((Array **)p + i);
+                //@ chars_to_chars_((char *)((Array **)p + i));
+                //@ chars__join((char *)p);
+            }
+            //@ open row_slots((Array **)p + n, 0, _);
+            //@ if (cap == 0) { open chars_((char *)p, 0, _); } else { chars__join((char *)p); }
+        `
+        checked = checked.replace("@guard@", guard.trim).replace("@release@", "{drop}(*((Array **)value->data + i));")
+        replacement = "*((Array **)value->data + i)"
+        tools.check_loads([function.clone()], unit.source, unit.source.replace(loop, loop.replace(read, replacement)))?
+        proof.records.append(tools.prove_function(function.clone(), "row-release", code + body.replace(loop, checked))?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "nested release", [function.clone() "hl_free" drop.clone() "Array_free_storage" "hl_free"])
+    }
+}

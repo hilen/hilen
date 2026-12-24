@@ -173,7 +173,7 @@ INITIAL_HEAD
     /*@ ensures result == (name_bytes(node_2.@node.kind@) == "ParmVarDecl" ?
         (borrow_2 || name_bytes(node_2.@node.ty@) == "int64_t" ? 'b' : 'o') :
         name_bytes(node_2.@node.kind@) == "VarDecl" ?
-        (index_2 || name_bytes(callee_2) == "h_slot" || name_bytes(output_2) == "option" || name_bytes(output_2) == "view" ? 'b' : 'o') : 0); @*/
+        (index_2 || name_bytes(callee_2) == "h_slot" || name_bytes(output_2) == "int" || name_bytes(output_2) == "option" || name_bytes(output_2) == "view" ? 'b' : 'o') : 0); @*/
 {
 INITIAL_BODY
 }

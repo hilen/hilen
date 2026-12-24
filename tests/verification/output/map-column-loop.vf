@@ -1,0 +1,11 @@
+    //@ close released_@field@(base, 0);
+    for (int64_t i = 0; i < value->count; i++)
+        /*@ invariant value->data |-> base &*& value->count |-> n &*& 0 <= i &*& i <= n &*&
+            pending_@field@((@pair@ *)base + i, n - i) &*& released_@field@(base, i); @*/
+        //@ decreases n - i;
+    {
+        //@ open pending_@field@((@pair@ *)base + i, n - i);
+        @release@
+        //@ close released_@field@(base, i + 1);
+    }
+    //@ open pending_@field@((@pair@ *)base + n, 0);

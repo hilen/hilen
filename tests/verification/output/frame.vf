@@ -1,0 +1,133 @@
+/*@
+fixpoint int decoded(list<int> data, int start, nat steps) {
+    switch (steps) {
+        case zero: return 0;
+        case succ(prev): return decoded(data, start, prev) * 256 + nth(start + 7 - int_of_nat(prev), data);
+    }
+}
+
+lemma void length_round_trip(list<int> front, int n, list<int> tail)
+    requires 0 <= n &*& n <= INT64_MAX;
+    ensures length(little_endian(n, nat_of_int(8))) == 8 &*& quotient(n, nat_of_int(8)) == 0 &*&
+        decoded(append(front, append(little_endian(n, nat_of_int(8)), tail)), length(front), nat_of_int(8)) == n;
+{
+    next_digit(0);
+    next_digit(1);
+    next_digit(2);
+    next_digit(3);
+    next_digit(4);
+    next_digit(5);
+    next_digit(6);
+    next_digit(7);
+    div_rem_nonneg(n, 256);
+    int q1 = n / 256;
+    div_rem_nonneg(q1, 256);
+    int q2 = q1 / 256;
+    div_rem_nonneg(q2, 256);
+    int q3 = q2 / 256;
+    div_rem_nonneg(q3, 256);
+    int q4 = q3 / 256;
+    div_rem_nonneg(q4, 256);
+    int q5 = q4 / 256;
+    div_rem_nonneg(q5, 256);
+    int q6 = q5 / 256;
+    div_rem_nonneg(q6, 256);
+    int q7 = q6 / 256;
+    assert q7 <= 127;
+    div_rem_nonneg_unique(q7, 256, 0, q7);
+    list<int> frame = append(little_endian(n, nat_of_int(8)), tail);
+    nth_append_r(front, frame, 0);
+    nth_append_r(front, frame, 1);
+    nth_append_r(front, frame, 2);
+    nth_append_r(front, frame, 3);
+    nth_append_r(front, frame, 4);
+    nth_append_r(front, frame, 5);
+    nth_append_r(front, frame, 6);
+    nth_append_r(front, frame, 7);
+}
+
+predicate file(@type@ *source, int at, int n, list<int> bytes) =
+    source->@cursor@ |-> at &*& source->@data@ |-> ?a &*& a->count |-> n &*& a->data |-> ?p &*&
+    0 <= at &*& at <= n &*& n <= INT64_MAX &*& integers_(p, 1, false, n, bytes) &*&
+    (n == 0 || has_type(p, &typeid(uint8_t)));
+@*/
+
+typedef struct Length { int tag; int64_t number; } Length;
+
+static Length invalid()
+    //@ requires true;
+    //@ ensures result.tag == 1;
+{
+    Length error = {1, 0};
+    return error;
+}
+
+static Length valid(int64_t value)
+    //@ requires true;
+    //@ ensures result.tag == 0 &*& result.number == value;
+{
+    Length result = {0, value};
+    return result;
+}
+
+static Length @number@(@type@ *source)
+    //@ requires file(source, ?at, ?n, ?bytes);
+    /*@ ensures result.tag == 1 ? file(source, at, n, bytes) :
+        file(source, at + 8, n, bytes) &*& result.tag == 0 &*& at + 8 <= n &*&
+        result.number == decoded(bytes, at, nat_of_int(8)) &*& 0 <= result.number &*& result.number <= n; @*/
+{
+    //@ open file(source, at, n, bytes);
+    if (source->@data@->count - source->@cursor@ < 8) {
+        //@ close file(source, at, n, bytes);
+        return invalid();
+    }
+    //@ assert source->@data@ |-> ?array &*& array->data |-> ?p;
+    int64_t value = 0;
+    for (int64_t i = 0; i < 8; i++)
+        /*@ invariant 0 <= i &*& i <= 8 &*& source->@data@ |-> array &*& source->@cursor@ |-> at &*&
+            array->data |-> p &*& array->count |-> n &*& integers_(p, 1, false, n, bytes) &*&
+            0 <= value &*& value <= n &*& value == decoded(bytes, at, nat_of_int(i)); @*/
+        //@ decreases 8 - i;
+    {
+        int64_t pos = source->@cursor@ + 7 - i;
+        //@ next_digit(i);
+        //@ drop_n_plus_one(pos, bytes);
+        //@ integers__split(p, pos);
+        //@ open integers_(p + pos, 1, false, n - pos, drop(pos, bytes));
+        //@ integer__limits(p + pos);
+        //@ close integers_(p + pos, 1, false, n - pos, drop(pos, bytes));
+        //@ integers__join(p);
+        uint8_t digit = ((uint8_t *)source->@data@->data)[pos];
+        int64_t scaled = int64_mul(value, 256);
+        value = int64_add(scaled, digit);
+        if (value > source->@data@->count) {
+            //@ close file(source, at, n, bytes);
+            return invalid();
+        }
+    }
+    source->@cursor@ += 8;
+    //@ close file(source, at + 8, n, bytes);
+    return valid(value);
+}
+
+static Length @frame@(@type@ *source)
+    //@ requires file(source, ?at, ?n, ?bytes);
+    /*@ ensures file(source, ?end, n, bytes) &*& at <= end &*& end <= n &*&
+        (result.tag == 1 ? end == at || end == at + 8 :
+        result.tag == 0 &*& end == at + 8 &*& 0 <= result.number &*& result.number <= n - end &*&
+        result.number == decoded(bytes, at, nat_of_int(8))); @*/
+{
+    Length size = @number@(source);
+    if (size.tag == 1) {
+        //@ open file(source, at, n, bytes);
+        //@ close file(source, at, n, bytes);
+        return size;
+    }
+    //@ open file(source, at + 8, n, bytes);
+    if (size.number > source->@data@->count - source->@cursor@) {
+        //@ close file(source, at + 8, n, bytes);
+        return invalid();
+    }
+    //@ close file(source, at + 8, n, bytes);
+    return valid(size.number);
+}

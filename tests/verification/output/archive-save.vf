@@ -1,0 +1,82 @@
+#include <stdint.h>
+#include <stdbool.h>
+#define RESULT_OK 0
+#define RESULT_ERR 1
+#define h_view(t) (t)
+typedef uintptr_t Text;
+typedef struct Array { int64_t count; } Array;
+typedef struct ObjectArchive_value { Text @package@; } ObjectArchive_value;
+typedef struct LibraryFile_value { Array *@data@; int64_t @position@; } LibraryFile_value;
+typedef struct Result { int tag; Text error; } Result;
+typedef struct Result_2 { int tag; Text @err@; } Result_2;
+typedef struct Result_U8_list { int tag; Text error; Array *bytes; } Result_U8_list;
+typedef struct Result_U8_list_2 { int tag; Text @read_error@; Array *@read_ok@; } Result_U8_list_2;
+typedef struct Result_ObjectArchive_value { int tag; Text @bad@; ObjectArchive_value @good@; } Result_ObjectArchive_value;
+
+/*@
+predicate text_right(Text token);
+predicate archive_right(ObjectArchive_value a);
+predicate byte_list(Array *a);
+predicate unpublished(Text name);
+predicate written(Text name);
+@*/
+
+bool hilen_file_exists(Text path);
+    //@ requires text_right(path);
+    //@ ensures text_right(path);
+Result_U8_list hilen_read_bytes(Text path);
+    //@ requires text_right(path);
+    /*@ ensures text_right(path) &*& (result.tag == RESULT_ERR ? text_right(result.error) :
+        result.tag == RESULT_OK &*& byte_list(result.bytes)); @*/
+Result_ObjectArchive_value LibraryFile_value_native_2(LibraryFile_value *f);
+    //@ requires f->@data@ |-> ?data &*& byte_list(data) &*& f->@position@ |-> 0;
+    /*@ ensures f->@data@ |-> data &*& byte_list(data) &*& f->@position@ |-> ?end &*&
+        (result.tag == RESULT_ERR ? text_right(result.@bad@) :
+        result.tag == RESULT_OK &*& archive_right(result.@good@)); @*/
+void h_drop_LibraryFile_value(LibraryFile_value file);
+    //@ requires byte_list(file.@data@);
+    //@ ensures true;
+void h_drop_ObjectArchive_value(ObjectArchive_value a);
+    //@ requires archive_right(a);
+    //@ ensures true;
+int compare_packages(ObjectArchive_value old, ObjectArchive_value current);
+    //@ requires archive_right(old) &*& archive_right(current);
+    //@ ensures archive_right(old) &*& archive_right(current);
+Result_2 different_package(Text path);
+    //@ requires text_right(path);
+    //@ ensures text_right(path) &*& result.tag == RESULT_ERR &*& text_right(result.@err@);
+Result_2 failed(Text message)
+    //@ requires text_right(message);
+    //@ ensures result.tag == RESULT_ERR &*& result.@err@ == message &*& text_right(message);
+{
+    Result_2 reply = {RESULT_ERR, message};
+    return reply;
+}
+Text temporary_name(Text path);
+    //@ requires text_right(path);
+    //@ ensures text_right(path) &*& text_right(result) &*& unpublished(result);
+Array *ObjectArchive_value_encoded_2(ObjectArchive_value a);
+    //@ requires archive_right(a);
+    //@ ensures archive_right(a) &*& byte_list(result);
+Result hilen_write_bytes(Text path, Array *data);
+    //@ requires text_right(path) &*& unpublished(path) &*& byte_list(data);
+    /*@ ensures text_right(path) &*& byte_list(data) &*& (result.tag == RESULT_ERR ?
+        text_right(result.error) : result.tag == RESULT_OK &*& written(path)); @*/
+void h_drop_list(Array *a);
+    //@ requires byte_list(a);
+    //@ ensures true;
+Result hilen_rename(Text temp, Text path);
+    //@ requires text_right(temp) &*& written(temp) &*& text_right(path);
+    /*@ ensures text_right(temp) &*& text_right(path) &*&
+        (result.tag == RESULT_ERR ? text_right(result.error) : result.tag == RESULT_OK); @*/
+void h_drop_text(Text text);
+    //@ requires text_right(text);
+    //@ ensures true;
+
+@head@
+    //@ requires archive_right(@self@) &*& text_right(@path@);
+    /*@ ensures archive_right(@self@) &*& text_right(@path@) &*&
+        (result.tag == RESULT_ERR ? text_right(result.@err@) : result.tag == RESULT_OK); @*/
+{
+@body@
+}

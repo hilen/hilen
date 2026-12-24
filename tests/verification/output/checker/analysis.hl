@@ -198,10 +198,31 @@ Analysis {
         scan.span(unit.source, first, first + 1)?
         statements = unit.nodes[id].children.clone()
         exited = false
+        next_statement = 0
         for i = 0..statements.count {
+            if i < next_statement {
+                continue
+            }
+            if map_guard(statements, i, state)? {
+                next_statement = i + 5
+                continue
+            }
             at = statements[i]
             node = unit.nodes[at].clone()
             text = unit.line(at)
+            if text_expression(at, state, text)? {
+                if node.kind == "ReturnStmt" {
+                    if i + 1 != statements.count {
+                        return Err("unreachable suffix")
+                    }
+                    finish(state, "return", Frame {})?
+                    exited = true
+                }
+                continue
+            }
+            if map_statement(at, text, state, frame)? {
+                continue
+            }
             before = state.clone()
             if node.kind == "ForStmt" {
                 iteration(at, state)?
@@ -251,6 +272,8 @@ Analysis {
                         state.act(value, "t", kind.clone())?
                         state.put(name.clone(), kind, "o")?
                     }
+                } else if ty == "int64_t" and integer_initializer(value, state)? {
+                    state.put(name.clone(), "int", "b")?
                 } else if unit.records.contains(ty) and state.values.contains(value) and i + 1 < statements.count and
                     retainers.contains("h_retain_{ty}") and unit.line(statements[i + 1]) == "h_retain_{ty}({name})" {
                     state.view(name.clone(), "record:{ty}", value.clone())?
@@ -304,6 +327,56 @@ Analysis {
             scan.span(unit.source, func.begin.offset, func.end.offset + func.end.size)?
             return scan.leaf(unit, id, "socket helper", calls)
         }
+        if function.starts_with("j_") and not groups(function, `j_(read|value)[0-9]+`)?.is_empty {
+            return json_reader(id, tools)
+        }
+        if function.starts_with("j_write") and not groups(function, `j_write[0-9]+`)?.is_empty {
+            return json_writer(id, tools)
+        }
+        if function.starts_with("h_drop_Future_") or function.starts_with("h_drop_DetachedTask_") {
+            return task_release(id, tools)
+        }
+        if function.starts_with("h_") {
+            routine = groups(function, `h_(duplicate|release|free_work|worker)([0-9]+)`)?
+            if not routine.is_empty {
+                if routine[1] == "duplicate" or routine[1] == "release" {
+                    return result_callback(id, tools, routine[2].clone())
+                }
+                return worker_function(id, tools, routine[2].clone())
+            }
+        }
+        if function.starts_with("h_invoke") {
+            return sort_invoke(id, tools)
+        }
+        if comparators.contains(function) {
+            parameters(id, Signature { inputs: [unit.nodes[func.children[0]].ty.clone() unit.nodes[func.children[1]].ty.clone()] borrow: true })?
+            scan.span(unit.source, func.begin.offset, func.end.offset + func.end.size)?
+            return scan.leaf(unit, id, "record comparator", ["h_order"])
+        }
+        if not groups(function, `h_(less|sort_copy)[0-9]+`)?.is_empty {
+            return sort_helper(id, tools)
+        }
+        if function.starts_with("h_drop_") and function.ends_with("_list_list") and function.size > 17 {
+            return release_rows(id, tools)
+        }
+        if function.starts_with("h_drop_") and function.ends_with("_list") and function.size > 12 and func.ty == "void (Array *)" {
+            base = function.part(7, function.size - 6).clone()
+            if unit.variants.contains(base) {
+                return variant_list(id, tools, base)
+            }
+        }
+        if function == "h_print_Text_I64_map" {
+            return print_text_map(id, tools)
+        }
+        if function.starts_with("h_drop_") and function.size > 7 and unit.layouts.contains(function.part(7, function.size - 1) + "_pair") and func.ty == "void (Array *)" {
+            return release_map(id, tools)
+        }
+        if (function.starts_with("h_same_") or function.starts_with("h_hash_")) and function.size > 7 {
+            return map_callback(id, tools)
+        }
+        if function.starts_with("h_keys_") and function.size > 7 {
+            return map_keys(id, tools)
+        }
         if function.starts_with("h_put_") and function.size > 6 {
             return map_put(id, tools)
         }
@@ -313,11 +386,55 @@ Analysis {
         if proof.records.any(a.function == function) {
             return field_helper(id)
         }
+        if function.starts_with("clone_") or function.starts_with("h_copy_") {
+            prefix = if function.starts_with("clone_") {
+                6
+            } else {
+                7
+            }
+            if function.size > prefix {
+                ty = function.part(prefix, function.size - 1).clone()
+                if unit.records.contains(ty) {
+                    return record_copy(id, tools, ty)
+                }
+            }
+        }
+        if function.starts_with("h_copy_") and func.ty == "Array *(Array *)" and function != "h_copy_U8_list_list" and
+            (function != "h_copy_U8_list" or unit.prototypes.contains(function) and not unit.prototypes.contains("h_copy_U8_list_list")) {
+            return collection_copy(id, tools)
+        }
         if function == "h_copy_U8_list" or function == "h_copy_U8_list_list" {
             return byte_copy(id, tools)
         }
         if ["drop_Note" "clone_Note" "h_copy_Note"].contains(function) {
             return note_helper(id, tools)
+        }
+        if function == "ObjectArchive_value_encoded_2" {
+            return archive_encode(id, tools)
+        }
+        if function == "ObjectArchive_value_save_2" {
+            return archive_save(id, tools)
+        }
+        if function == "LibraryFile_value_native_2" {
+            return archive(id, tools)
+        }
+        if ["LibraryFile_value_number_2" "LibraryFile_value_frame_2" "LibraryFile_value_text_2"].contains(function) {
+            return archive_reader(id, tools)
+        }
+        if func.ty.ends_with(" *, int64_t *)") and unit.raw(id).contains("uint8_from_int128(int64_rem(") {
+            return store_size(id, tools)
+        }
+        if func.ty.ends_with(" *, Array *)") and unit.raw(id).contains("h_push(uint8_t, ") and unit.raw(id).contains("store_size") {
+            return store_bytes(id, tools)
+        }
+        if func.ty == "int64_t (Array *)" and unit.raw(id).contains("int64_rem(int64_add(int64_mul(") {
+            return byte_fold(id, tools)
+        }
+        if func.ty == "Result_Text_2 (void)" and unit.raw(id).contains(" = h_run(") {
+            return captured_text(id, tools)
+        }
+        if func.ty == "Result_I64 (int64_t)" {
+            return integer_result(id, tools)
         }
         if function == "h_print_I64_list" or function == "h_print_U8_list" {
             return numeric_printer(id, tools)
@@ -361,6 +478,13 @@ Analysis {
         if function == "hilen_main" {
             if func.ty != "void (void)" {
                 return Err("entry signature")
+            }
+        } else if func.ty == "Array *(void)" and source.contains(" = h_list(Text, ") {
+            sig.output = "words"
+        } else if func.ty == "Text (void)" {
+            sig.output = "text"
+            if unit.line(body).starts_with("\{ return h_text(") {
+                return literal_function(id, body, sig)
             }
         } else if callback_types.contains(func.ty) {
             return check_callback(id, tools)
@@ -548,6 +672,12 @@ Tools {
         if analysis.unit.scalar_program {
             return analysis.check_scalars(self)
         }
+        if analysis.unit.records.keys.count == 1 {
+            ty = analysis.unit.records.keys[0].clone()
+            if analysis.unit.source.contains("static inline void h_drop_Heap_{ty}(HHeap * value)") {
+                return analysis.heap_program(self, ty)
+            }
+        }
         analysis.field_helpers(self)?
         analysis.proof.records += analysis.unit.native_checks.clone()
         for checked in analysis.unit.variant_checks {
@@ -664,6 +794,15 @@ Tools {
             }
         }
         analysis.scan.finish(analysis.unit)?
+        for template in analysis.map_guards {
+            analysis.proof.records.append(prove_map_guard(template.clone())?)
+        }
+        for operation in analysis.scan.inventory.operations {
+            if operation.kind == "CallExpr" and integer_helper(operation.detail) {
+                analysis.proof.scalars.append(prove_function(operation.detail.clone(), "scalar", scalar_template?)?)
+                break
+            }
+        }
         if not analysis.algorithms.is_empty {
             analysis.prove_algorithms(self)?
         } else if analysis.byte_helper >= 0 and analysis.proof.copies.is_empty {

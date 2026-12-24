@@ -16,6 +16,30 @@ Tools {
             return Err("unsupported map lookup loop")
         }
         template = read_file("{ROOT}/map-find.vf")?.replace("@array@", array_fields(directory)?)
+        build = between(header, "static HIndex *h_index_pairs(Array *map, size_t width, size_t key_size, HHash hash) \{\n", "\n}\n")?.lines
+        knows = between(header, "static inline bool h_index_knows(const HIndex *index, const Array *map, size_t width, size_t key_size) \{\n", "\n}\n")?.lines
+        if knows.count != 4 or knows[0].trim != "if (!index || index->count > map->count) return false;" or
+            knows[1].trim != "if (!index->count) return true;" or
+            knows[2].trim != "size_t size = key_size < sizeof index->last ? key_size : sizeof index->last;" or
+            knows[3].trim != "return !__builtin_memcmp(index->last, (const char *)map->data + (index->count - 1) * width, size);" {
+            return Err("unsupported map index reuse")
+        }
+        if build.count != 19 or build[0].trim != "HIndex *index = (HIndex *)map->owner;" or
+            build[1].trim != "if (!h_index_knows(index, map, width, key_size) || (size_t)map->count * 4 > (index->mask + 1) * 3) \{" or
+            build[2].trim != "size_t slots = 32;" or build[3].trim != "while (slots < (size_t)map->count * 2) slots *= 2;" or
+            build[4].trim != "hl_free(index);" or build[5].trim != "index = hl_alloc_zero(1, sizeof *index + slots * sizeof index->slots[0]);" or
+            build[6].trim != `if (!index) hilen_stop("out of memory");` or build[7].trim != "index->mask = slots - 1;" or
+            build[8].trim != "map->owner = (Array *)index;" or build[9].trim != "}" or build[10].trim != "if (index->count == map->count) return index;" or
+            build[11].trim != "for (; index->count < map->count; index->count++) \{" or
+            build[12].trim != "size_t at = hash((const char *)map->data + index->count * width) & index->mask;" or
+            build[13].trim != "while (index->slots[at]) at = (at + 1) & index->mask;" or build[15].trim != "}" or
+            build[16].trim != "size_t size = key_size < sizeof index->last ? key_size : sizeof index->last;" or
+            build[17].trim != "__builtin_memcpy(index->last, (const char *)map->data + (index->count - 1) * width, size);" or
+            build[18].trim != "return index;" or not header.contains("    unsigned char last[16];\n    uint32_t slots[];") {
+            return Err("unsupported map index construction")
+        }
+        index = read_file("{ROOT}/map-index.vf")?.replace("@store_slot@", build[14])
+        template = template.replace("@build_index@", index)
         linear = code[0] + "\n" + code[1].part(0, code[1].size - 3)
         proof = template.replace("@linear@", linear).replace("@pair@", code[2].replace("i * width", "(size_t)i * width"))
         prove_function("h_find_pair", "map-find", proof.replace("@indexed@", code[9]))
@@ -37,6 +61,8 @@ Analysis {
             "text"
         } else if ty == "int64_t" {
             "I64"
+        } else if unit.records.contains(ty) and proof.records.any(a.function == "h_hash_{ty}") and proof.records.any(a.function == "h_same_{ty}") {
+            ty.clone()
         } else {
             return Err("unsupported lookup key {ty}")
         }
@@ -234,5 +260,86 @@ Analysis {
         calls.append("Array_push")
         scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
         scan.leaf(unit, id, "map update", calls)
+    }
+}
+
+Analysis {
+    map_callback(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        suffix = function.part(7, function.size - 1).clone()
+        ty = if suffix == "I64" {
+            "int64_t"
+        } else {
+            suffix.clone()
+        }
+        same = "static inline bool h_same_{suffix}(const void *one, const void *two)"
+        hash = "static inline uint64_t h_hash_{suffix}(const void *key)"
+        template = annotate(unit.source, read_file("{ROOT}/map-callback.vf")?, "SAME", same)?
+        template = annotate(unit.source, template, "HASH", hash)?
+        same_calls: [Text] = []
+        hash_calls: [Text] = []
+        record = ""
+        equal: [Text] = []
+        fields_in: [Text] = []
+        fields_out: [Text] = []
+        if suffix == "I64" {
+            if function == "h_same_I64" and unit.line(id) != "{same} \{ return (*(const int64_t *)one) == (*(const int64_t *)two); }" {
+                return Err("unsupported integer comparison")
+            }
+            equal.append("a == b")
+            fields_in.append("[?f]*(int64_t *)key |-> ?k")
+            fields_out.append("[f]*(int64_t *)key |-> k")
+            hash_calls.append("h_hash_bits")
+            if not template.contains("return h_hash_bits((uint64_t)*(const int64_t *)key);") {
+                return Err("unsupported integer key")
+            }
+            template = template.replace("(uint64_t)*(const int64_t *)key", "/*@truncating@*/(uint64_t)*(const int64_t *)key")
+        } else {
+            if not unit.records.contains(ty) {
+                return Err("unsupported record key {ty}")
+            }
+            shape = unit.records[ty]
+            record = shape.layout.clone()
+            tests: [Text] = []
+            steps = ["uint64_t bits = 0;"]
+            for field in shape.declaration_order {
+                equal.append("a.{field} == b.{field}")
+                left = "(*(const {ty} *)one).{field}"
+                right = "(*(const {ty} *)two).{field}"
+                value = "((const {ty} *)key)->{field}"
+                fields_in.append("[?r_{field}]{value} |-> ?v_{field}")
+                fields_out.append("[r_{field}]{value} |-> v_{field}")
+                if shape.members[field] == "int64_t" {
+                    tests.append("{left} == {right}")
+                    steps.append("bits = h_hash_bits(bits ^ (uint64_t){value});")
+                    template = template.replace("(uint64_t){value}", "/*@truncating@*/(uint64_t){value}")
+                } else if shape.members[field] == "Text" {
+                    tests.append("h_compare({left}, {right}) == 0")
+                    steps.append("bits = h_hash_bits(bits ^ h_hash_text(&{value}));")
+                    same_calls.append("h_compare")
+                    hash_calls.append("h_hash_text")
+                    template = template.replace("bits = h_hash_bits(bits ^ h_hash_text(&{value}));", "uint64_t field_{field} = h_hash_text(&{value});\n    bits = h_hash_bits(bits ^ field_{field});")
+                } else {
+                    return Err("unsupported key member {ty}.{field}")
+                }
+                hash_calls.append("h_hash_bits")
+            }
+            steps.append("return bits;")
+            if function.starts_with("h_same_") {
+                if unit.line(id) != "{same} \{ return {tests.join(" && ")}; }" {
+                    return Err("incorrect comparison fields in {ty}")
+                }
+            } else if unit.line(id) != "{hash} \{ {steps.join(" ")} }" {
+                return Err("incorrect key fields in {ty}")
+            }
+        }
+        template = template.replace("@fields_in@", fields_in.join(" &*& ")).replace("@fields_out@", fields_out.join(" &*& "))
+        program = template.replace("@suffix@", suffix).replace("@type@", ty).replace("@record@", record).replace("@equal@", equal.join(" && "))
+        proof.records.append(tools.prove_function(function.clone(), "map-callback", program)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        if function.starts_with("h_same_") {
+            return scan.leaf(unit, id, "map callback", same_calls)
+        }
+        scan.leaf(unit, id, "map callback", hash_calls)
     }
 }

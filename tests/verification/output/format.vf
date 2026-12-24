@@ -1,0 +1,39 @@
+
+/*@
+fixpoint bool matches_format(list<int> bytes, list<int> codes, bool pending) {
+    switch (bytes) {
+        case nil: return !pending && codes == nil;
+        case cons(c, rest):
+            return c != 92 && c != 0 &&
+                (pending ? c == '%' ? matches_format(rest, codes, false) :
+                    (c == 't' || c == 'd' || c == 'u') && codes != nil && head(codes) == c &&
+                    matches_format(rest, tail(codes), false)
+                : matches_format(rest, codes, c == '%'));
+    }
+}
+@*/
+
+#undef h_item
+#define h_item(type, list, idx) (((type *)(list)->data)[idx])
+SIGNATURE
+    /*@ requires [?f]bytes_2->data |-> ?p &*& [?g]bytes_2->count |-> ?n &*&
+        [?r]integers_(p, 1, false, n, ?xs) &*& (n == 0 || has_type(p, &typeid(uint8_t))) &*&
+        [?a]codes_2->data |-> ?q &*& [?b]codes_2->count |-> ?m &*&
+        [?c]integers_(q, 1, false, m, ?ys) &*& (m == 0 || has_type(q, &typeid(uint8_t))); @*/
+    /*@ ensures [f]bytes_2->data |-> p &*& [g]bytes_2->count |-> n &*& [r]integers_(p, 1, false, n, xs) &*&
+        [a]codes_2->data |-> q &*& [b]codes_2->count |-> m &*& [c]integers_(q, 1, false, m, ys) &*&
+        (result != 0) == matches_format(xs, ys, false); @*/
+{
+START
+        /*@ invariant [f]bytes_2->data |-> p &*& [g]bytes_2->count |-> n &*&
+            [r]integers_(p, 1, false, n, xs) &*& [a]codes_2->data |-> q &*&
+            [b]codes_2->count |-> m &*& [c]integers_(q, 1, false, m, ys) &*&
+            0 <= i &*& i <= n &*& 0 <= used_2 &*& used_2 <= m &*&
+            matches_format(xs, ys, false) == matches_format(drop(i, xs), drop(used_2, ys), pending_2); @*/
+        //@ decreases n - i;
+    {
+        //@ drop_n_plus_one(i, xs);
+        //@ if (used_2 < m) { drop_n_plus_one(used_2, ys); }
+BODY
+    //@ if (used_2 < m) { drop_n_plus_one(used_2, ys); }
+END

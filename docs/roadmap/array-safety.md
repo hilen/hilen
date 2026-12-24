@@ -50,15 +50,20 @@ their bytes into typed locals.
 
 ## Coverage
 
-The ownership checker accepts 13 of the 39 programs under
-`examples/basics` and `examples/memory`. These include `clone_drop.hl`,
-`move_borrow.hl` and `text/methods.hl`. A rejection can mean that the
-checker lacks a rule. The count measures examples, not proof completeness.
+The ownership checker accepts 19 of the 39 programs under
+`examples/basics` and `examples/memory`. These include mixed integer and
+text ownership in `variables.hl`, error returns in `early_return.hl`,
+dictionary iteration in `iteration.hl` and weak references in `heap_weak.hl`.
+A safe program can fail when the checker lacks a rule. This count measures
+example coverage only.
 
 The driver passes the header and record checks. The record check matches
-137 cleanup contracts. The checker reads the driver's declarations in
+136 cleanup contracts. The checker reads the driver's declarations in
 parts and checks tagged field bindings, socket hooks and task captures.
-Whole-program checking remains incomplete, including dictionary helpers.
+The [focused checks](../verification.md#check-the-driver) cover 254 driver
+helpers and 32 worker and cleanup functions. They include dictionary
+operations, task callbacks and library archive handling.
+The whole-driver check stops at `Project_value_add_portable_c_2`.
 
 On m5, median times in seconds for three fresh checked builds and three
 separate rechecks are 0.446 and 0.363 for `owned.hl`, 1.585 and 1.485 for
@@ -71,8 +76,9 @@ run on the same machine.
 
 1. **Extend direct reads.** The [direct storage proof](../../tests/verification/direct-storage.vf)
    checks generated loops and cleanup after repeated resizes under a
-   typed allocator contract. Establish the initial field types at every
-   construction site and cover empty arrays and nested containers.
+   typed allocator contract. It covers empty lists and selected constructors.
+   Establish the initial field types at the remaining construction sites
+   and extend direct reads to nested containers.
 2. **Connect the checker rules.** Prove that the reader gives the checked
    tree and source ranges to the analysis. Cover skipped headers, macros,
    implicit conversions and expressions that do not run. Derive each
@@ -89,15 +95,17 @@ run on the same machine.
 5. **Check the whole driver.** Match anonymous unions to their active tags,
    declarations to definitions and native calls to contracts. Read the
    syntax tree in parts while checking every source range and declaration
-   identity. Cover integer expressions alongside owners in `variables.hl`,
-   result propagation in `early_return.hl`, collection iteration in
-   `iteration.hl` and weak references in `heap_weak.hl`.
+   identity. Start with the [portable source helper](../../driver/archive.hl).
+   It borrows a project and a path while changing the generated program.
+   Check its dictionary reads, file errors and cleanup on every exit.
 6. **Check the whole build.** Include all headers, flags, generated
    helpers, templates, native objects, cached files, mobile entry points
    and the linker. Tie the evidence to the exact executable. Decide when
    a build must fail if there is no proof.
 
 Prove concurrent access and the last release across threads separately.
-Extend the rules to dictionaries, sets and heaps only when their contracts
-are clear. Source behavior, leak freedom and the safety of every program
-accepted by the language each need their own argument.
+Prove dictionary probe termination and the validity of the order array
+used for printing. Extend heap checks to records with owned fields and
+define the ownership rules for sets. Source behavior, leak freedom and
+the safety of every program accepted by the language each need their
+own argument.

@@ -1,0 +1,24 @@
+#include <stdint.h>
+#include <stdbool.h>
+typedef struct HJson { int depth; } HJson;
+typedef uintptr_t Text;
+//@ predicate text_output(Text token);
+bool j_string(HJson *j, Text *out);
+    //@ requires *out |-> 0;
+    //@ ensures *out |-> ?v &*& text_output(v);
+bool j_word(HJson *j, const char *word);
+    //@ requires [_]string(word, _);
+    //@ ensures true;
+bool j_expected(HJson *j, const char *description);
+    //@ requires true;
+    //@ ensures !result;
+bool read_number(HJson *j, int64_t *number);
+    //@ requires *number |-> _;
+    //@ ensures *number |-> ?v &*& INT64_MIN <= v &*& v <= INT64_MAX;
+
+static bool @function@(HJson *j, @type@ *out)
+    //@ requires *out |-> @empty@;
+    //@ ensures *out |-> ?v &*& @output@;
+{
+@body@
+}

@@ -1,0 +1,43 @@
+typedef struct Array {@array@} Array;
+
+/*@
+fixpoint int fold_bytes(int value, list<int> bytes) {
+    switch (bytes) {
+        case nil: return value;
+        case cons(x, xs): return fold_bytes((value * @factor@ + x) % @modulus@, xs);
+    }
+}
+@*/
+
+static int64_t int64_rem_at(int64_t a, int64_t b, const char *file, int line)
+    //@ requires 0 <= a &*& 0 <= b;
+    //@ ensures b > 0 &*& result == a % b &*& 0 <= result &*& result < b;
+{
+    @remainder@
+}
+
+@signature@
+    /*@ requires [?f]@list@->data |-> ?p &*& [?g]@list@->count |-> ?n &*&
+        [?r]integers_(p, 1, false, n, ?xs) &*& (n == 0 || has_type(p, &typeid(uint8_t))); @*/
+    /*@ ensures [f]@list@->data |-> p &*& [g]@list@->count |-> n &*&
+        [r]integers_(p, 1, false, n, xs) &*& result == fold_bytes(0, xs) &*& 0 <= result &*& result < @modulus@; @*/
+{
+@start@
+        /*@ invariant [f]@list@->data |-> p &*& [g]@list@->count |-> n &*& [r]integers_(p, 1, false, n, xs) &*&
+            0 <= @index@ &*& @index@ <= n &*& 0 <= @acc@ &*& @acc@ < @modulus@ &*&
+            fold_bytes(0, xs) == fold_bytes(@acc@, drop(@index@, xs)); @*/
+        //@ decreases n - @index@;
+    {
+        //@ drop_n_plus_one(@index@, xs);
+        //@ integers__split(p, @index@);
+        //@ open [r]integers_(p + @index@, 1, false, n - @index@, drop(@index@, xs));
+        //@ integer__limits(p + @index@);
+        //@ close [r]integers_(p + @index@, 1, false, n - @index@, drop(@index@, xs));
+        //@ integers__join(p);
+@load@
+        int64_t product = int64_mul(@acc@, @factor@);
+        int64_t sum = int64_add(product, @byte@);
+        @acc@ = int64_rem_at(sum, @modulus@, "", 0);
+    }
+    return @acc@;
+}

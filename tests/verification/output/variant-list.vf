@@ -1,0 +1,10 @@
+typedef struct @name@ {
+    uint8_t tag;
+    uintptr_t arm;
+} @name@;
+
+//@ predicate active_arm(uint8_t tag, uintptr_t arm, int cost);
+void h_drop_@name@(@name@ value);
+    /*@ requires value.tag < @tags@ &*& active_arm(value.tag, value.arm, ?cost) &*&
+        0 <= cost &*& hilen_live |-> ?live &*& live >= cost; @*/
+    //@ ensures hilen_live |-> live - cost;

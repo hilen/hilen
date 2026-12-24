@@ -104,6 +104,33 @@ field_records(lines: [Text]) -> Result<[FieldRecord]> {
 }
 
 FieldProof {
+    include_loop(source: Text, name: Text, inputs: Text, sum: Text) -> Result {
+        loop = "static inline void h_drop_{name}_list(Array * value)"
+        if source.contains("\n{loop} \{\n") {
+            lines = between(source, "\n{loop} \{\n", "\n}\n")?.lines
+            if lines.count != 6 or not lines[3].starts_with("    for (int64_t ") or not lines[3].contains(") h_drop_") {
+                return Err("unsupported release loop for {name}")
+            }
+            split = lines[3].split(") h_drop_")
+            if split.count != 2 or not split[1].starts_with("{name}(") {
+                return Err("wrong element drop for {name}")
+            }
+            template = read_file("{ROOT}/field-loop.vf")?.replace("@type@", name)
+            template = template.replace("@resources@", inputs).replace("@guard@", split[0] + ")")
+            start = lines.slice(0, 2).join("\n").replace("h_drop_{name}_list(", "drain_{name}(")
+            template = template.replace("@cost@", sum).replace("@start@", start).replace("@end@", lines.slice(4, 5).join("\n"))
+            load = "(({name}*)value->data)[i]"
+            pointer = "*(({name}*)value->data + i)"
+            if split[1] != "{name}({load});" or substitutions.contains(lines[3]) {
+                return Err("unmatched record load for {name}")
+            }
+            substitutions[lines[3].clone()] = lines[3].replace(load, pointer)
+            program += template.replace("@release@", "h_drop_" + split[1].replace(load, pointer))
+            loops.append("h_drop_{name}_list")
+        }
+        Ok
+    }
+
     include_record(source: Text, shape: FieldRecord) -> Result {
         name = shape.name
         drop = "static void drop_{name}({name} *self)"
@@ -237,29 +264,7 @@ FieldProof {
             body = between(source, "\n{wrapper} \{\n", "\n}\n")?
             program += "\n{wrapper}\n    //@ requires {owners} &*& {live};\n    //@ ensures {left};\n\{\n{body}\n}\n"
             functions.append("h_drop_{name}")
-            loop = "static inline void h_drop_{name}_list(Array * value)"
-            if source.contains("\n{loop} \{\n") {
-                lines = between(source, "\n{loop} \{\n", "\n}\n")?.lines
-                if lines.count != 6 or not lines[3].starts_with("    for (int64_t ") or not lines[3].contains(") h_drop_") {
-                    return Err("unsupported release loop for {name}")
-                }
-                split = lines[3].split(") h_drop_")
-                if split.count != 2 or not split[1].starts_with("{name}(") {
-                    return Err("wrong element drop for {name}")
-                }
-                template = read_file("{ROOT}/field-loop.vf")?.replace("@type@", name)
-                template = template.replace("@resources@", inputs).replace("@guard@", split[0] + ")")
-                start = lines.slice(0, 2).join("\n").replace("h_drop_{name}_list(", "drain_{name}(")
-                template = template.replace("@cost@", sum).replace("@start@", start).replace("@end@", lines.slice(4, 5).join("\n"))
-                load = "(({name}*)value->data)[i]"
-                pointer = "*(({name}*)value->data + i)"
-                if split[1] != "{name}({load});" or substitutions.contains(lines[3]) {
-                    return Err("unmatched record load for {name}")
-                }
-                substitutions[lines[3].clone()] = lines[3].replace(load, pointer)
-                program += template.replace("@release@", "h_drop_" + split[1].replace(load, pointer))
-                loops.append("h_drop_{name}_list")
-            }
+            include_loop(source, name, inputs, sum)?
         }
         if source.contains("\n{retain} \{\n") {
             body = between(source, "\n{retain} \{\n", "\n}\n")?
@@ -418,6 +423,13 @@ FieldRecord {
 
 Analysis {
     field_helpers(tools: Tools) -> Result {
+        if unit.records.contains("Text_I64_map_pair") {
+            shape = unit.pair_layout("Text_I64_map")?
+            if shape.key == "Text" and shape.value == "int64_t" {
+                unit.records.remove("Text_I64_map_pair")
+                _ = unit.layout_only.insert("Text_I64_map_pair")
+            }
+        }
         if unit.records.is_empty {
             return Ok
         }
@@ -458,6 +470,8 @@ Analysis {
         expected: [Text] = []
         if function.starts_with("h_drop_Channel_") {
             expected.append("hilen_shared_drop")
+        } else if function.starts_with("h_copy_Channel_") {
+            expected.append(function.replace("h_copy_", "h_retain_"))
         } else if function.starts_with("h_retain_Channel_") {
             expected.append("hilen_shared_clone")
         } else if function.starts_with("drop_") {
@@ -513,7 +527,13 @@ FieldProof {
         template = read_file("{ROOT}/channel.vf")?
         if source.contains("\nstatic inline void {retain}(int64_t value) \{\n") {
             template = annotate(source, template, "CLONE", "static inline void {retain}(int64_t value)")?
-            functions.append(retain)
+            functions.append(retain.clone())
+            copy = drop.replace("h_drop_", "h_copy_")
+            signature = "static int64_t {copy}(int64_t value)"
+            if source.contains("\n{signature} \{\n") {
+                template += annotate(source, read_file("{ROOT}/channel-copy.vf")?, "COPY", signature)?
+                functions.append(copy)
+            }
         } else {
             template = "RELEASE_HEAD" + template.split("RELEASE_HEAD")[1]
         }
@@ -562,5 +582,27 @@ Analysis {
         signatures[function.clone()] = sig
         scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
         scan.leaf(unit, id, "field return", ["drop_{ty}"])
+    }
+}
+
+Analysis {
+    variant_list(id: I64, tools: Tools, name: Text) -> Result {
+        if not proof.records.any(a.function == "h_drop_{name}") or not unit.variants[name].helpers.contains("h_drop_{name}") {
+            return Err("unverified variant release {name}")
+        }
+        code = read_file("{ROOT}/fields.vf")?.replace("@array@", array_fields(tools.directory)?)
+        code += read_file("{ROOT}/variant-list.vf")?.replace("@name@", name).replace("@tags@", "{unit.variants[name].tags.count}")
+        fields = FieldProof { program: code }
+        resources = "record.tag < {unit.variants[name].tags.count} &*& active_arm(record.tag, record.arm, ?price) &*& 0 <= price"
+        fields.include_loop("\n" + unit.raw(id) + "\n", name, resources, "price")?
+        if fields.loops.count != 1 {
+            return Err("missing variant release loop")
+        }
+        original = fields.substitutions.keys[0]
+        tools.check_loads(fields.loops, unit.source, unit.source.replace(original, fields.substitutions[original]))?
+        proof.records.append(tools.prove_function("drain_{name}", "variant-list", fields.program)?)
+        node = unit.nodes[id].clone()
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "variant list", [function.clone() "hl_free" "h_drop_{name}" "Array_free_storage" "hl_free"])
     }
 }

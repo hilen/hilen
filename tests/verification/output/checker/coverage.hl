@@ -150,7 +150,7 @@ null_operand(kind: Text, ty: Text, value: Text, children: I64) -> Bool {
 }
 
 integer_operand(ty: Text) -> Bool {
-    ty == "bool" or ty == "char" or ty == "int" or ty == "unsigned int" or ty == "long" or
+    ty == "bool" or ty == "char" or ty == "unsigned char" or ty == "int" or ty == "unsigned int" or ty == "long" or
         ty == "unsigned long" or ty == "long long" or ty == "unsigned long long" or
         ty == "__int128" or ty == "unsigned __int128" or ty == "size_t" or
         ty == "int8_t" or ty == "int16_t" or ty == "int32_t" or ty == "int64_t" or
@@ -167,6 +167,7 @@ conversion_allowed(cast: Text, input: Text, output: Text, children: I64) -> Bool
     }
     if cast == "NoOp" {
         return input == output or input == "char *" and output == "const char *" or
+            input == "Array *" and output == "const Array *" or input == "hilen_type *" and output == "const hilen_type *" or
             input == "HilenPart *" and output == "const HilenPart *"
     }
     if cast == "IntegralToBoolean" {
@@ -290,6 +291,9 @@ Unit {
                     inputs: [Text] = []
                     for i = 1..call.children.count {
                         ty = nodes[call.children[i]].ty.clone()
+                        if target.reference == "Array_sorted" and i == 2 and ty == "int32_t (*)(const void *, const void *)" {
+                            ty = "hilen_key_less"
+                        }
                         if target.reference == "h_find_pair" and i == 5 and ty == "uint64_t (*)(const void *)" {
                             ty = "HHash"
                         }
@@ -344,7 +348,7 @@ Unit {
             return Ok(name)
         }
         if node.kind == "UnaryOperator" {
-            if not ["!" "&" "*" "++" "--"].contains(node.operator) {
+            if not ["!" "&" "*" "++" "--" "-"].contains(node.operator) {
                 return Err("unsupported unary operator {node.operator}")
             }
             return Ok(node.operator.clone())
@@ -437,7 +441,7 @@ Coverage {
 
     visit(unit: Unit, id: I64, scope: Text) -> Result {
         node = unit.nodes[id]
-        if scope != "prototype" and scope != "map lookup" and scope != "map update" and not unit.layout_only.is_empty and node.kind != "FieldDecl" and node.kind != "TypedefDecl" and
+        if scope != "prototype" and scope != "archive" and not scope.starts_with("map ") and not unit.layout_only.is_empty and node.kind != "FieldDecl" and node.kind != "TypedefDecl" and
             node.kind != "RecordType" and node.kind != "ElaboratedType" and not node.ty.is_empty {
             ty = node.ty.split(" ")[0]
             if unit.layout_only.contains(ty) {
@@ -451,6 +455,37 @@ Coverage {
         } else {
             detail = if scope == "builtin declaration" and node.kind.ends_with("Attr") {
                 node.kind.clone()
+            } else if scope == "archive save" and node.ty == "double" and (node.kind == "FloatingLiteral" or node.kind == "BinaryOperator" and node.operator == "*") {
+                node.kind.clone()
+            } else if scope == "task worker" and node.kind == "ConditionalOperator" and node.children.count == 3 {
+                node.ty.clone()
+            } else if scope == "json reader" and node.kind == "BinaryOperator" and node.operator == ">=" {
+                node.operator.clone()
+            } else if scope == "map callback" and node.cast == "LValueToRValue" and node.children.count == 1 and
+                ["int64_t" "Text"].contains(node.ty) and unit.nodes[node.children[0]].ty == "const {node.ty}" {
+                "LValueToRValue {node.ty}"
+            } else if scope == "map callback" and node.kind == "CStyleCastExpr" and node.cast == "BitCast" and
+                node.children.count == 1 and unit.nodes[node.children[0]].ty == "const void *" and node.ty.starts_with("const ") and node.ty.ends_with(" *") {
+                "BitCast {node.ty}"
+            } else if scope == "map callback" and node.kind == "BinaryOperator" and node.operator == "^" {
+                node.operator.clone()
+            } else if (scope == "map statement" or scope == "archive") and node.kind == "CStyleCastExpr" and node.cast == "BitCast" and
+                node.children.count == 1 and unit.nodes[node.children[0]].ty == "void *" and unit.nodes[node.children[0]].kind == "CallExpr" and unit.callee(node.children[0])? == "h_pair_at" and
+                (node.ty.starts_with("typeof (h_find_Text_I64_map(") or node.ty.starts_with("typeof (h_find_Text_Text_map(") or node.ty.starts_with("typeof (h_find_Text_U8_list_map(")) and node.ty.ends_with("))") {
+                "BitCast {node.ty}"
+            } else if scope == "number ordering" and node.cast == "BitCast" and node.ty == "int64_t *" and node.children.count == 1 and unit.nodes[node.children[0]].ty == "const void *" {
+                "BitCast int64_t *"
+            } else if scope == "text ordering" and node.cast == "BitCast" and node.ty == "Text *" and node.children.count == 1 and unit.nodes[node.children[0]].ty == "const void *" {
+                "BitCast Text *"
+            } else if scope == "map print" and node.kind == "UnaryExprOrTypeTraitExpr" and node.name == "sizeof" and unit.raw(id) == "sizeof *pairs" {
+                "sizeof *pairs"
+            } else if scope == "map keys" and node.kind == "UnaryExprOrTypeTraitExpr" and node.name == "sizeof" and
+                node.children.count == 1 and unit.nodes[node.children[0]].kind == "MemberExpr" and unit.nodes[node.children[0]].name == "key" {
+                "sizeof key"
+            } else if scope == "map keys" and node.kind == "CallExpr" and unit.callee(id)? == "Array_push" {
+                "Array_push"
+            } else if scope == "heap client" and node.kind == "UnaryExprOrTypeTraitExpr" and node.name == "alignof" and node.children.is_empty {
+                node.argument_type.clone()
             } else if scope == "native alias" and (node.kind == "PointerType" or node.kind == "TypedefType") {
                 node.ty.clone()
             } else if scope == "tagged declaration" and node.kind == "IndirectFieldDecl" {
@@ -464,6 +499,9 @@ Coverage {
                 node.operator.clone()
             } else {
                 unit.operation(id)?
+            }
+            if not unit.source_path.is_empty and detail.contains("(anonymous at ") {
+                detail = detail.replace("(anonymous at {unit.source_path}:", "(anonymous at program.c:")
             }
             if not detail.is_empty {
                 inventory.operations.append(Operation { node: id offset: node.begin.offset kind: node.kind.clone() detail: detail scope: scope.clone() })
@@ -481,7 +519,7 @@ Coverage {
         node = unit.nodes[id]
         for i = 0..node.children.count {
             child = node.children[i]
-            if node.kind == "ForStmt" and i == 1 {
+            if node.kind == "ForStmt" and (i == 1 or scope == "json reader" and i < 4 and unit.nodes[child].kind.is_empty) {
                 if not unit.nodes[child].kind.is_empty {
                     return Err("unexpected loop condition variable")
                 }
@@ -542,7 +580,13 @@ Coverage {
             } else if head == "hilen_print_text_line" {
                 expected = ["h_view" "hilen_print_text_line"]
             } else if head == "hilen_print_parts" {
-                expected = ["h_view" "h_count" "hilen_print_parts"]
+                expected = if value.contains(".whole = h_count(") {
+                    ["h_view" "h_count" "hilen_print_parts"]
+                } else {
+                    ["h_view" "hilen_print_parts"]
+                }
+            } else if integer_helper("{head}_at") {
+                expected = ["{head}_at"]
             } else if head == "h_item" {
                 expected = ["h_slot"]
             } else if head == "h_take_array" {

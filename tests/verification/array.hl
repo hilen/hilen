@@ -711,14 +711,14 @@ direct_walk(generated: Text, shared: Bool) -> Result<Text> {
     source = generated + "\nstatic Result_2 walk_direct(Array *words, int64_t skip, int64_t stop, int64_t leave, int64_t fail, size_t lenAt, size_t ownerAt) \{\n{body}\n}\n"
     template = read_file("tests/verification/direct-walk.vf")?
     if shared {
-        template = template.replace("@walk_state@", "counts(left.keys, owners_of(all, nil), left.outside) &*& hilen_live |-> left.live + frees(left.keys, owners_of(all, nil), left.outside) + 2")
+        template = template.replace("@walk_state@", "counts(left.keys, owners_of(all, nil), left.outside) &*& hilen_live |-> left.live + frees(left.keys, owners_of(all, nil), left.outside) + array_cost(cap)")
         template = template.replace("@walk_done@", "counts(left.keys, nil, left.outside) &*& hilen_live |-> left.live")
         template = template.replace("@walk_retain@", read_file("tests/verification/shared-retain.vf")?)
         template = template.replace("#define h_drop_text Text_drop", "#define h_drop_text release_shared_word")
         result = proof_source(source, template, "text", "")?
         return Ok(result.replace("@before_drop@", "//@ close exists(owners_of(all, nil));\n            ").replace("@after_drop@", ""))
     }
-    template = template.replace("@walk_state@", "hilen_live |-> left + price + 2")
+    template = template.replace("@walk_state@", "hilen_live |-> left + price + array_cost(cap)")
     template = template.replace("@walk_done@", "hilen_live |-> left")
     template = template.replace("@walk_retain@", `before h_retain_text => open owned(v, ?data);
     before h_retain_text => if (v.view.length != 0) { open block(v.owner, 1, v.view.length); }
@@ -782,6 +782,9 @@ padded_array(source: Text, template: Text) -> Result {
     runtime = source + "\n" + read_file("std/text.c")?
     resize = definition(source, "HILEN_CALL void Array_resize(Array *list, int64_t capacity, size_t width) \{", "}")?
     runtime += "\nstatic void resize_direct(Array *list, int64_t capacity, size_t width) \{\n{resize}\n}\n"
+    constructor = definition(source, `[[maybe_unused]] static Array *h_list_of(const void *items, size_t count, size_t width) {`, "}")?
+    copy = constructor.replace("__builtin_memcpy(", "copy_fresh_storage(")
+    runtime += "\nstatic Array *direct_list(const void *items, size_t count, size_t width) \{\n{copy}\n}\n"
     keep = text_template.split("\n@@").filter(a.starts_with("static inline void Text_retain("))
     if keep.count != 1 {
         return Err("expected one independent retain contract")

@@ -1,0 +1,30 @@
+#include <stdint.h>
+#include <stdbool.h>
+#define HILEN_CALL
+
+typedef uintptr_t Text;
+typedef struct hilen_type { int unused; } hilen_type;
+
+//@ predicate key_right(Text key);
+
+int h_order(Text a, Text b);
+    //@ requires true;
+    //@ ensures true;
+
+Text h_copy_text(Text value);
+    //@ requires key_right(value);
+    //@ ensures key_right(value) &*& key_right(result) &*& result == value;
+
+LESS_HEAD
+    //@ requires [?f]*(Text *)left |-> ?a &*& [?g]*(Text *)right |-> ?b;
+    //@ ensures [f]*(Text *)left |-> a &*& [g]*(Text *)right |-> b &*& (result == 0 || result == 1);
+{
+LESS_BODY
+}
+
+COPY_HEAD
+    //@ requires *(Text *)ptr |-> ?key &*& key_right(key);
+    //@ ensures *(Text *)ptr |-> key &*& key_right(key) &*& key_right(key);
+{
+COPY_BODY
+}

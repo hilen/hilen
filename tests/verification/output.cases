@@ -161,3 +161,19 @@ index-past checked_slot /^static void \*checked_slot(/,/^}/s/i >= tested->count/
 prototype-parent matching_prototype_2 /^static int32_t matching_prototype_2(/,/^}/s/= h_compare(decl_2\.f[0-9]*, body_2\.f[0-9]*) == 0/= true/
 prototype-unique matching_prototype_2 /^static int32_t matching_prototype_2(/,/^}/s/h_compare(decl_2\.f[0-9]*, body_2\.f[0-9]*) != 0/true/
 prototype-type matching_prototype_2 /^static int32_t matching_prototype_2(/,/^}/s/\(= t[0-9]* .*\)h_compare(decl_2\.f[0-9]*, body_2\.f[0-9]*) == 0;/\1true;/
+macro-integer macro_reference_2 /^static int32_t macro_reference_2(/,/^}/s/h_text("int64_add")/h_text("int64_div")/
+arithmetic-helper integer_helper_2 /^static int32_t integer_helper_2(/,/^}/s/h_text("int64_mul_at")/h_text("int64_div_at")/
+action-result-release call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_drop_Result_I64")/h_text("h_drop_Result_U64")/
+action-result-read call_action_2 /^static int64_t call_action_2(/,/^}/s/h_text("h_print_Result_I64")/h_text("h_print_Result_U64")/
+map-macro macro_reference_2 /^static int32_t macro_reference_2(/,/^}/s/h_text("h_found")/h_text("h_find")/
+map-array-cast conversion_allowed_2 /^static int32_t conversion_allowed_2(/,/^}/s/h_text("const Array \*")/h_text("Array *")/
+format-end matches_parts_2 /^static int32_t matches_parts_2(/,/^}/s/used_2 == codes_2->count/used_2 <= codes_2->count/
+format-limit matches_parts_2 /^static int32_t matches_parts_2(/,/^}/s/used_2 >= codes_2->count/used_2 > codes_2->count/
+format-letter matches_parts_2 /^static int32_t matches_parts_2(/,/^}/s/byte_2 != 117/byte_2 != 120/
+format-index matches_parts_2 /^static int32_t matches_parts_2(/,/^}/s/h_item(uint8_t, codes_2, used_2)/h_item(uint8_t, codes_2, 0)/
+format-advance matches_parts_2 /^static int32_t matches_parts_2(/,/^}/s/int64_add(used_2, 1)/int64_add(used_2, 0)/
+transfer-no-owner verify_transfers /^static bool verify_transfers(/,/^}/s/check_rights_2(events, 't')/check_rights_2(events, 0)/
+transfer-no-next verify_transfers /^static bool verify_transfers(/,/^}/s/return next == 0;/return true;/
+transfer-wrong-event verify_transfers /^static bool verify_transfers(/,/^}/s/\[i\] == 't'/[i] == 'd'/
+transfer-skip-child verify_transfers /^static bool verify_transfers(/,/^}/s/bool ok = verify_transfers(next);/bool ok = true;/
+transfer-reject-all verify_transfers /^static bool verify_transfers(/,/^}/s/return next == 0;/return false;/

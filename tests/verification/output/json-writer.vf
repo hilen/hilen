@@ -1,0 +1,48 @@
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef struct Array {
+    int64_t count;
+    void *data;
+} Array;
+typedef struct HJson {
+    int depth;
+    Array path;
+} HJson;
+
+void j_open(HJson *j, const char *op);
+    //@ requires j->depth |-> ?d &*& 0 <= d &*& d <= 512 &*& [_]string(op, _);
+    //@ ensures j->depth |-> d + 1 &*& d < 512;
+void j_close(HJson *j, const char *op, bool first);
+    //@ requires j->depth |-> ?d &*& 0 < d &*& [_]string(op, _);
+    //@ ensures j->depth |-> d - 1;
+
+void j_item(HJson *j, bool *first);
+    //@ requires *first |-> _;
+    //@ ensures *first |-> false;
+void j_key(HJson *j, const char *name);
+    //@ requires [_]string(name, _);
+    //@ ensures true;
+void j_field(HJson *j, const char *name);
+    //@ requires j->path.count |-> ?p &*& 0 <= p &*& [_]string(name, _);
+    //@ ensures j->path.count |-> p + 1 &*& p < INT64_MAX;
+void j_index(HJson *j, int64_t i);
+    //@ requires j->path.count |-> ?p &*& 0 <= p &*& 0 <= i;
+    //@ ensures j->path.count |-> p + 1 &*& p < INT64_MAX;
+
+void write_member(HJson *j, uintptr_t member);
+    //@ requires j->depth |-> ?d &*& 0 <= d &*& d <= 512 &*& j->path.count |-> ?p &*& 0 <= p;
+    //@ ensures j->depth |-> d &*& j->path.count |-> p;
+void write_number(HJson *j, int64_t v, bool negative);
+    //@ requires negative == (v < 0);
+    //@ ensures true;
+
+@layout@
+@signature@
+    /*@ requires j->depth |-> ?d &*& 0 <= d &*& d <= 512 &*& j->path.count |-> ?p &*& 0 <= p &*&
+        @input@; @*/
+    //@ ensures j->depth |-> d &*& j->path.count |-> p &*& @output@;
+{
+@body@
+}

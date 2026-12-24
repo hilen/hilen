@@ -1,0 +1,148 @@
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef uintptr_t Text;
+typedef uintptr_t Result_ObjectArchive_value;
+typedef struct Array {
+    int64_t count;
+} Array;
+typedef struct LibraryFile_value {
+    Array *@data@;
+    int64_t @at@;
+} LibraryFile_value;
+typedef struct Result_Text_2 {
+    int tag;
+    Text @ok@;
+    Text @error@;
+} Result_Text_2;
+typedef struct Result_I64 {
+    int tag;
+    int64_t @number@;
+    Text @bad@;
+} Result_I64;
+
+#define RESULT_OK 0
+#define RESULT_ERR 1
+#define h_text(s) 0
+#define int64_sub(x, y) ((x) - (y))
+#define int64_add(x, y) ((x) + (y))
+#define h_item(t, a, i) input_byte(a, i)
+
+/*@
+predicate text_right(Text token);
+predicate container(Array *a, int kind);
+predicate archive_result(uintptr_t token);
+@*/
+
+uint8_t input_byte(Array *a, int64_t i);
+    //@ requires a->count |-> ?n &*& 0 <= i &*& i < n;
+    //@ ensures a->count |-> n;
+uint8_t h_byte(Text magic, int64_t i);
+    //@ requires magic == 0 &*& 0 <= i &*& i < 8;
+    //@ ensures true;
+Text h_copy_text(Text value);
+    //@ requires value == 0 ? true : text_right(value);
+    //@ ensures (value == 0 ? true : text_right(value)) &*& result != 0 &*& text_right(result);
+void h_drop_text(Text value);
+    //@ requires value == 0 ? true : text_right(value);
+    //@ ensures true;
+int h_compare(Text a, Text b);
+    //@ requires text_right(a) &*& (b == 0 ? true : text_right(b));
+    //@ ensures text_right(a) &*& (b == 0 ? true : text_right(b));
+Array *empty_array(int kind);
+    //@ requires 1 <= kind &*& kind <= 5;
+    //@ ensures result != 0 &*& container(result, kind);
+void h_drop_Requirement_value_list(Array *a);
+    //@ requires container(a, 1);
+    //@ ensures true;
+void h_drop_Text_Text_map(Array *a);
+    //@ requires container(a, 2);
+    //@ ensures true;
+void h_drop_Text_U8_list_map(Array *a);
+    //@ requires container(a, 3);
+    //@ ensures true;
+void h_drop_list(Array *a);
+    //@ requires container(a, 4);
+    //@ ensures true;
+void h_drop_texts(Array *a);
+    //@ requires container(a, 5);
+    //@ ensures true;
+void add_requirement(Array *a, bool signatures, Text package, Text name, Text api);
+    //@ requires container(a, 1) &*& text_right(package) &*& text_right(name) &*& text_right(api);
+    //@ ensures container(a, 1);
+Array *share_lines(Text t);
+    //@ requires text_right(t);
+    //@ ensures text_right(t) &*& container(result, 5);
+bool interface_header_2(Text t);
+    //@ requires text_right(t);
+    //@ ensures text_right(t);
+bool has_header(Array *a, Text t);
+    //@ requires container(a, 2) &*& text_right(t);
+    //@ ensures container(a, 2) &*& text_right(t);
+void insert_header(Array *a, Text t, Text v);
+    //@ requires container(a, 2) &*& text_right(t) &*& text_right(v);
+    //@ ensures container(a, 2);
+Array *library_targets_2();
+    //@ requires true;
+    //@ ensures container(result, 5) &*& result->count |-> ?n &*& 0 <= n &*& n <= INT64_MAX;
+Text target_at(Array *a, int64_t i);
+    //@ requires container(a, 5) &*& a->count |-> ?n &*& 0 <= i &*& i < n;
+    //@ ensures container(a, 5) &*& a->count |-> n &*& result == 0;
+void drop_targets(Array *a);
+    //@ requires container(a, 5) &*& a->count |-> _;
+    //@ ensures true;
+Array *h_Array_slice_view(Array *a, int64_t first, int64_t last, size_t width);
+    //@ requires a->count |-> ?n &*& 0 <= first &*& first <= last &*& last < n &*& width == 1;
+    //@ ensures a->count |-> n &*& container(result, 4);
+Array *h_copy_U8_list(Array *a);
+    //@ requires container(a, 4);
+    //@ ensures container(a, 4) &*& container(result, 4);
+bool library_object_2(Text target, Array *a);
+    //@ requires text_right(target) &*& container(a, 4);
+    //@ ensures text_right(target) &*& container(a, 4);
+void put_object(Array *a, Text target, Array *data);
+    //@ requires container(a, 3) &*& target == 0 &*& container(data, 4);
+    //@ ensures container(a, 3);
+int64_t object_stamp_2(Array *a);
+    //@ requires container(a, 4);
+    //@ ensures container(a, 4);
+Text format_number(int64_t value);
+    //@ requires true;
+    //@ ensures result != 0 &*& text_right(result);
+Result_ObjectArchive_value formatted_error(Text message);
+    //@ requires message == 0 ? true : text_right(message);
+    //@ ensures (message == 0 ? true : text_right(message)) &*& archive_result(result);
+Result_ObjectArchive_value archive_error(Text message);
+    //@ requires message == 0 ? true : text_right(message);
+    //@ ensures archive_result(result);
+Result_ObjectArchive_value publish_archive(Array *headers, Array *needs, Array *links,
+    Text identity, Text package, Text display, Text signatures, Text names, Array *object, Array *objects);
+    /*@ requires container(headers, 2) &*& container(needs, 1) &*& container(links, 5) &*&
+        text_right(identity) &*& text_right(package) &*& text_right(display) &*&
+        text_right(signatures) &*& text_right(names) &*& container(object, 4) &*& container(objects, 3); @*/
+    //@ ensures archive_result(result);
+
+Result_Text_2 LibraryFile_value_text_2(LibraryFile_value *f);
+    //@ requires f->@data@ |-> ?a &*& a->count |-> ?n &*& f->@at@ |-> ?i &*& 0 <= i &*& i <= n;
+    /*@ ensures f->@data@ |-> a &*& a->count |-> n &*& f->@at@ |-> ?end &*& i <= end &*& end <= n &*&
+        (result.tag == RESULT_ERR ? result.@error@ != 0 &*& text_right(result.@error@) :
+        result.tag == RESULT_OK &*& result.@ok@ != 0 &*& text_right(result.@ok@)); @*/
+Result_I64 LibraryFile_value_number_2(LibraryFile_value *f);
+    //@ requires f->@data@ |-> ?a &*& a->count |-> ?n &*& f->@at@ |-> ?i &*& 0 <= i &*& i <= n;
+    /*@ ensures f->@data@ |-> a &*& a->count |-> n &*& f->@at@ |-> ?end &*& i <= end &*& end <= n &*&
+        (result.tag == RESULT_ERR ? result.@bad@ != 0 &*& text_right(result.@bad@) :
+        result.tag == RESULT_OK &*& 0 <= result.@number@ &*& result.@number@ <= n); @*/
+Result_I64 LibraryFile_value_frame_2(LibraryFile_value *f);
+    //@ requires f->@data@ |-> ?a &*& a->count |-> ?n &*& f->@at@ |-> ?i &*& 0 <= i &*& i <= n;
+    /*@ ensures f->@data@ |-> a &*& a->count |-> n &*& f->@at@ |-> ?end &*& i <= end &*& end <= n &*&
+        (result.tag == RESULT_ERR ? result.@bad@ != 0 &*& text_right(result.@bad@) :
+        result.tag == RESULT_OK &*& 0 <= result.@number@ &*& result.@number@ <= n - end); @*/
+
+@head@
+    //@ requires @self@->@data@ |-> ?source &*& source->count |-> ?n &*& 0 <= n &*& n <= INT64_MAX &*& @self@->@at@ |-> _;
+    /*@ ensures @self@->@data@ |-> source &*& source->count |-> n &*& @self@->@at@ |-> _ &*&
+        archive_result(result); @*/
+{
+@body@
+}

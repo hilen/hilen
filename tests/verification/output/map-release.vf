@@ -1,0 +1,39 @@
+#include <stdint.h>
+#include <stddef.h>
+
+typedef struct @pair@ {
+    uintptr_t key;
+    uintptr_t value;
+} @pair@;
+
+typedef struct Array {@array@} Array;
+int64_t hilen_live;
+
+/*@
+predicate index_storage(Array *index);
+predicate pair_storage(Array *map, void *p, int n);
+predicate map_header(Array *map);
+@*/
+
+@columns@
+void free_index(Array *owner);
+    //@ requires index_storage(owner);
+    //@ ensures true;
+void Array_free_storage(Array *map);
+    /*@ requires map->data |-> ?base &*& map->count |-> ?n &*& @released@ &*&
+        pair_storage(map, base, n); @*/
+    //@ ensures true;
+void hl_free(Array *map);
+    //@ requires map_header(map) &*& map->refs |-> 0 &*& map->owner |-> _;
+    //@ ensures true;
+
+RELEASE_HEAD
+    /*@ requires value != 0 &*& value->refs |-> ?r &*& 0 < r &*& value->owner |-> ?index &*&
+        value->data |-> ?base &*& value->count |-> ?n &*& 0 <= n &*& @pending@ &*&
+        map_header(value) &*& index_storage(index) &*& pair_storage(value, base, n) &*& hilen_live |-> ?k &*& k > 0; @*/
+    /*@ ensures r == 1 ? hilen_live |-> k - 1 :
+        value->refs |-> r - 1 &*& value->owner |-> index &*& value->data |-> base &*& value->count |-> n &*&
+        @pending@ &*& map_header(value) &*& index_storage(index) &*& pair_storage(value, base, n) &*& hilen_live |-> k; @*/
+{
+RELEASE_BODY
+}

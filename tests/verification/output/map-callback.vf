@@ -1,0 +1,41 @@
+#include <stdint.h>
+#include <stdbool.h>
+
+typedef uintptr_t Text;
+@record@
+
+int h_compare(Text a, Text b);
+    //@ requires true;
+    //@ ensures (result == 0) == (a == b);
+uint64_t h_hash_bits(uint64_t bits);
+    //@ requires true;
+    //@ ensures true;
+uint64_t h_hash_text(const Text *key);
+    //@ requires [?f]*key |-> ?t;
+    //@ ensures [f]*key |-> t;
+
+SAME_HEAD
+    //@ requires [?f]*(@type@ *)one |-> ?a &*& [?g]*(@type@ *)two |-> ?b;
+    /*@ ensures [f]*(@type@ *)one |-> a &*& [g]*(@type@ *)two |-> b &*&
+        result == (@equal@); @*/
+{
+SAME_BODY
+}
+
+HASH_HEAD
+    //@ requires @fields_in@;
+    //@ ensures @fields_out@;
+{
+HASH_BODY
+}
+
+static bool symmetric_key(const void *one, const void *two)
+    //@ requires [?f]*(@type@ *)one |-> ?a &*& [?g]*(@type@ *)two |-> ?b;
+    /*@ ensures [f]*(@type@ *)one |-> a &*& [g]*(@type@ *)two |-> b &*&
+        result == (@equal@); @*/
+{
+    bool same = h_same_@suffix@(one, two);
+    bool reverse = h_same_@suffix@(two, one);
+    //@ assert same == reverse;
+    return same;
+}

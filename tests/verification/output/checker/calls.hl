@@ -1,6 +1,32 @@
+integer_helper(name: Text) -> Bool {
+    name == "int64_add_at" or name == "int64_sub_at" or name == "int64_mul_at"
+}
+
+integer_initializer(value: Text, state: State) -> Result<Bool> {
+    operation = groups(value, `int64_(add|sub|mul)\(([[:alnum:]_]+), ([[:alnum:]_]+)\)`)?
+    args = if operation.is_empty {
+        [value.clone()]
+    } else {
+        [operation[2].clone() operation[3].clone()]
+    }
+    for input in args {
+        if not groups(input, `0|[1-9][0-9]*`)?.is_empty {
+            continue
+        }
+        if not state.values.contains(input) or state.kind(input)? != "int" {
+            if operation.is_empty {
+                return Ok(false)
+            }
+            return Err("expected integer operand")
+        }
+        state.act(input, "u", "int")?
+    }
+    Ok(true)
+}
+
 State {
     scalar(expr: Text) -> Result {
-        if regex.compile("[0-9]+")?.matches(expr)? {
+        if not groups(expr, `-?[0-9]+`)?.is_empty {
             return Ok
         }
         size = groups(expr, `\(?\(int64_t\)([[:alnum:]_]+)\.size\)?`)?
@@ -29,6 +55,9 @@ Analysis {
             return Err("unsupported call {text}")
         }
         sig = signatures[call[1]]
+        if sig.inputs.is_empty and call[2].is_empty {
+            return Ok(sig.output.clone())
+        }
         inputs = call[2].split(", ")
         if inputs.count != sig.inputs.count {
             return Err("argument count")
@@ -183,7 +212,7 @@ Analysis {
         if output == "void" {
             return Err("missing result")
         }
-        event = if output == "option" {
+        event = if output == "option" or output == "int" {
             "b"
         } else {
             "o"
@@ -202,6 +231,11 @@ Analysis {
         if not parts.is_empty {
             state.act(parts[1], "u", "text")?
             return state.act(parts[2], "u", "text")
+        }
+        mixed = groups(text, `hilen_print_parts\("[^%"\\]*%t[^%"\\]*%d[^%"\\]*\\n", \(HilenPart\[\]\)\{\{\.text = h_view\(([[:alnum:]_]+)\)\}, \{\.whole = ([[:alnum:]_]+)\}\}, 2\)`)?
+        if not mixed.is_empty {
+            state.act(mixed[1], "u", "text")?
+            return state.act(mixed[2], "u", "int")
         }
         if text == `h_char('\n', H_OUT)` {
             return Ok
@@ -246,7 +280,7 @@ Analysis {
         }
         print_call = groups(text, `([[:alnum:]_]+)\(H_OUT, ([[:alnum:]_]+)\)`)?
         if not print_call.is_empty {
-            printers = ["h_print_Text_list": "words" "h_print_Option_U8": "option" "h_print_Result_2": "result"
+            printers = ["h_print_Text_list": "words" "h_print_Option_U8": "option" "h_print_Result_2": "result" "h_print_Result_I64": "integer_result"
                 "h_print_U8_list_list": "byte_rows" "h_print_U8_list": "bytes" "h_print_I64_list": "numbers"]
             if printers.contains(print_call[1]) {
                 return state.act(print_call[2], "u", printers[print_call[1]])
@@ -291,7 +325,7 @@ Analysis {
             if single[1] == "h_drop_list" and state.kind(single[2])? == "numbers" {
                 return state.act(single[2], "d", "numbers")
             }
-            drops = ["h_drop_text": "text" "h_drop_texts": "words" "h_drop_list": "bytes" "h_drop_Result_2": "result" "h_drop_Item_list": "items"
+            drops = ["h_drop_text": "text" "h_drop_texts": "words" "h_drop_list": "bytes" "h_drop_Result_2": "result" "h_drop_Result_I64": "integer_result" "h_drop_Item_list": "items"
                 "h_drop_Text_list_list": "rows" "h_drop_Base_value_list": "bases" "h_drop_Child_value": "child"
                 "h_drop_U8_list_list": "byte_rows"]
             if drops.contains(single[1]) {

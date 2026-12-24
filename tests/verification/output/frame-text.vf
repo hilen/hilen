@@ -1,0 +1,43 @@
+typedef struct TextResult {
+    int tag;
+    uintptr_t token;
+} TextResult;
+//@ predicate string_owner(uintptr_t token);
+//@ predicate view(Array *part, int start, int end);
+
+Array *slice(Array *array, int64_t first, int64_t last, size_t width);
+    /*@ requires array->count |-> ?n &*& array->data |-> ?p &*& 0 <= first &*& first <= last &*&
+        last < n &*& width == 1 &*& integers_(p, 1, false, n, ?bytes); @*/
+    /*@ ensures array->count |-> n &*& array->data |-> p &*& integers_(p, 1, false, n, bytes) &*&
+        view(result, first, last + 1); @*/
+TextResult decode_text(Array *part);
+    //@ requires view(part, ?first, ?after);
+    /*@ ensures view(part, first, after) &*& (result.tag == 0 || result.tag == 1) &*&
+        string_owner(result.token); @*/
+void drop_view(Array *part);
+    //@ requires view(part, _, _);
+    //@ ensures true;
+TextResult literal(int tag);
+    //@ requires tag == 0 || tag == 1;
+    //@ ensures result.tag == tag &*& string_owner(result.token);
+
+static TextResult @text@(@type@ *source)
+    //@ requires file(source, ?at, ?n, ?bytes);
+    /*@ ensures file(source, ?end, n, bytes) &*& at <= end &*& end <= n &*& string_owner(result.token) &*&
+        (result.tag == 1 || result.tag == 0 && end == at + 8 + decoded(bytes, at, nat_of_int(8))); @*/
+{
+    Length size = @frame@(source);
+    if (size.tag == 1) return literal(1);
+    if (size.number == 0) return literal(0);
+    //@ open file(source, at + 8, n, bytes);
+    int64_t start = source->@cursor@;
+    source->@cursor@ += size.number;
+    Array *part = slice(source->@data@, start, source->@cursor@ - 1, sizeof(uint8_t));
+    TextResult native = decode_text(part);
+    TextResult reply = {0, 0};
+    if (native.tag == 1) reply.tag = 1;
+    reply.token = native.token;
+    drop_view(part);
+    //@ close file(source, at + 8 + size.number, n, bytes);
+    return reply;
+}

@@ -1,0 +1,24 @@
+
+@head@
+    /*@ requires @receiver@->@field@ |-> ?dest &*& output_bytes(dest, ?xs) &*& dest != @bytes@ &*&
+        [?f]@bytes@->count |-> ?n &*& [?g]@bytes@->data |-> ?p &*& [?r]integers_(p, 1, false, n, ?data) &*&
+        (n == 0 || has_type(p, &typeid(uint8_t))); @*/
+    /*@ ensures @receiver@->@field@ |-> dest &*& output_bytes(dest, append(append(xs, little_endian(n, nat_of_int(8))), data)) &*&
+        [f]@bytes@->count |-> n &*& [g]@bytes@->data |-> p &*& [r]integers_(p, 1, false, n, data); @*/
+{
+    @length@
+    @call@
+    //@ list<int> prefix = append(xs, little_endian(n, nat_of_int(8)));
+    //@ append_nil(prefix);
+    @loop@
+        /*@ invariant @receiver@->@field@ |-> dest &*& 0 <= @index@ &*& @index@ <= n &*&
+            output_bytes(dest, append(prefix, take(@index@, data))) &*&
+            [f]@bytes@->count |-> n &*& [g]@bytes@->data |-> p &*& [r]integers_(p, 1, false, n, data); @*/
+        //@ decreases n - @index@;
+    {
+        @load@
+        append_byte(@receiver@->@field@, @byte@);
+        //@ take_plus_one(@index@, data);
+        //@ append_assoc(prefix, take(@index@, data), cons(nth(@index@, data), nil));
+    }
+}

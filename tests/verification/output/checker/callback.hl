@@ -133,3 +133,67 @@ Unit {
         Ok(template)
     }
 }
+
+Analysis {
+    sort_invoke(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        head = "static inline void {function}(HClosure *state, void **args, void *out)"
+        call = groups(unit.line(id), head.replace("(", "\\(").replace(")", "\\)").replace("*", "\\*") +
+            ` \{ \*\(bool\*\)out = ([[:alnum:]_]+)\(\*\(([[:alnum:]_]+)\*\)args\[0\], \*\(([[:alnum:]_]+)\*\)args\[1\]\); \}`)?
+        if call.is_empty or call[2] != call[3] or not unit.records.contains(call[2]) or not unit.prototypes.contains(call[1]) {
+            return Err("unsupported sort invocation")
+        }
+        target = call[1]
+        ty = call[2]
+        shape = unit.records[ty]
+        decl = unit.nodes[unit.prototypes[target]]
+        if decl.children.count != 2 or decl.ty != "int32_t ({ty}, {ty})" or shape.members.keys.count != 2 or shape.texts.count != 1 {
+            return Err("wrong comparison arguments")
+        }
+        left = unit.nodes[decl.children[0]].name.clone()
+        right = unit.nodes[decl.children[1]].name.clone()
+        text = shape.texts[0]
+        number = shape.declaration_order.clone().find(a != text)!
+        if shape.members[number] != "int64_t" {
+            return Err("unsupported sort field")
+        }
+        signature = "static int32_t {target}({ty} {left}, {ty} {right})"
+        template = annotate(unit.source, read_file("{ROOT}/sort-invoke.vf")?, "COMPARE", signature)?
+        template = annotate(unit.source, template, "INVOKE", head)?
+        template = template.replace("@type@", ty).replace("@layout@", shape.layout).replace("@number@", number).replace("@text@", text)
+        template = template.replace("@left@", left).replace("@right@", right)
+        expression = "{target}(*({ty}*)args[0], *({ty}*)args[1])"
+        program = template.replace("*(bool*)out = {expression};", "int32_t result = {expression};\n    *(bool*)out = result != 0;")
+        proof.callbacks.append(tools.prove_function(function.clone(), "sort-invoke", program)?)
+        _ = comparators.insert(target.clone())
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "sort invoke", [target.clone()])
+    }
+
+    sort_helper(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        head = "static HILEN_CALL int32_t {function}(const void *left, const void *right)"
+        if unit.line(id) == "{head} \{ return *(int64_t*)left < *(int64_t*)right; }" {
+            program = annotate(unit.source, read_file("{ROOT}/sort-number.vf")?, "LESS", head)?
+            program = program.replace("return *(int64_t*)left < *(int64_t*)right;", "int64_t first = *(int64_t*)left;\n    return first < *(int64_t*)right;")
+            proof.callbacks.append(tools.prove_function(function.clone(), "sort-number", program)?)
+            scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+            return scan.leaf(unit, id, "number ordering", [])
+        }
+        head = "static HILEN_CALL void {function}(void *ptr, const hilen_type *inner)"
+        copy = groups(unit.line(id), `static HILEN_CALL void h_sort_copy[0-9]+\(void \*ptr, const hilen_type \*inner\) \{ \*\(([[:alnum:]_]+)\*\)ptr = h_copy_([[:alnum:]_]+)\(\*\(([[:alnum:]_]+)\*\)ptr\); \}`)?
+        if not copy.is_empty and copy[1] == copy[2] and copy[1] == copy[3] and unit.records.contains(copy[1]) {
+            ty = copy[1]
+            if not proof.copies.any(a.function == "clone_{ty}") {
+                return Err("missing sort copy proof for {ty}")
+            }
+            template = read_file("{ROOT}/sort-record.vf")?.replace("@type@", ty)
+            program = annotate(unit.source, template, "COPY", head)?
+            program = program.replace("*({ty}*)ptr = h_copy_{ty}(*({ty}*)ptr);", "{ty} fresh = h_copy_{ty}(*({ty}*)ptr);\n    *({ty}*)ptr = fresh;")
+            proof.callbacks.append(tools.prove_function(function.clone(), "sort-record", program)?)
+            scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+            return scan.leaf(unit, id, "record sort copy", ["h_copy_{ty}"])
+        }
+        text_sort_helper(id, tools)
+    }
+}

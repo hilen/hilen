@@ -1,0 +1,102 @@
+typedef struct @type@ { int64_t @member@; } @type@;
+typedef struct HHeap {@fields@} HHeap;
+
+/*@
+predicate heap_state(HHeap *heap; int strong, int weak, int readers, bool changing) =
+    heap != 0 &*& heap->strong |-> strong &*& heap->weak |-> weak &*&
+    heap->alive |-> (strong > 0) &*& heap->readers |-> readers &*& heap->changing |-> changing &*&
+    heap->pooled |-> _ &*& heap->counted |-> _ &*& pointer_within_limits(heap + 1) == true &*&
+    0 <= strong &*& strong <= UINT32_MAX &*& 0 < weak &*& weak <= UINT32_MAX;
+@*/
+
+void hilen_stop(const char *message);
+    //@ requires true;
+    //@ ensures false;
+
+void hilen_heap_free(HHeap *heap);
+    /*@ requires heap->strong |-> 0 &*& heap->weak |-> 0 &*& heap->alive |-> false &*&
+        heap->readers |-> 0 &*& heap->changing |-> false &*& heap->pooled |-> _ &*& heap->counted |-> _ &*& ((@type@ *)(heap + 1))->@member@ |-> _; @*/
+    //@ ensures true;
+
+INCREMENT_HEAD
+    //@ requires *count |-> ?n &*& 0 < n &*& n <= UINT32_MAX;
+    //@ ensures *count |-> n + 1 &*& n < UINT32_MAX;
+{
+INCREMENT_BODY
+}
+
+RETAIN_STRONG_HEAD
+    //@ requires heap_state(heap, ?s, ?w, ?r, ?c) &*& s > 0;
+    //@ ensures heap_state(heap, s + 1, w, r, c) &*& s < UINT32_MAX;
+{
+    //@ open heap_state(heap, s, w, r, c);
+RETAIN_STRONG_BODY
+    //@ close heap_state(heap, s + 1, w, r, c);
+}
+
+RETAIN_WEAK_HEAD
+    //@ requires heap_state(heap, ?s, ?w, ?r, ?c);
+    //@ ensures heap_state(heap, s, w + 1, r, c) &*& w < UINT32_MAX;
+{
+    //@ open heap_state(heap, s, w, r, c);
+RETAIN_WEAK_BODY
+    //@ close heap_state(heap, s, w + 1, r, c);
+}
+
+DROP_WEAK_HEAD
+    /*@ requires heap_state(heap, ?s, ?w, ?r, ?c) &*&
+        (w == 1 ? ((@type@ *)(heap + 1))->@member@ |-> _ &*& s == 0 &*& r == 0 &*& c == false : true); @*/
+    //@ ensures w == 1 ? true : heap_state(heap, s, w - 1, r, c);
+{
+    //@ open heap_state(heap, s, w, r, c);
+DROP_WEAK_BODY
+    //@ if (w > 1) close heap_state(heap, s, w - 1, r, c);
+}
+
+PLACE_HEAD
+    //@ requires heap_state(heap, ?s, ?w, ?r, ?c);
+    /*@ ensures heap_state(heap, s, w, r, c) &*& result == heap + 1 &*&
+        0 < s &*& c == false &*& (!change || r == 0); @*/
+{
+    //@ open heap_state(heap, s, w, r, c);
+PLACE_BODY
+}
+
+DROP_STRONG_HEAD
+    /*@ requires heap_state(value, ?s, ?w, 0, false) &*& 0 < s &*&
+        (s == 1 && w == 1 ? ((@type@ *)(value + 1))->@member@ |-> _ : true); @*/
+    /*@ ensures s > 1 ? heap_state(value, s - 1, w, 0, false) :
+        w > 1 ? heap_state(value, 0, w - 1, 0, false) : true; @*/
+{
+    //@ open heap_state(value, s, w, 0, false);
+DROP_STRONG_BODY
+}
+
+#define alignof(t) payload_alignment
+size_t payload_alignment;
+HHeap *hilen_heap_alloc(size_t size);
+    //@ requires size == sizeof(HHeap) + sizeof(@type@);
+    /*@ ensures heap_state(result, 1, 1, 0, false) &*& pointer_within_limits(result + 1) == true &*&
+        chars_((char *)(result + 1), sizeof(@type@), _); @*/
+
+void copy_payload(void *dest, const void *src, size_t size);
+    /*@ requires chars_(dest, sizeof(@type@), _) &*& size == sizeof(@type@) &*&
+        ((@type@ *)src)->@member@ |-> ?v; @*/
+    //@ ensures ((@type@ *)src)->@member@ |-> v &*& ((@type@ *)dest)->@member@ |-> v;
+
+ALLOCATE_HEAD
+    //@ requires ((@type@ *)item)->@member@ |-> ?v &*& size == sizeof(@type@);
+    /*@ ensures ((@type@ *)item)->@member@ |-> v &*& heap_state(result, 1, 1, 0, false) &*&
+        ((@type@ *)(result + 1))->@member@ |-> v &*& alignment <= sizeof(HHeap); @*/
+{
+ALLOCATE_BODY
+}
+
+#define h_inside(type, heap, name, change) h_heap_place(heap, name, change, "", 0)
+
+static void hilen_main()
+    //@ requires payload_alignment |-> ?a;
+    //@ ensures payload_alignment |-> a;
+{
+@client@
+}

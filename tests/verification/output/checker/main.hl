@@ -139,6 +139,7 @@ Tools {
         }
         folder = temp_path(true)?
         path = "{folder}/program.c"
+        unit.source_path = path.clone()
         write_file(path, source)?
         arguments = ["-Qunused-arguments" "-std=c23" "-pthread" "-Werror" "-x" "c" "-fsyntax-only" "-Xclang" "-ast-dump=json" "-I" directory.clone() path.clone()]
         if guarded {
@@ -200,6 +201,10 @@ run_checker -> Result {
     if args.count == 2 and args[0] == "check-build" {
         evidence: BuildEvidence = from_json(read_file("{args[1]}.json")?)?
         return tools.check_build(args[1], evidence)
+    }
+    if args.count == 1 and args[0] == "verify-helpers" {
+        trial = Trial { tools: tools }
+        return trial.check_driver_helpers
     }
     if args[0] == "verify" {
         check_output(tools)?

@@ -7,7 +7,6 @@ contracts -> [Text: Text] {
         "Option_I64_2": `typedef struct Option_I64_2 { Option_Case tag; int64_t @Option_I64_2; } Option_I64_2`
         "h_print_Option_I64_2": `static void h_print_Option_I64_2(HWriter stream, Option_I64_2 value) { switch (value.tag) { case OPTION_SOME: h_string("Some", stream); h_char('(', stream); h_whole(stream, value.@Option_I64_2, value.@Option_I64_2 < 0); h_char(')', stream); break; case OPTION_NONE: h_string("None", stream); break; } }`
         "h_print_U8_list_list": `static void h_print_U8_list_list(HWriter stream, Array * value) { h_char('[', stream); for (int64_t i = 0; i < value->count; i++) { if (i) h_char(' ', stream); h_print_U8_list(stream, ((Array **)value->data)[i]); } h_char(']', stream); }`
-        "h_drop_U8_list_list": `static inline void h_drop_U8_list_list(Array * value) { if (!value || --value->refs) return; hilen_live--; if (value->owner) { h_drop_U8_list_list(value->owner); hl_free(value); return; } for (int64_t i = 0; i < value->count; i++) h_drop_list(((Array **)value->data)[i]); Array_free_storage(value); hl_free(value); }`
         "Item": `typedef struct Item { _Atomic size_t *drop_refs; Text name; } Item`
         "h_retain_Item": `static inline void h_retain_Item(Item value) { if (value.drop_refs) (*value.drop_refs)++; h_retain_text(value.name); }`
         "drop_Item": `static void drop_Item(Item *self) { if (self->drop_refs && !--*self->drop_refs) { hl_free(self->drop_refs); hilen_live--; self->drop_refs = NULL; Item_drop(*self); } h_drop_text(self->name); }`
@@ -27,7 +26,7 @@ contracts -> [Text: Text] {
         "Result_2": `typedef struct Result_2 { Result_Case tag; Text @Result_2; } Result_2`
         "drop_Result_2": `static void drop_Result_2(Result_2 *self) { if (self->tag == RESULT_ERR) h_drop_text(self->@Result_2); }`
         "h_drop_Result_2": `static inline void h_drop_Result_2(Result_2 value) { drop_Result_2(&value); }`
+        "h_print_Result_I64": `static void h_print_Result_I64(HWriter stream, Result_I64 value) { switch (value.tag) { case RESULT_OK: h_string("Ok", stream); h_char('(', stream); h_whole(stream, value.f1, value.f1 < 0); h_char(')', stream); break; case RESULT_ERR: h_string("Err", stream); h_char('(', stream); h_quote(stream, value.f2); h_char(')', stream); break; } }`
         "h_print_Result_2": `static void h_print_Result_2(HWriter stream, Result_2 value) { switch (value.tag) { case RESULT_OK: h_string("Ok", stream); break; case RESULT_ERR: h_string("Err", stream); h_char('(', stream); h_quote(stream, value.@Result_2); h_char(')', stream); break; } }`
-        "h_drop_Text_list_list": `static inline void h_drop_Text_list_list(Array * value) { if (!value || --value->refs) return; hilen_live--; if (value->owner) { h_drop_Text_list_list(value->owner); hl_free(value); return; } for (int64_t i = 0; i < value->count; i++) h_drop_texts(((Array **)value->data)[i]); Array_free_storage(value); hl_free(value); }`
     ]
 }

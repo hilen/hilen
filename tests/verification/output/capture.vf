@@ -1,0 +1,105 @@
+#include <stdint.h>
+#include <stdbool.h>
+
+#define RESULT_OK 0
+#define RESULT_ERR 1
+typedef uintptr_t Text;
+typedef uintptr_t Array;
+typedef struct @record@ { Text @program@; } @record@;
+typedef struct Captured {
+    uint8_t code;
+    Text output;
+    Text errors;
+} Captured;
+typedef struct Result_Captured {
+    int tag;
+    Captured success;
+    Text error;
+} Result_Captured;
+typedef struct Captured_value {
+    uint8_t @code@;
+    Text @output@;
+    Text @errors@;
+} Captured_value;
+typedef struct Result_Captured_value {
+    int tag;
+    Captured_value @captured@;
+    Text @failure@;
+} Result_Captured_value;
+typedef struct Result_Text_2 {
+    int tag;
+    Text payload;
+} Result_Text_2;
+
+/*@
+predicate reference(Text t);
+predicate word(Text t) = t == 0 ? true : reference(t);
+predicate arguments(Array *items);
+@*/
+
+@record@ @factory@();
+    //@ requires true;
+    //@ ensures word(result.@program@);
+void h_retain_text(Text value);
+    //@ requires word(value);
+    //@ ensures word(value) &*& word(value);
+void h_drop_@record@(@record@ value);
+    //@ requires word(value.@program@);
+    //@ ensures true;
+Array *command_arguments();
+    //@ requires true;
+    //@ ensures arguments(result);
+Array hilen_texts_new();
+    //@ requires true;
+    //@ ensures result == 0;
+
+Result_Captured h_run(Text program, Array *args, Text folder, Array vars, Text invalid, bool collect);
+    //@ requires word(program) &*& arguments(args) &*& folder == 0 &*& vars == 0 &*& invalid == 0 &*& collect == true;
+    /*@ ensures word(program) &*& arguments(args) &*& (result.tag == RESULT_ERR ? word(result.error) :
+        result.tag == RESULT_OK &*& word(result.success.output) &*& word(result.success.errors)); @*/
+void h_drop_texts(Array *items);
+    //@ requires arguments(items);
+    //@ ensures true;
+void h_drop_text(Text text);
+    //@ requires word(text);
+    //@ ensures true;
+void h_drop_Captured_value(Captured_value value);
+    //@ requires word(value.@output@) &*& word(value.@errors@);
+    //@ ensures true;
+Text h_trim(Text t);
+    //@ requires word(t);
+    //@ ensures word(t) &*& word(result);
+Text @literal@();
+    //@ requires true;
+    //@ ensures word(result);
+uint64_t literal_hash();
+    //@ requires true;
+    //@ ensures true;
+uint64_t hash_view(Text t);
+    //@ requires word(t);
+    //@ ensures word(t);
+Text format_capture(Text t, uint64_t a, uint64_t b);
+    //@ requires word(t);
+    //@ ensures word(t) &*& word(result);
+
+Result_Text_2 failure(Text text)
+    //@ requires word(text);
+    //@ ensures result.tag == RESULT_ERR &*& result.payload == text &*& word(result.payload);
+{
+    Result_Text_2 reply = {RESULT_ERR, text};
+    return reply;
+}
+Result_Text_2 success(Text text)
+    //@ requires word(text);
+    //@ ensures result.tag == RESULT_OK &*& result.payload == text &*& word(result.payload);
+{
+    Result_Text_2 reply = {RESULT_OK, text};
+    return reply;
+}
+
+static Result_Text_2 @function@()
+    //@ requires true;
+    //@ ensures (result.tag == RESULT_OK || result.tag == RESULT_ERR) &*& word(result.payload);
+{
+@body@
+}

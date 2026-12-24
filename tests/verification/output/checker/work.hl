@@ -1,7 +1,12 @@
+import std.file
+
 Descriptor {
     ty: Text
     copy: Text = ""
     release: Text = ""
+    fields: [Text] = []
+    cleanups: [Text] = []
+    result_type: Text = "void"
 }
 
 WorkProof {
@@ -55,6 +60,7 @@ WorkProof {
         name = "HWork{id}"
         local = "work{id}"
         clean = "h_free_work{id}"
+        descriptor = Descriptor { ty: name.clone() release: clean.clone() }
         if records.contains(name) or lines[start] != "typedef struct {name} \{" or
             lines[init].trim != "{name} {local} = \{0};" or
             lines[drop] != "static inline void {clean}(void *ptr, const hilen_type *inner) \{" or
@@ -84,6 +90,7 @@ WorkProof {
                 return Err("duplicate task input {key}")
             }
             members[key.clone()] = ty.clone()
+            descriptor.fields.append(key.clone())
             target = "{local}.{key}"
             assign = groups(lines[at].trim, "{target.replace(".", "\\.")} = " + `([[:alnum:]_]+|[0-9]+\.[0-9]+);`)?
             if assign.is_empty {
@@ -118,6 +125,11 @@ WorkProof {
             if end >= lines.count or lines[end] != "    h_drop_{helper}(work->{key});" {
                 return Err("incorrect task release for {target}")
             }
+            descriptor.cleanups.append(if helper == "text" {
+                    "Text_drop"
+                } else {
+                    "h_drop_{helper}"
+            })
             copies += "    " + lines[at].trim.replace("{local}.", "work->") + "\n"
             kind = resource(helper)
             inputs.append("work->{key} |-> ?input{key}")
@@ -151,6 +163,7 @@ WorkProof {
                 return Err("missing output descriptor {key}")
             }
             ty = descriptors[key].ty
+            descriptor.result_type = ty.clone()
             if run == "{ty} *value = out;" {
                 if end + 7 >= lines.count or lines[end + 7] != "}" or not ty.starts_with("Option_") or
                     not lines[end + 6].trim.starts_with("(*value).tag = hilen_receive(") {
@@ -160,7 +173,7 @@ WorkProof {
                 return Err("wrong output type for {name}")
             }
         }
-        descriptors["h_work{id}"] = Descriptor { ty: name.clone() release: clean.clone() }
+        descriptors["h_work{id}"] = descriptor
         records[name.clone()] = members
         program += "{layout}} {name};\n"
         if owned.is_empty {
@@ -294,5 +307,114 @@ Unit {
             return Ok("Channel_{ty}")
         }
         Err("unverified channel element {ty}")
+    }
+}
+
+Analysis {
+    task_release(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        signature = "static inline void {function}(int64_t value)"
+        if node.ty != "void (int64_t)" or unit.line(id) != "{signature} \{ if (value) hilen_task_drop(value); }" {
+            return Err("unmatched task handle release")
+        }
+        code = annotate(unit.source, read_file("{ROOT}/task-release.vf")?, "TASK", signature)?
+        proof.records.append(tools.prove_function(function.clone(), "task-release", code)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "task release", ["hilen_task_drop"])
+    }
+}
+
+Analysis {
+    result_callback(id: I64, tools: Tools, number: Text) -> Result {
+        if not unit.descriptors.contains("h_desc{number}") {
+            return Err("unbound result callback")
+        }
+        descriptor = unit.descriptors["h_desc{number}"].clone()
+        ty = descriptor.ty
+        if descriptor.copy != "h_duplicate{number}" or descriptor.release != "h_release{number}" or
+            not proof.records.any(a.function == "h_copy_{ty}") or
+            not proof.records.any(a.function == "h_drop_{ty}") and not proof.trusted.contains("h_drop_{ty}") {
+            return Err("missing result contract for {ty}")
+        }
+        template = read_file("{ROOT}/task-result.vf")?.replace("@type@", ty)
+        template = annotate(unit.source, template, "DUPLICATE", "static inline void {descriptor.copy}(void *slot, const hilen_type *inner)")?
+        template = annotate(unit.source, template, "DISPOSE", "static inline void {descriptor.release}(void *slot, const hilen_type *inner)")?
+        template = template.replace("@clone@", descriptor.copy).replace("@drop@", descriptor.release)
+        template = template.replace("*({ty}*)slot = h_copy_{ty}(*({ty}*)slot);", "{ty} fresh = h_copy_{ty}(*({ty}*)slot);\n    *({ty}*)slot = fresh;")
+        proof.callbacks.append(tools.prove_function(function.clone(), "task-result", template)?)
+        node = unit.nodes[id].clone()
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        if function == descriptor.copy {
+            return scan.leaf(unit, id, "result copy", ["h_copy_{ty}"])
+        }
+        scan.leaf(unit, id, "result release", ["h_drop_{ty}"])
+    }
+
+    worker_function(id: I64, tools: Tools, number: Text) -> Result {
+        if not unit.descriptors.contains("h_work{number}") {
+            return Err("unbound worker")
+        }
+        desc = unit.descriptors["h_work{number}"].clone()
+        if desc.release != "h_free_work{number}" or not unit.native_records.contains(desc.ty) {
+            return Err("incorrect worker descriptor")
+        }
+        node = unit.nodes[id].clone()
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        if function == desc.release {
+            if not desc.cleanups.is_empty and not proof.records.any(a.function == "task arguments") {
+                return Err("missing capture proof")
+            }
+            return scan.leaf(unit, id, "task cleanup", desc.cleanups)
+        }
+        members = unit.native_records[desc.ty]
+        args = desc.fields.map("work->{a}").join(", ")
+        code = unit.raw(id).lines
+        if code.count < 4 or code[1].trim != "{desc.ty} *work = ptr;" or code.last! != "}" {
+            return Err("invalid worker body")
+        }
+        prefix = if desc.result_type == "void" {
+            ""
+        } else {
+            "*({desc.result_type}*)out = "
+        }
+        read = code[2].trim
+        calls: [Text] = []
+        if code.count == 4 and read == "if (!hilen_task_pause({args}, true)) hilen_sleep({args});" and
+            desc.fields.count == 1 and members[desc.fields[0]] == "double" and desc.result_type == "void" {
+            calls = ["hilen_task_pause" "hilen_sleep"]
+        } else if code.count == 5 and read == "{desc.result_type} *value = out;" {
+            if not unit.variants.contains(desc.result_type) {
+                return Err("unbound receive payload")
+            }
+            shape = unit.variants[desc.result_type]
+            if shape.fields.count != 1 or shape.tag[shape.fields[0]] != "OPTION_SOME" or
+                code[3].trim != "(*value).tag = hilen_receive({args}, &(*value).{shape.fields[0]}, true) ? OPTION_SOME : OPTION_NONE;" {
+                return Err("wrong receive payload")
+            }
+            calls = ["hilen_receive"]
+        } else {
+            if code.count != 4 or not read.starts_with(prefix) or read.size <= prefix.size {
+                return Err("invalid worker result")
+            }
+            target = read.part(prefix.size, read.size - 1).split("(")[0].clone()
+            if read != "{prefix}{target}({args});" {
+                return Err("wrong worker argument order")
+            }
+            if target == "hilen_net_wait" {
+                if desc.result_type != "int32_t" or desc.fields.map(members[a].clone()).join(" ") != "int32_t bool double" {
+                    return Err("incorrect wait parameters")
+                }
+            } else {
+                if not unit.prototypes.contains(target) {
+                    return Err("missing worker target")
+                }
+                callee = unit.nodes[unit.prototypes[target]]
+                if callee.ty != "{desc.result_type} ({desc.fields.map(members[a].clone()).join(", ")})" {
+                    return Err("incorrect worker target type")
+                }
+            }
+            calls.append(target)
+        }
+        scan.leaf(unit, id, "task worker", calls)
     }
 }

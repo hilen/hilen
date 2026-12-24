@@ -126,3 +126,13 @@ padded-walk-clear walk_direct /^static Result_2 walk_direct(/,/^}/s/words = 0;/(
 padded-walk-slot walk_direct /^static Result_2 walk_direct(/,/^}/s/v16->data + i/v16->data + i + 1/
 padded-walk-header release_direct /^void release_direct(/,/^}/s/hl_free(list);/(void)list;/
 padded-walk-ref release_direct /^void release_direct(/,/^}/s/list->refs--;/list->refs++;/
+padded-empty-count resize_empty_and_release /^void resize_empty_and_release(/,/^}/s/borrow_direct(list/list->count++; borrow_direct(list/
+padded-empty-leak resize_empty_and_release /^void resize_empty_and_release(/,/^}/s/walk_direct(list, 0, 0, 0, 0, lenAt, ownerAt);/(void)list;/
+padded-empty-storage release_direct /if (!list->count) {/,/return;/s/Array_free_storage(list);/(void)list;/
+padded-empty-header release_direct /if (!list->count) {/,/return;/s/hl_free(list);/(void)list;/
+padded-empty-balance resize_series /^void resize_series(/,/^}/s/resize_direct(list, capacity, sizeof(Text));/resize_direct(list, capacity, sizeof(Text)); if (!capacity) hilen_live--;/
+padded-construct-width direct_list /^static Array \*direct_list(/,/^}/s/copy_fresh_storage(list->data, items, count \* width);/copy_fresh_storage(list->data, items, width);/
+padded-construct-count direct_list /^static Array \*direct_list(/,/^}/s/list->count = (int64_t)count;/list->count = 0;/
+padded-construct-types move_direct_list /^Array \*move_direct_list(/,/^}/s/direct_slots(items, nat_of_int(count), lenAt, ownerAt) == true/true/
+padded-construct-offset construct_and_walk_direct /^void construct_and_walk_direct(/,/^}/s/move_direct_list(items, n, lenAt, ownerAt)/move_direct_list(items, n, ownerAt, lenAt)/
+padded-construct-release construct_and_walk_direct /^void construct_and_walk_direct(/,/^}/s/resize_and_release_direct(list, sizes, steps, lenAt, ownerAt, skip, stop, leave, fail);/(void)list;/

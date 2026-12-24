@@ -440,6 +440,7 @@ valid_structure(nodes: [Node], starts: [I64]) -> Bool {
 
 Unit {
     source: Text
+    source_path: Text = ""
     nodes: [Node] = []
     root: I64 = -1
     declarations: Declarations = Declarations {}

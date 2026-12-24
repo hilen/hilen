@@ -1,0 +1,77 @@
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+//@ #include <listex.gh>
+
+typedef int HWriter;
+typedef uintptr_t Text;
+typedef struct Text_I64_map_pair {
+    Text key;
+    int64_t value;
+} Text_I64_map_pair;
+typedef struct Array {
+    int64_t count;
+    void *data;
+} Array;
+
+/*@
+predicate readable_key(Text key);
+predicate pair_at(Text_I64_map_pair *p) =
+    pointer_within_limits(p) == true &*& p->key |-> ?k &*& readable_key(k) &*& p->value |-> ?v;
+predicate rows(Text_I64_map_pair *p, int n) =
+    0 <= n &*& (n == 0 ? true : pair_at(p) &*& rows(p + 1, n - 1));
+predicate prefix(Text_I64_map_pair *p, int i) =
+    0 <= i &*& (i == 0 ? true : pair_at(p) &*& prefix(p + 1, i - 1));
+
+lemma void select_pair(Text_I64_map_pair *p, int n, int i)
+    requires rows(p, n) &*& 0 <= i &*& i < n;
+    ensures prefix(p, i) &*& pair_at(p + i) &*& rows(p + i + 1, n - i - 1);
+{
+    open rows(p, n);
+    if (i > 0) select_pair(p + 1, n - 1, i - 1);
+    close prefix(p, i);
+}
+
+lemma void return_pair(Text_I64_map_pair *p, int n, int i)
+    requires prefix(p, i) &*& pair_at(p + i) &*& rows(p + i + 1, n - i - 1) &*& 0 <= i &*& i < n;
+    ensures rows(p, n);
+{
+    open prefix(p, i);
+    if (i > 0) return_pair(p + 1, n - 1, i - 1);
+    close rows(p, n);
+}
+
+fixpoint bool in_table(int n, int index) {
+    return 0 <= index && index < n;
+}
+
+predicate order_storage(int64_t *p, int n);
+@*/
+
+int64_t *h_text_order(Array *map, size_t width);
+    //@ requires map->count |-> ?n &*& map->data |-> ?p &*& rows(p, n) &*& width == sizeof(Text_I64_map_pair);
+    /*@ ensures map->count |-> n &*& map->data |-> p &*& rows(p, n) &*& order_storage(result, n) &*&
+        integers_(result, 8, true, n, ?ids) &*& forall(ids, (in_table)(n)) == true &*&
+        (n == 0 || has_type(result, &typeid(int64_t))); @*/
+void hl_free(int64_t *order);
+    //@ requires order_storage(order, ?n) &*& integers_(order, 8, true, n, _);
+    //@ ensures true;
+void h_quote(HWriter stream, Text key);
+    //@ requires readable_key(key);
+    //@ ensures readable_key(key);
+void h_char(int c, HWriter stream);
+    //@ requires true;
+    //@ ensures true;
+void h_string(char *text, HWriter stream);
+    //@ requires [_]string(text, _);
+    //@ ensures true;
+void h_whole(HWriter stream, int64_t value, bool negative);
+    //@ requires negative == (value < 0);
+    //@ ensures true;
+
+PRINT_HEAD
+    //@ requires value->count |-> ?n &*& value->data |-> ?p &*& 0 <= n &*& rows(p, n);
+    //@ ensures value->count |-> n &*& value->data |-> p &*& rows(p, n);
+{
+PRINT_BODY
+}

@@ -1,0 +1,257 @@
+import std.file
+
+Unit {
+    writer_type(name: Text, ty: Text) -> Result {
+        if not prototypes.contains(name) {
+            return Err("missing writer declaration {name}")
+        }
+        node = nodes[prototypes[name]]
+        if node.children.count != 2 or nodes[node.children[0]].ty != "HJson *" or nodes[node.children[1]].ty != ty {
+            return Err("wrong input type for {name}")
+        }
+        Ok
+    }
+}
+
+Analysis {
+    json_writer(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        if node.children.count != 3 {
+            return Err("unsupported writer parameters")
+        }
+        ty = unit.nodes[node.children[1]].ty.clone()
+        head = "static inline void {function}(HJson *j, {ty} v)"
+        lines = unit.raw(id).lines
+        if lines.count < 3 or lines[0] != "{head} \{" or lines.last! != "}" {
+            return Err("unsupported writer signature")
+        }
+        body = lines.slice(1, lines.count - 2).join("\n")
+        layout = ""
+        input = "true"
+        output = "true"
+        calls: [Text] = []
+        signature = head.clone()
+        if ty == "int64_t" and body.trim == `h_whole((HWriter){.text=&j->out}, v, v < 0);` {
+            body = "    write_number(j, v, v < 0);"
+            calls.append("h_whole")
+        } else if ty == "Text" and body.trim == "j_quoted(j, v);" {
+            signature = head.replace("Text v", "uintptr_t v")
+            body = "    write_member(j, v);"
+            calls.append("j_quoted")
+        } else if ty == "Array *" and lines.count == 12 {
+            item = groups(lines[7].trim, `(j_write[0-9]+)\(j, \(\(([[:alnum:]_]+|Array \*)\*\)v->data\)\[i\]\);`)?
+            if item.is_empty or lines[4].trim != "for (int64_t i = 0; i < v->count; i++) \{" {
+                return Err("unsupported writer loop")
+            }
+            unit.writer_type(item[1], item[2])?
+            input = "v->count |-> ?n &*& v->data |-> ?base &*& 0 <= n &*& uintptrs(base, n, ?items) &*& (n == 0 || has_type(base, &typeid(uintptr_t)))"
+            output = "v->count |-> n &*& v->data |-> base &*& uintptrs(base, n, items)"
+            loop = `
+                for (int64_t i = 0; i < v->count; i++)
+                    /*@ invariant v->count |-> n &*& v->data |-> base &*& 0 <= i &*& i <= n &*&
+                        uintptrs(base, n, items) &*& j->path.count |-> p &*&
+                        j->depth |-> d + 1 &*& first |-> ?flag; @*/
+                    //@ decreases n - i;
+                {
+            `
+            body = body.replace(lines[4], loop).replace(lines[7], "        write_member(j, ((uintptr_t *)v->data)[i]);")
+            calls = ["j_open" "j_item" "j_index" item[1].clone() "j_close"]
+        } else if unit.records.contains(ty) {
+            shape = unit.records[ty]
+            if lines.count != 6 + shape.declaration_order.count * 5 {
+                return Err("wrong writer field count")
+            }
+            calls.append("j_open")
+            layout = "typedef struct {ty} \{\n"
+            for i = 0..shape.declaration_order.count {
+                field = shape.declaration_order[i]
+                at = 4 + 5 * i
+                key = groups(lines[at + 1].trim, `j_key\(j, "([[:alnum:]_]+)"\);`)?
+                write = groups(lines[at + 3].trim, `(j_write[0-9]+)\(j, v\.([[:alnum:]_]+)\);`)?
+                if key.is_empty or write.is_empty or field != write[2] or lines[at + 2].trim != "j_field(j, \"{key[1]}\");" {
+                    return Err("wrong writer field {ty}.{field}")
+                }
+                unit.writer_type(write[1], shape.members[field])?
+                layout += "    uintptr_t {field};\n"
+                body = body.replace(lines[at + 3], "    write_member(j, v.{field});")
+                calls += ["j_item" "j_key" "j_field" write[1].clone()]
+            }
+            layout += "} {ty};"
+            calls.append("j_close")
+        } else {
+            return Err("unsupported writer input {ty}")
+        }
+        template = read_file("{ROOT}/json-writer.vf")?.replace("@signature@", signature).replace("@layout@", layout)
+        program = template.replace("@input@", input).replace("@output@", output).replace("@body@", body)
+        proof.printers.append(tools.prove_function(function.clone(), "json-writer", program)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "json writer", calls)
+    }
+}
+
+Unit {
+    reader_type(name: Text, ty: Text) -> Result {
+        if not prototypes.contains(name) {
+            return Err("missing reader declaration {name}")
+        }
+        node = nodes[prototypes[name]]
+        if node.children.count != 2 or nodes[node.children[0]].ty != "HJson *" or
+            nodes[node.children[1]].ty.replace(" ", "") != "{ty}*".replace(" ", "") {
+            return Err("wrong destination type for {name}")
+        }
+        Ok
+    }
+
+    json_array(body: Text, calls: [Text]) -> Result<Text> {
+        lines = body.lines
+        if lines.count != 15 or lines[1].trim != "Array *a = *out = h_array();" or lines[4].trim != "for (;;) \{" or
+            lines[7].trim != "h_append(a, &next, sizeof next);" {
+            return Err("unsupported reader loop")
+        }
+        ty = groups(lines[6].trim, `([[:alnum:]_]+) next = \{0\};`)?
+        read = groups(lines[8].trim, `if \(!(j_read[0-9]+)\(j, &\(\(([[:alnum:]_]+)\*\)a->data\)\[a->count - 1\]\)\) return false;`)?
+        if ty.is_empty or read.is_empty or ty[1] != read[2] {
+            return Err("invalid appended element")
+        }
+        reader_type(read[1], ty[1])?
+        loop = `
+            while (true)
+                /*@ invariant j->path.count |-> p &*& a->count |-> ?n &*& 0 <= n &*&
+                    a->data |-> ?base &*& prefix(base, n); @*/
+            {
+        `
+        last = `
+                //@ assert a->data |-> ?fresh;
+                bool valid = read_last(j, &a->data[a->count - 1]);
+                //@ close prefix(fresh, n + 1);
+                if (!valid) return false;
+        `
+        checked = body.replace(lines[1], "    Array *a = h_array();\n    *out = a;")
+        checked = checked.replace(lines[4], loop).replace(lines[5] + "\n" + lines[6], "        uintptr_t next = 0;\n" + lines[5]).replace(lines[8], last)
+        calls += ["j_take" "j_expected" "h_array" "j_take" "j_index" "Array_push" read[1].clone()
+            "j_space" "j_peek" "j_peek" "j_expected" "j_take" "j_take"]
+        Ok(read_file("{ROOT}/json-array.vf")?.replace("@body@", checked))
+    }
+
+    json_record(ty: Text, body: Text, calls: [Text]) -> Result<Text> {
+        shape = records[ty]
+        lines = body.lines
+        layout = ""
+        initial: [Text] = []
+        final_fields: [Text] = []
+        invariant: [Text] = []
+        checked = body.replace("Text key = \{0};", "Text key = 0;")
+        calls += ["j_take" "j_expected" "j_take" "j_string" "Text_drop" "j_space" "j_take" "Text_drop" "j_expected"]
+        at = 8 + shape.declaration_order.count
+        for i = 0..shape.declaration_order.count {
+            field = shape.declaration_order[i]
+            kind = shape.members[field]
+            if at + 5 >= lines.count {
+                return Err("incomplete record reader")
+            }
+            marker = groups(lines[3 + i].trim, `bool (seen[0-9]+) = false;`)?
+            key = groups(lines[at].trim, `(\} else +)?if \(j_named\(key, "([[:alnum:]_]+)"\)\) \{`)?
+            if marker.is_empty or key.is_empty or lines[at + 1].trim != "h_drop_text(key);" or
+                lines[at + 2].trim != "j_field(j, \"{key[2]}\");" {
+                return Err("invalid reader field {field}")
+            }
+            calls += ["j_named" "Text_drop" "j_field"]
+            at += 3
+            seen = marker[1]
+            slot = "out->{field}"
+            layout += "    uintptr_t {field};\n"
+            initial.append("{slot} |-> 0")
+            read_call = "read_plain(j, &{slot})"
+            if kind == "Text" or kind == "Array *" {
+                drop = shape.drops.get(field).value_or("h_drop_text")
+                if lines[at].trim != "if ({seen}) \{ {drop}({slot}); {slot} = ({kind})\{0}; }" {
+                    return Err("incorrect duplicate field cleanup for {field}")
+                }
+                calls.append(if drop == "h_drop_text" {
+                        "Text_drop"
+                    } else {
+                        drop.clone()
+                })
+                read_call = "read_owned(j, &{slot}, {i + 1})"
+                checked = checked.replace(lines[at], "            if ({seen}) \{ discard({slot}, {i + 1}); {slot} = 0; }")
+                invariant.append("{slot} |-> ?v{i} &*& (v{i} == 0 ? true : owned_token(v{i}, {i + 1})) &*& ({seen} || v{i} == 0)")
+                final_fields.append("{slot} |-> ?v{i} &*& (v{i} == 0 ? true : owned_token(v{i}, {i + 1}))")
+                at++
+            } else {
+                if kind != "int64_t" and kind != "bool" and (not records.contains(kind) or not records[kind].order.is_empty) {
+                    return Err("unsupported nested reader {kind}")
+                }
+                invariant.append("{slot} |-> _")
+                final_fields.append("{slot} |-> _")
+            }
+            read = groups(lines[at].trim, `if \(!(j_read[0-9]+)\(j, &out->([[:alnum:]_]+)\)\) return false;`)?
+            if read.is_empty or read[2] != field or lines[at + 1].trim != "{seen} = true;" {
+                return Err("wrong destination for {field}")
+            }
+            reader_type(read[1], kind)?
+            checked = checked.replace(lines[at], "            if (!{read_call}) return false;")
+            calls.append(read[1].clone())
+            at += 2
+        }
+        calls += ["Text_drop" "j_skip" "j_space" "j_take" "j_take" "j_expected"]
+        for field in shape.declaration_order {
+            calls.append("j_error")
+        }
+        loop = "while (true)\n        //@ invariant j->path.count |-> p &*& {invariant.join(" &*& ")};\n    \{"
+        checked = checked.replace("for (;;) \{", loop)
+        template = read_file("{ROOT}/json-record.vf")?.replace("@name@", ty).replace("@layout@", layout)
+        template = template.replace("@initial@", initial.join(" &*& ")).replace("@final@", final_fields.join(" &*& "))
+        Ok(template.replace("@body@", checked))
+    }
+}
+
+Analysis {
+    json_reader(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        lines = unit.raw(id).lines
+        if lines.count < 3 or lines.last! != "}" or node.children.count != 3 {
+            return Err("unsupported reader signature")
+        }
+        head = groups(lines[0], `static bool j_(value|read)([0-9]+)\(HJson \*j, ([[:alnum:]_]+|Array \*) \*out\) \{`)?
+        if head.is_empty {
+            return Err("unsupported reader header")
+        }
+        ty = head[3]
+        body = lines.slice(1, lines.count - 2).join("\n")
+        calls: [Text] = []
+        program = ""
+        if head[1] == "read" {
+            value = "j_value{head[2]}"
+            if not proof.readers.any(a.function == value) or not body.contains("bool valid = {value}(j, out);") {
+                return Err("unverified reader body {value}")
+            }
+            program = read_file("{ROOT}/json-depth.vf")?.replace("@reader@", function).replace("@value@", value).replace("@body@", body)
+            calls = ["j_error" "j_space" value]
+        } else if ty == "Array *" {
+            program = unit.json_array(body, calls)?
+        } else if unit.records.contains(ty) {
+            program = unit.json_record(ty, body, calls)?
+        } else {
+            program = read_file("{ROOT}/json-scalar.vf")?.replace("@type@", ty)
+            if ty == "Text" and body.trim == "return j_string(j, out);" {
+                body = "    bool valid = j_string(j, out);\n    return valid;"
+                program = program.replace("@empty@", "0").replace("@output@", "text_output(v)")
+                calls = ["j_string"]
+            } else if ty == "bool" {
+                program = program.replace("@empty@", "?prior").replace("@output@", "(result || v == prior)")
+                calls = ["j_word" "j_word" "j_expected"]
+            } else if ty == "int64_t" and lines.count == 6 and lines[1].trim == "unsigned __int128 number = 0;" and
+                lines[2].trim == `if (!j_number(j, "I64", 64, true, &number, NULL)) return false;` {
+                program = program.replace("@empty@", "?prior").replace("@output@", "(result || v == prior)")
+                body = body.replace(lines[1], "    int64_t number = 0;").replace(lines[2], "    if (!read_number(j, &number)) return false;")
+                calls = ["j_number"]
+            } else {
+                return Err("unsupported reader value {ty}")
+            }
+            program = program.replace("@body@", body)
+        }
+        proof.readers.append(tools.prove_function(function.clone(), "json-reader", program.replace("@function@", function))?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "json reader", calls)
+    }
+}

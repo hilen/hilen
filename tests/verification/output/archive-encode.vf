@@ -1,0 +1,97 @@
+#include <stdint.h>
+#include <stdbool.h>
+#define h_text(s) 0
+#define h_view(t) (t)
+#define h_take_array(a) (a)
+typedef uintptr_t Text;
+typedef struct Array { int64_t count; } Array;
+@record@
+@file@
+@requirement@
+
+/*@
+predicate bytes(Array *a);
+predicate text(Text t);
+predicate sequence(Array *a);
+predicate table(Array *a, int kind);
+predicate names(Array *a);
+predicate borrowed_text(Text t);
+predicate borrowed_bytes(Array *a);
+@*/
+
+Array *Text_bytes(Text t);
+    //@ requires t == 0 ? true : text(t);
+    //@ ensures (t == 0 ? true : text(t)) &*& result != 0 &*& bytes(result);
+Text Array_join(Array *words, Text separator);
+    //@ requires sequence(words);
+    //@ ensures sequence(words) &*& result != 0 &*& text(result);
+void h_drop_text(Text t);
+    //@ requires t == 0 ? true : text(t);
+    //@ ensures true;
+void h_drop_list(Array *a);
+    //@ requires bytes(a);
+    //@ ensures true;
+void h_drop_texts(Array *a);
+    //@ requires names(a) &*& a->count |-> _;
+    //@ ensures true;
+void h_drop_LibraryFile_value(LibraryFile_value f);
+    //@ requires f.@data@ == 0;
+    //@ ensures true;
+void LibraryFile_value_store_2(LibraryFile_value *f, Array *src);
+    //@ requires f->@data@ |-> ?dest &*& bytes(dest) &*& bytes(src);
+    //@ ensures f->@data@ |-> dest &*& bytes(dest) &*& bytes(src);
+void LibraryFile_value_store_size_2(LibraryFile_value *f, int64_t *size);
+    //@ requires f->@data@ |-> ?dest &*& bytes(dest) &*& *size |-> ?n &*& 0 <= n;
+    //@ ensures f->@data@ |-> dest &*& bytes(dest) &*& *size |-> 0;
+
+Requirement_value read_need(Array *a, int64_t i);
+    /*@ requires sequence(a) &*& a->count |-> ?count &*& 0 <= i &*& i < count; @*/
+    /*@ ensures sequence(a) &*& a->count |-> count &*& result.@name@ != 0 &*& result.@api@ != 0 &*&
+        text(result.@name@) &*& text(result.@api@); @*/
+void return_need(Array *a, Requirement_value item);
+    //@ requires sequence(a) &*& text(item.@name@) &*& text(item.@api@);
+    //@ ensures sequence(a);
+Array *h_keys_Text_Text_map(Array *a);
+    //@ requires table(a, 2);
+    //@ ensures table(a, 2) &*& names(result) &*& result->count |-> ?n &*& 0 <= n &*& n <= INT64_MAX;
+Array *ordered_keys(Array *a);
+    //@ requires names(a);
+    //@ ensures names(a) &*& names(result) &*& result->count |-> ?n &*& 0 <= n &*& n <= INT64_MAX;
+Array *library_targets_2();
+    //@ requires true;
+    //@ ensures names(result) &*& result->count |-> ?n &*& 0 <= n &*& n <= INT64_MAX;
+Text read_name(Array *a, int64_t i);
+    //@ requires names(a) &*& a->count |-> ?n &*& 0 <= i &*& i < n;
+    //@ ensures names(a) &*& a->count |-> n &*& result != 0 &*& text(result);
+void return_name(Array *a, Text t);
+    //@ requires names(a) &*& text(t);
+    //@ ensures names(a);
+
+Text lookup_text(Array *a, Text name);
+    //@ requires table(a, 2) &*& text(name);
+    //@ ensures table(a, 2) &*& text(name) &*& borrowed_text(result) &*& result != 0;
+Array *lookup_bytes(Array *a, Text name);
+    //@ requires table(a, 3) &*& text(name);
+    //@ ensures table(a, 3) &*& text(name) &*& borrowed_bytes(result);
+void h_retain_text(Text value);
+    //@ requires borrowed_text(value);
+    //@ ensures text(value);
+void h_retain_list(Array *value);
+    //@ requires borrowed_bytes(value);
+    //@ ensures bytes(value);
+void retain_output(Array *value);
+    //@ requires bytes(value);
+    //@ ensures bytes(value) &*& bytes(value);
+int64_t object_stamp_2(Array *a);
+    //@ requires bytes(a);
+    //@ ensures bytes(a);
+Text format_number(int64_t value);
+    //@ requires true;
+    //@ ensures result != 0 &*& text(result);
+
+@head@
+    /*@ requires @input@; @*/
+    /*@ ensures @output@ &*& result != 0 &*& bytes(result); @*/
+{
+@body@
+}

@@ -19,10 +19,10 @@ typedef struct Result_2 {
     //@ requires direct_frame(words, lenAt, ownerAt, ?p, ?n, ?cap, ?price, ?all, ?left);
     //@ ensures @walk_done@ &*& result.f2.owner == 0;
 before for (int64_t => open direct_frame(v16, lenAt, ownerAt, p, n, cap, price, all, left);
-before for (int64_t => div_rem_nonneg_unique(0, pointer_alignment(), 0, 0);
+before char *slot => div_rem_nonneg_unique(0, pointer_alignment(), 0, 0);
 after i++) => invariant 0 <= i &*& i <= n &*& v16->count |-> n &*& v16->data |-> p &*&
 after i++) => malloc_block_Array(v16) &*& v16->owner |-> 0 &*& v16->capacity |-> cap &*& v16->refs |-> 1 &*&
-after i++) => malloc_block(p, cap * sizeof(Text)) &*& chars_(p + n * sizeof(Text), (cap - n) * sizeof(Text), _) &*&
+after i++) => (n == 0 ? storage(p, 0, cap * sizeof(Text), nil) : malloc_block(p, cap * sizeof(Text)) &*& chars_(p + n * sizeof(Text), (cap - n) * sizeof(Text), _)) &*&
 after i++) => release_queue(p, n, lenAt, ownerAt, price, all) &*& @walk_state@;
 before char *slot => mul_mono_l(0, i, sizeof(Text));
 before char *slot => mul_mono_l(i + 1, n, sizeof(Text));

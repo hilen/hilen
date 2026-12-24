@@ -1,0 +1,131 @@
+import std.file
+
+Unit {
+    result_fields(ty: Text, success: Text) -> Result<[Text]> {
+        if not variants.contains(ty) {
+            return Err("unbound result type {ty}")
+        }
+        shape = variants[ty]
+        if shape.tag_type != "Result_Case" or shape.fields.count != 2 or shape.tag[shape.fields[0]] != "RESULT_OK" or
+            shape.tag[shape.fields[1]] != "RESULT_ERR" or shape.types[shape.fields[0]] != success or shape.types[shape.fields[1]] != "Text" {
+            return Err("incorrect result payload {ty}")
+        }
+        Ok(shape.fields.clone())
+    }
+
+    capture_source(id: I64, calls: [Text]) -> Result<Text> {
+        func = nodes[id]
+        lines = raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        parts = nodes[func.children.last!].children
+        if lines.count != 40 or parts.count != 24 or lines[0] != "static Result_Text_2 {func.name}() \{" or
+            not records.contains("Captured_value") {
+            return Err("unsupported capture body")
+        }
+        capture = result_fields("Result_Captured_value", "Captured_value")?
+        returned = result_fields("Result_Text_2", "Text")?
+        row = records["Captured_value"]
+        if row.declaration_order.map(row.members[a].clone()).join(" ") != "uint8_t Text Text" {
+            return Err("wrong capture record")
+        }
+        code = row.declaration_order[0]
+        output = row.declaration_order[1]
+        errors = row.declaration_order[2]
+        tool = groups(lines[1], `([[:alnum:]_]+) ([[:alnum:]_]+) = ([[:alnum:]_]+)\(\);`)?
+        path = groups(lines[2], `Text ([[:alnum:]_]+) = ([[:alnum:]_]+)\.([[:alnum:]_]+);`)?
+        if tool.is_empty or path.is_empty or not records.contains(tool[1]) or not prototypes.contains(tool[3]) or
+            nodes[prototypes[tool[3]]].ty != "{tool[1]} (void)" or not records[tool[1]].texts.contains(path[3]) or
+            tool[2] != path[2] or lines[3] != "h_retain_text({path[1]});" or lines[4] != "h_drop_{tool[1]}({tool[2]});" {
+            return Err("incorrect command ownership")
+        }
+        args = groups(lines[5], `Array \*([[:alnum:]_]+) = h_list\(Text, h_text\("[^"\\]*"\)\);`)?
+        run = groups(lines[8], `Result_Captured r([0-9]+) = h_run\(([[:alnum:]_]+), ([[:alnum:]_]+), \(Text\)\{0\}, vars([0-9]+), invalid([0-9]+), true\);`)?
+        if args.is_empty or run.is_empty or run[2] != path[1] or run[3] != args[1] or run[1] != run[4] or run[1] != run[5] {
+            return Err("unexpected capture arguments")
+        }
+        n = run[1]
+        result = "t{n}"
+        native = "r{n}"
+        ok = "{result}.{capture[0]}"
+        bad = "{result}.{capture[1]}"
+        moved = groups(lines[23], `Captured_value ([[:alnum:]_]+) = ([[:alnum:]_]+\.[[:alnum:]_]+);`)?
+        if moved.is_empty or moved[2] != ok or lines[6] != "Array vars{n} = hilen_texts_new();" or
+            lines[7] != "Text invalid{n} = \{0};" or lines[9] != "Result_Captured_value {result} = \{.tag = RESULT_OK};" {
+            return Err("incorrect capture initialization")
+        }
+        expected = ["if ({native}.tag == RESULT_ERR) \{" "{result}.tag = RESULT_ERR;" "{bad} = {native}.as.Err.value_0;"
+            "} else \{" "{ok}.{code} = {native}.as.Ok.value_0.code;" "{ok}.{output} = {native}.as.Ok.value_0.output;"
+            "{ok}.{errors} = {native}.as.Ok.value_0.errors;" "}" "h_drop_texts({args[1]});" "h_drop_text({path[1]});"
+            "if ({result}.tag == RESULT_ERR) \{" "return (Result_Text_2)\{.tag = RESULT_ERR, .{returned[1]} = {bad}};" "}"]
+        if lines.slice(10, 22).join(" ") != expected.join(" ") {
+            return Err("incorrect native result transfer")
+        }
+        value = moved[1]
+        message = groups(lines[25], `Text ([[:alnum:]_]+) = ([[:alnum:]_]+\.[[:alnum:]_]+);`)?
+        if message.is_empty or message[2] != "{value}.{errors}" or lines[24] != "if ({value}.{code} != 0) \{" or
+            lines[26] != "{value}.{errors} = (Text)\{0};" or lines[27] != "h_drop_Captured_value({value});" or
+            lines[28] != "return (Result_Text_2)\{.tag = RESULT_ERR, .{returned[1]} = {message[1]}};" or lines[29] != "}" {
+            return Err("incorrect process error transfer")
+        }
+        trim = groups(lines[30], `Text ([[:alnum:]_]+) = h_trim\(([[:alnum:]_]+\.[[:alnum:]_]+)\);`)?
+        constant = groups(lines[32], `Text ([[:alnum:]_]+) = ([[:alnum:]_]+)\(\);`)?
+        if trim.is_empty or trim[2] != "{value}.{output}" or constant.is_empty or not prototypes.contains(constant[2]) or
+            nodes[prototypes[constant[2]]].ty != "Text (void)" or lines[34] != "h_drop_text({constant[1]});" or
+            lines[36] != "h_drop_text({trim[1]});" or lines[37] != "h_drop_Captured_value({value});" {
+            return Err("unsupported capture success")
+        }
+        calls += [tool[3].clone() "Text_retain" "h_drop_{tool[1]}" "h_list_of" "hilen_texts_new" "h_run"
+            "h_drop_texts" "Text_drop" "h_drop_Captured_value" "h_trim"]
+        reads: [I64] = []
+        first = descend(parts[16], ["DeclStmt"])?
+        second = descend(parts[18], ["DeclStmt"])?
+        final_decl = descend(parts[20], ["DeclStmt"])?
+        hash_input(descend(first, ["VarDecl"])?, reads, calls)?
+        calls.append(constant[2].clone())
+        hash_input(descend(second, ["VarDecl"])?, reads, calls)?
+        calls.append("Text_drop")
+        formatted_inputs(descend(final_decl, ["VarDecl"])?, reads, calls)?
+        calls += ["Text_drop" "h_drop_Captured_value"]
+        names = [constant[1].clone() trim[1].clone() nodes[first].name.clone() nodes[second].name.clone()]
+        if reads.count != names.count or nodes[first].ty != "uint64_t" or nodes[second].ty != "uint64_t" or nodes[final_decl].ty != "Text" {
+            return Err("unexpected capture formatting")
+        }
+        for i = 0..reads.count {
+            if nodes[reads[i]].reference != names[i] {
+                return Err("wrong formatted capture argument")
+            }
+        }
+        final_name = nodes[final_decl].name
+        if lines[38] != "return (Result_Text_2)\{.tag = RESULT_OK, .{returned[0]} = {final_name}};" or lines.last! != "}" {
+            return Err("incorrect success return")
+        }
+        lines[5] = "Array *{args[1]} = command_arguments();"
+        lines[7] = "Text invalid{n} = 0;"
+        lines[8] = lines[8].replace("(Text)\{0}", "0")
+        lines[9] = "Result_Captured_value {result} = \{RESULT_OK, \{0, 0, 0}, 0};"
+        lines[21] = "return failure({bad});"
+        lines[26] = "{value}.{errors} = 0;\n    //@ close word(0);"
+        lines[28] = "return failure({message[1]});"
+        lines[31] = "uint64_t {names[2]} = literal_hash();"
+        lines[33] = "uint64_t {names[3]} = hash_view({names[0]});"
+        lines[35] = "Text {final_name} = format_capture({names[1]}, {names[2]}, {names[3]});"
+        lines[38] = "return success({final_name});"
+        body = lines.slice(1, 38).join("\n").replace(".as.Ok.value_0", ".success").replace(".as.Err.value_0", ".error")
+        template = read_file("{ROOT}/capture.vf")?.replace("@function@", func.name).replace("@record@", tool[1])
+        template = template.replace("@factory@", tool[3]).replace("@literal@", constant[2]).replace("@program@", path[3])
+        template = template.replace("@code@", code).replace("@output@", output).replace("@errors@", errors)
+        Ok(template.replace("@captured@", capture[0]).replace("@failure@", capture[1]).replace("@body@", body))
+    }
+}
+
+Analysis {
+    captured_text(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        calls: [Text] = []
+        program = unit.capture_source(id, calls)?
+        proof.records.append(tools.prove_function(function.clone(), "capture", program)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "process capture", calls)?
+        parameters(id, Signature {})?
+        Ok
+    }
+}

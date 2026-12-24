@@ -65,14 +65,15 @@ MACRO_HEAD
     //@ requires true;
     /*@ ensures (result != 0) == (last_2 == first_2 && size_2 == width_2 &&
         (name_bytes(name_2) == "h_item" || name_bytes(name_2) == "h_push" ||
-            name_bytes(name_2) == "h_Text_part_view")); @*/
+            name_bytes(name_2) == "h_Text_part_view" || name_bytes(name_2) == "int64_add" ||
+            name_bytes(name_2) == "int64_sub" || name_bytes(name_2) == "int64_mul" || name_bytes(name_2) == "h_found")); @*/
 {
 MACRO_BODY
 }
 
 /*@
 fixpoint bool integer_type(list<char> ty) {
-    return ty == "bool" || ty == "char" || ty == "int" || ty == "unsigned int" || ty == "long" ||
+    return ty == "bool" || ty == "char" || ty == "unsigned char" || ty == "int" || ty == "unsigned int" || ty == "long" ||
         ty == "unsigned long" || ty == "long long" || ty == "unsigned long long" ||
         ty == "__int128" || ty == "unsigned __int128" || ty == "size_t" ||
         ty == "int8_t" || ty == "int16_t" || ty == "int32_t" || ty == "int64_t" ||
@@ -83,6 +84,7 @@ fixpoint bool integer_type(list<char> ty) {
 fixpoint bool valid_conversion(list<char> cast, list<char> input, list<char> output) {
     return cast == "LValueToRValue" ? input == output :
         cast == "NoOp" ? input == output || input == "char *" && output == "const char *" ||
+            input == "Array *" && output == "const Array *" || input == "hilen_type *" && output == "const hilen_type *" ||
             input == "HilenPart *" && output == "const HilenPart *" :
         cast == "IntegralToBoolean" ? output == "bool" && (input == "int" || input == "int32_t") :
         cast == "BitCast" ? input == "void *" || output == "void *" || output == "const void *" :
@@ -163,3 +165,11 @@ START
         //@ drop_n_plus_one(i, xs);
 BODY
 END
+
+ARITHMETIC_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (name_bytes(name_2) == "int64_add_at" ||
+        name_bytes(name_2) == "int64_sub_at" || name_bytes(name_2) == "int64_mul_at"); @*/
+{
+ARITHMETIC_BODY
+}

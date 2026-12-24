@@ -1,0 +1,9 @@
+#include <stdint.h>
+#define HILEN_CALL
+
+LESS_HEAD
+    //@ requires [?f]*(int64_t *)left |-> ?a &*& [?g]*(int64_t *)right |-> ?b;
+    //@ ensures [f]*(int64_t *)left |-> a &*& [g]*(int64_t *)right |-> b &*& (result != 0) == (a < b);
+{
+LESS_BODY
+}

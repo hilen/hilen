@@ -1,0 +1,371 @@
+import std.file
+
+Analysis {
+    map_keys(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        name = function.part(7, function.size - 1).clone()
+        shape = unit.pair_layout(name)?
+        if shape.key != "Text" and shape.key != "int64_t" {
+            return Err("unsupported map key layout")
+        }
+        retain = if shape.key == "Text" {
+            "h_retain_text(pairs[i].key); "
+        } else {
+            ""
+        }
+        expected = "static Array *{function}(Array *map) \{ Array *keys = h_array(); {name}_pair *pairs = map->data; "
+        expected += "for (int64_t i = 0; i < map->count; i++) \{ {retain}h_append(keys, &pairs[i].key, sizeof pairs[i].key); } return keys; }"
+        if unit.line(id) != expected {
+            return Err("unsupported map key loop")
+        }
+        template = read_file("{ROOT}/map-keys.vf")?.replace("@pair@", "{name}_pair")
+        calls = ["h_array"]
+        if shape.key == "int64_t" {
+            template = template.replace("typedef uintptr_t Text;", "typedef int64_t Text;")
+            template = template.replace("key_right(key) &*& width", "width")
+        } else {
+            calls.append("Text_retain")
+        }
+        calls.append("Array_push")
+        code = annotate(unit.source, template, "KEYS", "static Array *{function}(Array *map)")?
+        code = code.replace("    for (int64_t i = 0; i < map->count; i++) \{", `
+            //@ close pairs_before(pairs, 0);
+            for (int64_t i = 0; i < map->count; i++)
+                /*@ invariant map->count |-> n &*& 0 <= i &*& i <= n &*& keys_owned(keys, i) &*&
+                    pairs_before(pairs, i) &*& pairs_from(pairs + i, n - i); @*/
+                //@ decreases n - i;
+            {
+                //@ open pairs_from(pairs + i, n - i);
+        `)
+        code = code.replace("    }\n    return keys;", `
+                //@ close pairs_before(pairs, i + 1);
+            }
+            //@ reunite_pairs(pairs, n, n);
+            return keys;
+        `)
+        proof.records.append(tools.prove_function(function.clone(), "map-keys", code)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "map keys", calls)
+    }
+}
+
+Analysis {
+    text_sort_helper(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        suffix = groups(function, `h_(less|sort_copy)([0-9]+)`)?
+        if suffix.is_empty {
+            return Err("unsupported sort callback")
+        }
+        tag = suffix[2]
+        less = "static HILEN_CALL int32_t h_less{tag}(const void *left, const void *right)"
+        copy = "static HILEN_CALL void h_sort_copy{tag}(void *ptr, const hilen_type *inner)"
+        template = annotate(unit.source, read_file("{ROOT}/map-sort.vf")?, "LESS", less)?
+        template = annotate(unit.source, template, "COPY", copy)?
+        template = template.replace("*(Text*)ptr = h_copy_text(*(Text*)ptr);", "Text duplicate = h_copy_text(*(Text*)ptr);\n    *(Text*)ptr = duplicate;")
+        proof.readers.append(tools.prove_function(function.clone(), "map-sort", template)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        if suffix[1] == "less" {
+            return scan.leaf(unit, id, "text ordering", ["h_order"])
+        }
+        scan.leaf(unit, id, "text copy", ["h_copy_text"])
+    }
+}
+
+Analysis {
+    map_statement(id: I64, text: Text, state: State, frame: Frame) -> Result<Bool> {
+        if not unit.layout_only.contains("Text_I64_map_pair") {
+            return Ok(false)
+        }
+        put = groups(text, `h_put_Text_I64_map\(([[:alnum:]_]+), \(Text_I64_map_pair\)\{\.key = h_text\("[^"\\]*"\), \.value = [0-9]+\}\)`)?
+        keys = groups(text, `Array \*([[:alnum:]_]+) = h_keys_Text_I64_map\(([[:alnum:]_]+)\);`)?
+        sort = groups(text, `Array \*([[:alnum:]_]+) = h_take_array\(Array_sorted\(([[:alnum:]_]+), (h_less[0-9]+), &\(hilen_type\)\{\.size = sizeof\(Text\), \.clone = (h_sort_copy[0-9]+)\}\)\);`)?
+        find = groups(text, `Text_I64_map_pair \*([[:alnum:]_]+) = h_found\(h_find_Text_I64_map\(([[:alnum:]_]+), ([[:alnum:]_]+)\)\);`)?
+        literal = groups(text, `Text_I64_map_pair \*([[:alnum:]_]+) = h_found\(h_find_Text_I64_map\(([[:alnum:]_]+), h_text\("[^"\\]*"\)\)\);`)?
+        number = groups(text, `hilen_print_int64_line\(([[:alnum:]_]+)->(count|value)\)`)?
+        table = groups(text, `h_print_Text_I64_map\(H_OUT, ([[:alnum:]_]+)\)`)?
+        print_pair = groups(text, `hilen_print_parts\("%t %d\\n", \(HilenPart\[\]\)\{\{\.text = h_view\(([[:alnum:]_]+)\)\}, \{\.whole = ([[:alnum:]_]+)->value\}\}, 2\)`)?
+        drop = groups(text, `h_drop_Text_I64_map\(([[:alnum:]_]+)\)`)?
+        if put.is_empty and keys.is_empty and sort.is_empty and find.is_empty and print_pair.is_empty and drop.is_empty and
+            literal.is_empty and table.is_empty and number.is_empty {
+            return Ok(false)
+        }
+        before = state.clone()
+        refs = unit.operands(id, before)?.refs
+        inputs: [Text] = []
+        calls: [Text] = []
+        action = "u"
+        name = ""
+        view = false
+        if not put.is_empty {
+            if not proof.records.any(a.function == "h_put_Text_I64_map") {
+                return Err("unverified dictionary update")
+            }
+            if state.kind(put[1])? == "text_map" {
+                if not frame.array.is_empty {
+                    return Err("dictionary update during iteration")
+                }
+                for alias in state.values.keys {
+                    if state.values[alias].origin == put[1] {
+                        state.values[alias].kind = "expired_pair"
+                    }
+                }
+                state.act(put[1], "m", "text_map")?
+                action = "m"
+            } else {
+                state.push_target(put[1], "text_map")?
+            }
+            inputs = [put[1].clone()]
+            calls = ["h_put_Text_I64_map"]
+        } else if not keys.is_empty {
+            if not proof.records.any(a.function == "h_keys_Text_I64_map") {
+                return Err("unverified dictionary keys")
+            }
+            state.act(keys[2], "u", "text_map")?
+            name = keys[1].clone()
+            state.put(name.clone(), "words", "o")?
+            inputs = [keys[2].clone()]
+            calls = ["h_keys_Text_I64_map"]
+        } else if not sort.is_empty {
+            if not proof.readers.any(a.function == sort[3]) or not proof.readers.any(a.function == sort[4]) {
+                return Err("unverified text sort callbacks")
+            }
+            state.act(sort[2], "u", "words")?
+            name = sort[1].clone()
+            state.put(name.clone(), "words", "o")?
+            inputs = [sort[2].clone()]
+            calls = ["Array_sorted" "h_take_array"]
+        } else if not literal.is_empty {
+            if state.kind(literal[2])? != "text_map" or not proof.functions.contains("h_find_Text_I64_map") {
+                return Err("unsupported literal dictionary lookup")
+            }
+            name = literal[1].clone()
+            state.view(name.clone(), "pair", literal[2].clone())?
+            inputs = [literal[2].clone()]
+            calls = ["h_find_Text_I64_map" "h_pair_at"]
+            view = true
+        } else if not number.is_empty {
+            if number[2] == "count" and state.kind(number[1])? != "text_map" {
+                return Ok(false)
+            }
+            kind = if number[2] == "count" {
+                "text_map"
+            } else {
+                "pair"
+            }
+            state.act(number[1], "u", kind)?
+            inputs = [number[1].clone()]
+            calls = ["hilen_print_int64_line"]
+        } else if not table.is_empty {
+            if not proof.printers.any(a.function == "h_print_Text_I64_map") {
+                return Err("unverified dictionary printer")
+            }
+            state.act(table[1], "u", "text_map")?
+            inputs = [table[1].clone()]
+            calls = ["h_print_Text_I64_map"]
+        } else if not find.is_empty {
+            if frame.array.is_empty or not proof.functions.contains("h_find_Text_I64_map") or state.kind(find[3])? != "text" {
+                return Err("unsupported dictionary lookup")
+            }
+            name = find[1].clone()
+            state.act(find[2], "u", "text_map")?
+            state.act(find[3], "u", "text")?
+            state.put(name.clone(), "pair", "b")?
+            state.values[name].origin = find[2].clone()
+            inputs = [find[2].clone() find[3].clone()]
+            calls = ["h_find_Text_I64_map" "h_pair_at"]
+            view = true
+        } else if not print_pair.is_empty {
+            state.act(print_pair[1], "u", "text")?
+            state.act(print_pair[2], "u", "pair")?
+            inputs = [print_pair[1].clone() print_pair[2].clone()]
+            calls = ["h_view" "hilen_print_parts"]
+        } else {
+            if not proof.records.any(a.function == "h_drop_Text_I64_map") {
+                return Err("unsupported dictionary release")
+            }
+            state.act(drop[1], "d", "text_map")?
+            inputs = [drop[1].clone()]
+            calls = ["h_drop_Text_I64_map"]
+            action = "d"
+        }
+        if refs.count != inputs.count {
+            return Err("incorrect map operand count")
+        }
+        plan = Effects { statement: id path: "statement" }
+        for i = 0..refs.count {
+            if unit.nodes[refs[i]].reference != inputs[i] {
+                return Err("incorrect map operand")
+            }
+            plan.add(before, refs[i], inputs[i].clone(), action.clone())?
+        }
+        node = unit.nodes[id].clone()
+        end = node.end.offset + node.end.size
+        if name.is_empty {
+            if node.kind != "CallExpr" or end >= unit.source.size or unit.source.byte(end) != ';' {
+                return Err("invalid dictionary statement")
+            }
+            end++
+        } else {
+            target = unit.descend(id, ["DeclStmt"])?
+            if unit.nodes[target].kind != "VarDecl" or unit.nodes[target].name != name {
+                return Err("incorrect dictionary declaration")
+            }
+            bind(target, state, plan, node_action("VarDecl", view))?
+        }
+        scan.span(unit.source, node.begin.offset, end)?
+        scan.leaf(unit, id, "map statement", calls)?
+        plan.check(before, state, scan.inventory)?
+        Ok(true)
+    }
+}
+
+Analysis {
+    release_map(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        name = function.part(7, function.size - 1).clone()
+        shape = unit.pair_layout(name)?
+        calls = ["hl_free"]
+        code = shape.release(unit.raw(id), array_fields(tools.directory)?, calls)?
+        proof.records.append(tools.prove_function(function.clone(), "map-release", code)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "map release", calls)
+    }
+
+    print_text_map(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        shape = unit.pair_layout("Text_I64_map")?
+        if shape.key != "Text" or shape.value != "int64_t" {
+            return Err("unsupported printed pair")
+        }
+        code = annotate(unit.source, read_file("{ROOT}/map-print.vf")?, "PRINT", "static void h_print_Text_I64_map(HWriter stream, Array * value)")?
+        code = code.replace("    for (int64_t pos = 0; pos < value->count; pos++) \{", `
+            //@ assert integers_(order, 8, true, n, ?ids);
+            for (int64_t pos = 0; pos < value->count; pos++)
+                /*@ invariant value->count |-> n &*& 0 <= pos &*& pos <= n &*& rows(pairs, n) &*&
+                    integers_(order, 8, true, n, ids); @*/
+                //@ decreases n - pos;
+            {
+                //@ integers__inv();
+                //@ forall_mem(nth(pos, ids), ids, (in_table)(n));
+                //@ int index = nth(pos, ids);
+                //@ select_pair(pairs, n, index);
+                //@ open pair_at(pairs + index);
+        `)
+        code = code.replace("    }\n    h_char(']'", `
+            //@ close pair_at(pairs + index);
+            //@ return_pair(pairs, n, index);
+        }
+        h_char(']'`)
+        proof.printers.append(tools.prove_function(function.clone(), "map-print", code)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "map print", ["h_char" "h_char" "h_text_order" "h_char" "h_quote" "h_string" "h_whole" "h_char" "hl_free"])
+    }
+}
+
+Analysis {
+    map_guard(statements: [I64], i: I64, state: State) -> Result<Bool> {
+        if i + 4 >= statements.count or not unit.fields.contains("Option_I64_2") or
+            not unit.layout_only.contains("Text_I64_map_pair") or not proof.functions.contains("h_find_Text_I64_map") {
+            return Ok(false)
+        }
+        id = statements[i]
+        start = groups(unit.line(id), `Text_I64_map_pair \*([[:alnum:]_]+) = h_find_Text_I64_map\(([[:alnum:]_]+), h_text\("[^"\\]*"\)\);`)?
+        if start.is_empty {
+            return Ok(false)
+        }
+        pair = start[1]
+        field = unit.fields["Option_I64_2"].clone()
+        option = groups(unit.line(statements[i + 1]), `Option_I64_2 ([[:alnum:]_]+) = \{\.tag = OPTION_NONE\};`)?
+        number = groups(unit.line(statements[i + 3]), `int64_t ([[:alnum:]_]+) = \{0\};`)?
+        if option.is_empty or number.is_empty {
+            return Err("unsupported map fallback")
+        }
+        name = number[1]
+        slot = option[1]
+        read = unit.line(statements[i + 2])
+        choose = unit.line(statements[i + 4])
+        fallback = groups(choose, "if \\({slot}\\.tag == OPTION_SOME\\) " + `\{ ` + name + " = {slot}\\.{field}; " + `\} else \{ ` + name + ` = ([0-9]+); \}`)?
+        if read != "if ({pair}) \{ {slot}.tag = OPTION_SOME; {slot}.{field} = {pair}->value; }" or fallback.is_empty {
+            return Err("incorrect map fallback")
+        }
+        body = "    Option_I64_2 {slot} = \{OPTION_NONE, 0};\n    {read}\n    int64_t {name} = 0;\n    {choose}"
+        template = read_file("{ROOT}/map-guard.vf")?.replace("@field@", field).replace("@pair@", pair)
+        map_guards.append(template.replace("@name@", name).replace("@body@", body).replace("@default@", fallback[1]))
+        refs = unit.operands(id, state)?.refs
+        if refs.count != 1 or unit.nodes[refs[0]].reference != start[2] {
+            return Err("incorrect map fallback input")
+        }
+        plan = Effects { statement: id path: "map fallback" }
+        before = state.clone()
+        state.act(start[2], "u", "text_map")?
+        plan.add(before, refs[0], start[2].clone(), "u")?
+        state.put(name.clone(), "int", "b")?
+        target = unit.descend(statements[i + 3], ["DeclStmt"])?
+        if unit.nodes[target].name != name or unit.nodes[target].ty != "int64_t" {
+            return Err("incorrect map fallback binding")
+        }
+        bind(target, state, plan, node_action("VarDecl", true))?
+        plan.check(before, state, scan.inventory)?
+        for at = i..i + 5 {
+            current = unit.nodes[statements[at]].clone()
+            scan.span(unit.source, current.begin.offset, current.end.offset + current.end.size)?
+            calls: [Text] = []
+            if at == i {
+                calls.append("h_find_Text_I64_map")
+            }
+            scan.leaf(unit, statements[at], "map fallback", calls)?
+        }
+        Ok(true)
+    }
+}
+
+Tools {
+    prove_map_guard(template: Text) -> Result<FunctionProof> {
+        header = read_file("{directory}/std/option.h")?
+        tags = between(header, "typedef enum Option_Case : uint8_t \{", "} Option_Case;")?
+        prove_function("map_value", "map-guard", template.replace("@tags@", tags))
+    }
+}
+
+MapPair {
+    release(source: Text, layout: Text, calls: [Text]) -> Result<Text> {
+        pair = "{name}_pair"
+        head = "static inline void h_drop_{name}(Array * value)"
+        code = annotate("\n" + source + "\n", read_file("{ROOT}/map-release.vf")?, "RELEASE", head)?
+        columns = ""
+        pending: [Text] = []
+        released: [Text] = []
+        for field in ["value" "key"] {
+            helper = if field == "key" {
+                drop_key.clone()
+            } else {
+                drop_value.clone()
+            }
+            if helper.is_empty {
+                continue
+            }
+            call = "{helper}((({pair}*)value->data)[i].{field});"
+            line = "    for (int64_t i = 0; i < value->count; i++) {call}"
+            if source.lines.filter(a == line).count != 1 {
+                return Err("missing {field} release in {name}")
+            }
+            columns += read_file("{ROOT}/map-column.vf")?.replace("@field@", field)
+            loop = read_file("{ROOT}/map-column-loop.vf")?.replace("@field@", field)
+            code = code.replace(line, loop.replace("@release@", call.replace("{helper}(", "release_{field}(")))
+            pending.append("pending_{field}(base, n)")
+            released.append("released_{field}(base, n)")
+            calls.append(if helper == "h_drop_text" {
+                    "Text_drop"
+                } else {
+                    helper.clone()
+            })
+        }
+        if pending.is_empty {
+            return Err("unexpected release for {name}")
+        }
+        calls += ["Array_free_storage" "hl_free"]
+        code = code.replace("@columns@", columns).replace("@array@", layout).replace("@pair@", pair)
+        code = code.replace("@pending@", pending.join(" &*& ")).replace("@released@", released.join(" &*& "))
+        Ok(code.replace("hl_free(value->owner);", "free_index(value->owner);"))
+    }
+}

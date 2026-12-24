@@ -1,0 +1,35 @@
+#include <stdint.h>
+typedef struct hilen_type { int unused; } hilen_type;
+typedef uintptr_t @type@;
+
+//@ predicate borrowed(uintptr_t token);
+//@ predicate captured(uintptr_t token, uintptr_t source);
+
+@type@ h_copy_@type@(@type@ value);
+    //@ requires borrowed(value);
+    //@ ensures borrowed(value) &*& captured(result, value);
+void h_drop_@type@(@type@ value);
+    //@ requires captured(value, ?source);
+    //@ ensures true;
+
+DUPLICATE_HEAD
+    //@ requires *(@type@ *)slot |-> ?v &*& borrowed(v);
+    //@ ensures *(@type@ *)slot |-> ?fresh &*& borrowed(v) &*& captured(fresh, v);
+{
+DUPLICATE_BODY
+}
+
+DISPOSE_HEAD
+    //@ requires *(@type@ *)slot |-> ?v &*& captured(v, ?source);
+    //@ ensures *(@type@ *)slot |-> v;
+{
+DISPOSE_BODY
+}
+
+void use_result(@type@ *slot)
+    //@ requires *slot |-> ?v &*& borrowed(v);
+    //@ ensures *slot |-> _ &*& borrowed(v);
+{
+    @clone@(slot, 0);
+    @drop@(slot, 0);
+}

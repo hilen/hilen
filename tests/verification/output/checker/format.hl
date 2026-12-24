@@ -1,0 +1,206 @@
+matches_parts(bytes: [U8], codes: [U8]) -> Bool {
+    used = 0
+    pending = false
+    for byte in bytes {
+        if byte == 92 or byte == 0 {
+            return false
+        }
+        if pending {
+            if byte != '%' {
+                if byte != 't' and byte != 'd' and byte != 'u' {
+                    return false
+                }
+                if used >= codes.count or codes[used] != byte {
+                    return false
+                }
+                used++
+            }
+            pending = false
+        } else if byte == '%' {
+            pending = true
+        }
+    }
+    not pending and used == codes.count
+}
+
+Unit {
+    view_input(id: I64, reads: [I64], calls: [Text]) -> Result {
+        if callee(id)? != "h_view" or nodes[id].children.count != 2 {
+            return Err("expected text view")
+        }
+        at = descend(nodes[id].children[1], ["ImplicitCastExpr LValueToRValue"])?
+        node = nodes[at]
+        if node.ty != "Text" {
+            return Err("unexpected view input")
+        }
+        if node.kind == "DeclRefExpr" {
+            reads.append(at)
+        } else {
+            init = descend(at, ["ParenExpr" "CompoundLiteralExpr"])?
+            if nodes[init].kind != "InitListExpr" or nodes[init].ty != "Text" or not node.begin.expanded or raw(at) != "h_text" {
+                return Err("unsupported literal view")
+            }
+        }
+        calls.append("h_view")
+        Ok
+    }
+
+    hash_input(id: I64, reads: [I64], calls: [Text]) -> Result {
+        if callee(id)? != "Text_hash" or nodes[id].children.count != 2 or nodes[id].ty != "uint64_t" {
+            return Err("expected text hash")
+        }
+        view_input(nodes[id].children[1], reads, calls)?
+        calls.append("Text_hash")
+        Ok
+    }
+
+    formatted_inputs(id: I64, reads: [I64], calls: [Text]) -> Result {
+        args = nodes[id].children
+        if args.count != 3 or nodes[id].ty != "Text" or callee(id)? != "h_format" {
+            return Err("unsupported format call")
+        }
+        literal = descend(args[1], ["ImplicitCastExpr NoOp" "ImplicitCastExpr ArrayToPointerDecay"])?
+        if nodes[literal].kind != "StringLiteral" or raw(literal) != nodes[literal].literal {
+            return Err("invalid format string")
+        }
+        codes: [U8] = []
+        initializer = descend(args[2], ["ImplicitCastExpr NoOp" "ImplicitCastExpr ArrayToPointerDecay" "CompoundLiteralExpr"])?
+        array = nodes[initializer]
+        if array.kind != "InitListExpr" or array.ty != "HilenPart[{array.children.count}]" {
+            return Err("format argument count")
+        }
+        for i = 0..array.children.count {
+            part = nodes[array.children[i]]
+            if part.kind != "InitListExpr" or part.ty != "HilenPart" or part.reference_kind != "FieldDecl" or
+                not ["text" "whole" "natural"].contains(part.reference) or part.children.count != 1 {
+                return Err("wrong format field")
+            }
+            if part.reference == "text" {
+                codes.append('t')
+            } else if part.reference == "whole" {
+                codes.append('d')
+            } else {
+                codes.append('u')
+            }
+            arg = part.children[0]
+            if part.reference == "text" {
+                view_input(arg, reads, calls)?
+            } else if part.reference == "natural" and nodes[arg].kind == "CallExpr" {
+                hash_input(arg, reads, calls)?
+            } else {
+                ref = descend(arg, ["ImplicitCastExpr LValueToRValue"])?
+                ty = if part.reference == "whole" {
+                    "int64_t"
+                } else {
+                    "uint64_t"
+                }
+                if nodes[ref].kind != "DeclRefExpr" or nodes[ref].ty != ty {
+                    return Err("wrong format number")
+                }
+                reads.append(ref)
+            }
+        }
+        if not matches_parts(nodes[literal].literal.bytes, codes) {
+            return Err("format arguments differ from placeholders")
+        }
+        calls.append("h_format")
+        Ok
+    }
+}
+
+Analysis {
+    text_expression(id: I64, state: State, text: Text) -> Result<Bool> {
+        node = unit.nodes[id].clone()
+        binding = node.kind == "DeclStmt"
+        if binding and not text.contains(" = Text_hash(") and not text.contains(" = h_format(") or
+            not binding and (node.kind != "ReturnStmt" or not text.starts_with("return h_format(")) {
+            return Ok(false)
+        }
+        call = if binding {
+            unit.descend(id, ["DeclStmt" "VarDecl"])?
+        } else {
+            unit.descend(id, ["ReturnStmt"])?
+        }
+        before = state.clone()
+        operands = unit.operands(id, before)?
+        reads: [I64] = []
+        calls: [Text] = []
+        hash = unit.callee(call)? == "Text_hash"
+        if hash {
+            unit.hash_input(call, reads, calls)?
+        } else {
+            unit.formatted_inputs(call, reads, calls)?
+        }
+        if operands.indexed or operands.refs.count != reads.count {
+            return Err("unmatched format references")
+        }
+        for i = 0..reads.count {
+            if operands.refs[i] != reads[i] {
+                return Err("wrong format operand order")
+            }
+        }
+        plan = Effects { statement: id path: "statement" }
+        for ref in reads {
+            item = unit.nodes[ref]
+            kind = if item.ty == "Text" {
+                "text"
+            } else if item.ty == "int64_t" {
+                "int"
+            } else {
+                "natural"
+            }
+            state.act(item.reference, "u", kind)?
+            plan.add(before, ref, item.reference.clone(), "u")?
+        }
+        end = node.end.offset + node.end.size
+        if binding {
+            target = node.children[0]
+            decl = unit.nodes[target].clone()
+            if decl.ty != unit.nodes[call].ty {
+                return Err("changed format result type")
+            }
+            if hash {
+                state.put(decl.name.clone(), "natural", "b")?
+            } else {
+                state.put(decl.name.clone(), "text", "o")?
+            }
+            bind(target, state, plan, node_action("VarDecl", hash))?
+        } else {
+            if returns != "text" or hash or not error.is_empty or end >= unit.source.size or unit.source.byte(end) != ';' {
+                return Err("invalid format return")
+            }
+            end++
+        }
+        scan.span(unit.source, node.begin.offset, end)?
+        scan.leaf(unit, id, "formatted text", calls)?
+        plan.check(before, state, scan.inventory)?
+        Ok(true)
+    }
+}
+
+Analysis {
+    literal_function(id: I64, body: I64, sig: Signature) -> Result {
+        node = unit.nodes[id].clone()
+        code = unit.line(body)
+        prefix = `{ return h_text("`
+        suffix = `"); }`
+        if unit.line(id) != "static Text {function}() {code}" or not code.starts_with(prefix) or not code.ends_with(suffix) or
+            code.size < prefix.size + suffix.size {
+            return Err("incorrect literal return")
+        }
+        for i = prefix.size..code.size - suffix.size {
+            if code.byte(i) == '"' {
+                return Err("unexpected literal boundary")
+            }
+        }
+        init = unit.descend(body, ["CompoundStmt" "ReturnStmt" "ImplicitCastExpr LValueToRValue" "ParenExpr" "CompoundLiteralExpr"])?
+        if unit.nodes[init].kind != "InitListExpr" or unit.nodes[init].ty != "Text" or not unit.operands(id, State {})?.refs.is_empty {
+            return Err("invalid literal initializer")
+        }
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "literal text", [])?
+        signatures[function.clone()] = sig.clone()
+        parameters(id, sig)?
+        finish(State {}, "return", Frame {})
+    }
+}

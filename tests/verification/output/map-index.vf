@@ -1,0 +1,154 @@
+/*@
+lemma void write_slot(list<int> entries, int n, int at, int value)
+    requires forall(entries, (slot_valid)(n)) == true &*& 0 <= at &*& at < length(entries) &*& 0 < value &*& value <= n;
+    ensures forall(update(at, value, entries), (slot_valid)(n)) == true;
+{
+    switch (entries) {
+        case nil:
+        case cons(x, xs):
+            if (at > 0) write_slot(xs, n, at - 1, value);
+    }
+}
+@*/
+
+/*@
+lemma void widen_slots(list<int> entries, int done, int n)
+    requires done <= n &*& forall(entries, (slot_valid)(done)) == true;
+    ensures forall(entries, (slot_valid)(n)) == true;
+{
+    switch (entries) {
+        case nil:
+        case cons(x, xs): widen_slots(xs, done, n);
+    }
+}
+@*/
+
+void hilen_stop(const char *error);
+    //@ requires true;
+    //@ ensures false;
+
+void hl_free(HIndex *index);
+    //@ requires cached_index(index);
+    //@ ensures true;
+
+HIndex *new_slots(size_t bytes, size_t slots);
+    //@ requires 0 < slots &*& bytes == sizeof(HIndex) + slots * 4;
+    /*@ ensures result == 0 ? true :
+        result->count |-> 0 &*& result->last |-> ?last &*& chars_((char *)last, 16, _) &*&
+        result->mask |-> 0 &*& result->slots |-> ?base &*& has_type(base, &typeid(uint32_t)) == true &*&
+        integers_(base, 4, false, slots, ?entries) &*& forall(entries, (slot_valid)(0)) == true &*& index_allocation(result); @*/
+
+bool last_matches(unsigned char *last, const char *data, size_t size);
+    /*@ requires chars_((char *)last, 16, ?xs) &*& size <= 16 &*& search_keys(?p, ?n, ?w, ?key, ?k) &*&
+        exists<int>(?i) &*& 0 <= i &*& i < n &*& size <= k &*& data == (char *)p + i * w &*&
+        pointer_within_limits(data + size) == true; @*/
+    //@ ensures chars_((char *)last, 16, xs) &*& search_keys(p, n, w, key, k);
+
+static HIndex *prepare_index(Array *map, size_t width, size_t key_size)
+    /*@ requires [?f]map->count |-> ?n &*& [?g]map->data |-> ?p &*& index_state(map, p, n, width) &*&
+        8 < n &*& n < INT32_MAX &*& 0 < key_size &*& key_size <= width &*& n * width <= SIZE_MAX &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + n * width) == true &*&
+        sizeof(HIndex) <= 64 &*& search_keys(p, n, width, ?key, key_size); @*/
+    /*@ ensures [f]map->count |-> n &*& [g]map->data |-> p &*& search_keys(p, n, width, key, key_size) &*&
+        result != 0 &*& result->count |-> ?done &*& 0 <= done &*& done <= n &*& result->last |-> ?last &*& chars_((char *)last, 16, _) &*&
+        map->owner |-> (Array *)result &*& result->mask |-> ?mask &*& result->slots |-> ?slots &*&
+        0 <= mask &*& (mask + 1) * 4 <= SIZE_MAX &*& exists<nat>(?bits) &*& mask + 1 == pow_nat(2, bits) &*&
+        integers_(slots, 4, false, mask + 1, ?entries) &*& has_type(slots, &typeid(uint32_t)) == true &*&
+        forall(entries, (slot_valid)(n)) == true &*& index_allocation(result); @*/
+
+{
+    //@ open index_state(map, p, n, width);
+    HIndex *index = (HIndex *)map->owner;
+    //@ open cached_index(index);
+    if (index && index->count <= map->count) {
+        bool known = true;
+        if (index->count) {
+            //@ assert index->count |-> ?done;
+            //@ pair_bounds(p, n, width, done - 1);
+            //@ close exists<int>(done - 1);
+            size_t size = key_size < 16 ? key_size : 16;
+            known = last_matches(index->last, (const char *)map->data + (size_t)(index->count - 1) * width, size);
+        }
+        if (known && (size_t)map->count * 4 <= (index->mask + 1) * 3) {
+            //@ assert index->count |-> ?used &*& index->slots |-> ?data;
+            //@ assert integers_(data, 4, false, _, ?xs);
+            //@ widen_slots(xs, used, n);
+            return index;
+        }
+    }
+    //@ close cached_index(index);
+    size_t slots = 32;
+    //@ close exists(succ(succ(succ(succ(succ(zero))))));
+    while (slots < (size_t)map->count * 2)
+        /*@ invariant [f]map->count |-> n &*& 32 <= slots &*& slots <= 4 * n &*&
+            exists<nat>(?bits) &*& slots == pow_nat(2, bits); @*/
+        //@ decreases 4 * n - slots;
+    {
+        //@ open exists(bits);
+        slots *= 2;
+        //@ close exists(succ(bits));
+    }
+    hl_free(index);
+    index = new_slots(sizeof(HIndex) + slots * 4, slots);
+    if (!index) hilen_stop("out of memory");
+    index->mask = slots - 1;
+    map->owner = (Array *)index;
+    //@ assert index->slots |-> ?fresh;
+    //@ assert integers_(fresh, 4, false, slots, ?entries);
+    //@ widen_slots(entries, 0, n);
+    return index;
+}
+
+uint64_t hash_pair(const char *data);
+    /*@ requires search_keys(?p, ?n, ?w, ?key, ?k) &*& exists<int>(?i) &*& 0 <= i &*& i < n &*&
+        data == (char *)p + i * w &*& pointer_within_limits(data + k) == true; @*/
+    //@ ensures search_keys(p, n, w, key, k);
+
+void save_last(unsigned char *dest, const char *data, size_t size);
+    /*@ requires chars_((char *)dest, 16, _) &*& size <= 16 &*& search_keys(?p, ?n, ?w, ?key, ?k) &*&
+        0 < n &*& size <= k &*& data == (char *)p + (n - 1) * w &*& pointer_within_limits(data + size) == true; @*/
+    //@ ensures chars_((char *)dest, 16, _) &*& search_keys(p, n, w, key, k);
+
+static HIndex *h_index_pairs(Array *map, size_t width, size_t key_size)
+    /*@ requires [?f]map->count |-> ?n &*& [?g]map->data |-> ?p &*& index_state(map, p, n, width) &*&
+        8 < n &*& n < INT32_MAX &*& 0 < key_size &*& key_size <= width &*& n * width <= SIZE_MAX &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits(p + n * width) == true &*&
+        sizeof(HIndex) <= 64 &*& search_keys(p, n, width, ?key, key_size); @*/
+    /*@ ensures [f]map->count |-> n &*& [g]map->data |-> p &*& ready_index(map, p, n, width, result) &*&
+        search_keys(p, n, width, key, key_size); @*/
+{
+    HIndex *index = prepare_index(map, width, key_size);
+    //@ assert index->mask |-> ?mask &*& index->slots |-> ?slots;
+    if (index->count == map->count) {
+        //@ close ready_index(map, p, n, width, index);
+        return index;
+    }
+    //@ open exists<nat>(?bits);
+    for (; index->count < map->count; index->count++)
+        /*@ invariant [f]map->count |-> n &*& [g]map->data |-> p &*& search_keys(p, n, width, key, key_size) &*&
+            index->count |-> ?i &*& 0 <= i &*& i <= n &*& index->mask |-> mask &*& index->slots |-> slots &*&
+            integers_(slots, 4, false, mask + 1, ?entries) &*& forall(entries, (slot_valid)(n)) == true; @*/
+    {
+        //@ pair_bounds(p, n, width, i);
+        //@ close exists<int>(i);
+        uint64_t code = hash_pair((const char *)map->data + (size_t)index->count * width);
+        //@ bitand_limits(code, mask, bits);
+        size_t at = (size_t)(code & index->mask);
+        while (index->slots[at])
+            /*@ invariant index->mask |-> mask &*& index->slots |-> slots &*& 0 <= at &*& at <= mask &*&
+                integers_(slots, 4, false, mask + 1, entries); @*/
+        {
+            //@ bitand_limits(at + 1, mask, bits);
+            at = (at + 1) & (index->mask);
+        }
+        //@ integers__inv();
+        //@ write_slot(entries, n, at, i + 1);
+@store_slot@
+    }
+    //@ pair_bounds(p, n, width, n - 1);
+    size_t size = key_size < 16 ? key_size : 16;
+    save_last(index->last, (const char *)map->data + (size_t)(index->count - 1) * width, size);
+    //@ close exists(bits);
+    //@ close ready_index(map, p, n, width, index);
+    return index;
+}

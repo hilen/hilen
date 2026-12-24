@@ -1,0 +1,23 @@
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct HJson { int depth; } HJson;
+
+//@ predicate destination(void *out, bool ready);
+
+bool j_error(HJson *j, const char *why, const char *name, const char *value, int size);
+    //@ requires true;
+    //@ ensures result == false;
+void j_space(HJson *j);
+    //@ requires true;
+    //@ ensures true;
+bool @value@(HJson *j, void *out);
+    //@ requires j->depth |-> ?d &*& 1 <= d &*& d <= 512 &*& destination(out, false);
+    //@ ensures j->depth |-> d &*& destination(out, result);
+
+static bool @reader@(HJson *j, void *out)
+    //@ requires j->depth |-> ?d &*& 0 <= d &*& d <= 512 &*& destination(out, false);
+    //@ ensures j->depth |-> d &*& destination(out, result) &*& (d == 512 ? !result : true);
+{
+@body@
+}

@@ -1,0 +1,20 @@
+#include <stdint.h>
+enum Option_Case {@tags@};
+
+typedef struct Option_I64_2 {
+    int tag;
+    int64_t @field@;
+} Option_I64_2;
+typedef struct Text_I64_map_pair {
+    uintptr_t key;
+    int64_t value;
+} Text_I64_map_pair;
+
+static int64_t map_value(Text_I64_map_pair *@pair@)
+    //@ requires exists<int>(?v) &*& (@pair@ == 0 ? true : @pair@->value |-> v);
+    //@ ensures @pair@ == 0 ? result == @default@ : @pair@->value |-> v &*& result == v;
+{
+    //@ open exists(v);
+@body@
+    return @name@;
+}

@@ -1,0 +1,24 @@
+
+#define RESULT_OK 0
+#define RESULT_ERR 1
+typedef struct Result_I64 {
+    int tag;
+    int64_t f1;
+    const char *f2;
+} Result_I64;
+
+static Result_I64 result_ok(int64_t value)
+    //@ requires true;
+    //@ ensures result.tag == RESULT_OK &*& result.f1 == value;
+{
+    Result_I64 r = {RESULT_OK, value, 0};
+    return r;
+}
+
+static Result_I64 result_err(const char *error)
+    //@ requires [_]string(error, ?bytes);
+    //@ ensures result.tag == RESULT_ERR &*& result.f2 == error &*& [_]string(result.f2, bytes);
+{
+    Result_I64 r = {RESULT_ERR, 0, error};
+    return r;
+}

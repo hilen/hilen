@@ -52,3 +52,105 @@ Unit {
         Ok(template)
     }
 }
+
+FieldRecord {
+    copy_kind(field: Text, helper: Text, unit: Unit) -> Result {
+        if nested.contains(field) {
+            if helper == "h_copy_{nested[field]}" {
+                return Ok
+            }
+        } else if handles.contains(field) {
+            if helper == handles[field].replace("h_drop_", "h_copy_") {
+                return Ok
+            }
+        } else if drops.contains(field) {
+            release = drops[field]
+            if release == "h_drop_texts" and helper == "h_copy_Text_list" {
+                return Ok
+            }
+            if release == "h_drop_list" and unit.plain_collection(helper)? {
+                return Ok
+            }
+            if helper == release.replace("h_drop_", "h_copy_") {
+                return Ok
+            }
+        } else if members[field] == "Text" and helper == "h_copy_text" {
+            return Ok
+        }
+        Err("wrong copy helper {helper} for {name}.{field}")
+    }
+
+    clone_program(unit: Unit, calls: [Text]) -> Result<Text> {
+        signature = "static void clone_{name}({name} *self)"
+        wrapper = "static {name} h_copy_{name}({name} value)"
+        body = between(unit.source, "\n{signature} \{\n", "\n}\n")?.lines
+        token_layout = ""
+        declarations = ""
+        kinds: [Text: I64] = [:]
+        inputs: [Text] = []
+        outputs: [Text] = []
+        checked: [Text] = []
+        for field in declaration_order {
+            token_layout += "    uintptr_t {field};\n"
+            if not order.contains(field) and not handles.contains(field) {
+                outputs.append("output.{field} == input.{field}")
+                continue
+            }
+            if calls.count >= body.count {
+                return Err("missing copy of {name}.{field}")
+            }
+            line = body[calls.count]
+            call = groups(line, `    self->([[:alnum:]_]+) = (h_copy_[[:alnum:]_]+)\(self->([[:alnum:]_]+)\);`)?
+            if call.is_empty or call[1] != field or call[3] != field {
+                return Err("unmatched copy of {name}.{field}")
+            }
+            helper = call[2]
+            copy_kind(field, helper, unit)?
+            if not kinds.contains(helper) {
+                kind = kinds.keys.count
+                kinds[helper.clone()] = kind
+                declarations += "uintptr_t {helper}(uintptr_t token);\n    //@ requires original(token, {kind});\n"
+                declarations += "    //@ ensures original(token, {kind}) &*& duplicate(result, token, {kind});\n"
+            }
+            kind = kinds[helper]
+            inputs.append("original(input.{field}, {kind})")
+            outputs.append("duplicate(output.{field}, input.{field}, {kind})")
+            checked.append("    uintptr_t copy_{field} = {helper}(self->{field});\n    self->{field} = copy_{field};")
+            calls.append(helper.clone())
+        }
+        if calls.is_empty or calls.count != body.count or
+            between(unit.source, "\n{wrapper} \{\n", "\n}\n")? != "    clone_{name}(&value);\n    return value;" {
+            return Err("unsupported copy wrapper {name}")
+        }
+        code = annotate(unit.source, read_file("{ROOT}/record-copy.vf")?, "COPY", wrapper)?
+        code = code.replace("CLONE_HEAD", signature).replace("CLONE_BODY", checked.join("\n"))
+        pre = inputs.join(" &*& ")
+        post = outputs.join(" &*& ")
+        code = code.replace("@inputs@", pre).replace("@outputs@", post).replace("@source@", pre.replace("input.", "value."))
+        code = code.replace("@result@", post.replace("input.", "value.").replace("output.", "result."))
+        Ok(code.replace("@layout@", token_layout).replace("@name@", name).replace("@helpers@", declarations))
+    }
+}
+
+Analysis {
+    record_copy(id: I64, tools: Tools, ty: Text) -> Result {
+        node = unit.nodes[id].clone()
+        calls: [Text] = []
+        if function == "clone_{ty}" {
+            program = unit.records[ty].clone_program(unit, calls)?
+            for helper in calls {
+                if helper != "h_copy_text" and not unit.prototypes.contains(helper) and not proof.functions.contains(helper) {
+                    return Err("unbound copy helper {helper}")
+                }
+            }
+            proof.copies.append(tools.prove_function(function.clone(), "record-copy", program)?)
+        } else {
+            if not proof.copies.any(a.function == "clone_{ty}") {
+                return Err("missing clone contract for {ty}")
+            }
+            calls.append("clone_{ty}")
+        }
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "record copy", calls)
+    }
+}

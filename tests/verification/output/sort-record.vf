@@ -1,0 +1,17 @@
+#include <stdint.h>
+#define HILEN_CALL
+
+typedef struct hilen_type { int unused; } hilen_type;
+typedef uintptr_t @type@;
+//@ predicate record_owner(uintptr_t token);
+
+@type@ h_copy_@type@(@type@ token);
+    //@ requires record_owner(token);
+    //@ ensures record_owner(token) &*& record_owner(result);
+
+COPY_HEAD
+    //@ requires *(@type@ *)ptr |-> ?token &*& record_owner(token);
+    //@ ensures *(@type@ *)ptr |-> ?fresh &*& record_owner(fresh) &*& record_owner(token);
+{
+COPY_BODY
+}

@@ -41,6 +41,7 @@ rights_proof -> Result {
     source = read_file("{folder}/program.c")?
     template = read_file("{ROOT}/rights.vf")?.replace("ARRAY_FIELDS", array_fields(folder)?)
     rights = loop_proof(source, "static int32_t check_rights_2(Array *events_2, int64_t caller_2)", template)?
+    rights += read_file("{ROOT}/transfers.vf")?
     ranges = loop_proof(source, "static int32_t complete_ranges_2(int64_t total_2, Array *bounds_2)", read_file("{ROOT}/coverage.vf")?)?
     signature = "static int64_t call_action_2(Text callee_2, int64_t position_2, int64_t direct_2)"
     body = between(source, "\n{signature} \{\n", "\n}\n")?.lines.filter(not a.starts_with("#line ")).join("\n")
@@ -67,6 +68,7 @@ rights_proof -> Result {
     locations = annotate(source, locations, "CONTAINED", "static int32_t contained_child_2(Text parent_2, Text child_2, int64_t position_2, bool root_2, int64_t first_2, int64_t after_2, int64_t start_2, int64_t end_2)")?
     locations = annotate(source, locations, "REF_END", "static int64_t reference_end_2(int64_t total_2, int64_t cursor_2, int64_t stop_2, int64_t start_2, int64_t width_2)")?
     locations = annotate(source, locations, "MACRO", "static int32_t macro_reference_2(Text name_2, int64_t first_2, int64_t last_2, int64_t width_2, int64_t size_2)")?
+    locations = annotate(source, locations, "ARITHMETIC", "static int32_t integer_helper_2(Text name_2)")?
     locations = annotate(source, locations, "WIDTH", "static int32_t matching_width_2(Text array_2, Text measured_2, Text element_2, Text divisor_2, Text width_2)")?
     locations = annotate(source, locations, "SIZE_OPERAND", "static int32_t size_operand_2(Text name_2, Text argument_2, int64_t children_2, Text kind_2)")?
     locations = annotate(source, locations, "NULL_VALUE", "static int32_t null_operand_2(Text kind_2, Text ty_2, Text value_2, int64_t children_2)")?
@@ -77,6 +79,7 @@ rights_proof -> Result {
     directives = loop_proof(source, "static int32_t line_directive_2(Array *bytes_2)", directives)?
     directives += loop_proof(source, "static int32_t plain_source_2(Array *bytes_2)", read_file("{ROOT}/source.vf")?)?
     directives += loop_proof(source, "static int32_t header_order_2(Array *events_2)", read_file("{ROOT}/header-order.vf")?)?
+    directives += loop_proof(source, "static int32_t matches_parts_2(Array *bytes_2, Array *codes_2)", read_file("{ROOT}/format.vf")?)?
     comparison_proof(folder)?
     write_file("{OUTPUT}/output.c", rights + ranges + actions + refs + arguments + bindings + history + loops + tree + locations + directives)
 }

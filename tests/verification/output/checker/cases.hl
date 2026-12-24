@@ -591,6 +591,12 @@ Trial {
         if owned.copies.count != 1 or owned.coverage.effects.filter(a.slot.starts_with("row@")).map(a.action.clone()).join("") != "otot" {
             return Err("missing nested byte copy or row transfer")
         }
+        releases = owned.records.filter(a.function == "h_drop_U8_list_list")
+        if releases.count != 1 or releases[0].layouts.count != 3 {
+            return Err("missing nested row release proof")
+        }
+        reject_proof("row-release", releases[0], "h_drop_list(*((Array **)value->data + i));", "(void)value;", "error:")?
+        reject_proof("row-release", releases[0], "h_drop_U8_list_list(value->owner);", "(void)value;", "error:")?
         reject_proof("byte-rows", owned.copies[0], "next = h_copy_U8_list(next);", "", "byte_copy")?
         owned.copies.pop!
         stale(inputs["owned"].clone(), owned)?
@@ -759,7 +765,7 @@ Trial {
         reject("owned", "next = h_copy_U8_list(next);", "", "unsupported byte copy")?
         reject("owned", "h_drop_U8_list_list(copy);", "", "unbalanced copy")?
         reject("owned", "h_drop_U8_list_list(copy);", "h_drop_U8_list_list(rows);", "unbalanced")?
-        reject("owned", "h_drop_list(((Array **)value->data)[i]);", "", "changed helper")?
+        reject("owned", "h_drop_list(((Array **)value->data)[i]);", "", "unsupported nested list release")?
         header = `#include "std/std.h"`
         for marker in ["// comment" "/* comment */" "%:define EXTRA 1"] {
             reject("direct", header, header + "\n" + marker, "unsupported comment or directive")?
@@ -989,12 +995,17 @@ check_output(tools: Tools) -> Result {
     trial.check_map_helpers?
     trial.check_coverage?
     trial.check_scalars?
+    trial.check_weak_heap?
+    trial.check_map_iteration?
+    trial.check_map_reads?
+    trial.check_format?
     trial.check_programs?
     print("checked {trial.parameter_rows} compiler ownership rows across {trial.inputs.keys.count} programs")
     trial.check_parameters?
     trial.check_headers?
     trial.check_resize?
     trial.check_record_proofs?
+    trial.check_driver_helpers?
     trial.check_mutations?
     for trace in ["" "bu" "brud" "otzd" "ot" "o" "b" "od" "bd" "oz" "u"] {
         if check_rights(trace.bytes, I64('u')) != ["bu" "brud" "b"].contains(trace) or
@@ -1293,6 +1304,27 @@ Trial {
 
 Trial {
     check_scalars -> Result {
+        early = "examples/basics/conditions/early_return"
+        returned = accept(early, "Ok(13)\nErr(\"Age cannot be negative\")\n")?
+        steps = returned.records.filter(a.function == "next_birthday")
+        if steps.count != 1 or steps[0].layouts.join(" ") != "ILP32 Linux64 LLP64" or
+            not returned.records.any(a.function == "check_age") {
+            return Err("missing result propagation proof")
+        }
+        reject_proof("integer-result", steps[0], "int64_add(years, 1)", "int64_add(years, 2)", "Cannot prove")?
+        reject_proof("integer-result", steps[0], ".tag == RESULT_ERR) \{", ".tag == RESULT_OK) \{", "Cannot prove")?
+        reject(early, ".tag == RESULT_ERR) \{", ".tag == RESULT_OK) \{", "unsupported integer result propagation")?
+        reject(early, "h_drop_Result_I64(t15);", "", "unbalanced t15")?
+        mixed = "examples/basics/variables"
+        mixed_result = accept(mixed, "Peter is 10 years old\n")?
+        if mixed_result.scalars.count != 1 or mixed_result.scalars[0].layouts.join(" ") != "ILP32 Linux64 LLP64" or
+            mixed_result.paths.count != 1 or json(mixed_result.paths[0].slots) != json([["a" "bu"] ["b" "bu"] ["c" "bu"] ["name" "oud"]]) {
+            return Err("incomplete integer and text ownership proof")
+        }
+        reject(mixed, "int64_add(5, a)", "5 + a", "unsupported call")?
+        reject(mixed, "int64_add(5, a)", "int64_add(5, a++)", "unsupported call")?
+        reject(mixed, ".whole = c", ".whole = c++", "unsupported call")?
+        reject(mixed, "h_drop_text(name);", "", "unbalanced name")?
         examples = ["hello": "hello world\n" "conditions/if": "Pass\n" "conditions/logic": "true\n"
             "loops": "1\n2\n3\n4\n5\n4\n3\n2\n1\n1\n2\n4\n5\n" "ranges": "1\n2\n1\n2\n3\n"
             "recursion": "120\n" "constants": "120\n"]
@@ -1365,6 +1397,14 @@ Trial {
         find = tools.lookup_proof?
         reject_proof("map-find", find.clone(), "for (int64_t i = 0; i < map->count;", "for (int64_t i = 0; i <= map->count;", "error:")?
         reject_proof("map-find", find.clone(), "(index->slots[at] - 1) * width", "index->slots[at] * width", "error:")?
+        insert = find.clone()
+        insert.function = "h_index_pairs"
+        reject_proof("map-find", insert.clone(), "index->slots[at] = (uint32_t)index->count + 1;", "index->slots[at] = (uint32_t)index->count + 2;", "Cannot prove")?
+        reject_proof("map-find", insert.clone(), "at = (at + 1) & (index->mask);", "at = at + 1;", "Cannot prove")?
+        reject_proof("map-find", insert.clone(), "save_last(index->last,", "save_last(index->last + 1,", "error:")?
+        insert.function = "prepare_index"
+        reject_proof("map-find", insert.clone(), "index->mask = slots - 1;", "index->mask = slots;", "error:")?
+        reject_proof("map-find", insert, "slots *= 2;", "slots *= 3;", "error:")?
         reject_proof("map-find", find, "at = (at + 1) & index->mask;", "at = at + 1;", "error:")?
         pair = MapPair { name: "Text_Text_map" key: "Text" value: "Text" drop_key: "h_drop_text" drop_value: "h_drop_text" }
         update = `static void h_put_Text_Text_map(Array *map, Text_Text_map_pair pair) {
@@ -1394,6 +1434,274 @@ Trial {
         saved = tools.prove_function("h_put_found_Text_I64_map", "map-put", found)?
         reject_proof("map-put", saved.clone(), "old->value = pair.value;", "old->value = pair.key;", "error:")?
         reject_proof("map-put", saved, "pair.key = h_copy_text(pair.key);", "(void)pair;", "error:")?
+        Ok
+    }
+}
+
+Trial {
+    check_weak_heap -> Result {
+        example = "examples/memory/heap_weak"
+        cert = accept(example, "2\n")?
+        if cert.records.count != 1 or cert.records[0].layouts.join(" ") != "ILP32 Linux64 LLP64" or cert.paths.count != 1 {
+            return Err("missing weak reference proof")
+        }
+        reject(example, "h_retain_weak(link);", "h_retain_heap(link);", "missing weak retain")?
+        reject(example, "sizeof t1", "sizeof owner", "incorrect heap allocation")?
+        reject(example, "h_drop_weak(link);", "h_drop_weak(owner);", "incorrect heap use or release")?
+        checked = cert.records[0].clone()
+        reject_proof("heap", checked, "h_retain_weak(link);", "(void)link;", "heap_state")?
+        reject_proof("heap", checked, "h_drop_weak(link);", "(void)link;", "leaks heap chunks")?
+        checked.function = "h_heap_place"
+        reject_proof("heap", checked, "heap->alive &&", "", "Cannot prove")?
+        reject_proof("heap", checked, "!(heap->readers && change)", "true", "Cannot prove")?
+        checked.function = "h_heap_increment"
+        reject_proof("heap", checked, "(*count)++;", "(*count)--;", "Cannot prove")?
+        checked.function = "h_heap"
+        reject_proof("heap", checked, "copy_payload(heap + 1, item, size)", "copy_payload(heap, item, size)", "chars_")?
+        Ok
+    }
+}
+
+Trial {
+    check_map_iteration -> Result {
+        example = "examples/basics/containers/iteration"
+        cert = accept(example, "pear\nplum\npear 2\nplum 3\n")?
+        keys = cert.records.filter(a.function == "h_keys_Text_I64_map")
+        drops = cert.records.filter(a.function == "h_drop_Text_I64_map")
+        copies = cert.readers.filter(a.function.starts_with("h_sort_copy"))
+        if keys.count != 1 or drops.count != 1 or copies.count != 1 or cert.loops != 2 {
+            return Err("missing dictionary iteration proofs")
+        }
+        reject_proof("map-keys", keys[0], "h_retain_text(pairs[i].key);", "(void)pairs;", "key_right")?
+        reject_proof("map-release", drops[0], "release_key(((Text_I64_map_pair*)value->data)[i].key);", "(void)value;", "key_right")?
+        reject_proof("map-sort", copies[0], "h_copy_text(*(Text*)ptr)", "*(Text*)ptr", "key_right")?
+        reject(example, "h_drop_texts(t11);", "", "unbalanced t11")?
+        reject(example, "h_drop_Text_I64_map(prices);", "", "unbalanced prices")?
+        reject(example, "h_keys_Text_I64_map(prices)", "h_keys_Text_I64_map(v0)", "wrong or missing value")?
+        Ok
+    }
+}
+
+Trial {
+    check_map_reads -> Result {
+        example = "examples/basics/containers/dictionary"
+        cert = accept(example, "10\n3\n[\"Anna\": 12 \"Sam\": 9 \"Peter\": 8]\n")?
+        if cert.printers.count != 1 or cert.printers[0].layouts.count != 3 {
+            return Err("missing dictionary printer proof")
+        }
+        reject_proof("map-print", cert.printers[0], "pos < value->count", "pos <= value->count", "Cannot prove")?
+        reject_proof("map-print", cert.printers[0], "hl_free(order);", "(void)order;", "leaks heap chunks")?
+        reject(example, "hilen_print_int64_line(scores->count);", "hilen_print_int64_line(pair7->value);", "wrong or missing value pair7")?
+        guard = "examples/basics/conditions/guard"
+        optional = accept(guard, "0\n")?
+        reads = optional.records.filter(a.function == "map_value")
+        if reads.count != 1 or reads[0].layouts.count != 3 {
+            return Err("missing dictionary fallback proof")
+        }
+        reject_proof("map-guard", reads[0], "else \{ age = 0;", "else \{ age = 1;", "Cannot prove")?
+        reject(guard, "if (pair5)", "if (!pair5)", "incorrect map fallback")?
+        reject(guard, "t5.tag == OPTION_SOME", "t5.tag == OPTION_NONE", "incorrect map fallback")?
+        Ok
+    }
+}
+
+Trial {
+    check_driver_helpers -> Result {
+        plan = tools.checked_header(tools.generate("driver")?)?
+        unit = tools.inspect_expanded(plan.expanded, plan.imports, true)?
+        unit.structure?
+        cert = Certificate { source: digest(unit.source)? profile: tools.profile.clone() trusted: unit.trusted.clone() }
+        analysis = Analysis { unit: unit proof: cert }
+        analysis.field_helpers(tools)?
+        analysis.proof.records += analysis.unit.variant_checks.clone()
+        analysis.proof.records += analysis.unit.native_checks.clone()
+        workers = 0
+        helpers: [Text: FunctionProof] = [:]
+        top = analysis.unit.nodes[analysis.unit.root].children.clone()
+        for id in top {
+            node = analysis.unit.nodes[id].clone()
+            if node.kind != "FunctionDecl" or node.implicit or node.children.is_empty or
+                analysis.unit.nodes[node.children.last!].kind != "CompoundStmt" {
+                continue
+            }
+            name = node.name.clone()
+            map = name.starts_with("h_put_") or name.starts_with("h_find_") or name.starts_with("h_keys_") or
+                name.starts_with("h_hash_") or name.starts_with("h_same_")
+            release = name.starts_with("h_drop_") and name.size > 7 and node.ty == "void (Array *)" and
+                (name.ends_with("_list_list") or analysis.unit.layouts.contains(name.part(7, name.size - 1) + "_pair") or
+                name.ends_with("_list") and name.size > 12 and analysis.unit.variants.contains(name.part(7, name.size - 6)))
+            task = name.starts_with("h_drop_Future_") or name.starts_with("h_drop_DetachedTask_")
+            writer = name.starts_with("j_write")
+            reader = name.starts_with("j_value") or name.starts_with("j_read")
+            clone = name.starts_with("clone_") and name.size > 6 and analysis.unit.records.contains(name.part(6, name.size - 1))
+            copy = name.starts_with("h_copy_") and node.ty == "Array *(Array *)"
+            callbacks = name.starts_with("h_duplicate") or name.starts_with("h_release") or name.starts_with("h_invoke") or
+                name.starts_with("h_less") or name.starts_with("h_sort_copy")
+            worker = name.starts_with("h_worker") or name.starts_with("h_free_work")
+            store = ["LibraryFile_value_store_size_2" "LibraryFile_value_store_2" "LibraryFile_value_native_2" "ObjectArchive_value_save_2" "ObjectArchive_value_encoded_2"].contains(name)
+            frame = ["LibraryFile_value_number_2" "LibraryFile_value_frame_2" "LibraryFile_value_text_2"].contains(name)
+            ordinary = ["library_targets_2" "object_runtime_2" "web_identity_2"].contains(name)
+            capture = name == "object_identity_2"
+            stamp = name == "object_stamp_2"
+            if not map and not release and not task and not reader and not writer and not clone and not copy and not callbacks and
+                not worker and not ordinary and not capture and not stamp and not store and not frame {
+                continue
+            }
+            analysis.scan = Coverage { next: node.begin.offset }
+            analysis.function = name.clone()
+            analysis.proof.functions.append(name.clone())
+            count = analysis.proof.helper_count
+            prior_callbacks = analysis.proof.callbacks.count
+            analysis.check_function(id, tools) {
+                Err(why) { return Err("{name}: {why}") }
+                Ok {}
+            }
+            if analysis.scan.next != node.end.offset + node.end.size {
+                return Err("uncovered helper source {name}")
+            }
+            if ordinary {
+                if not analysis.proof.paths.any(a.function == name) {
+                    return Err("unverified function exit {name}")
+                }
+                continue
+            }
+            if worker {
+                workers++
+                continue
+            }
+            if analysis.proof.helper_count != count + 1 {
+                return Err("missing driver proof for {name}")
+            }
+            item = if analysis.proof.callbacks.count > prior_callbacks {
+                analysis.proof.callbacks.last!.clone()
+            } else if clone or copy {
+                analysis.proof.copies.last!.clone()
+            } else if reader or callbacks or stamp or frame {
+                analysis.proof.readers.last!.clone()
+            } else if writer {
+                analysis.proof.printers.last!.clone()
+            } else {
+                analysis.proof.records.last!.clone()
+            }
+            if item.layouts.join(" ") != "ILP32 Linux64 LLP64" {
+                return Err("missing proof layout for {name}")
+            }
+            helpers[name.clone()] = item
+        }
+        for name in ["h_keys_I64_I64_map" "h_drop_Text_Text_map" "h_same_I64" "h_hash_DeclarationKey_value" "h_drop_HeapLoanCheck_value_list"] {
+            if not helpers.contains(name) {
+                return Err("untested driver collection helper {name}")
+            }
+        }
+        reject_proof("map-callback", helpers["h_same_I64"], "one) == (*(const int64_t *)two", "one) != (*(const int64_t *)two", "error:")?
+        reject_proof("map-release", helpers["h_drop_Text_Text_map"], "release_value(((Text_Text_map_pair*)value->data)[i].value);", "(void)value;", "error:")?
+        reject_proof("map-keys", helpers["h_keys_I64_I64_map"], "i < map->count", "i <= map->count", "error:")?
+        archive = helpers["LibraryFile_value_native_2"].clone()
+        original = read_file("{OUTPUT}/archive-{archive.digest}.c")?
+        push = original.lines.find(a.starts_with("put_object("))!
+        share = original.lines.find(a.contains(" = share_lines("))!
+        published = original.lines.find(a.starts_with("return publish_archive("))!
+        slots = published.split(", ")
+        reject_proof("archive", archive.clone(), share.clone(), share + " h_drop_text(identity_2);", "error:")?
+        reject_proof("archive", archive.clone(), published.clone(), published.replace(", {slots[4]},", ", {slots[3]},"), "error:")?
+        reject_proof("archive", archive, push, "", "error:")?
+        number = helpers["LibraryFile_value_number_2"].clone()
+        frame = helpers["LibraryFile_value_frame_2"].clone()
+        text = helpers["LibraryFile_value_text_2"].clone()
+        reject_proof("frame", number, " + 7 - i;", " + 8 - i;", "error:")?
+        reject_proof("frame", frame, "if (size.number >", "if (size.number <", "error:")?
+        reject_proof("frame", text, "drop_view(part);", "(void)part;", "error:")?
+        length = helpers["LibraryFile_value_store_size_2"].clone()
+        reject_proof("store-size", length, " % 256));", " % 255));", "error:")?
+        bytes = helpers["LibraryFile_value_store_2"].clone()
+        reject_proof("store-bytes", bytes, "i < bytes_2->count", "i <= bytes_2->count", "error:")?
+        capture = helpers["object_identity_2"].clone()
+        captured = read_file("{OUTPUT}/capture-{capture.digest}.c")?
+        retain = captured.lines.find(a.starts_with("h_retain_text("))!
+        clear = captured.lines.find(a.ends_with(" = 0;") and a.contains("."))!
+        reject_proof("capture", capture.clone(), retain, "", "error:")?
+        reject_proof("capture", capture.clone(), clear, "", "error:")?
+        args = captured.lines.find(a.starts_with("h_drop_texts("))!
+        reject_proof("capture", capture, args, "", "error:")?
+        stamp = helpers["object_stamp_2"].clone()
+        reject_proof("byte-fold", stamp.clone(), "int64_mul(hash_2, 257)", "int64_mul(hash_2, 256)", "error:")?
+        reject_proof("byte-fold", stamp, "i < bytes_2->count", "i <= bytes_2->count", "error:")?
+        lists = helpers["h_copy_Text_list"].clone()
+        reject_proof("collection-copy", lists.clone(), "next.value = fresh_value;", "(void)fresh_value;", "error:")?
+        reject_proof("collection-copy", lists, "i < value->count", "i <= value->count", "error:")?
+        clone = helpers["clone_Requirement_value"].clone()
+        body = read_file("{OUTPUT}/record-copy-{clone.digest}.c")?
+        assignment = body.lines.find(a.starts_with("    self->") and a.contains(" = copy_"))!
+        reject_proof("record-copy", clone, assignment, "", "error:")?
+        tested = Set<Text>()
+        for name in helpers.keys.sorted {
+            entry = helpers[name].clone()
+            kind = if name.starts_with("j_write") {
+                "json-writer"
+            } else if name.starts_with("j_read") or name.starts_with("j_value") {
+                "json-reader"
+            } else if name.starts_with("h_duplicate") {
+                "task-result"
+            } else if name.starts_with("h_invoke") {
+                "sort-invoke"
+            } else if name.starts_with("h_drop_Future_") {
+                "task-release"
+            } else {
+                ""
+            }
+            if kind.is_empty {
+                continue
+            }
+            program = read_file("{OUTPUT}/{kind}-{entry.digest}.c")?
+            if program.contains("args[1]") and tested.insert("invoke") {
+                reject_proof(kind, entry, "args[1]", "args[0]", "error:")?
+            } else if kind == "task-result" and tested.insert("duplicate result") {
+                line = program.lines.find(a.ends_with("*)slot = fresh;"))!
+                reject_proof(kind, entry, line, "", "error:")?
+            } else if program.contains("j->depth--;") and tested.insert("depth") {
+                reject_proof(kind, entry, "j->depth--;", "(void)j;", "error:")?
+            } else if program.contains("read_last(j, &a->data[a->count - 1])") and tested.insert("last") {
+                reject_proof(kind, entry, "read_last(j, &a->data[a->count - 1])", "read_last(j, &a->data[a->count])", "error:")?
+            } else if program.contains("write_member(j, ((uintptr_t *)v->data)[i])") and tested.insert("row") {
+                reject_proof(kind, entry, "write_member(j, ((uintptr_t *)v->data)[i])", "write_member(j, ((uintptr_t *)v->data)[i + 1])", "error:")?
+            } else if program.contains("if (value) hilen_task_drop(value);") and tested.insert("handle") {
+                reject_proof(kind, entry, "if (value) hilen_task_drop(value);", "if (!value) hilen_task_drop(value);", "error:")?
+            } else if program.contains("discard(out->") and tested.insert("duplicate") {
+                line = program.lines.find(a.contains("discard(out->"))!
+                reject_proof(kind, entry, line, "", "error:")?
+            }
+        }
+        if tested.count != 7 or workers == 0 {
+            return Err("incomplete driver helper tests")
+        }
+        print("checked {helpers.keys.count} driver helpers and {workers} worker and cleanup functions")
+        Ok
+    }
+}
+
+Certificate {
+    helper_count -> I64 {
+        records.count + readers.count + printers.count + copies.count + callbacks.count
+    }
+}
+
+Trial {
+    check_format -> Result {
+        reduction = accept("output/reduce", "25027\n")?
+        if reduction.readers.count != 1 or reduction.readers[0].layouts.count != 3 {
+            return Err("unverified byte reduction")
+        }
+        reject("output/reduce", "value = int64_rem", "byte = int64_rem", "incorrect byte reduction operands")?
+        sample = "output/format"
+        accept(sample, "[\"one\" \"two\"]\nlabel-7913867466036968791-17775860442056209876\n")?
+        reject(sample, "label-%u-%u", "label-%u", "format arguments differ")?
+        reject(sample, "label-%u-%u", "label-%u-%d", "format arguments differ")?
+        reject(sample, "label-%u-%u", "label-%u-%u%", "format arguments differ")?
+        reject(sample, "h_drop_text(t4);", "", "unbalanced t4")?
+        if not matches_parts("%% %t %d %u".bytes, "tdu".bytes) or matches_parts("%d".bytes, "dd".bytes) or
+            matches_parts("%".bytes, []) or matches_parts("%x".bytes, "x".bytes) {
+            return Err("incorrect format decision")
+        }
         Ok
     }
 }

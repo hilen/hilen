@@ -22,5 +22,5 @@ and permission prompts separate from automated browser tests.
 - [Windows, iOS and Android](platforms.md) Verify physical devices, signing and platform services.
 - [`import C`](import-c.md) Verify callback lifetimes, Wayland server bindings and Linux desktop libraries.
 - [Performance](performance.md) Measure text lookups, byte output, array growth and compiler speed on unchanged programs.
-- [Array safety](array-safety.md) Prove direct reads after resize and check the whole driver, including tagged unions and native calls.
+- [Array safety](array-safety.md) Extend direct reads to nested containers and verify the whole driver, including native calls.
 - [macOS linking](../../compiler/macho.hl) Use the generated symbol list in the standalone linker. Fall back to the system list if an object cannot be read.

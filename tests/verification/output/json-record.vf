@@ -1,0 +1,64 @@
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
+typedef uintptr_t Text;
+typedef struct Path { int64_t count; } Path;
+typedef struct HJson {
+    size_t at;
+    Path path;
+} HJson;
+typedef struct @name@ {
+@layout@
+} @name@;
+
+/*@
+predicate owned_token(uintptr_t token, int kind);
+@*/
+
+bool j_string(HJson *j, Text *out);
+    //@ requires *out |-> 0;
+    //@ ensures *out |-> ?token &*& owned_token(token, 0);
+void h_drop_text(Text key);
+    //@ requires owned_token(key, 0);
+    //@ ensures true;
+bool j_named(Text key, const char *name);
+    //@ requires owned_token(key, 0) &*& [_]string(name, _);
+    //@ ensures owned_token(key, 0);
+void j_field(HJson *j, const char *name);
+    //@ requires j->path.count |-> ?p &*& 0 <= p &*& [_]string(name, _);
+    //@ ensures j->path.count |-> p + 1 &*& p < INT64_MAX;
+
+bool j_take(HJson *j, int byte);
+    //@ requires true;
+    //@ ensures true;
+void j_space(HJson *j);
+    //@ requires true;
+    //@ ensures true;
+bool j_expected(HJson *j, const char *what);
+    //@ requires true;
+    //@ ensures !result;
+bool j_error(HJson *j, const char *message, const char *key, const char *value, int size);
+    //@ requires true;
+    //@ ensures !result;
+bool j_skip(HJson *j, int level);
+    //@ requires true;
+    //@ ensures true;
+
+void discard(uintptr_t token, int kind);
+    //@ requires (token == 0 ? true : owned_token(token, kind));
+    //@ ensures true;
+bool read_owned(HJson *j, uintptr_t *out, int kind);
+    //@ requires *out |-> 0;
+    //@ ensures *out |-> ?token &*& (token == 0 ? true : owned_token(token, kind));
+bool read_plain(HJson *j, uintptr_t *out);
+    //@ requires *out |-> _;
+    //@ ensures *out |-> _;
+
+static bool @function@(HJson *j, @name@ *out)
+    //@ requires j->at |-> ?start &*& j->path.count |-> ?p &*& 0 <= p &*& @initial@;
+    /*@ ensures j->at |-> _ &*& j->path.count |-> ?end &*& 0 <= end &*& (result ? end == p : true) &*&
+        @final@; @*/
+{
+@body@
+}

@@ -1,0 +1,66 @@
+import std.file
+
+Analysis {
+    integer_result_layout -> Result {
+        if not unit.variants.contains("Result_I64") {
+            return Err("missing integer result layout")
+        }
+        shape = unit.variants["Result_I64"]
+        if shape.tag_type != "Result_Case" or shape.fields.join(" ") != "f1 f2" or
+            shape.types["f1"] != "int64_t" or shape.types["f2"] != "Text" or
+            shape.tag["f1"] != "RESULT_OK" or shape.tag["f2"] != "RESULT_ERR" or
+            shape.row != "drop_Result_I64 variant RESULT_ERR f2 h_drop_text" {
+            return Err("unexpected integer result fields")
+        }
+        Ok
+    }
+
+    integer_result(id: I64, tools: Tools) -> Result {
+        integer_result_layout?
+        node = unit.nodes[id].clone()
+        if node.children.count != 2 or function.starts_with("h_") or function.starts_with("hilen_") {
+            return Err("unsupported integer result function")
+        }
+        param = unit.nodes[node.children[0]].name.clone()
+        body = unit.line(node.children[1])
+        header = "static Result_I64 {function}(int64_t {param})"
+        if unit.line(id) != "{header} {body}" {
+            return Err("unexpected integer result signature")
+        }
+        guard = groups(body, `\{ if \(([[:alnum:]_]+) < 0\) \{ return \(Result_I64\)\{\.tag = RESULT_ERR, \.f2 = h_text\("[[:alnum:] _.-]*"\)\}; \} return \(Result_I64\)\{\.tag = RESULT_OK, \.f1 = ([[:alnum:]_]+)\}; \}`)?
+        calls: [Text] = []
+        program = tools.scalar_template? + read_file("{ROOT}/integer-result.vf")?
+        fields = body.replace(`(Result_I64){.tag = RESULT_ERR, .f2 = `, "result_err(")
+        fields = fields.replace(`(Result_I64){.tag = RESULT_OK, .f1 = `, "result_ok(").replace("};", ");")
+        offset = "0"
+        checked = fields.clone()
+        if not guard.is_empty {
+            if guard[1] != param or guard[2] != param {
+                return Err("wrong integer result input")
+            }
+        } else {
+            step = groups(body, `\{ Result_I64 ([[:alnum:]_]+) = ([[:alnum:]_]+)\(([[:alnum:]_]+)\); if \(([[:alnum:]_]+)\.tag == RESULT_ERR\) \{ return \(Result_I64\)\{\.tag = RESULT_ERR, \.f2 = ([[:alnum:]_]+)\.f2\}; \} int64_t ([[:alnum:]_]+) = ([[:alnum:]_]+)\.f1; Result_I64 ([[:alnum:]_]+) = \(Result_I64\)\{\.tag = RESULT_OK, \.f1 = int64_add\(([[:alnum:]_]+), ([0-9]+)\)\}; return ([[:alnum:]_]+); \}`)?
+            if step.is_empty or not result_offsets.contains(step[2]) or step[10].size > 9 or step[10].starts_with("0") or
+                step[3] != param or step[1] != step[4] or step[1] != step[5] or step[1] != step[7] or step[6] != step[9] or step[8] != step[11] {
+                return Err("unsupported integer result propagation")
+            }
+            calls = [step[2].clone() "int64_add_at"]
+            prior = result_offsets[step[2]].clone()
+            offset = "{prior} + {step[10]}"
+            program += "Result_I64 {step[2]}(int64_t input);\n    //@ requires true;\n"
+            program += "    //@ ensures input < 0 ? result.tag == RESULT_ERR &*& [_]string(result.f2, _) : result.tag == RESULT_OK &*& result.f1 == input + {prior};\n"
+            checked = fields.replace("return result_err", "\n    //@ assert {step[1]}.tag == RESULT_ERR;\n    return result_err")
+            checked = checked.replace("int64_t {step[6]} =", "\n    //@ assert {step[1]}.tag == RESULT_OK;\n    int64_t {step[6]} =")
+        }
+        program += "{header}\n    //@ requires true;\n"
+        program += "    //@ ensures {param} < 0 ? result.tag == RESULT_ERR &*& [_]string(result.f2, _) : result.tag == RESULT_OK &*& result.f1 == {param} + {offset};\n{checked}\n"
+        result_offsets[function.clone()] = offset
+        sig = Signature { inputs: ["int"] output: "integer_result" borrow: true }
+        parameters(id, sig)?
+        signatures[function.clone()] = sig
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "integer result", calls)?
+        proof.records.append(tools.prove_function(function.clone(), "integer-result", program)?)
+        Ok
+    }
+}

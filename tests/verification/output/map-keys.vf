@@ -1,0 +1,55 @@
+#include <stdint.h>
+#include <stddef.h>
+
+typedef uintptr_t Text;
+typedef struct @pair@ {
+    Text key;
+    uintptr_t value;
+} @pair@;
+
+typedef struct Array {
+    int64_t count;
+    void *data;
+} Array;
+
+/*@
+predicate key_right(Text key);
+predicate keys_owned(Array *keys, int count);
+predicate pairs_from(@pair@ *p, int n) =
+    0 <= n &*& (n == 0 ? true :
+        pointer_within_limits(p) == true &*& p->key |-> ?key &*& p->value |-> _ &*& key_right(key) &*& pairs_from(p + 1, n - 1));
+predicate pairs_before(@pair@ *p, int i) =
+    0 <= i &*& (i == 0 ? true :
+        pairs_before(p, i - 1) &*& pointer_within_limits(p + i - 1) == true &*& (p + i - 1)->key |-> ?key &*& (p + i - 1)->value |-> _ &*& key_right(key));
+
+lemma void reunite_pairs(@pair@ *p, int n, int i)
+    requires pairs_before(p, i) &*& i <= n &*& pairs_from(p + i, n - i);
+    ensures pairs_from(p, n);
+{
+    open pairs_before(p, i);
+    if (i > 0) {
+        close pairs_from(p + (i - 1), n - (i - 1));
+        reunite_pairs(p, n, i - 1);
+    }
+}
+@*/
+
+Array *h_array();
+    //@ requires true;
+    //@ ensures keys_owned(result, 0);
+
+void h_retain_text(Text key);
+    //@ requires key_right(key);
+    //@ ensures key_right(key) &*& key_right(key);
+
+void h_append(Array *keys, Text *address, size_t width);
+    //@ requires keys_owned(keys, ?n) &*& *address |-> ?key &*& key_right(key) &*& width == sizeof(Text);
+    //@ ensures keys_owned(keys, n + 1) &*& *address |-> key;
+
+KEYS_HEAD
+    /*@ requires map->count |-> ?n &*& map->data |-> ?p &*& 0 <= n &*&
+        pointer_within_limits(p) == true &*& pointer_within_limits((@pair@ *)p + n) == true &*& pairs_from(p, n); @*/
+    /*@ ensures map->count |-> n &*& map->data |-> p &*& pairs_from(p, n) &*& keys_owned(result, n); @*/
+{
+KEYS_BODY
+}

@@ -6,25 +6,40 @@
 
 typedef struct Array {@array@} Array;
 typedef struct HIndex {
+    int64_t count;
+    unsigned char *last;
     size_t mask;
     uint32_t *slots;
 } HIndex;
 
 /*@
 predicate search_keys(void *data, int count, int width, const void *key, int key_size);
-predicate old_index(void *owner, void *data, int count, int width);
-predicate index_state(Array *map, void *data, int n, int w) =
-    map->owner |-> ?owner &*& old_index(owner, data, n, w);
-
 fixpoint bool slot_valid(int n, int slot) {
     return 0 <= slot && slot <= n;
 }
 
+predicate index_allocation(HIndex *index);
+
+predicate cached_index(HIndex *index) =
+    index == 0 ? true :
+        index->count |-> ?done &*& 0 <= done &*& done <= INT32_MAX &*&
+        index->last |-> ?last &*& chars_((char *)last, 16, _) &*&
+        index->mask |-> ?mask &*& 0 <= mask &*& (mask + 1) * 4 <= SIZE_MAX &*&
+        exists<nat>(?bits) &*& mask + 1 == pow_nat(2, bits) &*& index->slots |-> ?slots &*&
+        integers_(slots, 4, false, mask + 1, ?entries) &*& has_type(slots, &typeid(uint32_t)) == true &*&
+        forall(entries, (slot_valid)(done)) == true &*& index_allocation(index);
+
+predicate index_state(Array *map, void *data, int n, int w) =
+    map->owner |-> ?owner &*& cached_index((HIndex *)owner) &*&
+    (n <= 8 || INT32_MAX <= n || 16 * n + 64 <= SIZE_MAX);
+
 predicate ready_index(Array *map, void *data, int n, int w, HIndex *index) =
+    index != 0 &*&
+    index->count |-> n &*& index->last |-> ?last &*& chars_((char *)last, 16, _) &*&
     map->owner |-> (Array *)index &*& index->mask |-> ?mask &*& index->slots |-> ?slots &*&
-    0 <= mask &*& mask < SIZE_MAX &*& exists<nat>(?bits) &*& mask + 1 == pow_nat(2, bits) &*&
+    0 <= mask &*& (mask + 1) * 4 <= SIZE_MAX &*& exists<nat>(?bits) &*& mask + 1 == pow_nat(2, bits) &*&
     integers_(slots, 4, false, mask + 1, ?entries) &*& has_type(slots, &typeid(uint32_t)) == true &*&
-    forall(entries, (slot_valid)(n)) == true &*& old_index(index, data, n, w);
+    forall(entries, (slot_valid)(n)) == true &*& index_allocation(index);
 
 predicate lookup_result(void *result, char *base, int n, int w) =
     result == 0 ? true :
@@ -43,12 +58,7 @@ lemma void pair_bounds(char *p, int n, int w, int i)
 }
 @*/
 
-const HIndex *h_index_pairs(Array *map, size_t width, size_t key_size);
-    /*@ requires [?f]map->count |-> ?n &*& [?g]map->data |-> ?p &*& index_state(map, p, n, width) &*&
-        8 < n &*& n < INT32_MAX &*& 0 < key_size &*& key_size <= width &*& n * width <= SIZE_MAX &*&
-        search_keys(p, n, width, ?key, key_size); @*/
-    /*@ ensures [f]map->count |-> n &*& [g]map->data |-> p &*& ready_index(map, p, n, width, result) &*&
-        search_keys(p, n, width, key, key_size); @*/
+@build_index@
 
 uint64_t hash(const void *key);
     //@ requires search_keys(?p, ?n, ?w, key, ?k);
@@ -61,7 +71,7 @@ bool same(void *pair, const void *key);
 
 static inline void *h_find_pair(Array *map, const void *key, size_t width, size_t key_size)
     /*@ requires [?f]map->count |-> ?n &*& [?g]map->data |-> ?p &*& index_state(map, p, n, width) &*&
-        0 <= n &*& n <= INT64_MAX &*& 0 < key_size &*& key_size <= width &*& n * width <= SIZE_MAX &*&
+        sizeof(HIndex) <= 64 &*& 0 <= n &*& n <= INT64_MAX &*& 0 < key_size &*& key_size <= width &*& n * width <= SIZE_MAX &*&
         [?r]chars_(p, n * width, ?bytes) &*& search_keys(p, n, width, key, key_size); @*/
     /*@ ensures [f]map->count |-> n &*& [g]map->data |-> p &*& [r]chars_(p, n * width, bytes) &*&
         search_keys(p, n, width, key, key_size) &*& lookup_result(result, p, n, width) &*&
@@ -96,7 +106,8 @@ static inline void *h_find_pair(Array *map, const void *key, size_t width, size_
     size_t at = (size_t)(code & index->mask);
     while (true)
         /*@ invariant [f]map->count |-> n &*& [g]map->data |-> p &*& search_keys(p, n, width, key, key_size) &*&
-            map->owner |-> (Array *)index &*& old_index(index, p, n, width) &*& [r]chars_(p, n * width, bytes) &*&
+            index->count |-> n &*& index->last |-> ?last &*& chars_((char *)last, 16, _) &*&
+            map->owner |-> (Array *)index &*& index_allocation(index) &*& [r]chars_(p, n * width, bytes) &*&
             index->slots |-> slots &*& index->mask |-> mask &*& 0 <= at &*& at <= mask &*&
             integers_(slots, 4, false, mask + 1, entries); @*/
     {
@@ -123,3 +134,14 @@ static inline void *h_find_pair(Array *map, const void *key, size_t width, size_
     //@ close lookup_result(0, p, n, width);
     return 0;
 }
+
+/*@
+lemma void reuse_index(Array *map, void *data, int n, int w, HIndex *index)
+    requires ready_index(map, data, n, w, index) &*& 8 < n &*& n < INT32_MAX &*& 16 * n + 64 <= SIZE_MAX;
+    ensures index_state(map, data, n, w);
+{
+    open ready_index(map, data, n, w, index);
+    close cached_index(index);
+    close index_state(map, data, n, w);
+}
+@*/

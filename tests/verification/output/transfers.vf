@@ -1,0 +1,128 @@
+typedef struct Transfer {
+    Array *events;
+    struct Transfer *next;
+} Transfer;
+
+/*@
+fixpoint int moves(list<int> events) {
+    switch (events) {
+        case nil: return 0;
+        case cons(e, rest): return (e == 't' ? 1 : 0) + moves(rest);
+    }
+}
+
+fixpoint int drops(list<int> events) {
+    switch (events) {
+        case nil: return 0;
+        case cons(e, rest): return e == 'z' ? 0 : (e == 'd' ? 1 : 0) + drops(rest);
+    }
+}
+
+lemma void remaining_moves(list<int> events)
+    requires true;
+    ensures 0 <= moves(events);
+{
+    switch (events) {
+        case nil:
+        case cons(e, rest): remaining_moves(rest);
+    }
+}
+
+lemma void no_later_moves(list<int> events)
+    requires balanced(CLEARED, events) == true;
+    ensures moves(events) == 0;
+{
+    switch (events) {
+        case nil:
+        case cons(e, rest): no_later_moves(rest);
+    }
+}
+
+lemma void release_kinds(int state, list<int> events)
+    requires balanced(state, events) == true;
+    ensures moves(events) + drops(events) == releases_before_clear(events) &*&
+        moves(events) >= 0 &*& drops(events) >= 0;
+{
+    switch (events) {
+        case nil:
+        case cons(e, rest):
+            if (e == 'z') { no_later_moves(rest); }
+            else if (e == 'o' || e == 'r') { release_kinds(OWNED, rest); }
+            else if (e == 'b') { release_kinds(VIEW, rest); }
+            else if (e == 'u' || e == 'm') { release_kinds(state, rest); }
+            else if (state == CLEARED) { release_kinds(CLEARED, rest); }
+            else { release_kinds(SPENT, rest); }
+    }
+}
+
+fixpoint int terminal_drops(list<list<int> > paths) {
+    switch (paths) {
+        case nil: return 0;
+        case cons(events, rest): return drops(events) + terminal_drops(rest);
+    }
+}
+
+fixpoint int total_moves(list<list<int> > paths) {
+    switch (paths) {
+        case nil: return 0;
+        case cons(events, rest): return moves(events) + total_moves(rest);
+    }
+}
+
+fixpoint bool linked_paths(list<list<int> > paths) {
+    switch (paths) {
+        case nil: return false;
+        case cons(events, rest): return input_matches('t', events) && balanced(EMPTY, events) &&
+            (moves(events) == 0 ? rest == nil : linked_paths(rest));
+    }
+}
+
+predicate transfers(Transfer *link, list<list<int> > paths) =
+    link == 0 ? paths == nil :
+        link->events |-> ?events &*& link->next |-> ?next &*& events->count |-> ?n &*&
+        events->data |-> ?p &*& integers_(p, 1, false, n, ?xs) &*& (n == 0 || has_type(p, &typeid(uint8_t))) &*&
+        transfers(next, ?rest) &*& paths == cons(xs, rest);
+@*/
+
+static bool verify_transfers(Transfer *link)
+    //@ requires transfers(link, ?paths);
+    /*@ ensures transfers(link, paths) &*& result == linked_paths(paths) &*&
+        (result ? terminal_drops(paths) == 1 && total_moves(paths) + 1 == length(paths) : true); @*/
+{
+    //@ open transfers(link, paths);
+    if (!link) {
+        //@ close transfers(link, nil);
+        return false;
+    }
+    Array *events = link->events;
+    Transfer *next = link->next;
+    //@ assert events->count |-> ?n &*& events->data |-> ?p &*& integers_(p, 1, false, n, ?xs);
+    //@ assert transfers(next, ?rest);
+    if (!check_rights_2(events, 't')) {
+        //@ close transfers(link, paths);
+        return false;
+    }
+    //@ release_kinds(EMPTY, xs);
+    bool moved = false;
+    for (int64_t i = 0; i < events->count; i++)
+        /*@ invariant events->count |-> n &*& events->data |-> p &*& integers_(p, 1, false, n, xs) &*&
+            0 <= i &*& i <= n &*& moves(xs) == (moved ? 1 : 0) + moves(drop(i, xs)); @*/
+        //@ decreases n - i;
+    {
+        //@ drop_n_plus_one(i, xs);
+        if (((uint8_t *)events->data)[i] == 't') {
+            //@ remaining_moves(drop(i + 1, xs));
+            //@ assert !moved;
+            moved = true;
+        }
+    }
+    if (!moved) {
+        //@ open transfers(next, rest);
+        //@ close transfers(next, rest);
+        //@ close transfers(link, paths);
+        return next == 0;
+    }
+    bool ok = verify_transfers(next);
+    //@ close transfers(link, paths);
+    return ok;
+}

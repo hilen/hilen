@@ -1,0 +1,34 @@
+/*@
+predicate row_slots(Array **p, int n, int cost) =
+    0 <= n &*& (n == 0 ? cost == 0 :
+        *p |-> ?row &*& collection(row, @kind@, ?price) &*& 0 <= price &*&
+        row_slots(p + 1, n - 1, ?rest) &*& rest >= 0 &*& cost == rest + price);
+
+predicate row_list(Array *a, int live, int left, Array *survivor, int count) =
+    0 <= left &*& left <= live &*& live <= INT64_MAX &*&
+    (a == 0 ? live == left &*& survivor == 0 :
+        a->refs |-> ?r &*& r > 0 &*&
+        (r > 1 ? survivor == a &*& count == r - 1 &*& live == left :
+            malloc_block_Array(a) &*& a->owner |-> ?parent &*& a->data |-> ?p &*&
+            a->count |-> ?n &*& a->capacity |-> ?cap &*&
+            (parent != 0 ? row_list(parent, live - 1, left, survivor, count) :
+                survivor == 0 &*& 0 <= n &*& n <= cap &*& cap * sizeof(Array *) <= SIZE_MAX &*&
+                row_slots(p, n, ?cost) &*& cost >= 0 &*&
+                live == left + cost + (cap == 0 ? 1 : 2) &*&
+                (cap == 0 ? p == 0 :
+                    p != 0 &*& pointer_within_limits(p) == true &*& malloc_block(p, cap * sizeof(Array *)) &*&
+                    pointer_within_limits(p + cap * sizeof(Array *)) == true &*&
+                    chars_((char *)p + n * sizeof(Array *), (cap - n) * sizeof(Array *), _)))));
+@*/
+
+void @drop@(Array *row);
+    //@ requires collection(row, @kind@, ?cost) &*& cost >= 0 &*& hilen_live |-> ?k &*& cost <= k;
+    //@ ensures hilen_live |-> k - cost;
+
+ROWS_HEAD
+    //@ requires row_list(value, ?live, ?left, ?survivor, ?count) &*& hilen_live |-> live;
+    //@ ensures hilen_live |-> left &*& (survivor == 0 ? true : survivor->refs |-> count);
+{
+    //@ open row_list(value, live, left, survivor, count);
+ROWS_BODY
+}

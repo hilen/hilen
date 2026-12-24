@@ -1,0 +1,85 @@
+#include <stdint.h>
+#include <stddef.h>
+
+typedef struct Array {@array@} Array;
+typedef struct Cell {
+    uintptr_t key;
+    uintptr_t value;
+} Cell;
+
+int64_t hilen_clones;
+
+/*@
+predicate borrowed(uintptr_t token, int kind);
+predicate cloned(uintptr_t token, uintptr_t source, int kind);
+predicate original(Cell cell) = @inputs@;
+predicate copied(Cell next, Cell old) = @outputs@;
+predicate remaining(Cell *p, int n) =
+    0 <= n &*& (n == 0 ? true : pointer_within_limits(p) == true &*&
+        *p |-> ?cell &*& original(cell) &*& remaining(p + 1, n - 1));
+predicate prior(Cell *p, int i) =
+    0 <= i &*& (i == 0 ? true : prior(p, i - 1) &*& pointer_within_limits(p + i - 1) == true &*&
+        *(p + i - 1) |-> ?cell &*& original(cell));
+predicate input(Array *a, int n, Cell *p) =
+    a == 0 ? p == 0 &*& n == 0 :
+        a->data |-> p &*& a->count |-> n &*& 0 <= n &*& n <= INT64_MAX &*& remaining(p, n);
+predicate building(Array *out, int count);
+
+lemma void reunite(Cell *p, int n, int i)
+    requires prior(p, i) &*& 0 <= i &*& i <= n &*& remaining(p + i, n - i);
+    ensures remaining(p, n);
+{
+    open prior(p, i);
+    if (i > 0) {
+        close remaining(p + (i - 1), n - (i - 1));
+        reunite(p, n, i - 1);
+    }
+}
+@*/
+
+Array *h_array();
+    //@ requires true;
+    //@ ensures result != 0 &*& building(result, 0);
+void append_copy(Array *out, Cell *item, size_t width);
+    /*@ requires building(out, ?i) &*& 0 <= i &*& i < INT64_MAX &*& width == sizeof(Cell) &*&
+        *item |-> ?next &*& exists<Cell>(?old) &*& copied(next, old); @*/
+    //@ ensures building(out, i + 1) &*& *item |-> next;
+
+@helpers@
+
+@signature@
+    //@ requires input(value, ?n, ?p) &*& hilen_clones |-> ?c &*& 0 <= c &*& c < INT64_MAX;
+    /*@ ensures input(value, n, p) &*& hilen_clones |-> c + (p == 0 ? 0 : 1) &*&
+        (value == 0 ? result == 0 : result != 0 &*& building(result, n)); @*/
+{
+    //@ open input(value, n, p);
+    if (!value) {
+        //@ close input(value, 0, 0);
+        return 0;
+    }
+    if (value->data) hilen_clones++;
+    Array *out = h_array();
+    //@ close prior(p, 0);
+    for (int64_t i = 0; i < value->count; i++)
+        /*@ invariant value->data |-> p &*& value->count |-> n &*& 0 <= i &*& i <= n &*&
+            prior(p, i) &*& remaining(p + i, n - i) &*& building(out, i); @*/
+        //@ decreases n - i;
+    {
+        //@ open remaining(p + i, n - i);
+        //@ assert *(p + i) |-> ?source;
+        Cell next = *((Cell *)value->data + i);
+        //@ open original(source);
+        //@ open_points_to(&next);
+@copies@
+        //@ close_points_to(&next);
+        //@ assert *(&next) |-> ?fresh;
+        //@ close copied(fresh, source);
+        //@ close exists(source);
+        append_copy(out, &next, sizeof next);
+        //@ close original(source);
+        //@ close prior(p, i + 1);
+    }
+    //@ reunite(p, n, n);
+    //@ close input(value, n, p);
+    return out;
+}

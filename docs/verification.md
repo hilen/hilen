@@ -184,6 +184,45 @@ Use `checker headers driver` to check the expanded method names and
   The [scalar checks](../tests/verification/output/checker/scalar.hl)
   handle a separate subset of integer and Boolean programs.
 
+## Check the driver
+
+After building the checker, run the focused driver checks from the repository root.
+
+```sh
+far --on mac-arm64 tests/verification/output/checker/target/checker verify-helpers
+```
+
+This runs the [driver helper tests](../tests/verification/output/checker/cases.hl)
+that are also part of `verify-output`. The tests select functions from the
+generated driver. They check dictionary operations, nested list cleanup,
+record and collection copies, sorting callbacks, task results and generated
+readers and writers. They check worker arguments and cleanup against the
+task descriptors. The worker checks assume the native task runtime follows
+its contracts.
+
+The [capture proof](../tests/verification/output/capture.vf) follows the
+command output and error text through a failed launch, a nonzero exit and
+a successful return. The [byte loop](../tests/verification/output/byte-fold.vf)
+checks the computed value against a calculation over the input bytes.
+
+The [length writer](../tests/verification/output/store.vf) writes eight
+bytes, least significant first. The [reader](../tests/verification/output/frame.vf)
+proves that decoding those bytes gives the original nonnegative signed
+64-bit length. It bounds a successful frame by the bytes left in the file.
+The [text reader](../tests/verification/output/frame-text.vf) checks the
+slice and releases it after conversion. The [archive reader](../tests/verification/output/archive.vf),
+[encoder](../tests/verification/output/archive-encode.vf) and
+[save function](../tests/verification/output/archive-save.vf) use contracts
+for nested calls, storage and file operations.
+
+For a whole-driver check, run the following command. It stops at the first
+unsupported function or failed proof. The focused run does not issue a
+whole-driver certificate.
+
+```sh
+far --on mac-arm64 tests/verification/output/checker/target/checker ownership driver
+```
+
 ## Check a native build
 
 After `verify-output`, run the checker from the repository root.
@@ -242,6 +281,19 @@ The checker starts both branches from the same state. At a join it checks
 the paths that continue. It recognizes reads and selected matching releases,
 including a move followed by clearing the source.
 
+The [transfer proof](../tests/verification/output/transfers.vf) calls the
+ownership checker on each history in a finite chain. Each move must have
+a receiving owner. An accepted chain has one final release. This proof
+assumes the histories describe the same value. Connecting every generated
+call to the correct history is a separate step.
+
+The [format check](../tests/verification/output/format.vf) compares text,
+signed integer and unsigned integer placeholders with their argument types.
+A doubled percent sign consumes no argument. The [heap proof](../tests/verification/output/heap.vf)
+covers a single integer field, a strong owner and a weak reference. It
+models access while the owner is alive and cleanup after the last release.
+It relies on allocation and payload copy contracts.
+
 A certificate records the source digest, runtime profile, functions,
 operations, ownership events, exits and individual function proofs.
 The checker recomputes the evidence when given a certificate. An
@@ -260,7 +312,13 @@ field reads with a byte copy. It uses the returned allocation for both
 the borrowed and consuming loops. The [shared case](../tests/verification/shared-walk.vf)
 tracks repeated and outside references and requires room for a retain.
 
-The driver record check matches 137 cleanup contracts, including 33 tagged
+The [list constructor](../tests/verification/padded-ops.vf)
+requires typed source fields. Its copy contract preserves complete field
+types in fresh storage. The empty case allows zero capacity and allocated
+spare space. It checks both generated loops and final cleanup without
+requiring an element read or an aligned data pointer for an empty list.
+
+The driver record check matches 136 cleanup contracts, including 33 tagged
 releases and 2 socket hooks. Clang checks tag values, field types, alignment
 and offsets on the host. The checker matches anonymous fields to their
 declarations and guards. VeriFast uses named union members and abstract
@@ -270,7 +328,13 @@ one thread. Native allocation, file descriptors and channels rely on contracts.
 The checker reads guarded programs one declaration at a time from a single
 Clang dump. It checks prototypes, task arguments, element widths and selected
 conversions. The [dictionary lookup proof](../tests/verification/output/map-find.vf)
-assumes a valid index and callbacks that preserve the keys. The
+uses the [index construction proof](../tests/verification/output/map-index.vf)
+to bound slot writes and reads when reusing or growing an index. It assumes
+valid cached entries, callbacks that preserve keys and enough address space
+for the allocation. For an indexed table of `n` entries the model requires
+`16 * n + 64 <= SIZE_MAX`. It does not prove that probing terminates.
+The [printer](../tests/verification/output/map-print.vf) assumes that the
+order array contains valid positions. The
 [update proof](../tests/verification/output/map-put.vf) checks replacement
 and insertion under contracts for lookup, append and field cleanup.
 

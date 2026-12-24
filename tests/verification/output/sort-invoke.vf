@@ -1,0 +1,27 @@
+#include <stdint.h>
+#include <stdbool.h>
+typedef uintptr_t Text;
+typedef struct HClosure { int unused; } HClosure;
+@layout@
+
+//@ fixpoint int order(Text a, Text b);
+int h_order(Text a, Text b);
+    //@ requires true;
+    //@ ensures result == order(a, b);
+
+COMPARE_HEAD
+    //@ requires true;
+    /*@ ensures (result != 0) == (@left@.@number@ < @right@.@number@ ||
+        @left@.@number@ == @right@.@number@ && order(@left@.@text@, @right@.@text@) < 0); @*/
+{
+COMPARE_BODY
+}
+
+INVOKE_HEAD
+    /*@ requires pointers(args, 2, cons(?x, cons(?y, nil))) &*& has_type(args, &typeid(void *)) == true &*&
+        [?f]*(@type@ *)x |-> ?a &*& [?g]*(@type@ *)y |-> ?b &*& *(bool *)out |-> _; @*/
+    /*@ ensures pointers(args, 2, cons(x, cons(y, nil))) &*& [f]*(@type@ *)x |-> a &*& [g]*(@type@ *)y |-> b &*&
+        *(bool *)out |-> (a.@number@ < b.@number@ || a.@number@ == b.@number@ && order(a.@text@, b.@text@) < 0); @*/
+{
+INVOKE_BODY
+}

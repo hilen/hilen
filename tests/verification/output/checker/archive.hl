@@ -1,0 +1,498 @@
+import std.file
+
+archive_kind(release: Text) -> I64 {
+    names = ["h_drop_Requirement_value_list" "h_drop_Text_Text_map" "h_drop_Text_U8_list_map" "h_drop_list" "h_drop_texts"]
+    names.index_of(release).value_or(-1) + 1
+}
+
+ArchiveProof {
+    kinds: [Text: I64] = [:]
+    payload: [Text] = []
+    arrays: [Text: I64] = [:]
+    receiver: Text
+    data: Text
+    cursor: Text
+    targets: Text = ""
+    magic: Text = ""
+    iterations: I64 = 0
+    exits: I64 = 0
+}
+
+ArchiveProof {
+    result_values(line: Text, field: Text) -> Result<[Text]> {
+        prefix = "return (Result_ObjectArchive_value)\{.tag = RESULT_OK, .{field} = (ObjectArchive_value)\{"
+        if not line.starts_with(prefix) or not line.ends_with("}};") or line.size <= prefix.size + 3 {
+            return Err("unsupported archive result")
+        }
+        values: [Text: Text] = [:]
+        for member in line.part(prefix.size, line.size - 4).split(", ") {
+            pair = groups(member, `\.(f[0-9]+) = ([[:alnum:]_]+)`)?
+            if pair.is_empty or values.contains(pair[1]) or not payload.contains(pair[1]) {
+                return Err("unexpected archive result field")
+            }
+            values[pair[1].clone()] = pair[2].clone()
+        }
+        if values.keys.count != payload.count {
+            return Err("incomplete archive transfer")
+        }
+        ordered: [Text] = []
+        for name in payload {
+            ordered.append(values[name].clone())
+        }
+        Ok(ordered)
+    }
+
+    inventory(lines: [Text], field: Text) -> Result {
+        for line in lines {
+            if line.starts_with("return (Result_ObjectArchive_value)\{.tag = RESULT_OK,") {
+                values = result_values(line, field)?
+                for i = 0..values.count {
+                    if kinds.contains(payload[i]) {
+                        arrays[values[i].clone()] = kinds[payload[i]]
+                    }
+                }
+            } else if line.starts_with("h_drop_") {
+                drop = groups(line, `(h_drop_[[:alnum:]_]+)\(([[:alnum:]_]+)\);`)?
+                if drop.is_empty {
+                    return Err("unsupported archive release")
+                }
+                kind = archive_kind(drop[1])
+                if kind != 0 {
+                    if arrays.get(drop[2]).value_or(kind) != kind {
+                        return Err("inconsistent archive release")
+                    }
+                    arrays[drop[2].clone()] = kind
+                }
+            } else if line.ends_with(" = library_targets_2();") {
+                source = groups(line, `Array \*([[:alnum:]_]+) = library_targets_2\(\);`)?
+                if source.is_empty or not targets.is_empty {
+                    return Err("ambiguous target list")
+                }
+                targets = source[1].clone()
+            } else if line.ends_with(" = h_text(\"HILENST4\");") {
+                magic = line.words[0].clone()
+            }
+        }
+        if magic.is_empty or targets.is_empty {
+            return Err("missing archive header or targets")
+        }
+        Ok
+    }
+
+    loop(lines: [Text], at: I64) -> Result<Text> {
+        loop = groups(lines[at], `for \(int64_t ([[:alnum:]_]+) = 0; ([[:alnum:]_]+) < ([[:alnum:]_]+(->count)?); ([[:alnum:]_]+)\+\+\) \{`)?
+        if loop.is_empty or loop[1] != loop[2] or loop[1] != loop[5] {
+            return Err("invalid archive loop")
+        }
+        iterations++
+        counter = loop[1]
+        bound = loop[3]
+        claims = ["0 <= {counter}" "{receiver}->{data} |-> source" "source->count |-> n"]
+        if iterations == 1 {
+            claims.append("{counter} <= 8")
+            claims.append("{receiver}->{cursor} |-> _")
+        } else {
+            claims += ["{receiver}->{cursor} |-> ?position" "8 <= position" "position <= n"]
+            if bound.ends_with("->count") {
+                if bound != "{targets}->count" {
+                    return Err("unexpected archive loop source")
+                }
+                claims += ["{targets}->count |-> ?limit" "{counter} <= limit" "limit <= INT64_MAX"]
+            } else {
+                claims.append("{counter} <= {bound}")
+            }
+            for i = at + 1..lines.count {
+                if lines[i].starts_with("return ") {
+                    break
+                }
+                if not lines[i].starts_with("h_drop_") {
+                    continue
+                }
+                drop = groups(lines[i], `(h_drop_[[:alnum:]_]+)\(([[:alnum:]_]+)\);`)?
+                if drop.is_empty {
+                    return Err("invalid archive loop cleanup")
+                }
+                if drop[1] == "h_drop_text" {
+                    if drop[2] != magic {
+                        claims.append("text_right({drop[2]})")
+                    }
+                } else {
+                    claims.append("container({drop[2]}, {archive_kind(drop[1])})")
+                }
+            }
+        }
+        header = lines[at].part(0, lines[at].size - 3)
+        Ok("{header}\n    //@ invariant {claims.join(" &*& ")};\n\{")
+    }
+
+    translate(lines: [Text], result: [Text], request: [Text]) -> Result<Text> {
+        inventory(lines, result[0])?
+        output: [Text] = []
+        for i = 1..lines.count - 1 {
+            line = lines[i]
+            if line.contains("h_text(") and groups(line, `[^"]*h_text\("[^"\\]*"\)[^"]*`)?.is_empty {
+                return Err("unsupported archive literal")
+            }
+            if not line.starts_with("return ") and line.contains(" = h_text(") and not ["HILENST2" "HILENST3" "HILENST4"].any(line.ends_with("h_text(\"{a}\");")) {
+                return Err("unexpected library magic")
+            }
+            if line.contains(" != h_byte(") {
+                test = groups(line, `if \((h_item\(uint8_t, [[:alnum:]_]+->[[:alnum:]_]+, ([[:alnum:]_]+)\)) != (h_byte\(([[:alnum:]_]+), ([[:alnum:]_]+)\))\) \{`)?
+                if test.is_empty or test[2] != test[5] or test[4] != magic {
+                    return Err("unexpected library header index")
+                }
+                output.append("uint8_t expected_byte = {test[3]};")
+                output.append("if ({test[1]} != expected_byte) \{")
+                continue
+            }
+            if line.starts_with("for (") {
+                output.append(loop(lines, i)?)
+                continue
+            }
+            if line.starts_with("return ") {
+                exits++
+            }
+            if line.starts_with("return (Result_ObjectArchive_value)\{.tag = RESULT_OK,") {
+                values = result_values(line, result[0])?
+                output.append("return publish_archive({values.join(", ")});")
+                continue
+            }
+            if line.starts_with("return (Result_ObjectArchive_value)\{.tag = RESULT_ERR,") {
+                prefix = "return (Result_ObjectArchive_value)\{.tag = RESULT_ERR, .{result[1]} = "
+                if not line.starts_with(prefix) or not line.ends_with("};") {
+                    return Err("incorrect archive error field")
+                }
+                reason = line.part(prefix.size, line.size - 3)
+                output.append("return archive_error({reason});")
+                continue
+            }
+            if line.starts_with("Result_ObjectArchive_value ") {
+                value = groups(line, `Result_ObjectArchive_value ([[:alnum:]_]+) = \(Result_ObjectArchive_value\)\{\.tag = RESULT_ERR, \.(f[0-9]+) = h_format\("[^%"\\]*%t[^%"\\]*", \(HilenPart\[\]\)\{\{\.text = h_view\(([[:alnum:]_]+)\)\}\}\)\};`)?
+                if value.is_empty or value[2] != result[1] {
+                    return Err("incorrect formatted archive error")
+                }
+                output.append("Result_ObjectArchive_value {value[1]} = formatted_error({value[3]});")
+                continue
+            }
+            if line.ends_with(" = h_array();") {
+                decl = groups(line, `Array \*([[:alnum:]_]+) = h_array\(\);`)?
+                if decl.is_empty or not arrays.contains(decl[1]) {
+                    return Err("unbound archive collection")
+                }
+                output.append("Array *{decl[1]} = empty_array({arrays[decl[1]]});")
+                continue
+            }
+            if line.starts_with("h_push(") {
+                push = groups(line, `h_push\(Requirement_value, ([[:alnum:]_]+), \(Requirement_value\)\{(.*)\}\);`)?
+                if push.is_empty {
+                    return Err("unsupported archive append")
+                }
+                args: [Text] = []
+                fields = push[2].split(", ")
+                if fields.count != request.count {
+                    return Err("missing requirement field")
+                }
+                for j = 0..fields.count {
+                    pair = groups(fields[j], `\.(f[0-9]+) = ([[:alnum:]_]+)`)?
+                    if pair.is_empty or pair[1] != request[j] {
+                        return Err("misplaced requirement field")
+                    }
+                    args.append(pair[2].clone())
+                }
+                output.append("add_requirement({push[1]}, {args.join(", ")});")
+                continue
+            }
+            if line.contains("h_share_texts(") {
+                share = groups(line, `Array \*([[:alnum:]_]+) = h_share_texts\(Text_lines_views\(h_view\(([[:alnum:]_]+)\)\), ([[:alnum:]_]+)\);`)?
+                if share.is_empty or share[2] != share[3] {
+                    return Err("wrong line owner")
+                }
+                output.append("Array *{share[1]} = share_lines({share[2]});")
+                continue
+            }
+            if line.starts_with("h_put_") {
+                pair = groups(line, `(h_put_Text_Text_map|h_put_copy_Text_U8_list_map)\(([[:alnum:]_]+), \(([[:alnum:]_]+)\)\{\.key = ([[:alnum:]_]+), \.value = ([[:alnum:]_.]+)\}\);`)?
+                if pair.is_empty or pair[1].replace("h_put_copy_", "").replace("h_put_", "") + "_pair" != pair[3] {
+                    return Err("wrong archive update")
+                }
+                helper = if pair[1].starts_with("h_put_copy_") {
+                    "put_object"
+                } else {
+                    "insert_header"
+                }
+                output.append("{helper}({pair[2]}, {pair[4]}, {pair[5]});")
+                continue
+            }
+            if line.contains("((Text*)") {
+                target = groups(line, `Text ([[:alnum:]_]+) = \(\(Text\*\)([[:alnum:]_]+)->data\)\[([[:alnum:]_]+)\];`)?
+                if target.is_empty or target[2] != targets {
+                    return Err("unmatched target read")
+                }
+                output.append("Text {target[1]} = target_at({targets}, {target[3]});")
+                continue
+            }
+            if line.contains("h_format(") {
+                number = groups(line, `Text ([[:alnum:]_]+) = h_format\("%d", \(HilenPart\[\]\)\{\{\.whole = ([[:alnum:]_]+|object_stamp_2\([[:alnum:]_]+\))\}\}\);`)?
+                if number.is_empty {
+                    return Err("unsupported numeric message")
+                }
+                if number[2].starts_with("object_stamp_2(") {
+                    output.append("int64_t stored_stamp = {number[2]};")
+                    output.append("Text {number[1]} = format_number(stored_stamp);")
+                } else {
+                    output.append("Text {number[1]} = format_number({number[2]});")
+                }
+                continue
+            }
+            transformed = line.replace("h_drop_texts({targets});", "drop_targets({targets});")
+            transformed = transformed.replace("h_find_Text_Text_map(", "has_header(").replace(" != NULL)", ")")
+            transformed = transformed.replace("(int64_t)h_text(\"HILENST2\").size", "8").replace("(int64_t){magic}.size", "8")
+            transformed = transformed.replace("(Array *)\{0}", "0").replace("(Text)\{0}", "0").replace(" = \{0};", " = 0;")
+            output.append(transformed)
+        }
+        if iterations != 4 or exits == 0 {
+            return Err("unexpected archive control flow")
+        }
+        Ok(output.join("\n"))
+    }
+}
+
+Analysis {
+    archive(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        lines = unit.raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        if node.children.count != 2 or lines.count < 30 or not unit.records.contains("LibraryFile_value") or
+            not unit.records.contains("ObjectArchive_value") or not unit.records.contains("Requirement_value") {
+            return Err("unsupported archive types")
+        }
+        receiver = unit.nodes[node.children[0]].name.clone()
+        head = "static Result_ObjectArchive_value {function}(LibraryFile_value *{receiver})"
+        if lines[0] != "{head} \{" or lines.last! != "}" {
+            return Err("unsupported archive header")
+        }
+        file = unit.records["LibraryFile_value"].clone()
+        record = unit.records["ObjectArchive_value"]
+        request = unit.records["Requirement_value"]
+        if file.declaration_order.count != 2 or file.arrays.count != 1 or file.arrays[0] != file.declaration_order[0] or
+            file.members[file.declaration_order[1]] != "int64_t" or record.declaration_order.count != 10 or
+            request.declaration_order.map(request.members[a].clone()).join(" ") != "bool Text Text Text" {
+            return Err("incorrect archive field layout")
+        }
+        model = ArchiveProof { receiver: receiver.clone() data: file.arrays[0].clone() cursor: file.declaration_order[1].clone()
+            payload: record.declaration_order.clone() }
+        expected = [2 1 5 0 0 0 0 0 4 3]
+        for i = 0..expected.count {
+            field = record.declaration_order[i]
+            if expected[i] == 0 {
+                if record.members[field] != "Text" {
+                    return Err("expected archive text {field}")
+                }
+            } else if archive_kind(record.drops.get(field).value_or("")) != expected[i] {
+                return Err("incorrect release for archive field {field}")
+            } else {
+                model.kinds[field.clone()] = expected[i]
+            }
+        }
+        numbers = unit.result_fields("Result_I64", "int64_t")?
+        texts = unit.result_fields("Result_Text_2", "Text")?
+        result = unit.result_fields("Result_ObjectArchive_value", "ObjectArchive_value")?
+        body = model.translate(lines, result, request.declaration_order)?
+        template = read_file("{ROOT}/archive.vf")?.replace("@data@", model.data).replace("@at@", model.cursor)
+        template = template.replace("@ok@", texts[0]).replace("@error@", texts[1]).replace("@number@", numbers[0]).replace("@bad@", numbers[1])
+        program = template.replace("@head@", head).replace("@self@", receiver).replace("@body@", body)
+        proof.records.append(tools.prove_function(function.clone(), "archive", program)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.tree(unit, id, "archive")?
+        proof.loops += model.iterations
+        parameters(id, Signature { inputs: ["change"] })
+    }
+}
+
+Analysis {
+    archive_save(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        lines = unit.raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        if node.children.count != 3 or lines.count != 53 or not unit.fields.contains("Result_2") or
+            not proof.records.any(a.function == "LibraryFile_value_native_2") {
+            return Err("unsupported archive save body")
+        }
+        owner = unit.nodes[node.children[0]].name.clone()
+        path = unit.nodes[node.children[1]].name.clone()
+        head = "static Result_2 {function}(ObjectArchive_value {owner}, Text {path})"
+        file = unit.records["LibraryFile_value"].clone()
+        package = unit.records["ObjectArchive_value"].declaration_order[4].clone()
+        read = unit.result_fields("Result_U8_list_2", "Array *")?
+        archive_fields = unit.result_fields("Result_ObjectArchive_value", "ObjectArchive_value")?
+        error_field = unit.fields["Result_2"].clone()
+        old = groups(lines[13], `LibraryFile_value ([[:alnum:]_]+) = \(LibraryFile_value\)\{\.(f[0-9]+) = ([[:alnum:]_]+)\.(f[0-9]+), \.(f[0-9]+) = 0\};`)?
+        if old.is_empty or old[2] != file.declaration_order[0] or old[5] != file.declaration_order[1] or old[4] != read[0] or
+            lines[0] != "{head} \{" or lines[1] != "if (hilen_file_exists(h_view({path}))) \{" or lines[52] != "}" {
+            return Err("invalid archive overwrite check")
+        }
+        original = groups(lines[19], `ObjectArchive_value ([[:alnum:]_]+) = ([[:alnum:]_]+)\.(f[0-9]+);`)?
+        message = groups(lines[21], `Result_2 ([[:alnum:]_]+) = \(Result_2\)\{\.tag = RESULT_ERR, \.(f[0-9]+) = h_format\("%t: refusing to replace a different library", \(HilenPart\[\]\)\{\{\.text = h_view\(([[:alnum:]_]+)\)\}\}\)\};`)?
+        if original.is_empty or original[3] != archive_fields[0] or message.is_empty or message[2] != error_field or message[3] != path or
+            lines[20] != "if (h_compare({original[1]}.{package}, {owner}.{package}) != 0) \{" {
+            return Err("incorrect archive package comparison")
+        }
+        clock = groups(lines[29], `Time ([[:alnum:]_]+) = hilen_now\(\);`)?
+        random = groups(lines[30], `double ([[:alnum:]_]+) = hilen_random\(\);`)?
+        temporary = groups(lines[31], `Text ([[:alnum:]_]+) = h_format\("%t-%d-%d", \(HilenPart\[\]\)\{\{\.text = h_view\(([[:alnum:]_]+)\)\}, \{\.whole = \(Time_value\)\{\.(f[0-9]+) = ([[:alnum:]_]+)\.stamp, \.(f[0-9]+) = ([[:alnum:]_]+)\.zone\}\.(f[0-9]+)\}, \{\.whole = int64_from_double\(([[:alnum:]_]+) \* 1000000000\.0\)\}\}\);`)?
+        if clock.is_empty or random.is_empty or temporary.is_empty or temporary[2] != path or temporary[3] != temporary[7] or
+            temporary[4] != clock[1] or temporary[6] != clock[1] or temporary[8] != random[1] or not unit.records.contains("Time_value") or
+            unit.records["Time_value"].declaration_order.join(" ") != "{temporary[3]} {temporary[5]}" {
+            return Err("unmatched temporary file name")
+        }
+        program = read_file("{ROOT}/archive-save.vf")?.replace("@package@", package).replace("@data@", old[2]).replace("@position@", old[5])
+        program = program.replace("@read_error@", read[1]).replace("@read_ok@", read[0]).replace("@err@", error_field)
+        program = program.replace("@bad@", archive_fields[1]).replace("@good@", archive_fields[0])
+        lines[1] += "\nLibraryFile_value {old[1]};"
+        lines[13] = "{old[1]}.{old[2]} = {old[3]}.{old[4]};\n{old[1]}.{old[5]} = 0;"
+        lines[20] = "if (compare_packages({original[1]}, {owner}) != 0) \{"
+        lines[21] = "Result_2 {message[1]} = different_package({path});"
+        lines[29] = ""
+        lines[30] = ""
+        lines[31] = "Text {temporary[1]} = temporary_name({path});"
+        if not lines[3].ends_with(" = \{.tag = RESULT_OK};") {
+            return Err("missing file read tag")
+        }
+        lines[3] = lines[3].replace("\{.tag = RESULT_OK}", "\{RESULT_OK, 0, 0}")
+        transfer = groups(lines[8], `([[:alnum:]_]+)\.(f[0-9]+) = h_take_array\(([[:alnum:]_]+)\.as\.Ok\.value_0\);`)?
+        if transfer.is_empty or transfer[2] != read[0] {
+            return Err("wrong bytes transfer")
+        }
+        lines[8] = "{transfer[1]}.{transfer[2]} = {transfer[3]}.bytes;"
+        for i in [11 17 42] {
+            result = groups(lines[i], `return \(Result_2\)\{\.tag = RESULT_ERR, \.(f[0-9]+) = ([[:alnum:]_]+\.f[0-9]+)\};`)?
+            if result.is_empty or result[1] != error_field {
+                return Err("incorrect file error transfer")
+            }
+            lines[i] = "return failed({result[2]});"
+        }
+        body = lines.slice(1, 51).join("\n").replace(".as.Err.value_0", ".error").replace("\{.tag = RESULT_OK}", "\{RESULT_OK, 0}")
+        program = program.replace("@head@", head).replace("@self@", owner).replace("@path@", path).replace("@body@", body)
+        proof.records.append(tools.prove_function(function.clone(), "archive-save", program)?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.leaf(unit, id, "archive save", ["h_view" "hilen_file_exists" "h_view" "hilen_read_bytes" "h_take_array"
+                "LibraryFile_value_native_2" "h_drop_LibraryFile_value" "h_compare" "h_view" "h_format" "h_drop_LibraryFile_value"
+                "h_drop_ObjectArchive_value" "h_drop_LibraryFile_value" "h_drop_ObjectArchive_value" "hilen_now" "hilen_random"
+                "h_view" "int64_from_double_at" "h_format" "ObjectArchive_value_encoded_2" "h_view" "hilen_write_bytes" "h_drop_list"
+                "Text_drop" "h_view" "h_view" "hilen_rename" "Text_drop"])?
+        parameters(id, Signature { inputs: ["record:ObjectArchive_value" "text"] borrow: true })
+    }
+}
+
+Analysis {
+    archive_encode(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        lines = unit.raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        if node.children.count != 2 or lines.count != 106 or not proof.records.any(a.function == "LibraryFile_value_native_2") {
+            return Err("unsupported archive writer")
+        }
+        owner = unit.nodes[node.children[0]].name.clone()
+        record = unit.records["ObjectArchive_value"].clone()
+        file = unit.records["LibraryFile_value"].clone()
+        request = unit.records["Requirement_value"].clone()
+        head = "static Array *{function}(ObjectArchive_value {owner})"
+        if lines[0] != "{head} \{" or lines.last! != "}" {
+            return Err("unmatched archive writer signature")
+        }
+        fields = record.declaration_order.map("{owner}.{a}")
+        inputs = ["table({fields[0]}, 2)" "sequence({fields[1]})" "sequence({fields[2]})" "bytes({fields[8]})" "table({fields[9]}, 3)"]
+        for i in [0 1 9] {
+            inputs.append("{fields[i]}->count |-> ?n{i} &*& 0 <= n{i} &*& n{i} <= INT64_MAX")
+        }
+        for i = 3..8 {
+            inputs.append("{fields[i]} != 0 &*& text({fields[i]})")
+        }
+        init = groups(lines[14], `LibraryFile_value ([[:alnum:]_]+) = \(LibraryFile_value\)\{\.(f[0-9]+) = ([[:alnum:]_]+), \.(f[0-9]+) = 0\};`)?
+        if init.is_empty or init[2] != file.declaration_order[0] or init[4] != file.declaration_order[1] {
+            return Err("wrong archive destination")
+        }
+        dest = "{init[1]}.{init[2]}"
+        declarations = ["LibraryFile_value {init[1]};"]
+        lines[14] = "{dest} = {init[3]};\n{init[1]}.{init[4]} = 0;"
+        for i in [30 56] {
+            count = groups(lines[i], `int64_t ([[:alnum:]_]+) = ([[:alnum:]_.]+)->count;`)?
+            if count.is_empty {
+                return Err("missing archive collection count")
+            }
+            declarations.append("int64_t {count[1]};")
+            lines[i] = lines[i].part(8, lines[i].size - 1).clone()
+        }
+        for i in [32 62 78] {
+            loop = groups(lines[i], `for \(int64_t ([[:alnum:]_]+) = 0; ([[:alnum:]_]+) < ([[:alnum:]_.]+)->count; ([[:alnum:]_]+)\+\+\) \{`)?
+            read = groups(lines[i + 1], `(Text|Requirement_value) ([[:alnum:]_]+) = \(\((Text|Requirement_value)\*\)([[:alnum:]_.]+)->data\)\[([[:alnum:]_]+)\];`)?
+            if loop.is_empty or read.is_empty or loop[1] != loop[2] or loop[1] != loop[4] or read[1] != read[3] or
+                loop[1] != read[5] or loop[3] != read[4] or (i == 32) != (read[1] == "Requirement_value") {
+                return Err("wrong archive loop source")
+            }
+            list = loop[3]
+            index = loop[1]
+            end = 40
+            claims = ["{dest} |-> ?buffer" "buffer != 0" "bytes(buffer)" "{list}->count |-> ?limit" "0 <= {index}" "{index} <= limit" "limit <= INT64_MAX"]
+            role = "need"
+            if i == 32 {
+                if list != fields[1] {
+                    return Err("wrong archive requirement list")
+                }
+                claims += ["sequence({list})" "limit == n1"]
+            } else {
+                role = "name"
+                claims.append("names({list})")
+                if i == 62 {
+                    end = 74
+                    claims.append("table({fields[0]}, 2)")
+                } else {
+                    end = 88
+                    claims.append("table({fields[9]}, 3)")
+                }
+            }
+            if lines[end] != "}" {
+                return Err("unclosed archive loop")
+            }
+            lines[i] = lines[i].part(0, lines[i].size - 3) + "\n    //@ invariant {claims.join(" &*& ")};\n\{"
+            lines[i + 1] = "{read[1]} {read[2]} = read_{role}({list}, {index});"
+            lines[end] = "return_{role}({list}, {read[2]});\n}"
+        }
+        sorted = groups(lines[60], `Array \*([[:alnum:]_]+) = h_take_array\(Array_sorted\(([[:alnum:]_]+), (h_less[0-9]+), &\(hilen_type\)\{\.size = sizeof\(Text\), \.clone = (h_sort_copy[0-9]+)\}\)\);`)?
+        if sorted.is_empty or not proof.readers.any(a.function == sorted[3]) or not proof.readers.any(a.function == sorted[4]) {
+            return Err("unsupported archive sort")
+        }
+        lines[60] = "Array *{sorted[1]} = ordered_keys({sorted[2]});"
+        for i in [67 83] {
+            pair = groups(lines[i], `(Text_Text_map|Text_U8_list_map)_pair \*([[:alnum:]_]+) = h_found\(h_find_([[:alnum:]_]+)\(([[:alnum:]_.]+), ([[:alnum:]_]+)\)\);`)?
+            value = groups(lines[i + 1], `(Text |Array \*)([[:alnum:]_]+) = ([[:alnum:]_]+)->value;`)?
+            if pair.is_empty or value.is_empty or pair[1] != pair[3] or pair[2] != value[3] {
+                return Err("incorrect archive dictionary lookup")
+            }
+            if i == 67 and pair[1] == "Text_Text_map" and value[1] == "Text " {
+                lines[i] = "Text {value[2]} = lookup_text({pair[4]}, {pair[5]});"
+            } else if i == 83 and pair[1] == "Text_U8_list_map" and value[1] == "Array *" {
+                lines[i] = "Array *{value[2]} = lookup_bytes({pair[4]}, {pair[5]});"
+            } else {
+                return Err("incorrect archive dictionary type")
+            }
+            lines[i + 1] = ""
+        }
+        for i in [47 94] {
+            formatted = groups(lines[i], `Text ([[:alnum:]_]+) = h_format\("%d", \(HilenPart\[\]\)\{\{\.whole = ([[:alnum:]_]+|object_stamp_2\([[:alnum:]_.]+\))\}\}\);`)?
+            if formatted.is_empty {
+                return Err("unexpected archive checksum")
+            }
+            lines[i] = "Text {formatted[1]} = format_number({formatted[2]});"
+        }
+        lines[91] = lines[91].replace("h_retain_list(", "retain_output(")
+        body = declarations.join("\n") + "\n" + lines.slice(1, 104).join("\n")
+        body = body.replace(" = \{0};", " = 0;").replace(" = (Array *)\{0};", " = 0;")
+        template = read_file("{ROOT}/archive-encode.vf")?.replace("@record@", record.layout).replace("@file@", file.layout)
+        template = template.replace("@requirement@", request.layout).replace("@name@", request.declaration_order[2]).replace("@api@", request.declaration_order[3])
+        rights = inputs.join(" &*& ")
+        template = template.replace("@data@", init[2]).replace("@head@", head).replace("@input@", rights).replace("@output@", rights.replace("?", ""))
+        proof.records.append(tools.prove_function(function.clone(), "archive-encode", template.replace("@body@", body))?)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.tree(unit, id, "archive")?
+        proof.loops += 3
+        parameters(id, Signature { inputs: ["record:ObjectArchive_value"] borrow: true })
+    }
+}

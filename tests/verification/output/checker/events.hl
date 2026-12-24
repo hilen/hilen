@@ -1,6 +1,6 @@
 call_action(callee: Text, position: I64, direct: I64) -> I64 {
     if callee == "Text_drop" or callee == "h_drop_texts" or callee == "h_drop_list" or
-        callee == "h_drop_Result_2" or callee == "h_drop_Text_list_list" or callee == "h_drop_U8_list_list" or
+        callee == "h_drop_Result_2" or callee == "h_drop_Result_I64" or callee == "h_drop_Text_list_list" or callee == "h_drop_U8_list_list" or
         callee == "h_drop_Base_value_list" or callee == "h_drop_Child_value" or callee == "drop_Item" or
         callee == "drop_Note" or callee == "h_drop_Item_list" {
         if position == 0 {
@@ -45,7 +45,7 @@ call_action(callee: Text, position: I64, direct: I64) -> I64 {
         }
         return 0
     }
-    if callee == "h_whole" or callee == "h_print_Text_list" or callee == "h_print_Result_2" or callee == "h_print_Option_U8" or
+    if callee == "h_whole" or callee == "h_print_Text_list" or callee == "h_print_Result_2" or callee == "h_print_Result_I64" or callee == "h_print_Option_U8" or
         callee == "h_print_U8_list_list" or callee == "h_print_U8_list" or callee == "h_print_I64_list" {
         if position == 1 {
             return I64('u')
@@ -115,7 +115,7 @@ binding_action(node: Node, borrow: Bool, index: Bool, callee: Text, output: Text
         return node_action(node.kind, read)
     }
     if node.kind == "VarDecl" {
-        view = index or callee == "h_slot" or output == "option" or output == "view"
+        view = index or callee == "h_slot" or output == "int" or output == "option" or output == "view"
         return node_action(node.kind, view)
     }
     0
@@ -184,7 +184,8 @@ reference_end(total: I64, cursor: I64, stop: I64, start: I64, width: I64) -> I64
 }
 
 macro_reference(name: Text, first: I64, last: I64, width: I64, size: I64) -> Bool {
-    first == last and width == size and (name == "h_push" or name == "h_item" or name == "h_Text_part_view")
+    first == last and width == size and (name == "h_push" or name == "h_item" or name == "h_Text_part_view" or
+        name == "int64_add" or name == "int64_sub" or name == "int64_mul" or name == "h_found")
 }
 
 Unit {
@@ -628,6 +629,9 @@ Analysis {
                 }
                 if direct and sig.inputs[pos - 1] == "int" or name == "hilen_print_int64_line" and pos == 1 {
                     literal = unit.descend(parts[pos], ["ImplicitCastExpr IntegralCast"])?
+                    if unit.nodes[literal].kind == "UnaryOperator" {
+                        literal = unit.descend(literal, ["UnaryOperator -"])?
+                    }
                     if unit.nodes[literal].kind != "IntegerLiteral" or not unit.nodes[literal].children.is_empty {
                         return Err("expected integer literal")
                     }
@@ -635,7 +639,7 @@ Analysis {
                 }
                 if name == "h_whole" and pos != 2 or name == "h_list_of" or name == "h_char" or name == "h_slot" and pos > 1 or name == "h_Text_part_at" and pos > 3 or
                     name == "Array_push" and pos == 3 or pos == 1 and
-                    ["h_print_Text_list" "h_print_Option_U8" "h_print_Result_2" "h_print_U8_list_list" "h_print_U8_list" "h_print_I64_list"].contains(name) {
+                    ["h_print_Text_list" "h_print_Option_U8" "h_print_Result_2" "h_print_Result_I64" "h_print_U8_list_list" "h_print_U8_list" "h_print_I64_list"].contains(name) {
                     continue
                 }
                 return Err("missing variable argument of {name}")
@@ -662,7 +666,7 @@ Analysis {
 
     print_effects(id: I64, operands: Operands, before: State, plan: Effects) -> Result {
         parts = unit.nodes[id].children
-        if parts.count != 4 or operands.calls.count != 3 or operands.refs.count != 2 or operands.indexed {
+        if parts.count != 4 or (operands.calls.count != 3 and operands.calls.count != 2) or operands.refs.count != 2 or operands.indexed {
             return Err("unsupported print operands")
         }
         format = unit.descend(parts[1], ["ImplicitCastExpr NoOp" "ImplicitCastExpr ArrayToPointerDecay"])?
@@ -685,7 +689,18 @@ Analysis {
             member = unit.nodes[child]
             call = unit.descend(child, ["InitListExpr"])?
             if member.ty != "HilenPart" or member.reference_kind != "FieldDecl" or member.reference != fields[i] or
-                call != operands.calls[i + 1] or unit.callee(call)? != calls[i] {
+                member.kind != "InitListExpr" {
+                return Err("incorrect print field")
+            }
+            if i == 1 and operands.calls.count == 2 {
+                ref = unit.descend(call, ["ImplicitCastExpr LValueToRValue"])?
+                if ref != operands.refs[1] or unit.nodes[ref].ty != "int64_t" or before.kind(unit.nodes[ref].reference)? != "int" {
+                    return Err("incorrect integer print argument")
+                }
+                plan.add(before, ref, unit.nodes[ref].reference.clone(), "u")?
+                continue
+            }
+            if call != operands.calls[i + 1] or unit.callee(call)? != calls[i] {
                 return Err("incorrect print argument")
             }
             call_effects(call, before, plan)?
@@ -705,6 +720,49 @@ Analysis {
             return plan.check(before, after, scan.inventory)
         }
         operands = unit.operands(id, before)?
+        if node.kind == "DeclStmt" and not operands.indexed and (operands.calls.is_empty or not signatures.contains(unit.callee(operands.calls[0])?)) and after.kind(unit.nodes[node.children[0]].name)? == "int" {
+            target = node.children[0]
+            root = unit.descend(id, ["DeclStmt" "VarDecl"])?
+            inputs = [root]
+            if not operands.calls.is_empty {
+                parts = unit.nodes[root].children
+                if operands.calls.count != 1 or operands.calls[0] != root or not integer_helper(unit.callee(root)?) or
+                    parts.count != 5 or not unit.nodes[root].begin.expanded or unit.nodes[root].ty != "int64_t" {
+                    return Err("unsupported integer call")
+                }
+                file = unit.descend(parts[3], ["ImplicitCastExpr NoOp" "ImplicitCastExpr ArrayToPointerDecay"])?
+                if unit.nodes[file].kind != "StringLiteral" or unit.nodes[parts[4]].kind != "IntegerLiteral" {
+                    return Err("incorrect integer call location")
+                }
+                inputs = [parts[1] parts[2]]
+            }
+            seen = 0
+            for input in inputs {
+                item = unit.nodes[input]
+                if item.kind == "IntegerLiteral" {
+                    continue
+                }
+                if item.cast == "IntegralCast" {
+                    literal = unit.descend(input, ["ImplicitCastExpr IntegralCast"])?
+                    if unit.nodes[literal].kind != "IntegerLiteral" {
+                        return Err("expected integer literal")
+                    }
+                    continue
+                }
+                ref = unit.descend(input, ["ImplicitCastExpr LValueToRValue"])?
+                if seen >= operands.refs.count or operands.refs[seen] != ref or unit.nodes[ref].ty != "int64_t" or
+                    before.kind(unit.nodes[ref].reference)? != "int" {
+                    return Err("incorrect integer reference")
+                }
+                plan.add(before, ref, unit.nodes[ref].reference.clone(), "u")?
+                seen++
+            }
+            if seen != operands.refs.count or operands.indexed {
+                return Err("unexpected integer operands")
+            }
+            bind(target, after, plan, binding_action(unit.nodes[target], false, false, "", "view"))?
+            return plan.check(before, after, scan.inventory)
+        }
         call = ""
         output = ""
         if not operands.calls.is_empty {

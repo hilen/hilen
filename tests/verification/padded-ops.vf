@@ -102,3 +102,23 @@ before Array_free_storage(list); => close storage(old, n * width, cap * width, c
 before return; => close storage(0, 0, 0, nil);
 before void *data = realloc => mul_mono_l(n, capacity, width);
 before void *data = realloc => mul_mono_l(1, capacity, width);
+
+@@static Array *direct_list(const void *items, size_t count, size_t width)
+    /*@ requires 0 < count &*& count <= INT64_MAX &*& width > 0 &*& count * width <= SIZE_MAX &*&
+        [?f]chars_(items, count * width, ?xs) &*& slot_rights(?element, width, count, xs) &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 2 <= INT64_MAX; @*/
+    /*@ ensures result != 0 &*& malloc_block_Array(result) &*& result->owner |-> 0 &*& result->refs |-> 1 &*&
+        result->data |-> ?data &*& result->capacity |-> count &*& result->count |-> count &*&
+        storage(data, count * width, count * width, xs) &*& retained_range(items, data, nat_of_int(count * width)) == true &*&
+        [f]chars_(items, count * width, xs) &*&
+        slot_rights(element, width, count, xs) &*& hilen_live |-> k + 2; @*/
+before h_reserve => close storage(0, 0, 0, nil);
+before h_reserve => close growable(list, width, 0, 0, nil);
+before h_reserve => close array(list, width, 0, 0, nil);
+before copy_fresh_storage => open array(list, width, 0, count, nil);
+before copy_fresh_storage => open growable(list, width, 0, count, nil);
+before copy_fresh_storage => assert list->data |-> ?p;
+before copy_fresh_storage => mul_mono_l(1, count, width);
+before copy_fresh_storage => open storage(p, 0, count * width, nil);
+before return list => close chars_((char *)p + count * width, 0, nil);
+before return list => close storage(p, count * width, count * width, xs);

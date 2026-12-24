@@ -912,14 +912,14 @@ void release_word(Text word)
 predicate direct_frame(Array *a, int lenAt, int ownerAt, char *base, int n, int cap, int price, list<Text> words, int left) =
     a != 0 &*& malloc_block_Array(a) &*& a->refs |-> 1 &*& a->owner |-> 0 &*&
     a->data |-> base &*& a->count |-> n &*& a->capacity |-> cap &*&
-    0 < n &*& n <= cap &*& cap * sizeof(Text) <= SIZE_MAX &*&
-    base != 0 &*& malloc_block(base, cap * sizeof(Text)) &*&
+    0 <= n &*& n <= cap &*& cap * sizeof(Text) <= SIZE_MAX &*&
+    (n == 0 ? storage(base, 0, cap * sizeof(Text), nil) : base != 0 &*& malloc_block(base, cap * sizeof(Text)) &*&
     pointer_within_limits(base) == true &*& pointer_within_limits(base + cap * sizeof(Text)) == true &*&
     chars_(base + n * sizeof(Text), (cap - n) * sizeof(Text), _) &*&
     field_alignment(base, ownerAt, pointer_alignment()) == true &*&
-    field_alignment(base, lenAt, length_alignment()) == true &*&
+    field_alignment(base, lenAt, length_alignment()) == true) &*&
     release_queue(base, n, lenAt, ownerAt, price, words) &*& 0 <= price &*&
-    hilen_live |-> left + price + 2 &*& 0 <= left &*& left + price + 2 <= INT64_MAX;
+    hilen_live |-> left + price + array_cost(cap) &*& 0 <= left &*& left + price + array_cost(cap) <= INT64_MAX;
 
 predicate direct_cleanup(Array *a, int lenAt, int ownerAt, int left) =
     a == 0 ? hilen_live |-> left : direct_frame(a, lenAt, ownerAt, _, _, _, _, _, left);
@@ -934,6 +934,13 @@ void release_direct(Array *list, size_t lenAt, size_t ownerAt)
     //@ open direct_frame(list, lenAt, ownerAt, ?base, ?count, ?cap, ?price, ?all, left);
     list->refs--;
     hilen_live--;
+    if (!list->count) {
+        //@ open release_queue(base, count, lenAt, ownerAt, price, all);
+        //@ if (cap > 0) { mul_mono_l(1, cap, sizeof(Text)); }
+        Array_free_storage(list);
+        hl_free(list);
+        return;
+    }
     //@ int pa = pointer_alignment();
     //@ int la = length_alignment();
     //@ div_rem_nonneg_unique(0, pa, 0, 0);
@@ -971,6 +978,24 @@ void release_direct(Array *list, size_t lenAt, size_t ownerAt)
 
 @direct_walk@
 
+void resize_empty_and_release(Array *list, const int64_t *sizes, int64_t steps, size_t lenAt, size_t ownerAt)
+    /*@ requires 0 < steps &*& [?f]integers_(sizes, 8, true, steps, ?targets) &*& has_type(sizes, &typeid(int64_t)) == true &*&
+        list != 0 &*& malloc_block_Array(list) &*& list->refs |-> 1 &*& list->owner |-> 0 &*&
+        list->data |-> ?old &*& list->capacity |-> ?cap &*& list->count |-> 0 &*&
+        0 <= cap &*& storage(old, 0, cap * sizeof(Text), nil) &*&
+        sizeof(void *) <= lenAt &*& lenAt + 8 <= ownerAt &*& ownerAt + sizeof(void *) <= sizeof(Text) &*&
+        hilen_live |-> ?k &*& array_cost(cap) <= k &*& k - array_cost(cap) < INT64_MAX - 2; @*/
+    /*@ ensures [f]integers_(sizes, 8, true, steps, targets) &*& hilen_live |-> k - array_cost(cap); @*/
+{
+    resize_series(list, sizes, steps, lenAt, ownerAt);
+    //@ assert list->data |-> ?p &*& list->capacity |-> ?capacity;
+    //@ close release_queue(p, 0, lenAt, ownerAt, 0, nil);
+    borrow_direct(list, lenAt, ownerAt);
+    //@ int left = k - array_cost(cap);
+    //@ close direct_frame(list, lenAt, ownerAt, p, 0, capacity, 0, nil, left);
+    walk_direct(list, 0, 0, 0, 0, lenAt, ownerAt);
+}
+
 void resize_and_release_direct(Array *list, const int64_t *sizes, int64_t steps, size_t lenAt, size_t ownerAt,
                                int64_t skip, int64_t stop, int64_t leave, int64_t fail)
     /*@ requires 0 < steps &*& [?f]integers_(sizes, 8, true, steps, ?targets) &*& has_type(sizes, &typeid(int64_t)) == true &*&
@@ -1001,6 +1026,26 @@ void resize_and_release_direct(Array *list, const int64_t *sizes, int64_t steps,
     borrow_direct(list, lenAt, ownerAt);
     //@ close direct_frame(list, lenAt, ownerAt, base, n, capacity, buffers(values), append(reverse(values), nil), k - buffers(values) - 2);
     walk_direct(list, skip, stop, leave, fail, lenAt, ownerAt);
+}
+
+void construct_and_walk_direct(char *items, size_t n, const int64_t *sizes, int64_t steps, size_t lenAt, size_t ownerAt,
+                               int64_t skip, int64_t stop, int64_t leave, int64_t fail)
+    /*@ requires 0 < steps &*& [?f]integers_(sizes, 8, true, steps, ?targets) &*& has_type(sizes, &typeid(int64_t)) == true &*&
+        0 < n &*& n <= INT64_MAX &*& n * sizeof(Text) <= SIZE_MAX &*&
+        sizeof(void *) <= lenAt &*& lenAt + 8 <= ownerAt &*& ownerAt + sizeof(void *) <= sizeof(Text) &*&
+        typed_texts(items, nat_of_int(n), lenAt, ownerAt, ?values) &*&
+        direct_slots(items, nat_of_int(n), lenAt, ownerAt) == true &*&
+        sizeof(Text) % pointer_alignment() == 0 &*& ownerAt % pointer_alignment() == 0 &*&
+        sizeof(Text) % length_alignment() == 0 &*& lenAt % length_alignment() == 0 &*&
+        hilen_live |-> ?k &*& buffers(values) <= k &*& k + 2 < INT64_MAX; @*/
+    /*@ ensures [f]integers_(sizes, 8, true, steps, targets) &*&
+        hilen_live |-> k - buffers(values) &*&
+        chars_(items, n * sizeof(Text), _); @*/
+{
+    //@ buffer_count(values);
+    Array *list = move_direct_list(items, n, lenAt, ownerAt);
+    //@ close exists(values);
+    resize_and_release_direct(list, sizes, steps, lenAt, ownerAt, skip, stop, leave, fail);
 }
 
 void drain_text_list(Array *list, const hilen_type *type, size_t length_offset, size_t owner_offset)

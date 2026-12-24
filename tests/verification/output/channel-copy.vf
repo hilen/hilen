@@ -1,0 +1,6 @@
+COPY_HEAD
+    //@ requires channel(value, ?cost) &*& channel_room(value);
+    //@ ensures result == value &*& channel(value, cost) &*& channel(result, 0);
+{
+COPY_BODY
+}

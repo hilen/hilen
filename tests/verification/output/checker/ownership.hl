@@ -1,6 +1,9 @@
 import std.file
 
 parameter_type(kind: Text, ty: Text) -> Text {
+    if kind == "change" and ty.ends_with(" *") {
+        return ty.part(0, ty.size - 3).clone()
+    }
     if kind == "words" {
         return "[Text]"
     }
@@ -29,7 +32,7 @@ Analysis {
         for i = 0..sig.inputs.count {
             param = unit.nodes[node.children[i]]
             kind = sig.inputs[i]
-            mode = if kind == "bytes_ref" {
+            mode = if kind == "bytes_ref" or kind == "change" {
                 "change"
             } else if parameter_action(kind, sig.borrow) == I64('u') {
                 "read"

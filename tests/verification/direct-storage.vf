@@ -129,22 +129,22 @@ lemma void queue_words(nat steps, char *base, int n, int total, int lenAt, int o
 void resize_series(Array *list, const int64_t *sizes, int64_t steps, size_t lenAt, size_t ownerAt)
     /*@ requires 0 < steps &*& [?f]integers_(sizes, 8, true, steps, ?targets) &*& has_type(sizes, &typeid(int64_t)) == true &*&
         list->data |-> ?old &*& list->capacity |-> ?cap &*& list->count |-> ?n &*&
-        0 < n &*& n <= cap &*& storage(old, n * sizeof(Text), cap * sizeof(Text), ?bytes) &*&
+        0 <= n &*& n <= cap &*& storage(old, n * sizeof(Text), cap * sizeof(Text), ?bytes) &*&
         sizeof(void *) <= lenAt &*& lenAt + 8 <= ownerAt &*& ownerAt + sizeof(void *) <= sizeof(Text) &*&
         direct_slots(old, nat_of_int(n), lenAt, ownerAt) == true &*&
-        hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+        hilen_live |-> ?k &*& array_cost(cap) <= k &*& k - array_cost(cap) < INT64_MAX - 2; @*/
     /*@ ensures [f]integers_(sizes, 8, true, steps, targets) &*& list->data |-> ?p &*& list->capacity |-> ?capacity &*&
         list->count |-> n &*& n <= capacity &*& capacity == nth(steps - 1, targets) &*& capacity * sizeof(Text) <= SIZE_MAX &*&
         storage(p, n * sizeof(Text), capacity * sizeof(Text), bytes) &*& direct_slots(p, nat_of_int(n), lenAt, ownerAt) == true &*&
-        aligned_allocation(p) == true &*& hilen_live |-> k; @*/
+        (capacity == 0 || aligned_allocation(p)) &*& hilen_live |-> k - array_cost(cap) + array_cost(capacity); @*/
 {
     //@ int w = sizeof(Text);
     for (int64_t i = 0; i < steps; i++)
         /*@ invariant 0 <= i &*& i <= steps &*& [f]integers_(sizes, 8, true, steps, targets) &*&
             list->data |-> ?base &*& list->capacity |-> ?current &*& list->count |-> n &*& n <= current &*&
             storage(base, n * w, current * w, bytes) &*& direct_slots(base, nat_of_int(n), lenAt, ownerAt) == true &*&
-            (i == 0 || current == nth(i - 1, targets) && current * w <= SIZE_MAX && aligned_allocation(base)) &*&
-            hilen_live |-> k; @*/
+            (i == 0 || current == nth(i - 1, targets) && current * w <= SIZE_MAX && (current == 0 || aligned_allocation(base))) &*&
+            hilen_live |-> k - array_cost(cap) + array_cost(current); @*/
         //@ decreases steps - i;
     {
         int64_t capacity = sizes[i];
@@ -152,6 +152,27 @@ void resize_series(Array *list, const int64_t *sizes, int64_t steps, size_t lenA
         //@ assert list->data |-> ?fresh;
         //@ mul_mono_l(n, capacity, w);
         //@ mul_mono_l(n, current, w);
-        //@ relocate_fields(nat_of_int(n), n, w, base, fresh, current * w < capacity * w ? current * w : capacity * w, lenAt, ownerAt);
+        //@ if (n > 0) relocate_fields(nat_of_int(n), n, w, base, fresh, current * w < capacity * w ? current * w : capacity * w, lenAt, ownerAt);
     }
+}
+
+Array *move_direct_list(char *items, size_t count, size_t lenAt, size_t ownerAt)
+    /*@ requires 0 < count &*& count <= INT64_MAX &*& count * sizeof(Text) <= SIZE_MAX &*&
+        sizeof(void *) <= lenAt &*& lenAt + 8 <= ownerAt &*& ownerAt + sizeof(void *) <= sizeof(Text) &*&
+        typed_texts(items, nat_of_int(count), lenAt, ownerAt, ?values) &*&
+        direct_slots(items, nat_of_int(count), lenAt, ownerAt) == true &*&
+        hilen_live |-> ?k &*& 0 <= k &*& k + 2 <= INT64_MAX; @*/
+    /*@ ensures result != 0 &*& malloc_block_Array(result) &*& result->owner |-> 0 &*& result->refs |-> 1 &*&
+        result->data |-> ?data &*& result->capacity |-> count &*& result->count |-> count &*&
+        storage(data, count * sizeof(Text), count * sizeof(Text), ?bytes) &*&
+        slot_rights(text_element(lenAt, ownerAt), sizeof(Text), count, bytes) &*&
+        encoded(nat_of_int(count), lenAt, ownerAt, values, bytes) == true &*&
+        direct_slots(data, nat_of_int(count), lenAt, ownerAt) == true &*&
+        chars_(items, count * sizeof(Text), _) &*& hilen_live |-> k + 2; @*/
+{
+    //@ pack_texts(items, nat_of_int(count), lenAt, ownerAt);
+    Array *list = direct_list(items, count, sizeof(Text));
+    //@ assert list->data |-> ?data;
+    //@ relocate_fields(nat_of_int(count), count, sizeof(Text), items, data, count * sizeof(Text), lenAt, ownerAt);
+    return list;
 }

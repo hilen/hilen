@@ -1,0 +1,14 @@
+/*@
+predicate @field@_right(uintptr_t token);
+predicate pending_@field@(@pair@ *p, int n) =
+    0 <= n &*& (n == 0 ? true :
+        pointer_within_limits(p) == true &*& p->@field@ |-> ?token &*&
+        @field@_right(token) &*& pending_@field@(p + 1, n - 1));
+predicate released_@field@(@pair@ *p, int i) =
+    0 <= i &*& (i == 0 ? true :
+        released_@field@(p, i - 1) &*& (p + i - 1)->@field@ |-> _);
+@*/
+
+void release_@field@(uintptr_t token);
+    //@ requires @field@_right(token);
+    //@ ensures true;

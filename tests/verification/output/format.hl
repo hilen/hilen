@@ -1,0 +1,12 @@
+targets -> [Text] = ["one" "two"]
+
+label -> Text = "pear"
+
+identity -> Text = "label-{label.hash}-{"plum".hash}"
+
+main {
+    names = targets
+    print(names)
+    text = identity
+    print(text)
+}

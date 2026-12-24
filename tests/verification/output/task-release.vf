@@ -1,0 +1,18 @@
+#include <stdint.h>
+
+/*@
+predicate task_token(int64_t id);
+predicate optional_handle(int64_t id) = id == 0 ? true : task_token(id);
+@*/
+
+void hilen_task_drop(int64_t id);
+    //@ requires id != 0 &*& task_token(id);
+    //@ ensures true;
+
+TASK_HEAD
+    //@ requires optional_handle(value);
+    //@ ensures true;
+{
+    //@ open optional_handle(value);
+TASK_BODY
+}

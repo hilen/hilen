@@ -205,6 +205,11 @@ void __builtin_memcpy(void *dest, const void *source, size_t count);
     //@ requires chars_(dest, count, _) &*& [?f]chars_(source, count, ?bytes);
     //@ ensures chars_(dest, count, bytes) &*& [f]chars_(source, count, bytes);
 
+void copy_fresh_storage(void *dest, const void *source, size_t count);
+    /*@ requires malloc_block(dest, count) &*& chars_(dest, count, _) &*& [?f]chars_(source, count, ?bytes); @*/
+    /*@ ensures malloc_block(dest, count) &*& chars_(dest, count, bytes) &*& [f]chars_(source, count, bytes) &*&
+        retained_range(source, dest, nat_of_int(count)) == true; @*/
+
 #define memcpy __builtin_memcpy
 void memmove(void *dest, void *src, size_t count);
     /*@ requires chars_(src, count, ?bytes) &*&

@@ -153,8 +153,12 @@ Analysis {
     scan: Coverage = Coverage {}
     proof: Certificate
     signatures: [Text: Signature] = [:]
+    result_offsets: [Text: Text] = [:]
+    lengths: [Text: Text] = [:]
+    map_guards: [Text] = []
     retainers: [Text: Text] = [:]
     callback_parts: [I64] = []
+    comparators: Set<Text> = Set<Text>()
     note_parts: [I64] = []
     byte_helper: I64 = -1
     algorithms: [Text: [I64]] = [:]
@@ -225,6 +229,9 @@ spelling(kind: Text) -> Text {
     }
     if kind == "int" or kind.starts_with("Channel_") {
         return "int64_t"
+    }
+    if kind == "integer_result" {
+        return "Result_I64"
     }
     if kind == "result" {
         return "Result_2"

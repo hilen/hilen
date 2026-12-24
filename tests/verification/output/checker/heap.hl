@@ -1,0 +1,107 @@
+import std.file
+
+Tools {
+    heap_source(source: Text, ty: Text, member: Text, client: Text) -> Result<Text> {
+        values = read_file("{directory}/std/values.h")?
+        memory = read_file("{directory}/std/memory.h")?
+        fields = between(memory, "typedef struct HHeap \{", "} HHeap;")?
+        if not values.contains("#define h_inside(type, heap, name, change) ((type *)h_heap_place(heap, name, change, __FILE__, __LINE__))") {
+            return Err("unsupported heap access macro")
+        }
+        template = read_file("{ROOT}/heap.vf")?.replace("@fields@", fields)
+        template = annotate(values, template, "ALLOCATE", "[[maybe_unused]] static HHeap *h_heap(const void *item, size_t size, size_t alignment)")?
+        template = template.replace("[[maybe_unused]] ", "").replace("__builtin_memcpy(", "copy_payload(")
+        template = annotate(values, template, "INCREMENT", "static inline void h_heap_increment(uint32_t *count)")?
+        template = annotate(values, template, "RETAIN_STRONG", "static inline void h_retain_heap(HHeap *heap)")?
+        template = annotate(values, template, "RETAIN_WEAK", "static inline void h_retain_weak(HHeap *heap)")?
+        template = annotate(values, template, "DROP_WEAK", "static inline void h_drop_weak(HHeap *heap)")?
+        template = annotate(values, template, "PLACE", "static inline void *h_heap_place(HHeap *heap, const char *name, bool change, const char *file, int line)")?
+        template = annotate(source, template, "DROP_STRONG", "static inline void h_drop_Heap_{ty}(HHeap * value)")?
+        template = template.replace("++*count;", "(*count)++;")
+        Ok(scalar_template? + template.replace("@type@", ty).replace("@member@", member).replace("@client@", client))
+    }
+}
+
+Analysis {
+    heap_program(tools: Tools, ty: Text) -> Result<Certificate> {
+        layout = unit.records[ty]
+        if layout.declaration_order.count != 1 or layout.members[layout.declaration_order[0]] != "int64_t" {
+            return Err("unsupported heap layout")
+        }
+        member = layout.declaration_order[0].clone()
+        top = unit.nodes[unit.root].children.clone()
+        release = "h_drop_Heap_{ty}"
+        if top.count != 5 or unit.nodes[top[0]].kind != "RecordDecl" or unit.nodes[top[1]].kind != "TypedefDecl" or
+            unit.line(top[1]) != "typedef struct {ty} \{ int64_t {member}; } {ty}" or unit.nodes[top[2]].name != release or
+            unit.nodes[top[3]].name != "hilen_main" or unit.line(top[4]) != `int main() { hilen_main(); return 0; }` {
+            return Err("unsupported heap program")
+        }
+        lines = unit.raw(top[3]).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        if lines.count != 11 or lines[0] != "static void hilen_main() \{" or lines.last! != "}" {
+            return Err("unsupported heap body")
+        }
+        start = groups(lines[1], ty + ` ([[:alnum:]_]+) = \(` + ty + `\)\{\.` + member + ` = ([0-9]+)\};`)?
+        if start.is_empty {
+            return Err("expected integer heap initializer")
+        }
+        item = start[1]
+        owner = groups(lines[2], `HHeap \*([[:alnum:]_]+) = h_heap\(&` + item + `, sizeof ` + item + `, alignof\(typeof\(` + item + `\)\)\);`)?
+        if owner.is_empty {
+            return Err("incorrect heap allocation")
+        }
+        link = groups(lines[3], `HHeap \*([[:alnum:]_]+) = ` + owner[1] + ";")?
+        if link.is_empty or lines[4] != "h_retain_weak({link[1]});" {
+            return Err("missing weak retain")
+        }
+        ptr = groups(lines[5], ty + ` \*([[:alnum:]_]+) = h_inside\(` + ty + ", " + link[1] + ", \"" + ty + `", true\);`)?
+        if ptr.is_empty {
+            return Err("incorrect weak access")
+        }
+        field = "{ptr[1]}->{member}"
+        add = groups(lines[6], field + ` = int64_add\(` + field + `, ([0-9]+)\);`)?
+        if add.is_empty or lines[7] != "hilen_print_int64_line(h_inside({ty}, {owner[1]}, \"{ty}\", false)->{member});" or
+            lines[8] != "{release}({owner[1]});" or lines[9] != "h_drop_weak({link[1]});" {
+            return Err("incorrect heap use or release")
+        }
+        lines[1] = "{ty} {item} = \{{start[2]}};"
+        lines[2] = lines[2].replace("typeof({item})", ty)
+        lines[7] = "{ty} *read_back = h_inside({ty}, {owner[1]}, \"{ty}\", false);\n    //@ assert read_back->{member} == {start[2]} + {add[1]};\n    hilen_print_int64_line(read_back->{member});"
+        code = tools.heap_source(unit.source, ty, member, lines.slice(1, 9).join("\n"))?
+        proof.records.append(tools.prove_function("hilen_main", "heap", code)?)
+        scan.tree(unit, top[0], "record fields")?
+        for i = 1..5 {
+            id = top[i]
+            node = unit.nodes[id].clone()
+            end = node.end.offset + node.end.size
+            if i == 1 {
+                if end >= unit.source.size or unit.source.byte(end) != ';' {
+                    return Err("missing heap type terminator")
+                }
+                end++
+            } else {
+                proof.functions.append(node.name.clone())
+            }
+            scan.span(unit.source, node.begin.offset, end)?
+            if i == 3 {
+                scan.leaf(unit, id, "heap client", ["h_heap" "h_retain_weak" "h_heap_place" "int64_add_at" "h_heap_place" "hilen_print_int64_line" release.clone() "h_drop_weak"])?
+            } else {
+                scan.tree(unit, id, "heap declaration")?
+            }
+        }
+        scan.finish(unit)?
+        proof.parameters.append("hilen_main")
+        state = State {}
+        state.put(owner[1].clone(), "heap", "o")?
+        state.act(owner[1], "u", "heap")?
+        state.put(link[1].clone(), "weak", "b")?
+        state.act(link[1], "r", "weak")?
+        state.act(link[1], "u", "weak")?
+        state.act(owner[1], "u", "heap")?
+        state.act(owner[1], "d", "heap")?
+        state.act(link[1], "d", "weak")?
+        function = "hilen_main"
+        finish(state, "fallthrough", Frame {})?
+        proof.coverage = scan.inventory.clone()
+        Ok(proof.clone())
+    }
+}

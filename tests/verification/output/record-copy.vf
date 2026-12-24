@@ -1,0 +1,26 @@
+#include <stdint.h>
+
+typedef struct @name@ {
+@layout@
+} @name@;
+
+//@ predicate original(uintptr_t token, int kind);
+//@ predicate duplicate(uintptr_t token, uintptr_t source, int kind);
+
+@helpers@
+
+CLONE_HEAD
+    /*@ requires *self |-> ?input &*& @inputs@; @*/
+    /*@ ensures *self |-> ?output &*& @inputs@ &*& @outputs@; @*/
+{
+    //@ open_points_to(self);
+CLONE_BODY
+    //@ close_points_to(self);
+}
+
+COPY_HEAD
+    //@ requires @source@;
+    //@ ensures @source@ &*& @result@;
+{
+COPY_BODY
+}
