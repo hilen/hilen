@@ -508,6 +508,47 @@ MATCH_FIELDS
 } SearchByte;
 
 /*@
+fixpoint bool bin_valid(int x) { return x >= 0; }
+
+fixpoint int bins(list<int> cs) {
+    switch (cs) {
+        case nil: return 0;
+        case cons(x, xs): return x + bins(xs);
+    }
+}
+
+lemma void append_empty_bin(list<int> cs)
+    requires forall(cs, bin_valid) == true;
+    ensures bins(append(cs, cons(0, nil))) == bins(cs) &*& forall(append(cs, cons(0, nil)), bin_valid) == true;
+{
+    switch (cs) {
+        case nil:
+        case cons(x, xs): append_empty_bin(xs);
+    }
+}
+
+lemma void bins_nonnegative(list<int> cs)
+    requires true;
+    ensures bins(cs) >= 0 || !forall(cs, bin_valid);
+{
+    switch (cs) {
+        case nil:
+        case cons(x, xs): bins_nonnegative(xs);
+    }
+}
+
+lemma void increase_bin(list<int> cs, int i)
+    requires 0 <= i &*& i < length(cs) &*& forall(cs, bin_valid) == true;
+    ensures 0 <= nth(i, cs) &*& nth(i, cs) <= bins(cs) &*& forall(update(i, nth(i, cs)+1, cs), bin_valid) == true &*& bins(update(i, nth(i, cs)+1, cs)) == bins(cs)+1;
+{
+    switch (cs) {
+        case nil:
+        case cons(x, xs):
+            bins_nonnegative(xs);
+            if (i > 0) increase_bin(xs, i-1);
+    }
+}
+
 predicate input_bytes(Array *a; void *p, int n, list<unsigned char> xs) =
     a == 0 ? p == 0 &*& n == 0 &*& xs == nil :
         a->data |-> p &*& a->count |-> n &*& 0 <= n &*& n <= INT64_MAX &*& uchars(p, n, xs);
@@ -586,15 +627,32 @@ after2 h_append(t17, &h_next, sizeof h_next); => { open chars((char *)&h_next, 1
     /*@ ensures [f]input_bytes(items, p, n, xs) &*& hilen_clones |-> (p == 0 ? c : c + 1) &*&
             hilen_live |-> k + (n == 0 ? 1 : 2) &*& result != 0 &*& malloc_block_Array(result) &*&
             result->owner |-> 0 &*& result->refs |-> 1 &*& array(result, 1, n, _, _); @*/
-before for (int64_t => assert array(t1, 1, n, ?cap, ?original);
-before for (int64_t => open array(t1, 1, n, cap, original);
-before for (int64_t => open growable(t1, 1, n, cap, original);
-before for (int64_t => assert t1->data |-> ?q;
-before for (int64_t => open storage(q, n, cap, original);
-before for (int64_t => if (cap == 0) { close chars(q, 0, nil); }
-before for (int64_t => chars_to_uchars(q);
-after h_i++) => invariant t1->data |-> q &*& t1->count |-> n &*& 1 <= h_i &*& uchars(q, n, _);
-after h_items[h_j - 1]) => invariant 0 <= h_j &*& h_j <= h_i &*& uchars(q, n, _);
+before { unsigned char *h_items => assert array(t1, 1, n, ?cap, ?original);
+before { unsigned char *h_items => open array(t1, 1, n, cap, original);
+before { unsigned char *h_items => open growable(t1, 1, n, cap, original);
+before { unsigned char *h_items => assert t1->data |-> ?q;
+before { unsigned char *h_items => open storage(q, n, cap, original);
+before { unsigned char *h_items => if (cap == 0) { close chars(q, 0, nil); }
+before { unsigned char *h_items => chars_to_uchars(q);
+before for (int h_b => close integers_(h_counts, 8, true, 0, nil);
+after h_b++) => invariant 0 <= h_b &*& h_b <= 256 &*& integers_(h_counts, 8, true, h_b, ?cs) &*& forall(cs, bin_valid) == true &*& bins(cs) == 0 &*& integers__(h_counts + h_b, 8, true, 256 - h_b, _);
+before h_counts[h_b] => open integers__(h_counts + h_b, 8, true, 256 - h_b, _);
+after h_counts[h_b] = 0; => { close integers_(h_counts + h_b + 1, 8, true, 0, nil); close integers_(h_counts + h_b, 8, true, 1, cons(0, nil)); integers__join(h_counts); append_empty_bin(cs); }
+before for (int64_t h_i = 0; h_i < t1 => open integers__(h_counts + 256, 8, true, 0, _);
+after h_i++) => invariant t1->count |-> n &*& 0 <= h_i &*& h_i <= n &*& uchars(q, n, ?data) &*& integers_(h_counts, 8, true, 256, ?cs) &*& length(cs) == 256 &*& forall(cs, bin_valid) == true &*& bins(cs) == h_i;
+before h_counts[h_key] => drop_n_plus_one(h_i, data);
+before h_counts[h_key] => uchars_split(q, h_i);
+before h_counts[h_key] => open uchars(q + h_i, n - h_i, _);
+before h_counts[h_key] => u_character_limits(q + h_i);
+before h_counts[h_key] => close uchars(q + h_i, n - h_i, _);
+before h_counts[h_key] => uchars_join(q);
+before h_counts[h_key] => increase_bin(cs, h_key);
+after h_k++) => invariant t1->count |-> n &*& 0 <= h_k &*& h_k <= 256 &*& 0 <= h_at &*& h_at <= n &*& uchars(q, n, _) &*& integers_(h_counts, 8, true, 256, ?cs) &*& length(cs) == 256 &*& forall(cs, bin_valid) == true &*& bins(drop(h_k, cs)) == n - h_at;
+before for (int64_t h_j => drop_n_plus_one(h_k, cs);
+before for (int64_t h_j => forall_drop(cs, bin_valid, h_k);
+before for (int64_t h_j => forall_drop(cs, bin_valid, h_k + 1);
+before for (int64_t h_j => bins_nonnegative(drop(h_k + 1, cs));
+after h_j++) => invariant 0 <= h_j &*& h_j <= nth(h_k, cs) &*& 0 <= h_at &*& h_at + nth(h_k, cs) - h_j + bins(drop(h_k + 1, cs)) == n &*& uchars(q, n, _) &*& integers_(h_counts, 8, true, 256, cs);
 before return t1 => uchars_to_chars(q);
 before return t1 => if (cap == 0) { open chars(q, 0, _); }
 before return t1 => close storage(q, n, cap, _);

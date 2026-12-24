@@ -71,4 +71,10 @@ relocate-last-index build_resize_walk /^Result_2 build_resize_walk(/,/^}/s/sizes
 relocate-own-free own_resize_walk /^Result_2 own_resize_walk(/,/^}/s/free((void \*)item);/(void)item;/
 relocate-own-twice own_resize_walk /^Result_2 own_resize_walk(/,/^}/s/free((void \*)item);/free((void *)item); Text_drop(original);/
 append-piece Text_add_assign s/Text_add_assign_bytes(text, piece.bytes, piece.length);/Text_add_assign_bytes(text, piece.bytes, 0);/
-append-field h_add s/Text_add_assign(dest, text.view);/Text_add_assign(dest, dest->view);/
+append-field h_add s/h_extend(dest, text.view.bytes, text.view.length);/h_extend(dest, dest->view.bytes, text.view.length);/
+extend-shared h_extend /static inline void h_extend(/,/^}/s/storage->refs == 1/storage->refs == 2/
+extend-overflow h_extend /static inline void h_extend(/,/^}/s/length < (uint64_t)storage/length <= (uint64_t)storage/
+word-stall Text_next_word /^HILEN_CALL bool Text_next_word(/,/^}/s/\*at = end;/*at = start;/
+line-overrun Text_next_line /^HILEN_CALL bool Text_next_line(/,/^}/s/end - start}/end - start + 1}/
+split-overrun Text_next_part /^HILEN_CALL bool Text_next_part(/,/^}/s/end + separator.length/end + separator.length + 1/
+search-overread hilen_find_byte /^static int64_t hilen_find_byte(/,/^}/s/(size_t)size)/(size_t)size + 1)/

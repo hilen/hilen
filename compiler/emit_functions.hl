@@ -1,7 +1,31 @@
 CEmitter {
     function_helpers {
+        copies = Set<I64>()
+        comparisons = Set<I64>()
         for id = 0..program.expressions.count {
-            if program.expressions[id].kind != SyntaxKind.Lambda {
+            kind = program.expressions[id].kind
+            if kind == SyntaxKind.MethodCall {
+                operation = program.expressions[id].target
+                if operation != ARRAY_ORDER and operation != ARRAY_READ {
+                    continue
+                }
+                if operation == ARRAY_READ and program.token(program.expressions[id].site).value != "sorted" {
+                    continue
+                }
+                ty = program.expressions[id].ty
+                if unused.contains(ty) {
+                    continue
+                }
+                element = program.types[ty].element
+                if owning.contains(element) and copies.insert(element) {
+                    sort_copy(element)
+                }
+                if operation == ARRAY_READ and element != BYTE_TYPE and comparisons.insert(element) {
+                    sort_comparison(element)
+                }
+                continue
+            }
+            if kind != SyntaxKind.Lambda {
                 continue
             }
             expr = program.expressions[id].clone()

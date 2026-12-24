@@ -1,8 +1,10 @@
 # Benchmarks
 
-Compare Hilen, C, C++, Rust, Go and C# on five tests from
-[The Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/).
-C# runs under .NET and as a native executable. Swift is optional.
+[run.py](run.py) compares 20 workloads in C, C++, Rust, Go, C# and Hilen.
+C# runs under .NET and as a native executable. The first five tests come
+from [The Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/).
+Only those five have optional Swift implementations. The other tests are
+five local adaptations and ten practical workloads.
 
 ## Run
 
@@ -21,14 +23,18 @@ Without Nix, build the compiler with `make driver` first. The default is
 `target/self-host/hl`. Set `HILEN_TEST_COMPILER` to select another executable.
 Use uv with Python 3.14 and install the compilers for the selected languages.
 Rust uses the toolchain in [rust-toolchain.toml](rust-toolchain.toml).
-C# uses .NET 10.
+C# uses .NET 10. The shared [extra programs](extra) for C, C++, Rust
+and Hilen need the PCRE2 headers and 8-bit library. Rust also uses Clang
+and `ar` for the [C interface](extra/patterns.c). The DNA inputs require
+Clang to build the [FASTA generator](fasta/fasta.c).
 
 Pass test names to select tests. Repeat `--language` to select languages.
-Use `--check` for small inputs or `--check-full` for small and official inputs
-without timing. A timed run checks small and timed outputs first. For large
-FASTA output, the fixture holds the SHA-256 digest.
+Use `--check` for small inputs or `--check-full` for small and full inputs
+without timing. A timed run checks small and timed outputs first. The runner compares
+digests for large FASTA output, Mandelbrot images, reverse complements
+and pi digits. The [extra fixtures](expected) cover all three sizes.
 
-The default uses official inputs. `--quick` uses the shorter inputs below.
+The default uses full inputs. `--quick` uses the shorter inputs below.
 Each round starts a fresh process for each program in shuffled order.
 Two warmup rounds precede ten measured rounds. Results include startup and
 exclude compilation. Timed output goes to `/dev/null`.
@@ -42,7 +48,7 @@ reads a saved run. Comparisons match the test, size and language.
 
 [compare.py](compare.py) builds the same source with both compilers and
 checks that the outputs match before timing. Use the same builder for both.
-The default includes the five tests and [ordinary workloads](programs).
+Its default set includes the first five tests and nine [ordinary workloads](programs).
 Use `--source` for one Hilen file or `--executables` for two existing programs.
 Program arguments come last. Programs run from the benchmarks folder.
 
@@ -55,22 +61,54 @@ A cross-language score compares these implementations. Algorithms differ.
 For example, Hilen and C use a lookup table in FASTA. To measure a compiler
 change separately from a rewrite, use the same source on both sides.
 
-## The tests
+## Inputs
 
-| test | workload | small | quick | official |
+| test | workload | small | quick | full |
 | --- | --- | --- | --- | --- |
 | binarytrees | heap allocation and release | 10 | 17 | 21 |
 | spectralnorm | floating point arrays | 100 | 1800 | 5500 |
 | nbody | floating point structures | 1000 | 2000000 | 50000000 |
 | fannkuchredux | integers in small arrays | 7 | 10 | 12 |
 | fasta | sequence generation and output | 1000 | 1000000 | 25000000 |
+| mandelbrot | square image width | 16 | 1024 | 2048 |
+| knucleotide | DNA substring counts | 1000 | 100000 | 500000 |
+| revcomp | reverse complement | 1000 | 1000000 | 5000000 |
+| pidigits | decimal digits of pi | 30 | 1500 | 5000 |
+| regexredux | DNA matches and replacements | 1000 | 100000 | 500000 |
+| strings | alternating text appends | 50 | 500000 | 2000000 |
+| words | words across 4093 possible keys | 100 | 300000 | 1000000 |
+| growth | integers appended to an array | 50 | 2000000 | 8000000 |
+| sorting | integers sorted | 50 | 20000 | 80000 |
+| graph | vertices visited in breadth-first order | 64 | 1000000 | 4000000 |
+| json | integers in a JSON array | 50 | 300000 | 1000000 |
+| matrix | square matrix width | 8 | 320 | 640 |
+| calls | recursive Fibonacci argument | 5 | 34 | 37 |
+| lifetime | batches of 128 heap objects | 5 | 10000 | 50000 |
+| empty | process startup | 0 | 0 | 0 |
 
 The site checks n-body with `ndiff -abserr 1.0e-8`, so `run.py` compares its
-output as numbers within $10^{-8}$. The other 4 tests must give the same bytes.
+output as numbers within $10^{-8}$. The other tests require matching bytes.
+
+The runner prepares DNA, word and JSON files before timing. Reading them
+is part of the measurement. DNA sizes are arguments to the FASTA generator.
+Each language shares one executable for the 14 new workloads with output.
+The [empty program](empty) has its own executable. The binary size and
+build time of a shared executable apply to the entire group.
+
+The DNA counting test reports raw counts in key order. Pi digits uses
+the same decimal algorithm in each language. Go and C# use their own
+regex engines. The JSON input has a fixed shape. Some versions parse
+only this shape, while others use general readers. Recursive Fibonacci
+depends heavily on how the native compiler simplifies recursion.
+
+The geometric mean gives equal weight to each test relative to C.
+Keep individual results visible. For a compiler change, use paired
+runs with the same source, inputs, tools and build options. See the
+[performance roadmap](../docs/roadmap/performance.md).
 
 ## The programs
 
-The table lists the source program numbers for C, C++, Swift and Go.
+For the first five tests, the table lists the source program numbers for C, C++, Swift and Go.
 The Rust and C# implementations live alongside the Hilen programs.
 
 | test          | C      | C++    | Swift | Go |
@@ -96,17 +134,3 @@ The programs from the site use the license in [LICENSE](LICENSE).
   calls that value `a`, so no local in it can be `a` or `b`.
 - Hilen prints a number in its shortest exact form. nbody and spectralnorm
   print 9 decimals with a small `fixed` function.
-
-## The other tests of the site
-
-- mandelbrot writes a binary image. Hilen has no function that writes a byte
-  above 127 to stdout, `letter(200)` gives 2 bytes of UTF-8. `import C <stdio.h> { putchar I32 -> I32 }`
-  writes raw bytes and works.
-- k-nucleotide and reverse-complement read stdin line by line. What they use
-  is in Hilen: `read_line`, dictionaries and `sorted_by`, and `putchar` for the
-  bytes of reverse-complement. They are not written yet, so no run proves it.
-- pidigits needs big integers. GMP through `import C` handles works, but GMP
-  is in `/opt/homebrew/lib`, where the linker does not look. It waits for the
-  roadmap entry on library folders.
-- regex-redux needs a regex engine. PCRE2 is on kotik, but its match places
-  are numbers in C memory that `import C` cannot read.

@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,7 +7,7 @@ from unittest import TestCase
 
 from compare import _order, _verify
 from report import report, summarize
-from run import TESTS, ScriptError, _same
+from run import DIGEST, EXTRA, TESTS, ScriptError, _expected, _same
 
 
 class CompareTests(TestCase):
@@ -34,15 +35,27 @@ class ValidationTests(TestCase):
         self.assertFalse(_same(test, b"nan", b"0"))
 
     def test_fixtures(self):
-        root = Path(__file__).parent
         for test in TESTS:
-            folder = root / test.name
-            for size in (test.size, test.quick):
-                path = folder / f"expected-{size}.txt"
-                self.assertGreater(path.stat().st_size, 0)
-            expected = (folder / "expected.txt").read_bytes()
-            if test.tolerance is None:
-                self.assertFalse(_same(test, expected + b"\n", expected))
+            for size in (test.check_size, test.quick, test.size):
+                expected = _expected(test, size)
+                if test.name == "empty":
+                    self.assertEqual(expected, b"")
+                else:
+                    self.assertTrue(expected)
+                if test.name in DIGEST:
+                    self.assertEqual(len(bytes.fromhex(expected.decode())), 32)
+                if test.tolerance is None:
+                    self.assertFalse(_same(test, expected + b"\n", expected))
+
+    def test_digits_include_integer_part(self):
+        digits = next(test for test in EXTRA if test.name == "pidigits")
+        first = b"3141592653\t:10\n5897932384\t:20\n6264338327\t:30\n"
+        self.assertEqual(_expected(digits, "30").decode().strip(), hashlib.sha256(first).hexdigest())
+
+    def test_shared_inputs(self):
+        growth = next(test for test in EXTRA if test.name == "growth")
+        data = next(test for test in EXTRA if test.name == "json")
+        self.assertEqual(_expected(growth, "50"), _expected(data, "50"))
 
 
 def _results(folder: Path, size: int, last: int):

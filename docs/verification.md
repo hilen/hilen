@@ -93,7 +93,8 @@ Use `checker headers driver` to check the expanded method names and
 
 - `verify-array` checks [runtime operations](../tests/verification/array.vf),
   [construction](../tests/verification/construction.vf) and selected
-  [array algorithms](../tests/verification/operations.vf). The [byte
+  [array algorithms](../tests/verification/operations.vf). The byte sort proof bounds the bucket index,
+  counter increments and output writes. The [byte
   client](../tests/verification/client.vf) checks any finite sequence
   of appends, inserts, removals, pops, reserves, shrinks, reads and
   appends from a slice. For the last operation the client copies the
@@ -125,6 +126,10 @@ Use `checker headers driver` to check the expanded method names and
 - `verify-text` checks [text storage](../tests/verification/text.vf),
   nested arrays, callbacks, selected ownership rewrites and the
   [release of shared buffers](../tests/verification/mixed.vf).
+  The text reader proofs check cursor progress and slice bounds for
+  words, lines and split fields. Byte searches limit pointer differences
+  to a signed 32-bit span. The append proof includes the one-byte path
+  for a uniquely owned buffer with spare space.
   The release proof counts each owner's references in the remaining
   slots and outside the array. Only the last reference frees the buffer.
   The shared-list client derives room for the reference increments from
@@ -146,8 +151,12 @@ Use `checker headers driver` to check the expanded method names and
 - `verify-output` checks generated programs and parts of the checker itself.
   The [cases](../tests/verification/output/checker/cases.hl) include
   byte pop, parent methods, nested loops, records with destructors,
-  callbacks, text copies and combinations of these operations. The
-  [record proof](../tests/verification/output/record.vf) checks copying
+  callbacks, text copies and combinations of these operations.
+  The [dictionary update proof](../tests/verification/output/map-put.vf)
+  distinguishes borrowed text keys from owned keys. An insertion needs
+  an owned key. Updating an existing entry leaves a borrowed key with
+  the caller and releases the previous value when required.
+  The [record proof](../tests/verification/output/record.vf) checks copying
   and releasing the record in `examples/memory/clone_drop.hl`. It counts
   the clone and drop calls and assumes the two print hooks only read
   the text. The [nested byte copy](../tests/verification/output/byte-rows.vf) checks

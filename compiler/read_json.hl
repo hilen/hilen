@@ -29,11 +29,11 @@ CEmitter {
             element = type_name(inner)
             source += "    if (!j_take(j, '[')) return j_expected(j, \"an array\");\n"
             source += "    Array *a = *out = h_array();\n    if (j_take(j, ']')) return true;\n"
-            source += "    size_t path = j->path.size;\n    for (;;) \{\n        j_index(j, a->count);\n"
+            source += "    int64_t path = j->path.count;\n    for (;;) \{\n        j_index(j, a->count);\n"
             source += "        {element} next = \{0};\n        h_append(a, &next, sizeof next);\n"
             source += "        if (!j_read{inner}(j, &(({element}*)a->data)[a->count - 1])) return false;\n"
             source += "        j_space(j);\n        if (j_peek(j) != ']' && j_peek(j) != ',') return j_expected(j, \"\\140,\\140 or \\140]\\140\");\n"
-            source += "        j->path.size = path;\n        if (j_take(j, ']')) return true;\n        j_take(j, ',');\n    }\n"
+            source += "        j->path.count = path;\n        if (j_take(j, ']')) return true;\n        j_take(j, ',');\n    }\n"
         } else if item.key >= 0 {
             read_json_dict(ty, item)
         } else if not item.variants.is_empty {
@@ -48,7 +48,7 @@ CEmitter {
     }
 
     read_json_struct(owner: I64, item: ProgramType) -> Result {
-        source += "    size_t opened = j->at, path = j->path.size;\n    if (!j_take(j, '\{')) return j_expected(j, \"an object\");\n"
+        source += "    size_t opened = j->at;\n    int64_t path = j->path.count;\n    if (!j_take(j, '\{')) return j_expected(j, \"an object\");\n"
         for field in item.fields {
             inner = program.locals[field].ty
             source += "    bool seen{field} = false;\n"
@@ -69,7 +69,7 @@ CEmitter {
             source += "            if (!j_read{inner}(j, &out->{field_path(owner, field)})) return false;\n            seen{field} = true;\n        } else "
         }
         source += "        \{ h_drop_text(key); if (!j_skip(j, 0)) return false; }\n"
-        source += "        j->path.size = path;\n        j_space(j);\n        if (j_take(j, '}')) break;\n"
+        source += "        j->path.count = path;\n        j_space(j);\n        if (j_take(j, '}')) break;\n"
         source += "        if (!j_take(j, ',')) return j_expected(j, \"\\140,\\140 or \\140}\\140\");\n    }\n"
         for field in item.fields {
             slot = program.locals[field].clone()
@@ -120,7 +120,7 @@ CEmitter {
         } else {
             "out->tag"
         }
-        source += "    bool object = j_take(j, '\{');\n    size_t opened = j->at, path = j->path.size;\n"
+        source += "    bool object = j_take(j, '\{');\n    size_t opened = j->at;\n    int64_t path = j->path.count;\n"
         source += "    Text key = \{0};\n    if (!j_string(j, &key)) \{ h_drop_text(key); return false; }\n"
         for i = 0..item.variants.count {
             name = item.variants[i]
@@ -130,7 +130,7 @@ CEmitter {
             if not empty {
                 fields = item.payloads[i]
                 source += "        j_space(j);\n        if (!j_take(j, ':')) return j_expected(j, \"\\140:\\140\");\n"
-                source += "        j_field(j, \"{name}\");\n        size_t part = j->path.size;\n"
+                source += "        j_field(j, \"{name}\");\n        int64_t part = j->path.count;\n"
                 if fields.count > 1 {
                     source += "        if (!j_take(j, '[')) return j_expected(j, \"an array of {fields.count} values\");\n"
                 }
@@ -140,14 +140,14 @@ CEmitter {
                         source += "        if (!j_take(j, ',')) return j_expected(j, \"\\140,\\140\");\n"
                     }
                     if fields.count > 1 {
-                        source += "        j->path.size = part;\n        j_index(j, {k});\n"
+                        source += "        j->path.count = part;\n        j_index(j, {k});\n"
                     }
                     source += "        if (!j_read{program.locals[field].ty}(j, &out->f{field})) return false;\n        j_space(j);\n"
                 }
                 if fields.count > 1 {
                     source += "        if (!j_take(j, ']')) return j_expected(j, \"\\140]\\140 behind {fields.count} values\");\n"
                 }
-                source += "        j->path.size = path;\n        if (!j_take(j, '}')) return j_expected(j, \"\\140}\\140\");\n"
+                source += "        j->path.count = path;\n        if (!j_take(j, '}')) return j_expected(j, \"\\140}\\140\");\n"
             }
             source += "        return true;\n    }\n"
         }

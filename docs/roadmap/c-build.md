@@ -25,4 +25,4 @@ version. Use `"*"` to accept any installed version.
 - [ ] Verify cache reuse after an app edit. Replace one header, library
   or build flag and check that only affected outputs change. Test the
   [graphics package fixtures](../../tests/sources/graphics) and the
-  [GMP benchmark](../../benchmarks/README.md) with no global include path.
+  [regex benchmark](../../benchmarks/extra/patterns.h) with no global include path.

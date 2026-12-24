@@ -1,5 +1,6 @@
 ProgramOwnership {
     matched: [I64: I64] = [:]
+    text_loops: [I64: I64] = [:]
     takes: [I64]
     changes: [I64]
     loans: [I64]
@@ -881,6 +882,15 @@ LifetimeCheck {
         Ok(join.falls)
     }
 
+    text_iteration(p: TypedProgram, step: ProgramStmt) -> Bool {
+        input = p.expressions[step.args[0]]
+        if input.kind != SyntaxKind.Call or input.target != SYSTEM_CALL or input.args.is_empty or p.expressions[input.args[0]].ty != TEXT_TYPE {
+            return false
+        }
+        name = p.token(input.site).value
+        name == "words" or name == "lines" or name == "split" or name == "bytes"
+    }
+
     iteration(p: TypedProgram, step: ProgramStmt, inner: LoopLife) -> Result {
         if step.kind != SyntaxKind.WhileLoop {
             inner.before = moved.clone()
@@ -905,7 +915,13 @@ LifetimeCheck {
             }
             active.append(step.iterator)
             inner.floor = active.count
-            if plan.owning[p.locals[step.local].ty] {
+            stream = text_iteration(p, step)
+            if stream {
+                info.text_loops[step.iterator] = step.args[0]
+            }
+            if stream and mode == AccessMode.Read {
+                info.borrowed.append(step.local)
+            } else if plan.owning[p.locals[step.local].ty] {
                 active.append(step.local)
             }
         }

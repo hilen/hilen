@@ -52,7 +52,7 @@ CEmitter {
             source += "{line}    HJson {name} = \{.pretty = {pretty}, .file = __FILE__, .line = __LINE__};\n"
             source += "    j_write{root}(&{name}, t{arg});\n    Text t{id} = {name}.out;\n"
         }
-        source += "    {helper("drop", TEXT_TYPE)}({name}.path);\n"
+        source += "    Array_free_storage(&{name}.path);\n"
         Ok
     }
 
@@ -85,9 +85,9 @@ CEmitter {
             inner = program.locals[field].ty
             source += "    if ({case_selector(ty, "v")} == {case_name(ty, 1)}) j_put(j, \"null\"); else j_write{inner}(j, v.f{field});\n"
         } else if item.element >= 0 {
-            source += "    bool first = true;\n    size_t path = j->path.size;\n    j_open(j, \"[\");\n"
+            source += "    bool first = true;\n    int64_t path = j->path.count;\n    j_open(j, \"[\");\n"
             source += "    for (int64_t i = 0; i < v->count; i++) \{\n        j_item(j, &first);\n        j_index(j, i);\n"
-            source += "        j_write{item.element}(j, (({type_name(item.element)}*)v->data)[i]);\n        j->path.size = path;\n    }\n    j_close(j, \"]\", first);\n"
+            source += "        j_write{item.element}(j, (({type_name(item.element)}*)v->data)[i]);\n        j->path.count = path;\n    }\n    j_close(j, \"]\", first);\n"
         } else if item.key >= 0 {
             source += "    bool first = true;\n    j_open(j, \"\{\");\n    {pair_name(ty)} *items = v->data;\n"
             source += "    for (int64_t i = 0; i < v->count; i++) \{\n        j_item(j, &first);\n"
@@ -103,7 +103,7 @@ CEmitter {
         } else if not item.variants.is_empty {
             write_json_cases(ty, item)
         } else {
-            source += "    bool first = true;\n    size_t path = j->path.size;\n    j_open(j, \"\{\");\n"
+            source += "    bool first = true;\n    int64_t path = j->path.count;\n    j_open(j, \"\{\");\n"
             for field in item.fields {
                 local = program.locals[field].clone()
                 inner = local.ty
@@ -113,7 +113,7 @@ CEmitter {
                     source += "    if ({case_selector(inner, "v.{path}")} == {case_name(inner, 0)}) \{\n"
                 }
                 source += "    j_item(j, &first);\n    j_key(j, \"{local.name}\");\n    j_field(j, \"{local.name}\");\n"
-                source += "    j_write{inner}(j, v.{path});\n    j->path.size = path;\n"
+                source += "    j_write{inner}(j, v.{path});\n    j->path.count = path;\n"
                 if optional {
                     source += "    }\n"
                 }

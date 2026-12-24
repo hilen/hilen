@@ -751,10 +751,10 @@ Trial {
         reject(record, "h_copy_Note(note)", "note", "unbalanced note")?
         reject("examples/memory/move_borrow", "i < value->count", "i <= value->count", "Verifying function 'h_print_I64_list'")?
         reject("examples/memory/move_borrow", "h_print_I64_list(H_OUT, moved);", "h_print_I64_list(H_OUT, numbers);", "unbalanced numbers")?
-        reject("operations", "h_items[h_j] = h_next;", "h_items[h_j - 1] = h_next;", "Verifying function 'ordered'")?
+        reject("operations", "h_items[h_at] =", "h_items[h_at - 1] =", "Verifying function 'ordered'")?
         reject("operations", "h_i] == t5", "h_i - 1] == t5", "Verifying function 'includes'")?
         reject("operations", "h_drop_list(t21);", "", "unbalanced t21")?
-        reject("output/selection", "h_items[h_j] = h_next;", "h_items[h_j - 1] = h_next;", "Verifying function 'ordered'")?
+        reject("output/selection", "h_items[h_at] =", "h_items[h_at - 1] =", "Verifying function 'ordered'")?
         reject("output/search", "t2.f4 = at2;", "t2.f4 = -1;", "Verifying function 'position'")?
         reject("owned", "next = h_copy_U8_list(next);", "", "unsupported byte copy")?
         reject("owned", "h_drop_U8_list_list(copy);", "", "unbalanced copy")?
@@ -1377,11 +1377,17 @@ Trial {
                 h_append(map, &pair, sizeof pair);
             }
         }`
-        program = pair.update("\n{update}\n")?
+        program = pair.update("\n{update}\n", false)?
         put = tools.prove_function("h_put_Text_Text_map", "map-put", program)?
         reject_proof("map-put", put.clone(), "dispose_key(pair.key);", "(void)pair;", "error:")?
         reject_proof("map-put", put.clone(), "dispose_value(old->value);", "(void)old;", "error:")?
         reject_proof("map-put", put, "old->value = pair.value;", "old->value = pair.key;", "error:")?
+        copied = update.replace("h_put_Text", "h_put_copy_Text").replace("        h_drop_text(pair.key);\n", "")
+        copied = copied.replace("        h_append(", "        pair.key = h_copy_text(pair.key);\n        h_append(")
+        borrowed = pair.update("\n{copied}\n", true)?
+        inserted = tools.prove_function("h_put_copy_Text_Text_map", "map-put", borrowed)?
+        reject_proof("map-put", inserted.clone(), "pair.key = h_copy_text(pair.key);", "(void)pair;", "error:")?
+        reject_proof("map-put", inserted, "dispose_value(old->value);", "(void)old;", "error:")?
         Ok
     }
 }

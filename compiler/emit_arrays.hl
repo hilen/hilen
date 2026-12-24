@@ -228,6 +228,14 @@ CEmitter {
 
     cleanup(locals: [I64]) {
         for local in locals {
+            if program.ownership.text_loops.contains(local) {
+                input = program.ownership.text_loops[local]
+                if program.expressions[input].args.count == 2 {
+                    source += "    h_drop_text(h_separator{local});\n"
+                }
+                source += "    h_drop_text(v{local});\n"
+                continue
+            }
             heap = heap_loops.get(local).value_or(NO_INDEX)
             if heap >= 0 {
                 source += "    heap{heap}->readers--;\n"

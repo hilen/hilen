@@ -33,6 +33,13 @@ typedef struct HFunction {
     void (*invoke)(HClosure *, void **, void *);
 } HFunction;
 
+[[maybe_unused]] static HILEN_CALL int32_t h_less_by(const void *context, const void *left, const void *right) {
+    const HFunction *fn = context;
+    bool before = false;
+    fn->invoke(fn->state, (void *[]){(void *)left, (void *)right}, &before);
+    return before;
+}
+
 typedef struct HGuard {
     int64_t id;
     _Atomic size_t refs;
@@ -82,10 +89,11 @@ static inline Text h_copy_text(Text value) {
 
 static inline void h_extend(Text *dest, const char *bytes, int64_t size) {
     HStorage *storage = dest->owner;
-    if (size == 1 && storage && dest->bytes == storage->bytes &&
-        (uint64_t)dest->size < storage->capacity && dest->size < INT64_MAX && storage->refs == 1) {
-        storage->bytes[dest->size] = bytes[0];
-        storage->bytes[++dest->size] = 0;
+    if (size == 1 && storage && storage->refs == 1 && dest->bytes == storage->bytes &&
+        (uint64_t)dest->size < storage->capacity && dest->size < INT64_MAX) {
+        __builtin_memmove(storage->bytes + dest->size, bytes, 1);
+        dest->size++;
+        storage->bytes[dest->size] = 0;
         return;
     }
     Text_add_assign_bytes(dest, bytes, size);
@@ -512,6 +520,12 @@ static inline void *h_find_pair(Array *map, const void *key, size_t width, size_
     return NULL;
 }
 
+static inline uint64_t h_hash_bits(uint64_t bits) {
+    bits = (bits ^ bits >> 30) * 0xbf58476d1ce4e5b9u;
+    bits = (bits ^ bits >> 27) * 0x94d049bb133111ebu;
+    return bits ^ bits >> 31;
+}
+
 [[maybe_unused]] static uint64_t h_hash_text(const void *key) {
     const Text *text = key;
     uint64_t hash = 0x9e3779b97f4a7c15u ^ text->size;
@@ -523,20 +537,13 @@ static inline void *h_find_pair(Array *map, const void *key, size_t width, size_
         hash ^= hash >> 29;
     }
     for (; i < text->size; i++) hash = (hash ^ (unsigned char)text->bytes[i]) * 0x100000001b3u;
-    hash ^= hash >> 32;
-    return hash;
+    return h_hash_bits(hash);
 }
 
 [[maybe_unused]] static bool h_same_text(const void *key, const void *other) {
     const Text *one = key;
     const Text *two = other;
     return one->size == two->size && (!one->size || !__builtin_memcmp(one->bytes, two->bytes, one->size));
-}
-
-static inline uint64_t h_hash_bits(uint64_t bits) {
-    bits = (bits ^ bits >> 30) * 0xbf58476d1ce4e5b9u;
-    bits = (bits ^ bits >> 27) * 0x94d049bb133111ebu;
-    return bits ^ bits >> 31;
 }
 
 [[maybe_unused]] static Text h_letter_at(int64_t code, const char *file, int line) {
@@ -572,7 +579,7 @@ static inline void h_refuse_null_at(const void *address, const char *function, c
 typedef struct HJson {
     Text input;
     Text error;
-    Text path;
+    Array path;
     Text out;
     size_t at;
     unsigned depth;
@@ -640,16 +647,31 @@ static inline void j_put(HJson *j, const char *s) {
     j_put(j, "\"");
 }
 
+typedef struct HJsonStep {
+    const char *field;
+    int64_t index;
+} HJsonStep;
+
 [[maybe_unused]] static void j_field(HJson *j, const char *name) {
-    if (j->path.size) h_extend(&j->path, ".", 1);
-    h_extend(&j->path, name, __builtin_strlen(name));
+    h_push(HJsonStep, &j->path, {.field = name});
 }
 
 [[maybe_unused]] static void j_index(HJson *j, int64_t i) {
-    HWriter path = {.text = &j->path};
-    h_char('[', path);
-    h_whole(path, (unsigned __int128)(__int128)i, i < 0);
-    h_char(']', path);
+    h_push(HJsonStep, &j->path, {.index = i});
+}
+
+static void j_write_path(const HJson *j, HWriter out) {
+    const HJsonStep *steps = j->path.data;
+    for (int64_t i = 0; i < j->path.count; i++) {
+        if (steps[i].field) {
+            if (i) h_char('.', out);
+            h_string(steps[i].field, out);
+        } else {
+            h_char('[', out);
+            h_whole(out, steps[i].index, false);
+            h_char(']', out);
+        }
+    }
 }
 
 [[maybe_unused]] static void j_real_error(HJson *j, double number) {
@@ -657,9 +679,9 @@ static inline void j_put(HJson *j, const char *s) {
     HWriter out = {.text = &why};
     h_string("json cannot write ", out);
     h_string(number != number ? "nan" : number > 0 ? "inf" : "-inf", out);
-    if (j->path.size) {
+    if (j->path.count) {
         h_string(", at ", out);
-        h_bytes(j->path.bytes, j->path.size, out);
+        j_write_path(j, out);
     }
     h_stop(j->file, j->line, "%s", why.bytes, 0, 0, 0);
 }
@@ -674,8 +696,8 @@ static inline void j_put(HJson *j, const char *s) {
         else if ((c & 192) != 128) ++col;
     }
     HWriter error = {.text = &j->error};
-    if (j->path.size) {
-        h_bytes(j->path.bytes, j->path.size, error);
+    if (j->path.count) {
+        j_write_path(j, error);
         h_string(" at ", error);
     }
     h_whole(error, line, false);
@@ -703,7 +725,11 @@ static inline unsigned char j_peek(HJson *j) {
 }
 
 static inline void j_space(HJson *j) {
-    while (j_peek(j) && __builtin_strchr(" \t\r\n", j_peek(j))) ++j->at;
+    while (j->at < j->input.size) {
+        unsigned char c = j->input.bytes[j->at];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') break;
+        ++j->at;
+    }
 }
 
 [[maybe_unused]] static bool j_take(HJson *j, unsigned char c) {
@@ -785,9 +811,20 @@ static inline bool j_digit(HJson *j) {
     bool negative = j_peek(j) == '-';
     if (negative) ++j->at;
     if (!j_digit(j)) return j_expected(j, "a number");
+    uint64_t prefix = 0;
     size_t digits = j->at;
-    if (j_peek(j) == '0') ++j->at;
-    else while (j_digit(j)) ++j->at;
+    if (j_peek(j) == '0') {
+        ++j->at;
+    } else if (whole) {
+        // Every sequence of up to 19 decimal digits fits in uint64_t.
+        do {
+            prefix = prefix * 10 + (j->input.bytes[j->at++] - '0');
+        } while (j->at - digits < 19 && j_digit(j));
+    }
+    size_t rest = j->at;
+    if (rest == digits || rest - digits == 19) {
+        while (j_digit(j)) ++j->at;
+    }
     bool fraction = false;
     if (j_peek(j) == '.') {
         fraction = true; ++j->at;
@@ -814,7 +851,8 @@ static inline bool j_digit(HJson *j) {
         if (__builtin_fabs(number) >= 0x1p127) goto overflow;
         hl_wide_from_real(__builtin_fabs(number), &size);
     } else {
-        for (size_t i = digits; i < j->at; ++i) {
+        size = prefix;
+        for (size_t i = rest; i < j->at; ++i) {
             unsigned digit = j->input.bytes[i] - '0';
             if (__builtin_mul_overflow(size, 10, &size) ||
                 __builtin_add_overflow(size, digit, &size)) goto overflow;

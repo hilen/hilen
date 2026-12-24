@@ -21,6 +21,6 @@ and permission prompts separate from automated browser tests.
 - [Rendering design](gpu.md) Keep the native and browser implementations on the same interface.
 - [Windows, iOS and Android](platforms.md) Verify physical devices, signing and platform services.
 - [`import C`](import-c.md) Verify callback lifetimes, Wayland server bindings and Linux desktop libraries.
-- [Performance](performance.md) Profile the benchmark where Hilen trails most.
+- [Performance](performance.md) Measure text lookups, byte output, array growth and compiler speed on unchanged programs.
 - [Array safety](array-safety.md) Prove direct reads after resize and check the whole driver, including tagged unions and native calls.
 - [macOS linking](../../compiler/macho.hl) Use the generated symbol list in the standalone linker. Fall back to the system list if an object cannot be read.

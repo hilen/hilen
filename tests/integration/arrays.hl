@@ -357,3 +357,47 @@ test grouped_array_construction_keeps_values_and_call_order {
     code = generated_c(source)
     expect(code.contains(`h_list(Text, h_text("a, b"), h_text("c"), h_text("a, b"));`))
 }
+
+test stable_sort_preserves_equal_items_and_source {
+    source = `Row { rank: I64 name: Text }
+
+    main {
+        rows: [Row] = []
+        for i = 0..101 {
+            rows.append(Row { rank: i % 3 name: "row{i}" })
+        }
+        result = rows.sorted_by(a.rank < b.rank)
+        rows[0].name = "changed"
+        print(result[0].name)
+        print(result[33].name)
+        print(result[34].name)
+        print(rows[1].name)
+        print([5 2 4 1 3].sorted)
+    }
+    `
+    freed(source.clone(), `row0
+    row99
+    row1
+    row1
+    [1 2 3 4 5]
+    `)
+    code = generated_c(source)
+    expect(code.contains("Array_sorted("))
+    expect(code.contains("Array_sorted_by("))
+}
+
+test byte_sort_keeps_the_input_and_repeated_values {
+    freed(`main {
+        data: [U8] = [255 1 0 128 255 0 128]
+        print(data.sorted)
+        print(data)
+        print(data.sorted_by(a > b))
+        empty: [U8] = []
+        print(empty.sorted)
+    }
+    `, `[0 0 1 128 128 255 255]
+    [255 1 0 128 255 0 128]
+    [255 255 128 128 1 0 0]
+    []
+    `)
+}

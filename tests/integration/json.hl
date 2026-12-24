@@ -159,7 +159,13 @@ test a_whole_number_is_read_only_when_it_is_whole_and_fits {
         print(from_json<U8>("-1"))
         print(from_json<I8>("-128"))
         print(from_json<I8>("128"))
+        print(from_json<I64>("-9223372036854775808"))
+        print(from_json<I64>("9223372036854775808"))
         print(from_json<U64>("18446744073709551615"))
+        print(from_json<U64>("18446744073709551616"))
+        print(from_json<U128>("9999999999999999999"))
+        print(from_json<U128>("10000000000000000000"))
+        print(from_json<I64>("01"))
         print(from_json<U128>("340282366920938463463374607431768211456"))
         print(from_json<I128>("-170141183460469231731687303715884105728"))
         print(from_json<I64>("1e3"))
@@ -173,7 +179,13 @@ test a_whole_number_is_read_only_when_it_is_whole_and_fits {
     Err("1:1: expected a number that fits in U8, found -1")
     Ok(-128)
     Err("1:1: expected a number that fits in I8, found 128")
+    Ok(-9223372036854775808)
+    Err("1:1: expected a number that fits in I64, found 9223372036854775808")
     Ok(18446744073709551615)
+    Err("1:1: expected a number that fits in U64, found 18446744073709551616")
+    Ok(9999999999999999999)
+    Ok(10000000000000000000)
+    Err("1:2: expected the end of the text, found \"1\"")
     Err("1:1: expected a number that fits in U128, found 340282366920938463463374607431768211456")
     Ok(-170141183460469231731687303715884105728)
     Ok(1000)
@@ -341,5 +353,13 @@ test json_stops_at_a_number_it_cannot_write {
     }
     `, `{"x":1,"y":2}
     `, `main.hl:29: json cannot write inf, at [0].y
+    `)
+}
+
+test json_error_path_grows_and_unwinds {
+    freed(`main {
+        print(from_json<[[[[[I64]]]]]>("[[[[[1,2]]]],[[[[3,x]]]]]"))
+    }
+    `, `Err("[1][0][0][0][1] at 1:20: expected a number, found \"x\"")
     `)
 }

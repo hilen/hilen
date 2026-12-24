@@ -691,7 +691,8 @@ test a_part_that_is_only_read_is_a_view {
     expect(c.contains(`h_trim(line)`))
     expect(c.contains(`h_Text_part_view(line, 2, 2)`))
     expect(c.contains(`h_share_texts(Text_split_views(h_view(line), h_view(h_text(" "))), line)`))
-    expect(c.contains(`h_share_texts(Text_words_views(h_view(line)), line)`))
+    expect(c.contains("Text_next_word("))
+    expect(not c.contains("Text_words_views("))
     expect(not c.contains(`h_import_text`))
 }
 
@@ -783,4 +784,100 @@ test the_first_value_of_a_text_drops_nothing {
     expect(c.contains(`Text message = h_join(text, h_text(" world!"));`))
     expect(c.split(`h_drop_text(message);`).count - 1 == 2)
     expect(not c.contains(`message = (Text){0};`))
+}
+
+test text_search_respects_slice_boundaries {
+    freed(`main {
+        text = "aabaaba!tail"
+        part = text.part(0, 6)
+        print(part.split("aba"))
+        print(part.contains("a!"))
+        print(part.replace("aba", "x"))
+        print("αββα".split("β"))
+        print(("a" + letter(13) + "\n\nb" + letter(13)).lines)
+        print("aZ-09".uppercase)
+        print("aZ-09".lowercase)
+        print("Straße".uppercase)
+    }
+    `, `["a" "" ""]
+    false
+    axx
+    ["α" "" "α"]
+    ["a" "" "b"]
+    AZ-09
+    az-09
+    STRASSE
+    `)
+}
+
+test direct_text_loops_keep_inputs_alive {
+    source = `take_first(line: Text) -> Text {
+        for word in line.words {
+            if word == "skip" {
+                continue
+            }
+            return word
+        }
+        ""
+    }
+
+    stop(word: Text) -> Result {
+        if word == "end" {
+            return Err("end")
+        }
+        Ok
+    }
+
+    scan(text: Text, separator: Text) -> Result {
+        for line in text.clone().lines {
+            for word in line.split(separator.clone()) {
+                stop(word)?
+                print("[{word}]")
+            }
+        }
+        Ok
+    }
+
+    main {
+        print(take_first("skip early return".clone()))
+        print(scan("a::::b::\nend::c", "::"))
+        for ch in "é🍐".split("") {
+            print(ch)
+        }
+        for word in "".split(",") {
+            print(word.size)
+        }
+        for byte in "abc".clone().bytes {
+            if byte == 'b' {
+                break
+            }
+            print(byte)
+        }
+        text = "one two".clone()
+        for word in text.words {
+            text += "!"
+            print(word)
+        }
+        print(text)
+    }
+    `
+    freed(source.clone(), `early
+    [a]
+    []
+    [b]
+    []
+    Err("end")
+    é
+    🍐
+    0
+    97
+    one
+    two
+    one two!!
+    `)
+    code = generated_c(source)
+    expect(code.contains("Text_next_part("))
+    expect(code.contains("Text_next_line("))
+    expect(not code.contains("Text_words_views("))
+    expect(not code.contains("Text_bytes("))
 }

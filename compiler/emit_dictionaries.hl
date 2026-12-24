@@ -82,15 +82,10 @@ CEmitter {
             source += "static inline {find} \{\n"
             source += "    return h_find_pair(map, &key, sizeof({pair}), sizeof key, {helper("hash", key)}, {same});\n}\n\n"
         }
-        source += "static void {helper("put", ty)}(Array *map, {pair} pair) \{\n"
-        source += "    {pair} *old = {helper("find", ty)}(map, pair.key);\n    if (old) \{\n"
-        if owning.contains(key) {
-            source += "        {helper("drop", key)}(pair.key);\n"
+        dictionary_put(ty, false)
+        if key == TEXT_TYPE {
+            dictionary_put(ty, true)
         }
-        if owning.contains(mapped) {
-            source += "        {helper("drop", mapped)}(old->value);\n"
-        }
-        source += "        old->value = pair.value;\n    } else \{\n        h_append(map, &pair, sizeof pair);\n    }\n}\n\n"
         source += "static Array *{helper("keys", ty)}(Array *map) \{\n"
         source += "    Array *keys = h_array();\n    {pair} *pairs = map->data;\n"
         source += "    for (int64_t i = 0; i < map->count; i++) \{\n"
@@ -98,6 +93,46 @@ CEmitter {
             source += "        {helper("retain", key)}(pairs[i].key);\n"
         }
         source += "        h_append(keys, &pairs[i].key, sizeof pairs[i].key);\n    }\n    return keys;\n}\n\n"
+    }
+
+    dictionary_put(ty: I64, borrow: Bool) {
+        key = program.types[ty].key
+        mapped = program.types[ty].mapped
+        pair = pair_name(ty)
+        action = if borrow {
+            "put_copy"
+        } else {
+            "put"
+        }
+        source += "static void {helper(action, ty)}(Array *map, {pair} pair) \{\n"
+        source += "    {pair} *old = {helper("find", ty)}(map, pair.key);\n    if (old) \{\n"
+        if not borrow and owning.contains(key) {
+            source += "        {helper("drop", key)}(pair.key);\n"
+        }
+        if owning.contains(mapped) {
+            source += "        {helper("drop", mapped)}(old->value);\n"
+        }
+        source += "        old->value = pair.value;\n    } else \{\n"
+        if borrow {
+            source += "        pair.key = h_copy_text(pair.key);\n"
+        }
+        source += "        h_append(map, &pair, sizeof pair);\n    }\n}\n\n"
+    }
+
+    assign_pair(ty: I64, base: Text, key: I64, item: I64, line: Text) -> Result {
+        expr = program.expressions[key]
+        if expr.ty == TEXT_TYPE and expr.kind == SyntaxKind.MethodCall and expr.target == -11 {
+            input = expr.args[0]
+            value(input)?
+            source += line
+            source += "    {helper("put_copy", ty)}({base}, ({pair_name(ty)})\{.key = t{input}, .value = t{item}});\n"
+            release(input)
+        } else {
+            value(key)?
+            source += line
+            put(ty, base, key, item)
+        }
+        Ok
     }
 
     dictionary_print(ty: I64) {

@@ -125,13 +125,7 @@ CEmitter {
         f = "t{callback}"
         source += line
         if expr.target == ARRAY_ORDER {
-            source += "    Array *t{id} = {helper("copy", ty)}({base});\n"
-            source += "    for (int64_t h_i = 1; h_i < t{id}->count; h_i++) \{\n"
-            source += "        {item} *h_items = t{id}->data;\n        {item} h_next = h_items[h_i];\n"
-            source += "        int64_t h_j = h_i;\n        while (h_j > 0) \{\n            bool h_before = false;\n"
-            source += "            {f}.invoke({f}.state, (void*[])\{&h_next, &h_items[h_j - 1]}, &h_before);\n"
-            source += "            if (!h_before) break;\n            h_items[h_j] = h_items[h_j - 1];\n            h_j--;\n        }\n"
-            source += "        h_items[h_j] = h_next;\n    }\n"
+            sorted_array(id, element, base, f)
         } else {
             find = expr.target == ARRAY_PREDICATE
             if find {

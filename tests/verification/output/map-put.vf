@@ -26,12 +26,12 @@ predicate stored(Array *map, int count, uintptr_t key, uintptr_t value) =
 
 void h_append(Array *map, @pair@ *item, size_t width);
     /*@ requires table(map, ?n) &*& width == sizeof(@pair@) &*& item->key |-> ?key &*&
-        item->value |-> ?value &*& @search_key@ &*& @value_right@; @*/
+        item->value |-> ?value &*& @append_key@ &*& @value_right@; @*/
     /*@ ensures item->key |-> key &*& item->value |-> value &*& stored(map, n + 1, key, value); @*/
 
 @signature@
     //@ requires table(map, ?count) &*& @key_input@ &*& @value_input@;
-    //@ ensures stored(map, ?n, pair.key, pair.value) &*& (n == count || n == count + 1);
+    //@ ensures @kept_key@ &*& stored(map, ?n, pair.key, pair.value) &*& (n == count || n == count + 1);
 {
 @body@
 }

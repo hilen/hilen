@@ -10,7 +10,8 @@ overwritten-prefix Array_add s/list.data + left, second->data/list.data, second-
 bad-reverse Array_reversed s/list->count - 1 - at, (size_t)type->size/list->count - at, (size_t)type->size/
 long-search Array_find s/at < list->count; at++)/at <= list->count; at++)/
 skipped-element hilen_merge_sort s/right++;/right += 2;/
-bad-insertion ordered s/h_items\[h_j\] = h_next;/h_items[h_j + 1] = h_next;/
+bad-bucket-write ordered s/h_items\[h_at\] =/h_items[h_at + 1] =/
+bad-bucket-index ordered s/h_counts\[h_key\]++;/h_counts[h_key + 1]++;/
 empty-list-copy h_list_of /^static Array \*h_list_of(/,/^}/s/items, count \* width);/items, 0);/
 lost-list-count h_list_of /^static Array \*h_list_of(/,/^}/s/list->count = (int64_t)count;/list->count = 0;/
 repeated-first-item construct_pushes s/Array_push(a, items + (size_t)i \* width, width);/Array_push(a, items, width);/

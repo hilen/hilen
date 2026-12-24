@@ -76,24 +76,38 @@ MapPair {
 }
 
 MapPair {
-    update(source: Text) -> Result<Text> {
+    update(source: Text, borrow: Bool) -> Result<Text> {
+        if borrow and (key != "Text" or drop_key != "h_drop_text") {
+            return Err("only a text key can be copied on insertion")
+        }
         pair = "{name}_pair"
-        head = "static void h_put_{name}(Array *map, {pair} pair)"
+        operation = if borrow {
+            "h_put_copy"
+        } else {
+            "h_put"
+        }
+        head = "static void {operation}_{name}(Array *map, {pair} pair)"
         code = between(source, "\n{head} \{\n", "\n}\n")?
         expected = ["    {pair} *old = h_find_{name}(map, pair.key);" "    if (old) \{"]
-        if not drop_key.is_empty {
+        if not borrow and not drop_key.is_empty {
             expected.append("        {drop_key}(pair.key);")
         }
         if not drop_value.is_empty {
             expected.append("        {drop_value}(old->value);")
         }
-        expected += ["        old->value = pair.value;" "    } else \{" "        h_append(map, &pair, sizeof pair);" "    }"]
+        expected += ["        old->value = pair.value;" "    } else \{"]
+        if borrow {
+            expected.append("        pair.key = h_copy_text(pair.key);")
+        }
+        expected += ["        h_append(map, &pair, sizeof pair);" "    }"]
         if code != expected.join("\n") {
             return Err("unmatched map update {name}")
         }
         helpers = ""
         body = code.replace("sizeof pair", "sizeof({pair})")
-        if not drop_key.is_empty {
+        if borrow {
+            helpers += "//@ predicate borrowed_key(uintptr_t key);\nuintptr_t h_copy_text(uintptr_t key);\n    //@ requires borrowed_key(key);\n    //@ ensures borrowed_key(key) &*& key_owner(result) &*& result == key;\n"
+        } else if not drop_key.is_empty {
             helpers += "void dispose_key(uintptr_t key);\n    //@ requires key_owner(key);\n    //@ ensures true;\n"
             body = body.replace("{drop_key}(pair.key)", "dispose_key(pair.key)")
         }
@@ -106,9 +120,15 @@ MapPair {
         //@ close stored(map, count, pair.key, pair.value);`)
         template = read_file("{ROOT}/map-put.vf")?.replace("@signature@", head).replace("@body@", body)
         template = template.replace("@pair@", pair).replace("@find@", "h_find_{name}").replace("@helpers@", helpers)
-        template = template.replace("@key_input@", map_claim(drop_key, "key_owner(pair.key)"))
+        template = template.replace("@append_key@", map_claim(drop_key, "key_owner(key)"))
+        if borrow {
+            template = template.replace("@key_input@", "borrowed_key(pair.key)").replace("@kept_key@", "borrowed_key(pair.key)")
+            template = template.replace("@search_key@", "borrowed_key(key)")
+        } else {
+            template = template.replace("@key_input@", map_claim(drop_key, "key_owner(pair.key)")).replace("@kept_key@", "true")
+            template = template.replace("@search_key@", map_claim(drop_key, "key_owner(key)"))
+        }
         template = template.replace("@value_input@", map_claim(drop_value, "value_owner(pair.value)"))
-        template = template.replace("@search_key@", map_claim(drop_key, "key_owner(key)"))
         template = template.replace("@value_right@", map_claim(drop_value, "value_owner(value)"))
         Ok(template.replace("@old_right@", map_claim(drop_value, "value_owner(old)")))
     }
@@ -167,18 +187,28 @@ Unit {
 Analysis {
     map_put(id: I64, tools: Tools) -> Result {
         node = unit.nodes[id].clone()
-        name = function.part(6, function.size - 1).clone()
+        borrow = function.starts_with("h_put_copy_")
+        start = if borrow {
+            11
+        } else {
+            6
+        }
+        name = function.part(start, function.size - 1).clone()
         shape = unit.pair_layout(name)?
         if not proof.functions.contains("h_find_{name}") {
             return Err("missing lookup for {name}")
         }
-        program = shape.update("\n" + unit.raw(id) + "\n")?
+        program = shape.update("\n" + unit.raw(id) + "\n", borrow)?
         proof.records.append(tools.prove_function(function.clone(), "map-put", program)?)
         calls = ["h_find_{name}"]
-        for helper in [shape.drop_key.clone() shape.drop_value.clone()] {
-            if not helper.is_empty {
-                calls.append(helper.replace("h_drop_text", "Text_drop").replace("Text_drops", "h_drop_texts"))
-            }
+        if not borrow and not shape.drop_key.is_empty {
+            calls.append(shape.drop_key.replace("h_drop_text", "Text_drop").replace("Text_drops", "h_drop_texts"))
+        }
+        if not shape.drop_value.is_empty {
+            calls.append(shape.drop_value.replace("h_drop_text", "Text_drop").replace("Text_drops", "h_drop_texts"))
+        }
+        if borrow {
+            calls.append("h_copy_text")
         }
         calls.append("Array_push")
         scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?

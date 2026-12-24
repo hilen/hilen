@@ -249,6 +249,75 @@ before if (text.owner) => open references(text.owner, n);
     /*@ ensures [f]chars(text.bytes, text.length, xs) &*& 0 <= at &*& at < text.length &*&
             result == truncating (uint8_t)nth(at, xs); @*/
 
+@@static int hilen_blank(char c)
+    //@ requires true;
+    //@ ensures true;
+
+@@HILEN_CALL bool Text_next_word(TextView text, int64_t *at, TextView *piece)
+    /*@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= text.length &*& text.length <= INT64_MAX &*&
+            text.length <= SIZE_MAX &*& pointer_within_limits(text.bytes) == true &*&
+            *at |-> ?pos &*& 0 <= pos &*& pos <= text.length &*& struct_TextView_padding(piece) &*& piece->bytes |-> _ &*& piece->length |-> _; @*/
+    /*@ ensures [f]chars(text.bytes, text.length, xs) &*& *at |-> ?next &*& next <= text.length &*&
+            struct_TextView_padding(piece) &*&
+            (result ? piece->bytes |-> ?ptr &*& piece->length |-> ?len &*& pos < next &*&
+                pos <= ptr - text.bytes &*& 0 <= len &*& len <= next - (ptr - text.bytes) :
+                piece->bytes |-> _ &*& piece->length |-> _ &*& next == pos); @*/
+after while (start < text.length) => invariant [f]chars(text.bytes, text.length, xs) &*& pos <= start &*& start <= text.length;
+after while (end < text.length) => invariant [f]chars(text.bytes, text.length, xs) &*& start < end &*& end <= text.length;
+before TextView result => chars_limits((char *)text.bytes);
+
+@@static int64_t hilen_find_byte(TextView text, char key, int64_t start, int64_t limit)
+    /*@ requires [?f]chars(text.bytes, text.length, ?xs) &*& pointer_within_limits(text.bytes) == true &*&
+            0 <= start &*& start <= limit &*& limit <= text.length &*& text.length <= SIZE_MAX &*& text.length <= INT64_MAX; @*/
+    //@ ensures [f]chars(text.bytes, text.length, xs) &*& start <= result &*& result <= limit;
+before while (start => int initial = start;
+after while (start < limit) => invariant [f]chars(text.bytes, text.length, xs) &*& 0 <= initial &*& initial <= start &*& start <= limit;
+before const char *base => chars_limits((char *)text.bytes);
+before const char *hit => chars_split((char *)text.bytes, start);
+before const char *hit => chars_split((char *)base, size);
+before if (hit) => chars_join((char *)base);
+before if (hit) => chars_join((char *)text.bytes);
+
+@@HILEN_CALL bool Text_next_line(TextView text, int64_t *at, TextView *piece)
+    /*@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= text.length &*& text.length <= INT64_MAX &*&
+            text.length <= SIZE_MAX &*& pointer_within_limits(text.bytes) == true &*&
+            *at |-> ?pos &*& 0 <= pos &*& pos <= text.length &*& struct_TextView_padding(piece) &*& piece->bytes |-> _ &*& piece->length |-> _; @*/
+    /*@ ensures [f]chars(text.bytes, text.length, xs) &*& *at |-> ?next &*& next <= text.length &*&
+            struct_TextView_padding(piece) &*&
+            (result ? piece->bytes |-> ?ptr &*& piece->length |-> ?len &*& pos < next &*&
+                pos <= ptr - text.bytes &*& 0 <= len &*& len <= next - (ptr - text.bytes) :
+                piece->bytes |-> _ &*& piece->length |-> _ &*& next == pos); @*/
+before TextView result => chars_limits((char *)text.bytes);
+
+@@static int64_t hilen_match(TextView text, TextView pattern, int64_t start)
+    /*@ requires [?f]chars(text.bytes, text.length, ?xs) &*& [?g]chars(pattern.bytes, pattern.length, ?ys) &*&
+            pointer_within_limits(text.bytes) == true &*& pointer_within_limits(pattern.bytes) == true &*&
+            0 <= start &*& start <= text.length &*& text.length <= SIZE_MAX &*& text.length <= INT64_MAX &*&
+            0 < pattern.length &*& pattern.length <= SIZE_MAX &*& pattern.length <= INT64_MAX; @*/
+    /*@ ensures [f]chars(text.bytes, text.length, xs) &*& [g]chars(pattern.bytes, pattern.length, ys) &*&
+            (result == -1 || (start <= result && result <= text.length - pattern.length)); @*/
+before int64_t last = text.length => int initial = start;
+after while (start <= last) => invariant [f]chars(text.bytes, text.length, xs) &*& [g]chars(pattern.bytes, pattern.length, ys) &*& 0 <= initial &*& initial <= start &*& start <= text.length;
+before int different => chars_limits((char *)text.bytes);
+before int different => chars_limits((char *)pattern.bytes);
+before int different => chars_split((char *)text.bytes, match + 1);
+before int different => chars_split((char *)pattern.bytes, 1);
+before if (!different) => chars_join((char *)pattern.bytes);
+before if (!different) => chars_join((char *)text.bytes);
+
+@@HILEN_CALL bool Text_next_part(TextView text, TextView separator, int64_t *at, TextView *piece)
+    /*@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= text.length &*& text.length <= INT64_MAX &*&
+            [?g]chars(separator.bytes, separator.length, ?ys) &*& 0 <= separator.length &*& separator.length <= INT64_MAX &*&
+            pointer_within_limits(separator.bytes) == true &*& separator.length <= SIZE_MAX &*& text.length <= SIZE_MAX &*& pointer_within_limits(text.bytes) == true &*&
+            *at |-> ?pos &*& -1 <= pos &*& pos <= text.length &*& struct_TextView_padding(piece) &*& piece->bytes |-> _ &*& piece->length |-> _; @*/
+    /*@ ensures [f]chars(text.bytes, text.length, xs) &*& [g]chars(separator.bytes, separator.length, ys) &*&
+            *at |-> ?next &*& next <= text.length &*& struct_TextView_padding(piece) &*&
+            (result ? piece->bytes |-> (pos == 0 ? text.bytes : text.bytes + pos) &*& piece->length |-> ?len &*& 0 <= pos &*&
+                (next == -1 || pos < next) &*& 0 <= len &*& len <= text.length - pos :
+                piece->bytes |-> _ &*& piece->length |-> _ &*& next == pos); @*/
+after == 0x80) => invariant [f]chars(text.bytes, text.length, xs) &*& start < end &*& end <= text.length;
+before TextView result => chars_limits((char *)text.bytes);
+
 @@static int hilen_inside_letter(TextView text, int64_t at)
     //@ requires [?f]chars(text.bytes, text.length, ?xs) &*& 0 <= at &*& at <= text.length;
     //@ ensures [f]chars(text.bytes, text.length, xs);
@@ -438,6 +507,25 @@ after memcpy(into + first.length, second.bytes, (size_t)second.length); => if (f
             addition(p, n, xs, piece.bytes, piece.length, ?start, ?ys) &*&
             hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
     //@ ensures appended(text, p, n, old, off, r, cap, xs, piece.bytes, piece.length, start, ys, k);
+
+@@static inline void h_extend(Text *dest, const char *bytes, int64_t size)
+    /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(dest, ?p, ?n, ?old) &*&
+            editable(p, n, old, ?off, ?r, ?cap, ?xs) &*& 0 <= size &*&
+            addition(p, n, xs, bytes, size, ?start, ?ys) &*&
+            hilen_live |-> ?k &*& 0 <= k &*& k < INT64_MAX; @*/
+    //@ ensures appended(dest, p, n, old, off, r, cap, xs, bytes, size, start, ys, k);
+before HStorage *storage => open text_slot(dest, p, n, old);
+before HStorage *storage => open editable(p, n, old, off, r, cap, xs);
+before HStorage *storage => open references(old, r);
+before memmove => open addition(p, n, xs, bytes, size, start, ys);
+before memmove => chars__split(p + n, 1);
+before memmove => if (n == 0) { open chars(p, 0, xs); }
+before memmove => if (start >= 0) { if (start > 0) { chars_split(p, start); } if (start + 1 < n) { chars_split((char *)bytes, 1); } else { take_length(drop(start, xs)); } }
+before dest->view.length++ => if (start >= 0) { if (start + 1 < n) { chars_join((char *)bytes); } if (start > 0) { chars_join(p); } }
+before dest->view.length++ => if (n > 0) { chars_join(p); }
+before Text_add_assign_bytes => close references(old, r);
+before Text_add_assign_bytes => close editable(p, n, old, off, r, cap, xs);
+before Text_add_assign_bytes => close text_slot(dest, p, n, old);
 
 @@static inline void h_add(Text *dest, Text text)
     /*@ requires sizeof(HStorage) < SIZE_MAX &*& text_slot(dest, ?p, ?n, ?old) &*&

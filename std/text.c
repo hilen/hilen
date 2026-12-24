@@ -279,22 +279,35 @@ static int hilen_blank(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
 }
 
+// Subtract pointers only within a span that fits ptrdiff_t on 32-bit targets.
+static int64_t hilen_find_byte(TextView text, char key, int64_t start, int64_t limit) {
+    while (start < limit) {
+        int64_t size = limit - start;
+        if (size > INT32_MAX) size = INT32_MAX;
+        const char *base = text.bytes + start;
+        const char *hit = memchr(base, key, (size_t)size);
+        if (hit) return start + (hit - base);
+        start += size;
+    }
+    return limit;
+}
+
+HILEN_CALL bool Text_next_line(TextView text, int64_t *at, TextView *piece) {
+    int64_t start = *at;
+    if (start >= text.length) return false;
+    int64_t end = hilen_find_byte(text, '\n', start, text.length);
+    *at = end < text.length ? end + 1 : end;
+    if (end > start && text.bytes[end - 1] == '\r') end--;
+    *piece = (TextView){text.bytes + start, end - start};
+    return true;
+}
+
 static Array hilen_lines(TextView text, bool views) {
     Array lines = hilen_texts_new();
-    int64_t start = 0;
-    for (int64_t at = 0; at <= text.length; at++) {
-        if (at < text.length && text.bytes[at] != '\n') {
-            continue;
-        }
-        if (at == text.length && at == start) {
-            break;
-        }
-        int64_t end = at;
-        if (end > start && text.bytes[end - 1] == '\r') {
-            end--;
-        }
-        hilen_piece_add(&lines, text.bytes + start, end - start, views);
-        start = at + 1;
+    TextView piece;
+    int64_t at = 0;
+    while (Text_next_line(text, &at, &piece)) {
+        hilen_piece_add(&lines, piece.bytes, piece.length, views);
     }
     return lines;
 }
@@ -307,20 +320,23 @@ HILEN_CALL Array Text_lines_views(TextView text) {
     return hilen_lines(text, true);
 }
 
+HILEN_CALL bool Text_next_word(TextView text, int64_t *at, TextView *piece) {
+    int64_t start = *at;
+    while (start < text.length && hilen_blank(text.bytes[start])) start++;
+    if (start == text.length) return false;
+    int64_t end = start + 1;
+    while (end < text.length && !hilen_blank(text.bytes[end])) end++;
+    *at = end;
+    *piece = (TextView){text.bytes + start, end - start};
+    return true;
+}
+
 static Array hilen_words(TextView text, bool views) {
     Array words = hilen_texts_new();
+    TextView piece;
     int64_t at = 0;
-    while (at < text.length) {
-        while (at < text.length && hilen_blank(text.bytes[at])) {
-            at++;
-        }
-        int64_t start = at;
-        while (at < text.length && !hilen_blank(text.bytes[at])) {
-            at++;
-        }
-        if (at > start) {
-            hilen_piece_add(&words, text.bytes + start, at - start, views);
-        }
+    while (Text_next_word(text, &at, &piece)) {
+        hilen_piece_add(&words, piece.bytes, piece.length, views);
     }
     return words;
 }
@@ -333,31 +349,47 @@ HILEN_CALL Array Text_words_views(TextView text) {
     return hilen_words(text, true);
 }
 
+static int64_t hilen_match(TextView text, TextView pattern, int64_t start) {
+    int64_t last = text.length - pattern.length;
+    while (start <= last) {
+        int64_t match = hilen_find_byte(text, pattern.bytes[0], start, last + 1);
+        if (match > last) return -1;
+        if (pattern.length == 1 || !memcmp(text.bytes + match + 1, pattern.bytes + 1, pattern.length - 1))
+            return match;
+        start = match + 1;
+    }
+    return -1;
+}
+
+HILEN_CALL bool Text_next_part(TextView text, TextView separator, int64_t *at, TextView *piece) {
+    int64_t start = *at;
+    if (start < 0) return false;
+    int64_t end;
+    if (!separator.length) {
+        if (start == text.length) return false;
+        end = start + 1;
+        while (end < text.length && ((unsigned char)text.bytes[end] & 0xC0) == 0x80) end++;
+        *at = end;
+    } else {
+        end = hilen_match(text, separator, start);
+        if (end < 0) {
+            end = text.length;
+            *at = -1;
+        } else {
+            *at = end + separator.length;
+        }
+    }
+    *piece = (TextView){start ? text.bytes + start : text.bytes, end - start};
+    return true;
+}
+
 static Array hilen_split(TextView text, TextView separator, bool views) {
     Array pieces = hilen_texts_new();
-    int64_t width = separator.length;
-    if (width == 0) {
-        int64_t start = 0;
-        for (int64_t at = 1; at <= text.length; at++) {
-            if (at == text.length || ((unsigned char)text.bytes[at] & 0xC0) != 0x80) {
-                hilen_piece_add(&pieces, text.bytes + start, at - start, views);
-                start = at;
-            }
-        }
-        return pieces;
-    }
-    int64_t start = 0;
+    TextView piece;
     int64_t at = 0;
-    while (at + width <= text.length) {
-        if (memcmp(text.bytes + at, separator.bytes, (size_t)width) == 0) {
-            hilen_piece_add(&pieces, text.bytes + start, at - start, views);
-            at += width;
-            start = at;
-        } else {
-            at++;
-        }
+    while (Text_next_part(text, separator, &at, &piece)) {
+        hilen_piece_add(&pieces, piece.bytes, piece.length, views);
     }
-    hilen_piece_add(&pieces, text.bytes + start, text.length - start, views);
     return pieces;
 }
 
@@ -387,13 +419,7 @@ HILEN_CALL Text Text_trim(TextView text) {
 }
 
 HILEN_CALL bool Text_contains(TextView text, TextView part) {
-    if (!part.length) return true;
-    for (int64_t at = 0; at + part.length <= text.length; at++) {
-        if (memcmp(text.bytes + at, part.bytes, (size_t)part.length) == 0) {
-            return true;
-        }
-    }
-    return false;
+    return !part.length || hilen_match(text, part, 0) >= 0;
 }
 
 HILEN_CALL bool Text_starts_with(TextView text, TextView part) {
@@ -553,6 +579,18 @@ static bool followed_by_cased(TextView text, int64_t at) {
 }
 
 static Text change_case(TextView text, bool upper) {
+    int64_t ascii = 0;
+    while (ascii < text.length && (unsigned char)text.bytes[ascii] < 128) ascii++;
+    if (ascii == text.length) {
+        Text result = Text_with_length(text.length);
+        char *out = (char *)result.bytes;
+        unsigned char first = upper ? 'a' : 'A';
+        for (int64_t i = 0; i < text.length; i++) {
+            unsigned char c = text.bytes[i];
+            out[i] = (unsigned)(c - first) < 26 ? c ^ 32 : c;
+        }
+        return result;
+    }
     Text result = Text_new("", 0);
     bool cased = false;
     for (int64_t at = 0; at < text.length;) {
@@ -581,15 +619,11 @@ HILEN_CALL Text Text_replace(TextView text, TextView pattern, TextView replaceme
     if (!pattern.length) return Text_clone(text);
     Text result = Text_new("", 0);
     int64_t start = 0;
-    for (int64_t at = 0; at <= text.length - pattern.length;) {
-        if (memcmp(text.bytes + at, pattern.bytes, pattern.length)) {
-            at++;
-            continue;
-        }
+    int64_t at;
+    while ((at = hilen_match(text, pattern, start)) >= 0) {
         Text_add_assign_bytes(&result, text.bytes + start, at - start);
         Text_add_assign(&result, replacement);
-        at += pattern.length;
-        start = at;
+        start = at + pattern.length;
     }
     Text_add_assign_bytes(&result, text.bytes + start, text.length - start);
     return result;

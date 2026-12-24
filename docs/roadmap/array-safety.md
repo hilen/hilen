@@ -20,6 +20,13 @@ proof allows any finite sequence of checked paths that only read outer
 values. Separate proofs cover selected generated functions, including
 byte pop, loops over text and a callback that prints and drops a record.
 
+The [text proofs](../../tests/verification/text.vf) check that word,
+line and split readers advance or stop and return ranges inside their
+input. The [byte sort proof](../../tests/verification/operations.vf)
+tracks the total across all 256 counters and bounds each write.
+Extend the output checker to follow borrowed items through nested
+text loops, early returns and calls that keep an item.
+
 The storage proofs allow padding between fields. They cover moving an
 element into an array, taking the last element out and making its slot
 available again. The text proofs also cover repeated owners in any order

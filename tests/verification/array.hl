@@ -17,6 +17,9 @@ definition(source: Text, head: Text, end: Text) -> Result<Text> {
 
 // VeriFast needs named locals for compound literals and a side-effect-free loop guard.
 proof_body(signature: Text, body: Text) -> Text {
+    if signature == "static Array *ordered(Array *items)" {
+        return body.replace("\n    \{\n        unsigned char *h_items", "\n    \{ unsigned char *h_items")
+    }
     if signature.starts_with("static Option_U8 pop_byte(") {
         return body
     }
@@ -167,6 +170,25 @@ text_body(signature: Text, body: Text) -> Text {
     out = out.replace("(uint8_t)text.bytes", "/*@truncating@*/(uint8_t)text.bytes")
     out = out.replace("return h_share(text, Text_range(text.view, start, end, file, line));", "TextView range = Text_range(text.view, start, end, file, line); return h_share(text, range);")
     out = out.replace("return Text_new(part.bytes, part.length);", "Text copy = Text_new(part.bytes, part.length); return copy;")
+    if signature.starts_with("static int hilen_blank(") {
+        out = out.replace("'\\v'", "11").replace("'\\f'", "12").replace("12;", "12 ? 1 : 0;")
+    }
+    if signature.starts_with("HILEN_CALL bool Text_next_") {
+        out = out.replace("while (start < text.length && hilen_blank(text.bytes[start])) start++;", "while (start < text.length) \{\n        int blank = hilen_blank(text.bytes[start]); if (!blank) break; start++;\n    }")
+        out = out.replace("while (end < text.length && !hilen_blank(text.bytes[end])) end++;", "while (end < text.length) \{\n        int blank = hilen_blank(text.bytes[end]); if (blank) break; end++;\n    }")
+        out = out.replace("end++;", "\{ end++; }")
+        out = out.replace("*piece = (TextView)\{", "TextView result = \{").replace("end - start};", "end - start}; *piece = result;")
+    }
+    if signature.starts_with("static int64_t hilen_match(") {
+        out = out.replace("if (pattern.length == 1 || !memcmp(text.bytes + match + 1, pattern.bytes + 1, pattern.length - 1))", "if (pattern.length == 1) return match;\n        int different = memcmp(text.bytes + match + 1, pattern.bytes + 1, (size_t)(pattern.length - 1));\n        if (!different)")
+    }
+    if signature.starts_with("static inline void h_extend(") {
+        out = out.replace("dest->size", "dest->view.length").replace("dest->bytes", "dest->view.bytes")
+        out = out.replace("< storage->capacity", "< (uint64_t)storage->capacity").replace("__builtin_memmove", "memmove")
+    }
+    if signature.starts_with("static inline void h_add(") {
+        out = out.replace("text.bytes", "text.view.bytes").replace("text.size", "text.view.length")
+    }
     if signature.starts_with("HILEN_CALL void Text_add_assign_bytes(") {
         out = out.replace("text->size", "text->view.length").replace("text->bytes", "text->view.bytes")
         out = out.replace("uint64_t length = text->view.length + added;", "uint64_t length = (uint64_t)(text->view.length + added);")
@@ -1088,7 +1110,7 @@ argument_source(source: Text, methods: [Text: Text], fields: [Text: Text]) -> Re
     value = value.replace(".tag == RESULT_ERR", " == false").replace("Result_2 ", "bool ").replace(`return (Result_2){.tag = RESULT_OK};`, "return true;")
     start = "    int64_t i_2 = self_2->pending->count;"
     parts = early.split(start)
-    if parts.count != 2 or not parts[0].contains(`h_format("%t    if (t%d.tag == %t) {`) {
+    if parts.count != 2 or not parts[0].contains(`h_format("%t    if (%t == %t) {`) {
         return Err("expected pending releases in the error branch")
     }
     tail = parts[1].split("\n    }\n")
@@ -2026,14 +2048,14 @@ index_source(source: Text, method: Text, table: Text, places: Text, fields: [Tex
     body = body.replace("!({lookup} != NULL)", "!index_find(self_2, key)")
     pairs = body.lines.filter(a.ends_with(" = h_found({lookup});"))
     singleton = body.lines.filter(a.ends_with(" = h_list(int64_t, id_2);"))
-    copied = body.lines.filter(a.ends_with(" = h_copy_text(key);"))
+    body = body.replace(".tag = OPTION_SOME; ", ".tag = OPTION_SOME;\n                ")
     last = body.lines.filter(a.contains(" = ((int64_t*)") and a.ends_with("->count - 1];"))
     positions = body.lines.filter(a.ends_with(" = -1;"))
-    if pairs.count != 3 or singleton.count != 1 or copied.count != 1 or last.count != 1 or positions.count != 1 {
+    if pairs.count != 3 or singleton.count != 1 or last.count != 1 or positions.count != 1 {
         return Err("expected the last candidate and the duplicate search")
     }
-    put = "h_put_Text_I64_list_map(self_2->{places}, (Text_I64_list_map_pair)\{.key = {copied[0].words[1]}, .value = {singleton[0].words[1].replace("*", "")}});"
-    body = body.replace(singleton[0], "").replace(copied[0], "").replace(put, "index_create(self_2, key, id_2);")
+    put = "h_put_copy_Text_I64_list_map(self_2->{places}, (Text_I64_list_map_pair)\{.key = key, .value = {singleton[0].words[1].replace("*", "")}});"
+    body = body.replace(singleton[0], "").replace(put, "index_create(self_2, key, id_2);")
     target = pairs[2].words[1].replace("*", "")
     append = "{pairs[2]}\n                h_push(int64_t, {target}->value, id_2);"
     if not body.contains(append) {
@@ -2415,14 +2437,15 @@ uses_source(source: Text, methods: [Text: Text], table: Text, gone: Text) -> Res
             result += "\nint64_t use_count(int64_t self_2, int64_t id_2, int64_t name_2) \{\n{body}\n}\n"
             continue
         }
+        body = body.replace(".tag = OPTION_SOME; ", ".tag = OPTION_SOME;\n        ")
         lookup = body.lines.filter(a.ends_with(" = h_find_Text_I64_list_map(self_2.{places}, name_2);"))
         ids = body.lines.filter(a.contains(" == OPTION_SOME ? "))
-        copy = body.lines.filter(a.ends_with(" = h_copy_I64_list(found_2);"))
-        if lookup.count != 1 or ids.count != 1 or copy.count != 1 or not ids[0].contains(" : ") {
-            return Err("expected the places lookup, empty default and sorted copy in holders")
+        bounds = body.lines.filter(a.ends_with(" = found_2->count;"))
+        if lookup.count != 1 or ids.count != 1 or bounds.count != 1 or not ids[0].contains(" : ") {
+            return Err("expected the places lookup, empty default and ordering loop in holders")
         }
         candidates = ids[0].words[1].replace("*", "")
-        sorted = copy[0].words[1].replace("*", "")
+        limit = bounds[0].words[1]
         selection = body.split(lookup[0])[1].split(ids[0])[0]
         setup = selection.trim.lines
         if setup.count != 6 {
@@ -2441,13 +2464,19 @@ uses_source(source: Text, methods: [Text: Text], table: Text, gone: Text) -> Res
         body = body.replace(lookup[0] + selection + ids[0], "    int64_t n = use_candidates(self_2, name_2);")
         body = body.replace("{candidates}->count", "n").replace("((int64_t*){candidates}->data)[i]", "use_candidate(self_2, name_2, i)")
         body = body.replace("h_array()", "use_empty()").replace("h_push(int64_t, found_2,", "use_push(found_2,")
-        body = body.replace(sorted, "ordered")
-        parts = body.split("    Array *ordered = h_copy_I64_list(found_2);")
-        if parts.count != 2 or not parts[1].ends_with("    return ordered;") {
-            return Err("expected the insertion sort in holders")
+        parts = body.split(bounds[0])
+        if parts.count != 2 or not parts[1].ends_with("    return found_2;") {
+            return Err("expected the in-place ordering in holders")
         }
+        sort = parts[1].replace("found_2", "ordered").replace(limit, "ordered->count")
+        sort = sort.replace("i_2", "h_i").replace("j_2", "h_j").replace("next_2", "h_next")
+        sort = sort.replace("int64_sub(h_j, 1)", "h_j - 1")
+        for place in ["h_i" "h_j" "h_j - 1"] {
+            sort = sort.replace("h_item(int64_t, ordered, {place})", "h_items[{place}]")
+        }
+        sort = sort.replace("        int64_t h_next =", "        int64_t *h_items = ordered->data;\n        int64_t h_next =")
         result += "\nArray *use_holders(int self_2, int64_t name_2) \{\n{parts[0]}    return use_sort(found_2);\n}\n"
-        result += "\nArray *use_sort(Array *found_2) \{\n    Array *ordered = use_copy(found_2);{parts[1]}\n}\n"
+        result += "\nArray *use_sort(Array *ordered) \{{sort}\n}\n"
     }
     Ok(result)
 }

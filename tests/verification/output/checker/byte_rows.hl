@@ -69,7 +69,7 @@ Analysis {
 
 byte_role(ty: Text, body: Text) -> Text {
     if ty == "Array *(Array *)" and body.contains("h_copy_U8_list(") {
-        if body.contains("while (h_j > 0") {
+        if body.contains("h_counts[256]") {
             return "ordered"
         }
         return "backwards"

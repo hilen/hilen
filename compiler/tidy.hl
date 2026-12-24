@@ -486,7 +486,17 @@ CTidy {
                 }
             }
         }
-        found.sorted
+        // Rewriting a line can add an earlier position to the end of the index.
+        for i = 1..found.count {
+            next = found[i]
+            j = i
+            while j > 0 and next < found[j - 1] {
+                found[j] = found[j - 1]
+                j = j - 1
+            }
+            found[j] = next
+        }
+        found
     }
 
     count(id: I64, name: Text) -> I64 {

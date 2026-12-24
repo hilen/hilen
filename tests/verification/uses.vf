@@ -238,12 +238,8 @@ lemma void stack_top(list<int> stack, list<int> right)
 }
 @*/
 
-Array *use_copy(Array *a);
-    //@ requires use_output(a, ?ids);
-    //@ ensures use_output(result, ids);
-
-@@Array *use_sort(Array *found_2)
-    //@ requires use_output(found_2, ?ids);
+@@Array *use_sort(Array *ordered)
+    //@ requires use_output(ordered, ?ids);
     //@ ensures use_output(result, order_ids(ids));
 before for (int64_t h_i => open use_output(ordered, ids);
 before for (int64_t h_i => assert ordered->count |-> ?n;

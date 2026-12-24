@@ -48,6 +48,20 @@ Debian 13, Fedora and Arch Linux, then builds and runs a program with the
 installed `hl`. It also links a program with `-lstdc++` through the `cc`
 that `hl` puts first on the search path.
 
+## Measure self-compilation
+
+Build a release compiler from each revision with the same native tools.
+Use both executables on a single snapshot of the driver, compiler and
+standard library. Run `hl c driver` to time C generation. Run
+`hl driver OUTPUT` with a fresh directory for each complete build.
+The [driver profile](../driver/hilen.toml) selects `-O1` by default.
+An explicit `-O0` is a separate measurement.
+
+Warm up both compilers, alternate their order and report the median
+of repeated pairs. Run the resulting compilers on the same input and
+compare the C they produce. Different compiler revisions can generate
+different code for the first build. See the [performance roadmap](roadmap/performance.md).
+
 ## Graphics toolchains
 
 With sibling checkouts of `window`, `gpu` and `ui`, the

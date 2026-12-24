@@ -13,8 +13,11 @@ pkgs.mkShellNoCC {
     rustup
     dotnetCorePackages.sdk_10_0-bin
     zlib.dev
+    pcre2.dev
+    pcre2
     uv
   ];
   HILEN_TEST_COMPILER = "${compiler}/bin/hl";
+  NIX_ENFORCE_NO_NATIVE = "0";
   PYTHONDONTWRITEBYTECODE = "1";
 }

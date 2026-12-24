@@ -541,3 +541,27 @@ test text_keys_use_the_hash_of_std {
     expect(not c.contains(`h_same_Text`))
     expect(not c.contains(`h_hash_Text`))
 }
+
+test cloned_dictionary_keys_survive_replacement_and_growth {
+    source = `main {
+        counts: [Text: Text] = [:]
+        for i = 0..1000 {
+            key = "section-{i % 257}"
+            counts[key.clone()] = "value-{i}"
+            key += "!"
+        }
+        print(counts.count)
+        print(counts["section-0"])
+        print(counts["section-256"])
+        name = "section-0!"
+        counts[name.part(0, 8).clone()] = "end"
+        print(counts["section-0"])
+    }
+    `
+    freed(source.clone(), `257
+    value-771
+    value-770
+    end
+    `)
+    expect(generated_c(source).contains("h_put_copy_Text_Text_map("))
+}

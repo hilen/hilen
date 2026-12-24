@@ -11,7 +11,7 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -90,6 +90,31 @@ def _programs(c: str, cpp: str, swift: str, go: str) -> tuple[Program, ...]:
     )
 
 
+def _extra(name: str, small: int, quick: int, full: int) -> Test:
+    programs = tuple(p for p in _programs("-", "-", "-", "-") if p.language != Language.SWIFT)
+    return Test(name, str(small), str(full), str(quick), programs)
+
+
+EXTRA: Final = (
+    _extra("mandelbrot", 16, 1024, 2048),
+    _extra("knucleotide", 1000, 100000, 500000),
+    _extra("revcomp", 1000, 1000000, 5000000),
+    _extra("pidigits", 30, 1500, 5000),
+    _extra("regexredux", 1000, 100000, 500000),
+    _extra("strings", 50, 500000, 2000000),
+    _extra("words", 100, 300000, 1000000),
+    _extra("growth", 50, 2000000, 8000000),
+    _extra("sorting", 50, 20000, 80000),
+    _extra("graph", 64, 1000000, 4000000),
+    _extra("json", 50, 300000, 1000000),
+    _extra("matrix", 8, 320, 640),
+    _extra("calls", 5, 34, 37),
+    _extra("lifetime", 5, 10000, 50000),
+)
+DNA: Final = {"knucleotide", "revcomp", "regexredux"}
+DIGEST: Final = {"mandelbrot", "revcomp", "pidigits"}
+
+
 TESTS: Final = (
     Test(
         "binarytrees",
@@ -127,6 +152,8 @@ TESTS: Final = (
         "1000000",
         _programs("gcc #3", "g++ #2", "#8", "#1"),
     ),
+    *EXTRA,
+    _extra("empty", 0, 0, 0),
 )
 
 
@@ -161,7 +188,7 @@ def _compiler() -> Path:
 
 
 def _build(test: Test, program: Program) -> Built:
-    name = test.name
+    name = "extra" if test in EXTRA else test.name
     folder = ROOT / name
     out = BUILT / f"{name}-{program.language.name.lower()}"
     native = "-mcpu=native" if platform.machine() in {"arm64", "aarch64"} else "-march=native"
@@ -196,6 +223,11 @@ def _build(test: Test, program: Program) -> Built:
                 (Path(directory) / "program").replace(out)
         case _:
             assert_never(program.language)
+    if name == "extra":
+        if program.language in {Language.C, Language.CPP}:
+            build.append("-lpcre2-8")
+        if program.language == Language.RUST:
+            build.extend(["-L", str(BUILT), "-l", "static=patterns", "-l", "pcre2-8"])
     if program.language is not Language.HILEN:
         _run_ok(build)
     return Built(test, program, out, command, tuple(build), time.perf_counter() - start)
@@ -211,16 +243,23 @@ def _same(test: Test, output: bytes, expected: bytes) -> bool:
     )
 
 
+def _expected(test: Test, size: str) -> bytes:
+    if test.name == "empty":
+        return b""
+    if test in EXTRA:
+        return (ROOT / "expected" / f"{test.name}-{size}.txt").read_bytes()
+    file = "expected.txt" if size == test.check_size else f"expected-{size}.txt"
+    return (ROOT / test.name / file).read_bytes()
+
+
 def _check(built: Built, size: str):
     test = built.test
-    small = size == test.check_size
-    file = "expected.txt" if small else f"expected-{size}.txt"
-    expected = (ROOT / test.name / file).read_bytes()
+    expected = _expected(test, size)
     with TemporaryDirectory(dir=BUILT) as directory:
         path = Path(directory) / "output"
         with path.open("wb") as stream:
-            subprocess.run([*built.command, size], stdout=stream, check=True)
-        if test.name == "fasta" and not small:
+            subprocess.run([*built.command, size], cwd=ROOT, stdout=stream, check=True)
+        if test.name in DIGEST or (test.name == "fasta" and size != test.check_size):
             with path.open("rb") as stream:
                 output = (hashlib.file_digest(stream, "sha256").hexdigest() + "\n").encode()
         else:
@@ -300,6 +339,55 @@ def _verify_full(built: Built):
     _check(built, built.test.size)
 
 
+def _inputs(tests: Sequence[Test], *, quick: bool, check: bool):
+    sizes = {(t.name, t.check_size) for t in tests}
+    if not check:
+        sizes.update((t.name, t.quick if quick else t.size) for t in tests)
+    dna = {size for name, size in sizes if name in DNA}
+    if dna:
+        generator = BUILT / "generate"
+        _run_ok(["clang", "-O3", "fasta/fasta.c", "-o", str(generator)])
+        for size in dna:
+            with (BUILT / f"dna-{size}").open("wb") as stream:
+                subprocess.run([generator, size], cwd=ROOT, stdout=stream, check=True)
+    for name, size in sizes:
+        if name == "words":
+            with (BUILT / f"words-{size}").open("w") as stream:
+                for i in range(int(size)):
+                    print(f"word{i * 7919 % 4093}", file=stream)
+        if name == "json":
+            with (BUILT / f"json-{size}").open("w") as stream:
+                stream.write("[")
+                stream.write(",".join(str(i * 7919 % 65521) for i in range(int(size))))
+                stream.write("]")
+
+
+def _build_all(tests: Sequence[Test], selected: Sequence[str]) -> list[Built]:
+    shared: dict[Language, Built] = {}
+    programs: list[Built] = []
+    if any(t in EXTRA for t in tests) and "hilen" in selected:
+        includes = [str(ROOT / "extra")]
+        if current := os.getenv("CPATH", ""):
+            includes.append(current)
+        os.environ["CPATH"] = os.pathsep.join(includes)
+    if any(t in EXTRA for t in tests) and "rust" in selected:
+        _run_ok(["clang", "-O3", "-c", "extra/patterns.c", "-o", str(BUILT / "patterns.o")])
+        _run_ok(["ar", "rcs", str(BUILT / "libpatterns.a"), str(BUILT / "patterns.o")])
+    for test in tests:
+        print("Building", test.name)
+        for p in test.programs:
+            if p.language.name.lower() not in selected:
+                continue
+            if test in EXTRA:
+                if p.language not in shared:
+                    shared[p.language] = _build(test, p)
+                binary = shared[p.language]
+                programs.append(replace(binary, test=test, command=(*binary.command, test.name)))
+            else:
+                programs.append(_build(test, p))
+    return programs
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Compare release programs, including process startup.")
     parser.add_argument("tests", nargs="*", metavar="TEST", help=", ".join(t.name for t in TESTS))
@@ -308,13 +396,13 @@ def main() -> int:
     parser.add_argument("--quick", action="store_true", help="use shorter inputs")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="verify small outputs only")
-    mode.add_argument("--check-full", action="store_true", help="verify small and official inputs without timing")
+    mode.add_argument("--check-full", action="store_true", help="verify small and full inputs without timing")
     parser.add_argument("--save", type=Path, help="new directory for measurements")
     mode.add_argument("--report", type=Path, help="summarize an existing run without building")
     parser.add_argument("--compare", type=Path, help="show time changes from a previous run")
     args = parser.parse_args()
     if args.check_full and args.quick:
-        parser.error("--check-full uses the official inputs")
+        parser.error("--check-full uses the full inputs")
     previous = Path(args.compare) if args.compare else None
     if args.report:
         report(Path(args.report), RUNS, previous)
@@ -325,12 +413,12 @@ def main() -> int:
         parser.error(f"unknown tests: {sorted(unknown)}")
     selected = args.language or [lang.name.lower() for lang in Language if lang != Language.SWIFT]
     BUILT.mkdir(exist_ok=True)
-    programs: list[Built] = []
-    for test in TESTS:
-        if names and test.name not in names:
-            continue
-        print("Building", test.name)
-        programs.extend(_build(test, p) for p in test.programs if p.language.name.lower() in selected)
+    tests = [t for t in TESTS if (not names or t.name in names)
+             and any(p.language.name.lower() in selected for p in t.programs)]
+    if not tests:
+        parser.error("no implementations for the selected languages")
+    _inputs(tests, quick=args.quick, check=args.check)
+    programs = _build_all(tests, selected)
     for b in programs:
         _check(b, b.test.check_size)
     print(f"Small outputs verified for {len(programs)} programs")
@@ -340,7 +428,7 @@ def main() -> int:
         with ThreadPoolExecutor(max_workers=3) as pool:
             for _ in pool.map(_verify_full, programs):
                 pass
-        print(f"Official outputs verified for {len(programs)} programs")
+        print(f"Full outputs verified for {len(programs)} programs")
         return 0
     for b in programs:
         print("Checking", b.test.name, b.program.language.value)

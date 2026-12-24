@@ -100,6 +100,9 @@ CEmitter {
                 return Ok
             }
         }
+        if stmt.kind == SyntaxKind.EachLoop and program.ownership.text_loops.contains(stmt.iterator) {
+            return text_loop(stmt, index, line)
+        }
         arg = "1"
         direct_match = stmt.kind == SyntaxKind.MatchValue and match_place(stmt.args[0])
         for id in stmt.args {
@@ -123,10 +126,7 @@ CEmitter {
                 map = program.expressions[target.args[0]].ty
                 if program.types[map].key >= 0 {
                     base = place(target.args[0])?
-                    key = target.args[1]
-                    value(key)?
-                    source += line
-                    put(map, base, key, stmt.args[0])
+                    assign_pair(map, base, target.args[1], stmt.args[0], line)?
                     finish(floor)
                     return Ok
                 }
@@ -354,6 +354,46 @@ CEmitter {
         if loop {
             finish_loop(index)
         }
+        Ok
+    }
+
+    text_loop(stmt: ProgramStmt, index: I64, line: Text) -> Result {
+        input = program.expressions[stmt.args[0]].clone()
+        name = program.token(input.site).value
+        floor = pending.count
+        for arg in input.args {
+            value(arg)?
+            hold(arg, true)
+        }
+        finish(floor)
+        cleanup(program.ownership.exits[index].clone())
+        base = "v{stmt.iterator}"
+        item = local_symbol(stmt.local)
+        at = loop_name(stmt.iterator)
+        source += "{line}    Text {base} = t{input.args[0]};\n"
+        if name == "bytes" {
+            source += "    for (int64_t {at} = 0; {at} < {base}.size; {at}++) \{\n"
+            source += "        uint8_t {item} = (uint8_t){base}.bytes[{at}];\n"
+        } else {
+            next = if name == "words" {
+                "Text_next_word(h_view({base})"
+            } else if name == "lines" {
+                "Text_next_line(h_view({base})"
+            } else {
+                source += "    Text h_separator{stmt.iterator} = t{input.args[1]};\n"
+                "Text_next_part(h_view({base}), h_view(h_separator{stmt.iterator})"
+            }
+            source += "    int64_t h_at{stmt.iterator} = 0;\n    TextView h_piece{index};\n"
+            source += "    while ({next}, &h_at{stmt.iterator}, &h_piece{index})) \{\n"
+            source += "        Text {item} = \{.view = h_piece{index}, .owner = {base}.owner};\n"
+            if not program.ownership.borrowed.contains(stmt.local) {
+                source += "        h_retain_text({item});\n"
+            }
+        }
+        block(stmt.blocks[0])?
+        source += "    }\n"
+        finish_loop(index)
+        cleanup([stmt.iterator])
         Ok
     }
 
