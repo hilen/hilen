@@ -55,8 +55,13 @@ Raw queries check returned values when decoding rows.
 ## PostgreSQL values
 
 Use `db.bind` for one-dimensional arrays of integers, floating-point
-numbers, booleans or text. An array can be empty or hold optional values.
-A byte array stays binary. The SQLite driver rejects PostgreSQL arrays.
+numbers, booleans, text or `db.Uuid` values. An array can be empty or hold
+optional values. A byte array stays binary. The SQLite driver rejects
+PostgreSQL arrays.
+
+Wrap UUID text in `db.Uuid` to bind a PostgreSQL `uuid`. An array of
+`db.Uuid` binds as `uuid[]`. Read those columns into the same types or
+as text and arrays of text.
 
 Use `db.Timestamp` for microseconds since the Unix epoch. Set `zoned` to
 false for a timestamp without a time zone. The `instant` method returns

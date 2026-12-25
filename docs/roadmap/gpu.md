@@ -117,6 +117,50 @@ The [native wrapper](https://github.com/hilen/gpu/tree/main/native) uses the
 headers and static library from the same wgpu-native release. The wrapper
 keeps backend types out of the Hilen interface.
 
+## Select a native WebGPU implementation at build time
+
+Start on macOS ARM64. Add Dawn as a second implementation inside `gpu` and
+keep wgpu-native available. Both use Metal on this target. `gpu` owns adapter
+and device creation, drawing and presentation. `window` supplies the native
+window handle. The UI renderer and applications use the same Hilen `gpu` API
+with either implementation. Keep native handles and graphics API calls behind
+the `gpu` boundary. The browser build uses its existing WebGPU bridge.
+
+### Build and API
+
+Select Dawn or wgpu-native when building the native `gpu` library. Compile
+against the selected implementation's headers and link only its libraries.
+Keep the selection and exact dependency revision in the build inputs and
+cache key. Report the implementation, revision, graphics API and adapter in
+diagnostics. Consider runtime selection if a single executable needs to
+offer both implementations.
+
+Use the Dawn integration to improve the shared API where it helps callers.
+Keep the device, surface and pipeline types. Let the UI request a ready
+surface for a window asynchronously, with adapter selection and device setup
+inside `gpu`. Keep a separate device request for offscreen rendering. Use
+named frame outcomes so the UI can act on resize, a hidden window or a
+temporary failure. Let bitmap uploads take a borrowed pixel buffer with
+its dimensions and the number of bytes per row.
+
+### Verify both implementations
+
+Build the same consumers with each implementation. Run the existing
+[shader test](../../tests/sources/graphics/render.hl),
+[window surface test](../../tests/sources/graphics/surface.hl), and
+[native pixel test](https://github.com/hilen/gpu/blob/main/tests/pixels.c).
+Check pixel uploads and readback, resize, device loss and cleanup. Open a
+real UI window and compare stable frames at 1× and 2×. Check live resize and
+input. Build the verbatim Shopping app without Cargo or Rust installed.
+Verify that the executable and its dependencies contain no Rust code.
+
+Compare performance with the same Mac, shaders, scene, resolution, build
+profile and presentation settings. For UI, use scrolling, live resize and
+an idle window. For games, use a representative scene. Record CPU and GPU
+frame times separately, along with slow frames and shader compilation
+stalls. Use a profiler to locate any difference before changing the
+application.
+
 ## How Hilen reaches `webgpu.h`
 
 ### Why not a direct binding

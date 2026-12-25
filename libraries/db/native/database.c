@@ -192,7 +192,7 @@ DbQuery hl_query(DbSession session, const char *sql, int64_t count) {
 
 bool hl_bind(DbQuery query, int32_t type, const uint8_t *bytes, size_t length) {
     DbCoreQuery *q = query;
-    if (q->request.bound >= q->request.count || type < DB_NIL || type > DB_PG_JSONB) return false;
+    if (q->request.bound >= q->request.count || type < DB_NIL || type > DB_PG_UUIDS) return false;
     if (length && !bytes) return false;
     if (type != DB_BYTES) {
         for (size_t i = 0; i < length; i++) if (!bytes[i]) return false;

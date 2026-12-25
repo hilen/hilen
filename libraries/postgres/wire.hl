@@ -146,8 +146,9 @@ parameter(link: PgHandle, i: I64) -> Result<[U8]> {
     Ok(data)
 }
 
+PARAMETER_OIDS = [0 0 20 701 16 17 1009 1005 1007 1016 1021 1022 1000 1114 1184 114 3802 2950 2951]
+
 request(link: PgHandle) -> Result {
-    types = [0 0 20 701 16 17 1009 1005 1007 1016 1021 1022 1000 1114 1184 114 3802]
     count = pg_count(link)
     parse = Packet {}
     parse.string("")
@@ -158,7 +159,7 @@ request(link: PgHandle) -> Result {
     bind.put(count, 2)
     for i = 0..count {
         kind = I64(pg_kind(link, i))
-        parse.put(types[kind], 4)
+        parse.put(PARAMETER_OIDS[kind], 4)
         if kind == 5 or kind == 13 or kind == 14 {
             bind.put(1, 2)
         } else {

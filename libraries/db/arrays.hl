@@ -64,7 +64,7 @@ array_json(text: Text, kind: I32) -> Result<Text> {
         if not quoted and value == "NULL" {
             output.append("null")
         }
-        else if kind == 6 {
+        else if kind == 6 or kind == 18 {
             output.append(json(value))
         }
         else if kind == 12 {
@@ -93,6 +93,13 @@ array_json(text: Text, kind: I32) -> Result<Text> {
 array_kind<T>(items: [T]) -> I32 = T.type {
     Text 6
     Bool 12
+    Struct(_) {
+        if T.type == Uuid.type {
+            18
+        } else {
+            refuse("unsupported array element")
+        }
+    }
     Number(n) {
         if n.real {
             if n.bits == 32 {
@@ -114,6 +121,13 @@ array_kind<T>(items: [T]) -> I32 = T.type {
     Option(inner) inner {
         Text 6
         Bool 12
+        Struct(_) {
+            if inner == Uuid.type {
+                18
+            } else {
+                refuse("unsupported nullable array element")
+            }
+        }
         Number(n) {
             if n.real {
                 if n.bits == 32 {

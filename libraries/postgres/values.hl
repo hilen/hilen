@@ -60,7 +60,6 @@ binary_value(data: [U8]) -> Result<[U8]> {
 }
 
 column_kind(oid: I64) -> I32 {
-    ids = [0 0 20 701 16 17 1009 1005 1007 1016 1021 1022 1000 1114 1184 114 3802]
     if oid == 21 or oid == 23 {
         return 2
     }
@@ -70,8 +69,8 @@ column_kind(oid: I64) -> I32 {
     if oid == 1014 or oid == 1015 {
         return 6
     }
-    for i = 2..ids.count {
-        if ids[i] == oid {
+    for i = 2..PARAMETER_OIDS.count {
+        if PARAMETER_OIDS[i] == oid {
             return I32(i)
         }
     }

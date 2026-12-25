@@ -101,6 +101,7 @@ Arrays {
 
 check_arrays(conn: db.Database) -> Result {
     check_documents(conn)?
+    check_uuids(conn)?
     labels: [Text?] = [Some("NULL") None Some("") Some("a,b") Some(" }\\\"\{ ") Some("ёж\n🍋")]
     ids: [I64] = [-1002291408233 42]
     flags: [Bool?] = [Some(true) None Some(false)]
@@ -129,6 +130,23 @@ check_arrays(conn: db.Database) -> Result {
     fruits = conn.mapped_async<PgFruit>("SELECT unnest($1::int[]) AS id, unnest($2::text[]) AS name", [db.bind(nums) db.bind(names)]).join?
     if fruits.count != 2 or fruits[1].name != "second" or fruits[0].id != 10 {
         return Err("unnest failed")
+    }
+    Ok
+}
+
+UuidRow {
+    id: db.Uuid
+    ids: [db.Uuid?]
+    empty: [db.Uuid]
+}
+
+check_uuids(conn: db.Database) -> Result {
+    id = db.Uuid { text: "005255b9-7f6c-4c38-84d0-2956a751d7b4" }
+    ids: [db.Uuid?] = [Some(id.clone()) None]
+    empty: [db.Uuid] = []
+    rows = conn.mapped<UuidRow>("SELECT $1 AS id, $2 AS ids, $3 AS empty WHERE $1 = ANY($2) AND pg_typeof($3) = 'uuid[]'::regtype", [db.bind(id.clone()) db.bind(ids.clone()) db.bind(empty)])?
+    if rows.count != 1 or rows[0].id.text != id.text or json(rows[0].ids) != json(ids) or not rows[0].empty.is_empty {
+        return Err("UUID or UUID array changed")
     }
     Ok
 }

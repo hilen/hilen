@@ -51,6 +51,9 @@ Pool {
     }
 }
 
+[transparent]
+Uuid { text: Text }
+
 Value {
     Null
     String(Text)
@@ -61,6 +64,7 @@ Value {
     PgArray(I32 Text Text)
     DateTime(Timestamp)
     Document(JsonValue)
+    UuidValue(Uuid)
 }
 
 Value {
@@ -82,6 +86,7 @@ Value {
                 15
             }, doc.raw.bytes)
         PgArray(kind wire _) hl_bind(query, kind, wire.bytes)
+        UuidValue(id) hl_bind(query, 17, id.text.bytes)
     }
 
     encoded -> Text = self {
@@ -94,6 +99,7 @@ Value {
         DateTime(t) json(t)
         Document(doc) json(doc)
         PgArray(_ _ encoded) encoded.clone()
+        UuidValue(id) json(id.text)
     }
 }
 
@@ -117,6 +123,8 @@ bind T -> Value = T.type {
             Document(a)
         } else if T.type == Time.type {
             DateTime(Timestamp { micros: a.stamp * 1000 zoned: true })
+        } else if T.type == Uuid.type {
+            UuidValue(a)
         } else {
             refuse("unsupported database struct")
         }
@@ -210,6 +218,9 @@ Statement {
         }
         if kind == 15 or kind == 16 {
             return Ok(Document(JsonValue { raw: text binary: kind == 16 }))
+        }
+        if kind == 17 {
+            return Ok(UuidValue(Uuid { text: text }))
         }
         if kind >= 6 {
             encoded = array_json(text, kind)?
