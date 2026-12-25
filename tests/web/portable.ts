@@ -95,11 +95,11 @@ function graphics(mode: "window" | "gpu" | "views" | "media") {
     if (render) copyFileSync("../gpu/examples/triangle/triangle.wgsl", join(folder, "triangle.wgsl"));
     if (name === "typing") {
       for (const font of ["Roboto.ttf", "NotoSansThai.ttf", "DroidSansMono.ttf"]) {
-        copyFileSync(join("../ui/tests/ports", font), join(folder, font));
+        copyFileSync(join("../ui/tests/ui", font), join(folder, font));
       }
     }
     if (name === "media") {
-      execFileSync("ffmpeg", ["-loglevel", "error", "-i", "../ui/tests/ports/video/av1.mp4", "-f", "lavfi",
+      execFileSync("ffmpeg", ["-loglevel", "error", "-i", "../ui/tests/ui/video/av1.mp4", "-f", "lavfi",
         "-i", "sine=frequency=440:sample_rate=48000:duration=4", "-c:v", "copy", "-bsf:v",
         "av1_metadata=color_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
         "-c:a", "libopus", "-movflags", "+faststart", join(folder, "movie.mp4")], { stdio: "inherit", timeout: 30000 });

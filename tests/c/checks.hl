@@ -186,7 +186,7 @@ fixture_source(root: Text, file: Text) -> Result<Text> {
     copy_file(file, join_path(folder, "main.hl"))?
     if file == "tests/sources/graphics/typing.hl" {
         for font in ["Roboto.ttf" "NotoSansThai.ttf" "DroidSansMono.ttf"] {
-            copy_file("../ui/tests/ports/{font}", join_path(folder, font.clone()))?
+            copy_file("../ui/tests/ui/{font}", join_path(folder, font.clone()))?
         }
     }
     manifest = "[package]\nname = 'fixture'\n[dependencies]\n"
