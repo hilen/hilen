@@ -124,9 +124,35 @@ Resolver {
             require_type(index, signature, program.expressions[named].ty)?
             return Ok(named)
         }
-        inputs = program.types[signature].inputs.clone()
         output = program.types[signature].output
+        if receiver >= 0 and node_at(index).kind == SyntaxKind.Variable and (output == UNIT_TYPE or output == BOOL_TYPE) {
+            owner = program.locals[receiver].ty
+            name = name_at(index)
+            if program.types[owner].container >= 0 and lookup(name, active) < 0 and implicit_field(name) < 0 {
+                method = method_id(index, owner, name, false)?
+                if method >= 0 and program.functions[method].params.count == 1 {
+                    resolve_use(index, method)?
+                    if program.functions[method].result == UNIT_TYPE and not program.functions[method].asynchronous {
+                        return Ok(bound_method(index, signature, method))
+                    }
+                }
+            }
+        }
+        inputs = program.types[signature].inputs.clone()
         closure_body(inputs, output, index)
+    }
+
+    bound_method(index: I64, signature: I64, method: I64) -> I64 {
+        site = site_at(index)
+        owner = program.locals[receiver].ty
+        weak = heap_type("Weak", owner)
+        slot = program.locals.count
+        program.locals.append(ProgramLocal { name: "self" ty: weak site: site captured: true })
+        base = self_value(site)
+        link = heap_node(site, HEAP_WEAK, weak, base)
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Lambda site: site ty: signature target: method args: [link] fields: [slot] bound: true })
+        id
     }
 
     closure_body(inputs: [I64], output: I64, index: I64) -> Result<I64> {

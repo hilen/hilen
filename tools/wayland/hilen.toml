@@ -1,5 +1,6 @@
 [package]
 name = "wayland_bindings"
+platforms = ["linux"]
 
 [dependencies]
 xml = { path = "../../libraries/xml" }

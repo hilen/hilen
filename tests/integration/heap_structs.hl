@@ -1,0 +1,37 @@
+test heap_structs_inherit_storage {
+    freed(`Label: View { title: Text }
+    View in Heap { visible: Bool = true }
+    Button: View { action: I64 -> Bool }
+    Screen: View { label: Label count: I64 = 0 }
+
+    Screen {
+        update {
+            count++
+            label.title = "changed"
+        }
+
+        connect {
+            button = Button { action: update }
+            button.action.clone()
+        }
+    }
+
+    main {
+        screen = Screen { label: Label { title: "start" } }
+        child: Weak<Label> = screen.label.weak
+        tap = screen.connect()
+        moved = screen
+        print(tap(1))
+        print(moved.count)
+        print(child.title)
+        moved.drop()
+        print(child.alive)
+        print(tap(2))
+    }
+    `, `true
+    1
+    changed
+    false
+    false
+    `)
+}

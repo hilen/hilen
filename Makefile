@@ -151,7 +151,8 @@ $(HL_BUILD)/seed/hl: $(wildcard bootstrap/compiler/*.[ch] bootstrap/compiler/std
 	cd bootstrap/compiler && "$(CURDIR)/$(HL_TOOLS)/cc" -std=c23 -pthread -ffunction-sections -fdata-sections $(SEED_STRIP) program.c std/*.c $(SEED_LIBRARIES) -o "$(CURDIR)/$@"
 
 test-driver: driver tls crypto sqlite
-	$(MAKE) wayland-bindings WAYLAND_HL="$(CURDIR)/$(HL_BUILD)/hl"
+	+@supported=$$("$(HL_BUILD)/hl" supports tools/wayland) && \
+		if [ "$$supported" = true ]; then $(MAKE) wayland-bindings WAYLAND_HL="$(CURDIR)/$(HL_BUILD)/hl"; fi
 	export HILEN_TEST_COMPILER="$(CURDIR)/$(HL_BUILD)/hl"; unset HILEN_COMPARE_RUNTIME; \
 	for package in $(HL_PACKAGES); do "$$HILEN_TEST_COMPILER" test "$$package" || exit 1; done
 

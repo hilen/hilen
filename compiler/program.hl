@@ -25,6 +25,7 @@ SourceSite {
 }
 
 ProgramType {
+    container: I64 = -1
     parent: I64 = -1
     inputs: [I64] = []
     output: I64 = -1
@@ -94,6 +95,7 @@ ProgramFunction {
 }
 
 ProgramExpr {
+    bound: Bool = false
     tags: [I64] = []
     patterns: [[PatternStep]] = []
     bindings: [[I64]] = []

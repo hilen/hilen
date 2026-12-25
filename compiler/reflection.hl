@@ -61,7 +61,7 @@ Resolver {
             if node.parts[0] < 0 {
                 binding = bound_type(name_at(index))
                 if binding >= 0 {
-                    return Known { shape: "Type" owner: binding }
+                    return Known { shape: "Type" owner: storage_record(binding) }
                 }
             }
             imported(index, 0, node.parts[0]) {
@@ -89,7 +89,7 @@ Resolver {
                 return Known { shape: name owner: base.owner variant: base.variant item: base.item }
             }
             if name == "type" and base.shape == "Field" {
-                return Known { shape: "Type" owner: program.locals[base.item].ty }
+                return Known { shape: "Type" owner: storage_record(program.locals[base.item].ty) }
             }
         }
         if node.kind == SyntaxKind.Index {
@@ -446,7 +446,7 @@ Resolver {
                 if inputs.parts.count != 1 {
                     return Err(error_at(index, "get needs one value"))
                 }
-                arg = value(inputs.parts[0])?
+                arg = expected_value(inputs.parts[0], base.owner)?
                 require_type(index, base.owner, program.expressions[arg].ty)?
                 field = base.item
                 ty = program.locals[field].ty

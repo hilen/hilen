@@ -393,7 +393,9 @@ Resolution {
         entries = release_index(index)?
         fetch_release(root, folder, "hilen.toml", entries["hilen.toml"].clone())?
         data = read_manifest(folder, name.clone())?
-        data.select_features(build_conditions(identity.clone(), false)?, "")?
+        conditions = build_conditions(identity.clone(), false)?
+        data.require_platform(folder.clone(), conditions)?
+        data.select_features(conditions, "")?
         if data.version != version or not data.paths.keys.is_empty {
             return Err("{key}: invalid release manifest")
         }

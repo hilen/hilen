@@ -106,7 +106,11 @@ Resolver {
         target = BUILDER_BUILD
         ty = UNIT_TYPE
         if name == "build" {
-            ty = wrapped(index, "Option", draft.builder, UNIT_TYPE)
+            result_type = program.types[draft.builder].container
+            if result_type < 0 {
+                result_type = draft.builder
+            }
+            ty = wrapped(index, "Option", result_type, UNIT_TYPE)
         } else {
             field = metadata(inputs[0])
             if field.shape != "Field" or field.owner != draft.builder or field.variant != draft.builder_case {

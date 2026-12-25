@@ -339,6 +339,10 @@ Resolver {
                 expected_value(inputs[i], want)?
             }
             got = program.expressions[arg].ty
+            if got != want and program.types[got].heap == want and program.types[want].container == got {
+                arg = heap_node(site_at(inputs[i]), HEAP_DEREF, want, arg)
+                got = want
+            }
             if got != want {
                 pattern = program.files[head.site.file].tree.nodes[params[i]].parts[0]
                 slot = pattern_slot(head.site.file, pattern, head.parameters)

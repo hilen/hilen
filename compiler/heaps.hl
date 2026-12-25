@@ -9,6 +9,16 @@ EXPLICIT_DROP = -58
 WEAK_OWNER_KEY = -59
 
 Resolver {
+    storage_record(ty: I64) -> I64 {
+        if ty >= 0 and program.types[ty].family == "Heap" {
+            inner = program.types[ty].heap
+            if program.types[inner].container == ty {
+                return inner
+            }
+        }
+        ty
+    }
+
     heap_type(family: Text, inner: I64) -> I64 {
         for id = 0..program.types.count {
             if program.types[id].heap == inner and program.types[id].family == family {
@@ -66,6 +76,9 @@ Resolver {
         }
         arg = expected_value(inputs[0], want)?
         inner = program.expressions[arg].ty
+        if family == "Heap" and program.types[inner].family == "Heap" and program.types[program.types[inner].heap].container == inner {
+            return Ok(arg)
+        }
         if inner == UNIT_TYPE {
             return Err(error_at(index, "Heap.new needs a value"))
         }
@@ -91,6 +104,9 @@ Resolver {
                 return Ok(heap_node(site, HEAP_ALIVE, BOOL_TYPE, base))
             }
             if name == "get" {
+                if program.types[inner].container >= 0 {
+                    return Err(error_at(index, "use alive to access a weak reference to a heap struct"))
+                }
                 maybe = wrapped(index, "Option", inner, UNIT_TYPE)
                 return Ok(heap_node(site, HEAP_GET, maybe, base))
             }
@@ -99,6 +115,9 @@ Resolver {
             }
         } else {
             if name == "take" {
+                if program.types[inner].container >= 0 {
+                    return Err(error_at(index, "a heap struct cannot be taken out of its heap"))
+                }
                 if family == "Shared" {
                     return Err(error_at(index, "a shared value cannot be taken"))
                 }

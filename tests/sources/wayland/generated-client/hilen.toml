@@ -1,5 +1,6 @@
 [package]
 name = "protocol_client"
+platforms = ["linux"]
 
 [native]
 wayland-client = "*"

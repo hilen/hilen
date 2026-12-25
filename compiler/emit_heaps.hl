@@ -101,13 +101,23 @@ CEmitter {
             return Ok
         }
         arg = expr.args[0]
+        owner = program.expressions[arg].ty
+        if op == HEAP_WEAK and program.types[owner].container >= 0 {
+            base = place(arg)?
+            path = owner_path(owner)
+            source += "{line}    HHeap *t{id} = ({base}){path}.owner;\n    {helper("retain", expr.ty)}(t{id});\n"
+            return Ok
+        }
         value(arg)?
         source += line
         if op == HEAP_NEW {
             source += "    HHeap *t{id} = h_heap(&t{arg}, sizeof t{arg}, alignof(typeof(t{arg})));\n"
+            if program.types[owner].container >= 0 {
+                path = owner_path(owner)
+                source += "    (*({type_name(owner)} *)(t{id} + 1)){path}.owner = t{id};\n"
+            }
             return Ok
         }
-        owner = program.expressions[arg].ty
         inner = program.types[owner].heap
         if op == HEAP_WEAK {
             source += "    HHeap *t{id} = t{arg};\n    {helper("retain", expr.ty)}(t{id});\n"
@@ -132,5 +142,15 @@ CEmitter {
         }
         release(arg)
         Ok
+    }
+
+    owner_path(ty: I64) -> Text {
+        path = ""
+        current = program.types[ty].parent
+        while current >= 0 {
+            path += ".parent"
+            current = program.types[current].parent
+        }
+        path
     }
 }

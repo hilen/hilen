@@ -404,6 +404,8 @@ CEmitter {
         header += "typedef struct {name} \{\n"
         if parent >= 0 {
             header += "    {type_name(parent)} parent;\n"
+        } else if program.types[ty].container >= 0 {
+            header += "    HHeap *owner;\n"
         }
         if program.types[ty].destructor >= 0 {
             header += "    _Atomic size_t *drop_refs;\n"

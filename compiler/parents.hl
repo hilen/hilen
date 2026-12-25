@@ -3,8 +3,46 @@ inherited(name: Text) -> Bool {
 }
 
 Resolver {
+    register_storage -> Result {
+        count = program.types.count
+        for id = 0..count {
+            if not type_sites.contains(id) {
+                continue
+            }
+            site = type_sites[id]
+            file = site.file
+            node = node_at(site.node)
+            if node.kind != SyntaxKind.Structure {
+                continue
+            }
+            if program.files[file].tree.properties.contains("{site.node}:storage") {
+                program.types[id].container = heap_type("Heap", id)
+            }
+            if node.parts[1] >= 0 and name_at(node.parts[1]) != "Union" {
+                program.types[id].parent = parent_type(node.parts[1], name_at(site.node))?
+                parent_sites[id] = site
+            }
+        }
+        for id = 0..count {
+            ancestor = program.types[id].parent
+            seen = Set<I64>()
+            while ancestor >= 0 {
+                if program.types[ancestor].container >= 0 {
+                    program.types[id].container = heap_type("Heap", id)
+                    break
+                }
+                if not seen.insert(ancestor) {
+                    break
+                }
+                ancestor = program.types[ancestor].parent
+            }
+        }
+        Ok
+    }
+
     parent_type(index: I64, child: Text) -> Result<I64> {
         ty = type_at_node(index)?
+        ty = storage_record(ty)
         name = program.types[ty].name.clone()
         reason = ""
         if program.types[ty].record >= 0 {

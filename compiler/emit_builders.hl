@@ -57,6 +57,26 @@ CEmitter {
         if draft.builder_case >= 0 and not payload {
             built = case_name(owner, draft.builder_case)
         }
+        if program.types[owner].container >= 0 {
+            field = program.types[expr.ty].fields[0]
+            source += "    {type_name(expr.ty)} t{id} = \{0};\n"
+            source += "    if ({checks.join(" && ")}) \{\n"
+            source += "        {label} item{id} = {built};\n"
+            if owning.contains(owner) {
+                source += "        {helper("retain", owner)}(item{id});\n"
+            }
+            current = owner
+            while current >= 0 {
+                if program.types[current].destructor >= 0 {
+                    source += "        item{id}{parent_path(owner, current)}.drop_refs = h_drop_counter();\n"
+                }
+                current = program.types[current].parent
+            }
+            source += "        HHeap *heap{id} = h_heap(&item{id}, sizeof item{id}, alignof({label}));\n"
+            source += "        (*({label} *)(heap{id} + 1)){owner_path(owner)}.owner = heap{id};\n"
+            source += "        t{id}.f{field} = heap{id};\n    }\n"
+            return Ok
+        }
         array_option(id, expr.ty, checks.join(" && "), built)
         if owning.contains(expr.ty) {
             source += "    {helper("retain", expr.ty)}(t{id});\n"

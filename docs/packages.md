@@ -149,6 +149,16 @@ public folder. A trailing slash selects `index.html`. Missing files, hidden
 path components and paths outside the folder return 404. The helper reads
 the whole file into memory. For large files use `HttpStream.send_file`.
 
+## Supported platforms
+
+Set `platforms = ["linux"]` under `[package]` in `hilen.toml` to limit
+a project to Linux. Use a list such as `["macos", "windows"]` for several
+platforms. Omit the field to allow every target.
+
+The compiler rejects an unsupported target before it resolves dependencies.
+Use `hl supports <project folder>` to check the manifest against the host
+platform. The command prints `true` or `false` without resolving dependencies.
+
 ## Publish a library
 
 Run `hl login` and enter the code on the GitHub page in your browser.

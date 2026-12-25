@@ -50,6 +50,13 @@ SyntaxParser {
         id = name?
         types_index = declared(true)?
         parent = -1
+        storage = -1
+        if not cases and take(In) {
+            storage = name?
+            if not word(storage, "Heap") {
+                return Err("expected Heap after in")
+            }
+        }
         if not cases and take(Colon) {
             parent = read_type(false)?
         }
@@ -123,7 +130,11 @@ SyntaxParser {
         } else {
             Structure
         }
-        Ok(node(tag, id, parts))
+        declaration = node(tag, id, parts)
+        if storage >= 0 {
+            properties["{declaration}:storage"] = [storage]
+        }
+        Ok(declaration)
     }
 
     function_body(method: Bool, empty: Bool) -> Result<I64> {

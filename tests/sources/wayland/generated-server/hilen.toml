@@ -1,5 +1,6 @@
 [package]
 name = "protocol_server"
+platforms = ["linux"]
 
 [native]
 wayland-server = "*"

@@ -1,4 +1,5 @@
 Manifest {
+    platforms: [Text] = []
     defaults: [Text] = []
     conditions: [Text: [Text]] = [:]
     targets: [Text: Text] = [:]
@@ -13,6 +14,18 @@ Manifest {
     paths: [Text: Text]
     profiles: Profiles
     source: Text
+}
+
+Manifest {
+    supports_platform(os: Text) -> Bool = platforms.is_empty or platforms.contains(os)
+
+    require_platform(folder: Text, conditions: [Text]) -> Result {
+        os = conditions[0].split(":")[1].clone()
+        if not supports_platform(os.clone()) {
+            return Err("{folder}/hilen.toml: {name} does not support {os}. Supported platforms: {platforms.join(", ")}")
+        }
+        Ok
+    }
 }
 
 project_name(name: Text) -> Bool {
@@ -74,6 +87,9 @@ manifest_field(reader: TomlReader, index: I64, table: Text, field: Text) -> Resu
             continue
         }
         if table == "dependency" and (key == "os" or key == "test" or key == "feature") {
+            continue
+        }
+        if table == "package" and key == "platforms" {
             continue
         }
         if key != field {
@@ -183,6 +199,19 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
         }
     }
     fields = reader.nodes[entries["package"]].children
+    if fields.contains("platforms") {
+        list = reader.nodes[fields["platforms"]].clone()
+        if list.kind != "array" or list.items.is_empty {
+            return Err(reader.problem(list.start, "expected a nonempty array of platforms"))
+        }
+        for item in list.items {
+            os = reader.nodes[item].clone()
+            if os.kind != "text" or not project_name(os.scalar.clone()) {
+                return Err(reader.problem(os.start, "expected a platform name"))
+            }
+            manifest.platforms.append(os.scalar.clone())
+        }
+    }
     if fields.contains("portable-c") {
         file = reader.nodes[fields["portable-c"]]
         if not file.scalar.ends_with(".c") or not release_file(file.scalar) {

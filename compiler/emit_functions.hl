@@ -44,6 +44,10 @@ CEmitter {
                 source += "    hl_free(env);\n    hilen_live--;\n}\n\n"
             }
             source += "static inline void h_invoke{id}(HClosure *state, void **args, void *out) \{\n"
+            if expr.bound {
+                bound_invoke(id, expr)
+                continue
+            }
             args: [Text] = []
             parameters = program.types[expr.ty].inputs.clone()
             for i = 0..parameters.count {
@@ -76,6 +80,36 @@ CEmitter {
             }
             source += "    {prefix}{target}({list});\n}\n\n"
         }
+    }
+
+    bound_invoke(id: I64, expr: ProgramExpr) {
+        slot = expr.fields[0]
+        owner = program.types[program.locals[slot].ty].heap
+        receiver = program.functions[expr.target].receiver
+        path = parent_path(owner, program.locals[receiver].ty)
+        source += "    HHeap *heap = ((HCapture{id}*)state)->f{slot};\n"
+        if program.types[expr.ty].output == BOOL_TYPE {
+            source += "    *(bool *)out = heap && heap->alive;\n"
+        }
+        source += "    if (!heap || !heap->alive) return;\n"
+        writing = changed(receiver)
+        source += "    {type_name(owner)} *self = h_inside({type_name(owner)}, heap, {c_quoted(program.types[owner].name)}, {writing});\n"
+        if writing {
+            source += "    heap->changing = true;\n"
+        } else {
+            source += "    h_heap_increment(&heap->readers);\n"
+        }
+        arg = "(*self){path}"
+        if writing or indirect.contains(receiver) {
+            arg = "&{arg}"
+        }
+        source += "    {symbol_name(expr.target)}({arg});\n"
+        if writing {
+            source += "    heap->changing = false;\n"
+        } else {
+            source += "    heap->readers--;\n"
+        }
+        source += "}\n\n"
     }
 
     make_function(id: I64, expr: ProgramExpr, line: Text) -> Result {

@@ -30,6 +30,15 @@ The loop drops the unvisited elements when it exits early.
 
 ## Heaps
 
+A declaration such as `View in Heap` puts every instance on the heap.
+Descendants such as `Button: View` inherit the storage rule. Each child
+field owns its own allocation. Moving an owner preserves weak references.
+Use `self.weak` inside a method to refer to the current instance.
+
+Passing a method name to a callback captures the receiver weakly. A method
+with no arguments and no return value can handle a callback that returns
+`Bool`. It returns true after the call and false if the receiver has expired.
+
 When a call passes a temporary `Heap<T>` to a `Weak<T>` parameter, the
 caller keeps the heap alive through the call. A weak reference returned
 by the function expires when the caller releases that temporary.

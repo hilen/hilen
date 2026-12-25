@@ -248,6 +248,10 @@ Resolver {
                     if program.types[owner].builder >= 0 and name != "clone" {
                         return builder_member(index, base_id)
                     }
+                    if program.types[owner].container >= 0 and name == "weak" {
+                        weak = heap_type("Weak", owner)
+                        return Ok(heap_node(site, HEAP_WEAK, weak, base_id))
+                    }
                     if program.types[owner].heap >= 0 and name != "clone" and name != "drop" {
                         operation = heap_member(index, base_id)?
                         if operation >= 0 {
@@ -1341,6 +1345,9 @@ Resolver {
         }
         id = program.expressions.count
         program.expressions.append(ProgramExpr { kind: node.kind site: site ty: ty target: target args: args fields: members patterns: patterns tags: tags bindings: bindings })
+        if node.kind == SyntaxKind.Literal and program.types[ty].container >= 0 {
+            return Ok(heap_node(site, HEAP_NEW, program.types[ty].container, id))
+        }
         Ok(id)
     }
 

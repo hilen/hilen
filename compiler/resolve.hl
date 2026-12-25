@@ -306,6 +306,15 @@ Resolver {
                 if inner == UNIT_TYPE {
                     return Err(error_at(index, "expected a value type"))
                 }
+                stored = storage_record(inner)
+                if stored != inner {
+                    if family == "Heap" {
+                        return Ok(inner)
+                    }
+                    if family == "Weak" {
+                        inner = stored
+                    }
+                }
                 return Ok(heap_type(family, inner))
             }
             if async_family(family) {
@@ -367,6 +376,9 @@ Resolver {
         }
         if id < 0 {
             return Err(error_at(index, "unknown type `{name}`"))
+        }
+        if program.types[id].container >= 0 {
+            return Ok(program.types[id].container)
         }
         Ok(id)
     }
@@ -488,6 +500,9 @@ Resolver {
             }
             input = part.parts[0]
             ty = storage_type(input)?
+            if name_at(input) != "Heap" {
+                ty = storage_record(ty)
+            }
             if ty == UNIT_TYPE {
                 return Err(error_at(part.parts[0], "expected a value type"))
             }
@@ -598,6 +613,7 @@ Resolver {
         collect_aliases?
         for pass = 0..2 {
             if pass == 1 {
+                register_storage?
                 register_record_methods?
             }
             for unit = 0..program.files.count {
@@ -657,11 +673,6 @@ Resolver {
                             id = names.find(0, symbol)
                             if node.parts[1] >= 0 and name_at(node.parts[1]) == "Union" {
                                 program.types[id].family = "Union"
-                            } else if node.parts[1] >= 0 {
-                                parent = parent_type(node.parts[1], name.clone())?
-                                program.types[id].parent = parent
-                                location = site_at(index)
-                                parent_sites[id] = location
                             }
                             fields: [I64] = []
                             for i = 2..node.parts.count {

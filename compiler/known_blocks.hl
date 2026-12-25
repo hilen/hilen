@@ -101,7 +101,7 @@ Resolver {
                 if tag == "Array" or tag == "Option" or tag == "Dict" {
                     meta.shape = "Type"
                     if tag == "Array" {
-                        meta.owner = program.types[base.owner].element
+                        meta.owner = storage_record(program.types[base.owner].element)
                     }
                     if tag == "Option" {
                         meta.owner = program.locals[program.types[base.owner].fields[0]].ty

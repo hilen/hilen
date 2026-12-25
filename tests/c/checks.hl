@@ -45,15 +45,24 @@ code_only(text: Text) -> Result<Text> {
     Text.from_bytes(bytes)
 }
 
-files_in(folder: Text, endings: [Text]) -> Result<[Text]> {
+files_in(folder: Text, endings: [Text], compiler: Text) -> Result<[Text]> {
     found: [Text] = []
+    if not compiler.is_empty and file_exists(join_path(folder, "hilen.toml")) {
+        support = capture(compiler, ["supports" folder.clone()])?
+        if support.code != 0 {
+            return Err(support.errors)
+        }
+        if support.output.trim == "false" {
+            return Ok(found)
+        }
+    }
     for name in read_folder(folder)? {
         path = join_path(folder, name.clone())
         if folder_exists(path) {
             if name == "target" {
                 continue
             }
-            for file in files_in(path, endings)? { found.append(file.clone()) }
+            for file in files_in(path, endings, compiler)? { found.append(file.clone()) }
         } else if endings.contains(extension(name)) {
             found.append(path)
         }
@@ -88,7 +97,7 @@ check_file(file: Text, text: Text, kind: Check) -> Result {
 }
 
 check_standard(kind: Check) -> Result {
-    files = files_in("std", ["c" "h"])?
+    files = files_in("std", ["c" "h"], "")?
     failures: [Text] = []
     for path in files.sorted {
         text = read_file(path)?
@@ -139,11 +148,15 @@ fixture_source(root: Text, file: Text) -> Result<Text> {
         side = file_name(parent).split("-").last!
         folder = join_path(root, "protocol-{side}")
         copy_project(parent, folder.clone())?
-        data = capture("pkg-config", ["--variable=pkgdatadir" "wayland-scanner"])?
-        if data.code != 0 {
-            return Err(data.errors)
+        protocol = env("WAYLAND_XML").value_or("")
+        if protocol.is_empty {
+            data = capture("pkg-config", ["--variable=pkgdatadir" "wayland-scanner"])?
+            if data.code != 0 {
+                return Err("set WAYLAND_XML to the core Wayland protocol file")
+            }
+            protocol = "{data.output.trim}/wayland.xml"
         }
-        generated = capture("tools/wayland/target/wayland_bindings", ["{data.output.trim}/wayland.xml" side.clone() "wayland-{side}.h" "{folder}/protocol.hl"])?
+        generated = capture("tools/wayland/target/wayland_bindings", [protocol side.clone() "wayland-{side}.h" "{folder}/protocol.hl"])?
         if generated.code != 0 {
             return Err(generated.errors)
         }
@@ -178,7 +191,7 @@ fixture_source(root: Text, file: Text) -> Result<Text> {
     }
     manifest = "[package]\nname = 'fixture'\n[dependencies]\n"
     for lib in libs {
-        if lib == "window" or lib == "gpu" {
+        if lib == "window" {
             manifest += "{lib} = '0.3.0'\n"
         } else {
             directory = if lib == "relay" {
@@ -187,6 +200,8 @@ fixture_source(root: Text, file: Text) -> Result<Text> {
                 "../ui"
             } else if lib == "gm" {
                 "../libs/gm"
+            } else if lib == "gpu" {
+                "../gpu"
             } else {
                 "libraries/{lib}"
             }
@@ -209,7 +224,7 @@ check_generated(compiler: Text, root: Text, kind: Check) -> Result {
         folders.append("benchmarks")
     }
     for folder in folders {
-        for file in files_in(folder.clone(), ["hl"])? {
+        for file in files_in(folder.clone(), ["hl"], compiler)? {
             parent = parent_folder(file)
             if parent == "tests/sources/graphics/relay" {
                 files.append(join_path(relay, file_name(file)))
@@ -265,6 +280,15 @@ programs(kind: Check) -> Result {
         return Err(removed.errors)
     }
     result
+}
+
+test fixture_discovery_respects_project_platforms {
+    compiler = resolve_path(env("HILEN_TEST_COMPILER")!)!
+    files = files_in("tests/sources", ["hl"], compiler)!
+    expect(files.contains("tests/sources/wayland/main.hl") == (platform == "linux"))
+    expect(files.contains("tests/sources/wayland/generated-client/check.hl") == (platform == "linux"))
+    expect(files.contains("tests/sources/wayland/generated-server/check.hl") == (platform == "linux"))
+    expect(files.contains("tests/sources/line_drops.hl"))
 }
 
 test the_c_of_hilen_writes_no_check_in_place {

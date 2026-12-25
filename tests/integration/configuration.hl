@@ -1,3 +1,39 @@
+test package_platforms_are_checked_before_native_dependencies {
+    other = if platform == "linux" {
+        "macos"
+    } else {
+        "linux"
+    }
+    native = "\n[native]\nhilen-platform-test-missing = '*'\n"
+    runs = project_runs([
+            "excluded/hilen.toml": "[package]\nname = 'excluded'\nplatforms = ['{other}']\n{native}"
+            "excluded/main.hl": `main {}`
+            "included/hilen.toml": "[package]\nname = 'included'\nplatforms = ['{platform}']\n{native}"
+            "included/main.hl": `main {}`
+            "unrestricted/hilen.toml": "[package]\nname = 'unrestricted'\n"
+            "invalid/hilen.toml": "[package]\nname = 'invalid'\nplatforms = []\n"
+            "dependent/hilen.toml": "[package]\nname = 'dependent'\n[dependencies]\nexcluded = \{ path = '../excluded' }\n"
+            "dependent/main.hl": `main {}`
+        ], [
+            ["supports" "excluded"]
+            ["supports" "included"]
+            ["supports" "unrestricted"]
+            ["supports" "invalid"]
+            ["c" "excluded"]
+            ["c" "included"]
+            ["c" "dependent"]
+            ["--target" "web" "included"]
+    ])!
+    expect(runs[0].code == 0 and runs[0].output.trim == "false")
+    expect(runs[1].code == 0 and runs[1].output.trim == "true")
+    expect(runs[2].code == 0 and runs[2].output.trim == "true")
+    expect(runs[3].code != 0 and runs[3].errors.contains("expected a nonempty array of platforms"))
+    expect(runs[4].code != 0 and runs[4].errors.contains("does not support {platform}"))
+    expect(runs[5].code != 0 and runs[5].errors.contains("pkg-config"))
+    expect(runs[6].code != 0 and runs[6].errors.contains("excluded does not support {platform}"))
+    expect(runs[7].code != 0 and runs[7].errors.contains("included does not support web"))
+}
+
 test configured_sources_and_dependencies {
     runs = project_runs([
             "app/hilen.toml": `[package]

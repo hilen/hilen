@@ -198,6 +198,7 @@ Project {
             }
             visiting[key.clone()] = true
             dependency = read_manifest(library, "")?
+            dependency.require_platform(library.clone(), conditions)?
             first_native = dependency.profiles.debug.flags.count
             dependency.identity = identity.clone()
             dependency_conditions = dependency.select_features([conditions[0].clone() conditions[1].clone() "test:false"], "")?
@@ -460,6 +461,7 @@ read_project(input: Text, buffers: [Text: Text], identity: Text, sources: Text, 
     if manifest_exists {
         project.has_manifest = true
         manifest = read_manifest(folder, "")?
+        manifest.require_platform(folder.clone(), project.conditions)?
         selected = if script {
             ""
         } else {

@@ -154,6 +154,14 @@ compile(words: [Text]) -> Result<U8> {
     if not words.is_empty and words[0] == "test" {
         return test_command(words)
     }
+    if not words.is_empty and words[0] == "supports" {
+        if words.count != 2 {
+            return Err("usage: hl supports <project folder>")
+        }
+        manifest = read_manifest(words[1].clone(), "")?
+        print(manifest.supports_platform(platform))
+        return Ok(0)
+    }
     if not words.is_empty and (words[0] == "fmt" or words[0] == "c" or words[0] == "explicit") {
         return source_command(words)
     }
