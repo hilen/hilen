@@ -158,6 +158,9 @@ library_object(target: Text, data: [U8]) -> Bool {
 
 ObjectArchive {
     select_object(host: Text) -> Result<[U8]> {
+        if identity != LIBRARY_ABI {
+            return Err("{package}: incompatible library ABI, rebuild this library with the current hl")
+        }
         if host == mobile_identity("android") {
             return Ok(objects["arm64"].clone())
         }

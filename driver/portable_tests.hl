@@ -1,3 +1,25 @@
+test portable_rejects_an_incompatible_library_abi {
+    archive = ObjectArchive {
+        package: "ui"
+        display: ""
+        signatures: ""
+        names: ""
+        needs: []
+        links: []
+        objects: ["arm64": [U8(1)]]
+    }
+    host = "hl-1-aarch64-linux-gnu"
+    for identity in ["" "older-abi"] {
+        archive.identity = identity.clone()
+        archive.select_object(host) {
+            Ok(_) expect(false)
+            Err(why) expect(why.contains("ui: incompatible library ABI"))
+        }
+    }
+    archive.identity = LIBRARY_ABI
+    expect(archive.select_object(host)! == [U8(1)])
+}
+
 test portable_rejects_truncated_objects {
     for suffix in [[U8(0)] [U8(0) 128 128 128 128 16] [U8(0) 1 7] [U8(1) 0]] {
         bytes: [U8] = [0 97 115 109 1 0 0 0]

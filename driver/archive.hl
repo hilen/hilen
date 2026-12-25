@@ -2,10 +2,11 @@ OBJECT_MAGIC = "HILENST2"
 UNIVERSAL_MAGIC = "HILENST3"
 HEADER_MAGIC = "HILENST4"
 UNIVERSAL_FILE = "universal.hllib"
+LIBRARY_ABI = "hilen-abi-2"
 
 library_targets -> [Text] = ["arm64" "x86_64" "wasm32"]
 
-object_runtime -> Text = RUNTIME_VALUES_H + RUNTIME_ARRAY_H + RUNTIME_TEXT_H
+object_runtime -> Text = RUNTIME_VALUES_H + RUNTIME_MEMORY_H + RUNTIME_ARRAY_H + RUNTIME_TEXT_H
 OBJECT_COMPILER = embed_text("../compiler/emit.hl")
 OBJECT_TYPES = embed_text("../compiler/program.hl")
 
@@ -384,7 +385,7 @@ build_library(project: Project, flags: [Text], native: Text) -> Result<U8> {
     write_runtime(output)?
     names = project.exports.join("\n")
     path = join_path(project.folder, "{project.name}.hllib")
-    archive = ObjectArchive { headers: headers needs: needs links: generated.libraries package: project.name display: display signatures: signatures names: names }
+    archive = ObjectArchive { headers: headers needs: needs links: generated.libraries identity: LIBRARY_ABI package: project.name display: display signatures: signatures names: names }
     if generated.external_headers {
         flags.insert(0, "-I.headers")
         for flag in project.profiles.debug.flags {

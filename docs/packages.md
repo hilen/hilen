@@ -60,7 +60,7 @@ in files without an explicit standard library import.
 Building a library writes one `.hllib` with ARM64, x86-64 and WebAssembly
 objects. Use `lib = "libs/geo.hllib"` in the dependency entry to link a
 local binary. The driver checks the package name and dependency signatures,
-selects an object and links it with the app's runtime. Native imports can
+checks the library ABI before selecting a universal object, and links it with the app's runtime. Rebuild an incompatible archive with the current compiler. Native imports can
 still need separate headers and libraries for the target.
 
 The registry client prefers `universal.hllib`. It can also read older
