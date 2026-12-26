@@ -2,6 +2,7 @@ MOBILE_ENTRY = embed_text("mobile/entry.c")
 MOBILE_HEADER = embed_text("mobile/entry.h")
 IOS_MAIN = embed_text("mobile/ios.m")
 IOS_INFO = embed_text("mobile/Info.plist")
+IOS_SIMULATOR_ENTITLEMENTS = embed_text("mobile/Simulator.entitlements")
 ANDROID_MAIN = embed_text("mobile/android.c")
 ANDROID_ACTIVITY = embed_text("mobile/Main.java")
 ANDROID_MANIFEST = embed_text("mobile/AndroidManifest.xml")
@@ -104,7 +105,7 @@ mobile_tools(target: Text) -> Result<Toolchain> {
     })
 }
 
-mobile_entry(generated: compiler.GeneratedC, target: Text) {
+mobile_entry(generated: compiler.GeneratedC, target: Text, name: Text) {
     has_arguments = generated.source.contains("int main(int argc,")
     generated.source = "#define main hilen_program_main\n" + generated.source + "\n#undef main\n#include \"entry.h\"\n"
     if not has_arguments {
@@ -118,6 +119,9 @@ mobile_entry(generated: compiler.GeneratedC, target: Text) {
         generated.parts["android.c"] = ANDROID_MAIN
     } else {
         generated.parts["ios.m"] = IOS_MAIN
+    }
+    if target == "ios-simulator" {
+        generated.parts["Simulator.entitlements"] = mobile_manifest(IOS_SIMULATOR_ENTITLEMENTS, target.clone(), name)
     }
 }
 

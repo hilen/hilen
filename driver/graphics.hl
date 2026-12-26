@@ -17,7 +17,8 @@ library_folders(flags: [Text]) -> [Text] {
 
 runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> {
     links: [Text] = []
-    native = target == "linux" or target == "macos"
+    apple_mobile = target == "ios" or target == "ios-simulator"
+    native = target == "linux" or target == "macos" or apple_mobile
     required = false
     for lib in libraries {
         if target == "web" {
@@ -36,9 +37,19 @@ runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> 
         return Ok(links)
     }
     root = env("HILEN_GRAPHICS_RUNTIME").value_or("")
+    if apple_mobile and not root.is_empty {
+        root = join_path(root, target.clone())
+        if not folder_exists(root) {
+            root = ""
+        }
+    }
     folders = library_folders(flags)
     if not root.is_empty {
-        folders.append(root.clone())
+        if apple_mobile {
+            folders = [root.clone()]
+        } else {
+            folders.append(root.clone())
+        }
     }
     for lib in ["hilen_ui" "hilen_gpu" "hilen_window"] {
         if not libraries.contains(lib) {

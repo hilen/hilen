@@ -352,5 +352,20 @@ native_words(text: Text) -> Result<[Text]> {
     if not word.is_empty {
         flags.append(Text.from_bytes(word)?)
     }
-    Ok(flags)
+    arguments: [Text] = []
+    at = 0
+    while at < flags.count {
+        flag = flags[at].clone()
+        if flag == "-framework" or flag == "-weak_framework" {
+            at++
+            if at == flags.count or flags[at].starts_with("-") {
+                return Err("missing framework name in pkg-config output")
+            }
+            arguments.append("-Wl,{flag},{flags[at]}")
+        } else {
+            arguments.append(flag)
+        }
+        at++
+    }
+    Ok(arguments)
 }

@@ -24,6 +24,10 @@ compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolcha
         } else {
             arguments.append("ios.m")
         }
+        if tools.target == "ios-simulator" {
+            arguments += ["-Wl,-sectcreate,__TEXT,__entitlements,Simulator.entitlements"
+                "-Wl,-sectcreate,__TEXT,__ents_der,Simulator.entitlements.der"]
+        }
     }
     for key in generated.objects.keys.sorted { arguments.append("{key}.o") }
     for flag in flags { arguments.append(flag.clone()) }
@@ -49,6 +53,10 @@ write_generated(output: Text, generated: compiler.GeneratedC) -> Result {
 
 build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: Text, tools: Toolchain) -> Result {
     write_generated(output, generated)?
+    if tools.target == "ios-simulator" {
+        mobile_command(output.clone(), "/usr/bin/derq", ["query" "-f" "xml" "-i" "Simulator.entitlements"
+                "-o" "Simulator.entitlements.der" "--raw"])?
+    }
     folder = join_path(output, "std")
     make_folder(folder)?
     for file in tools.files {
@@ -326,7 +334,7 @@ compile(words: [Text]) -> Result<U8> {
     build_metadata(generated, project.build_version)?
     generated.objects = project.objects
     tools = if not mobile.is_empty {
-        mobile_entry(generated, mobile.clone())
+        mobile_entry(generated, mobile.clone(), project.name.clone())
         mobile_tools(mobile.clone())?
     } else if web {
         web_tools?

@@ -109,6 +109,13 @@ On macOS with Xcode, use `hl run --target ios-simulator app` with a
 booted simulator. Set `HILEN_SIMULATOR` to select a device. The device
 build from `hl --target ios app` needs signing before installation.
 
+For native simulator graphics, run `make graphics-ios-simulator` with
+the graphics checkouts beside Hilen. Set `HILEN_GRAPHICS_RUNTIME` to
+`target/graphics-ios`. The driver uses its `ios-simulator` subfolder for
+the iOS window, Dawn and UI archives. Supply simulator builds of any
+native libraries declared by the app. Simulator bundles carry their own
+application identifier for Keychain access.
+
 For Android, set `ANDROID_HOME` to an SDK with platform 35, build tools
 and platform tools. Set `ANDROID_NDK_HOME` if the NDK is outside the SDK.
 Put the JDK tools and `zip` on the search path. The driver builds a

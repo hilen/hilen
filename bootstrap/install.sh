@@ -141,7 +141,9 @@ install_hl() {
     cat > "$destination" <<'EOF'
 #!/bin/sh
 root=$(CDPATH= cd -- "${0%/*}/../lib/hilen" && pwd -P) || exit 1
-if [ -d "$root/graphics" ]; then export HILEN_GRAPHICS_RUNTIME="$root/graphics"; fi
+if [ -z "${HILEN_GRAPHICS_RUNTIME:-}" ] && [ -d "$root/graphics" ]; then
+    export HILEN_GRAPHICS_RUNTIME="$root/graphics"
+fi
 if [ -x "$root/bin/cc" ]; then PATH="$root/bin:$PATH"; fi
 exec "$root/hl" "$@"
 EOF
