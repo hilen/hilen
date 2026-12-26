@@ -86,7 +86,7 @@ valid_header(name: Text, value: Text) -> Bool {
     true
 }
 
-header_fields(lines: [Text], start: I64) -> Result<[Text: Text]> {
+header_fields(lines: [Text], start: I64, response: Bool) -> Result<[Text: Text]> {
     fields: [Text: Text] = [:]
     for i = start..lines.count {
         line = lines[i]
@@ -97,10 +97,17 @@ header_fields(lines: [Text], start: I64) -> Result<[Text: Text]> {
         }
         name = lower_ascii(line.part(0, at - 1))
         value = line.part(at + 1, line.size - 1).clone()
-        if not valid_header(name, value) or fields.contains(name) {
+        if not valid_header(name, value) {
             return Err("invalid or duplicate header")
         }
-        fields[name] = value.trim.clone()
+        if fields.contains(name) {
+            if not response or name != "vary" {
+                return Err("invalid or duplicate header")
+            }
+            fields[name] = "{fields[name]}, {value.trim}"
+        } else {
+            fields[name] = value.trim.clone()
+        }
     }
     Ok(fields)
 }
@@ -218,7 +225,7 @@ HttpStream {
             }
             fields_input.append(lines[i].clone())
         }
-        fields = header_fields(fields_input, 1)?
+        fields = header_fields(fields_input, 1, lines[0].starts_with("HTTP/"))?
         if fields.contains("transfer-encoding") {
             if fields.contains("content-length") or lower_ascii(fields["transfer-encoding"]) != "chunked" {
                 return Err("invalid transfer encoding")

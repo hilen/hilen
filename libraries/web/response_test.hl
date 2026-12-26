@@ -1,0 +1,24 @@
+import std.net
+
+vary_reply -> Text {
+    end = letter(13) + "\n"
+    "HTTP/1.1 200 OK{end}Vary: Origin{end}vary: X-Origin{end}Vary: Referer{end}Content-Length: 2"
+}
+
+test buffered_response_combines_vary {
+    reply = response_head(vary_reply)?
+    expect(reply.headers["vary"] == "Origin, X-Origin, Referer")
+    expect(reply.length == 2)
+}
+
+test streamed_response_combines_vary {
+    listener = tcp_listen("127.0.0.1", 0)?
+    socket = tcp_connect("127.0.0.1", listener.port?)?
+    server = listener.accept?
+    end = letter(13) + "\n"
+    server.write("{vary_reply}{end}{end}ok")?
+    stream = plain_stream(socket, HttpLimits {})
+    reply = stream.read_head?
+    expect(reply.headers["vary"] == "Origin, X-Origin, Referer")
+    expect(Text.from_bytes(stream.read_body?)? == "ok")
+}

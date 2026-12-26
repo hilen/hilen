@@ -193,7 +193,7 @@ HttpStream {
             }
         }
         text = Text.from_bytes(raw.slice(0, raw.count - 5))?
-        fields = header_fields(text.split("{letter(13)}\n"), 0)?
+        fields = header_fields(text.split("{letter(13)}\n"), 0, false)?
         info = part_info(fields)?
         part_open = true
         Ok(Some(info))

@@ -424,7 +424,7 @@ response_head(text: Text) -> Result<ResponseHead> {
     if status == 204 or status == 304 {
         length = 0
     }
-    Ok(ResponseHead { headers: header_fields(fields_input, 1)? cookies: cookies status: status length: length keep: keep })
+    Ok(ResponseHead { headers: header_fields(fields_input, 1, true)? cookies: cookies status: status length: length keep: keep })
 }
 
 ChunkedBody {

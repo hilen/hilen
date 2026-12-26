@@ -175,7 +175,7 @@ parse_head(text: Text) -> Result<Head> {
     if not host {
         return Err("missing host")
     }
-    Ok(Head { headers: header_fields(lines, 1)? method: words[0].clone() path: words[1] length: length keep: keep })
+    Ok(Head { headers: header_fields(lines, 1, false)? method: words[0].clone() path: words[1] length: length keep: keep })
 }
 
 ServerRequest {
