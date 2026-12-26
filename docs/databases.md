@@ -78,6 +78,9 @@ using its connection environment. Select the database before running them.
   Use numbered filenames. Each file runs in its own transaction. The
   command checks the recorded digest before skipping an applied file.
   It uses an existing SQLx history table when present.
+  Use `hl db migrate <folder> --history <table>` to create or use a named
+  SQLx-compatible history table. This keeps independent migration sets
+  separate in one database.
 - `hl db generate` reads the current schema and writes `models_generated.hl`.
   It generates row types, inserts, lookups by primary key, updates,
   deletes and methods for foreign keys. Keep manual methods in a separate
@@ -87,6 +90,10 @@ Both commands accept a path after the command name. For migration this
 is the input directory. For generation this is the output file.
 
 ## Migrations and tests
+
+Use `db.transaction` for work that returns a value and `db.transaction_unit`
+for work that returns `Result` without a value. Both commit successful work
+and roll back on error.
 
 Use `db.migrate` to apply a schema change. It takes a connection, an integer
 version and a function.

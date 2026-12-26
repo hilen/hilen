@@ -1,0 +1,6 @@
+[package]
+name = "apns"
+version = "0.1.0"
+
+[dependencies]
+jwt = { path = "../jwt" }

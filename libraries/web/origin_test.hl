@@ -1,0 +1,17 @@
+test client_from_origin_defaults_and_ports {
+    secure = client_from_origin("https://example.test")?
+    expect(secure.secure and secure.port == 443)
+    local = client_from_origin("http://127.0.0.1:8080")?
+    expect(not local.secure and local.host == "127.0.0.1" and local.port == 8080)
+    ipv6 = client_from_origin("http://[::1]:8080")?
+    expect(ipv6.host == "::1" and ipv6.port == 8080)
+}
+
+test client_from_origin_rejects_non_origins {
+    for origin in ["https://" "http://example.test:" "https://example.test/path" "https://name@example.test" "https://example.test:0"] {
+        client_from_origin(origin.clone()) {
+            Ok(_) expect(false)
+            Err(_) {}
+        }
+    }
+}

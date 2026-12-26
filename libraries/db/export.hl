@@ -12,6 +12,8 @@ bind
 bind_array
 array_kind
 migrate
+transaction
+transaction_unit
 PoolHandle
 SessionHandle
 QueryHandle

@@ -1,0 +1,5 @@
+test the_deployed_apns_key_format_is_wrapped_once {
+    pem = "-----BEGIN PRIVATE KEY-----\nYWJj\n-----END PRIVATE KEY-----\n"
+    expect(apns_key_pem("YWJj") == pem)
+    expect(apns_key_pem(pem.clone()) == pem)
+}

@@ -1,0 +1,1 @@
+escape_text(text: Text) -> Text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")

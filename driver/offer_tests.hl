@@ -120,7 +120,7 @@ test a_name_of_the_standard_library_is_known {
     read_bytes write_bytes append_bytes file_exists remove_file read_folder make_folder
     remove_folder folder_exists rename copy_file join_path file_name parent_folder
     extension resolve_path home current_folder change_folder file_info is_symlink application_data_folder
-    make_symlink read_symlink JsonWriter JsonReader json pretty_json from_json json_blank json_plain
+    make_symlink read_symlink JsonWriter JsonReader json pretty_json from_json json_array_elements json_blank json_plain
     json_escape json_real json_whole json_error json_stop json_path wire_empty wire_reserved wire_fields wire_payload wire_encode wire_position wire_record wire_read_fields wire_decode wire_variant TomlNode TomlReader TomlDocument TomlFormat
     toml pretty_toml toml_key toml_pair toml_table toml_value toml_bare from_toml toml_document GateHandle SlotHandle Semaphore Permit hl_semaphore hl_permit hl_gate_clone hl_gate_drop
     hl_slot_clone hl_slot_drop semaphore ChildHandle ProcessOptions Child hl_child_open hl_child_id hl_group_send hl_child_send hl_child_retain hl_child_drop

@@ -150,19 +150,9 @@ Session {
             }
             rest = url.part(offset, url.size - 1).clone()
             authority = rest.split("/")[0].clone()
-            parts = authority.split(":")
-            if parts.count > 2 or authority.contains("@") {
-                return Err("invalid redirect host")
-            }
-            port = if secure {
-                443
-            } else {
-                80
-            }
-            if parts.count == 2 {
-                port = size_number(parts[1], 10)?
-            }
-            host = lower_ascii(parts[0])
+            next = client_from_origin("{url.part(0, offset - 1)}{authority}")?
+            host = lower_ascii(next.host)
+            port = next.port
             target = if rest.size == authority.size {
                 "/"
             } else {

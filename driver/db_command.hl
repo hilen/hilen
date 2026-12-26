@@ -70,11 +70,23 @@ db_psql(options: [Text]) -> Result<Text> {
     Ok(result.output.trim.clone())
 }
 
-db_migrate(folder: Text) -> Result {
-    sqlx = db_psql(["-c" "SELECT to_regclass('_sqlx_migrations') IS NOT NULL"])? == "t"
+db_migrate(folder: Text, history: Text?) -> Result {
+    table = history.value_or("_sqlx_migrations")
+    if table.is_empty or table.size > 63 or ('0' <= table.byte(0) and table.byte(0) <= '9') {
+        return Err("invalid migration history table")
+    }
+    for c in table.bytes {
+        if not ('a' <= c <= 'z' or '0' <= c <= '9' or c == '_') {
+            return Err("invalid migration history table")
+        }
+    }
+    if history != None {
+        db_psql(["-c" "CREATE TABLE IF NOT EXISTS {table} (version BIGINT PRIMARY KEY, description TEXT NOT NULL, installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL, checksum BYTEA NOT NULL, execution_time BIGINT NOT NULL)"])?
+    }
+    sqlx = db_psql(["-c" "SELECT to_regclass('{table}') IS NOT NULL"])? == "t"
     if not sqlx {
         db_psql(["-c" "CREATE TABLE IF NOT EXISTS _hl_migrations (name text PRIMARY KEY, digest text NOT NULL)"])?
-    } else if db_psql(["-c" "SELECT count(*) FROM _sqlx_migrations WHERE NOT success"])? != "0" {
+    } else if db_psql(["-c" "SELECT count(*) FROM {table} WHERE NOT success"])? != "0" {
         return Err("database contains a failed SQLx migration")
     }
     for name in read_folder(folder)?.sorted {
@@ -106,14 +118,14 @@ db_migrate(folder: Text) -> Result {
                 return Err("cannot checksum {name}")
             }
             digest = hash.output.part(0, 95).clone()
-            previous = db_psql(["-c" "SELECT encode(checksum, 'hex') FROM _sqlx_migrations WHERE version={version}"])?
+            previous = db_psql(["-c" "SELECT encode(checksum, 'hex') FROM {table} WHERE version={version}"])?
             suffix = if name.ends_with(".up.sql") {
                 7
             } else {
                 4
             }
             description = name.part(version.size + 1, name.size - suffix - 1).split("_").join(" ")
-            record = "INSERT INTO _sqlx_migrations(version, description, success, checksum, execution_time) VALUES ({version}, '{description}', true, decode('{digest}', 'hex'), 0)"
+            record = "INSERT INTO {table}(version, description, success, checksum, execution_time) VALUES ({version}, '{description}', true, decode('{digest}', 'hex'), 0)"
         } else {
             digest = digest_file(file)?
             previous = db_psql(["-c" "SELECT digest FROM _hl_migrations WHERE name='{name}'"])?
@@ -161,25 +173,21 @@ db_generate(path: Text) -> Result {
 }
 
 db_command(words: [Text]) -> Result<U8> {
-    if words.count >= 2 and words.count <= 3 {
-        if words[1] == "generate" {
-            path = if words.count == 3 {
-                words[2].clone()
-            } else {
-                "models_generated.hl"
-            }
-            db_generate(path)?
+    if words.count >= 2 and words.count <= 3 and words[1] == "generate" {
+        path = words.get(2).value_or("models_generated.hl")
+        db_generate(path)?
+        return Ok(0)
+    }
+    if words.count >= 2 and words[1] == "migrate" {
+        path = words.get(2).value_or("migrations")
+        if words.count <= 3 {
+            db_migrate(path, None)?
             return Ok(0)
         }
-        if words[1] == "migrate" {
-            path = if words.count == 3 {
-                words[2].clone()
-            } else {
-                "migrations"
-            }
-            db_migrate(path)?
+        if words.count == 5 and words[3] == "--history" {
+            db_migrate(path, Some(words[4].clone()))?
             return Ok(0)
         }
     }
-    Err("usage: hl db generate [file.hl] or hl db migrate [folder]")
+    Err("usage: hl db generate [file.hl] or hl db migrate [folder] [--history table]")
 }

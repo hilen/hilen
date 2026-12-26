@@ -116,6 +116,10 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
         if name == "TomlReader" or name == "TomlNode" or name == "JsonReader" or name == "toml_bare" or name == "json_plain" or name == "json_blank" {
             needed.insert(name.clone());
         }
+        if name == "json_array_elements" {
+            needed.insert("json_array_elements")
+            needed.insert("JsonReader");
+        }
     }
 }
 
@@ -327,6 +331,9 @@ Project {
             json.append("json_whole")
             needed.insert("json_blank")
             needed.insert("json_plain");
+        }
+        if needed.contains("json_array_elements") {
+            json.append("json_array_elements")
         }
         if needed.contains("TomlNode") {
             toml.append("TomlNode")

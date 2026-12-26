@@ -1,0 +1,37 @@
+client_from_origin(origin: Text) -> Result<HttpsClient> {
+    scheme = origin.split("://")
+    if scheme.count != 2 or (scheme[0] != "http" and scheme[0] != "https") {
+        return Err("expected an HTTP origin")
+    }
+    authority = scheme[1].clone()
+    host = ""
+    rest = ""
+    if authority.starts_with("[") {
+        parts = authority.split("]")
+        if parts.count != 2 or not parts[0].contains(":") {
+            return Err("invalid IPv6 authority")
+        }
+        host = parts[0].strip_prefix("[").value_or("")
+        rest = parts[1].clone()
+    } else {
+        parts = authority.split(":")
+        if parts.count > 2 {
+            return Err("invalid server address")
+        }
+        host = parts[0].clone()
+        if parts.count == 2 {
+            rest = ":" + parts[1]
+        }
+    }
+    client = if scheme[0] == "https" {
+        https(host)
+    } else {
+        http(host)
+    }
+    if not rest.is_empty {
+        port = rest.strip_prefix(":") else { return Err("invalid server port") }
+        client.port = size_number(port, 10)?
+    }
+    client.validate?
+    Ok(client)
+}

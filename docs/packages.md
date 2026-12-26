@@ -133,7 +133,8 @@ UTF-16BE replacements in page content streams.
 ## Application libraries
 
 The [web client](../libraries/web) supports plain HTTP through `web.http`
-and encrypted connections through `web.https`. Use `get_query` for encoded
+and encrypted connections through `web.https`. Use `web.client_from_origin`
+for an origin that includes its scheme and optional port. Use `get_query` for encoded
 parameters, `send_bytes` for binary data and `post_form` for multipart
 uploads. Check `web.is_timeout` when handling a failed request.
 For HTTPS text replies, the client joins the body bytes before checking UTF-8.
@@ -141,6 +142,14 @@ A chunk can split a letter. Invalid text returns an error.
 The response parser joins repeated `Vary` fields in their original order.
 `client.send("PUT", path, body)` sends a JSON body when the caller
 supplies no content type.
+
+Use `uuid.v4` to generate a random UUID and `uuid.parse` to normalize UUID
+text. Use `std.json.json_array_elements` when each element needs its own
+decoder. It returns the original JSON text of each element.
+
+The [apns library](../libraries/apns) signs and caches provider tokens with
+`jwt` and sends notifications using an HTTP/2-capable `curl`. Its `send`
+method returns true when Apple rejects the device token as unusable.
 
 Open a WebSocket with `client.websocket(path).await?`. On a shared listener,
 pass a `web.WebSocketRoute` to `web.serve_routes`. Give the route a request
@@ -165,6 +174,7 @@ See the [runtime guide](runtime.md) for shutdown, tasks, text and child processe
 In the [web library](../libraries/web), return `web.html(status, body)` for
 an HTML page or `web.text(status, body)` for plain text. Both use UTF-8.
 Use `web.reply` for JSON.
+Escape text before inserting it into HTML with `html.escape_text`.
 
 Use `web.static("public", request.path)` to serve files from a dedicated
 public folder. A trailing slash selects `index.html`. Missing files, hidden

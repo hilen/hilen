@@ -26,6 +26,39 @@ from_json Text -> Result<T> {
     }
 }
 
+json_array_elements(text: Text) -> Result<[Text]> {
+    reader = JsonReader { text: text.clone() at: 0 }
+    reader.space()
+    if reader.peek != '[' {
+        return Err("expected a JSON array")
+    }
+    reader.at++
+    reader.space()
+    elements: [Text] = []
+    if reader.peek != ']' {
+        while true {
+            start = reader.at
+            reader.skip?
+            elements.append(text.part(start, reader.at - 1).clone())
+            reader.space()
+            if reader.peek == ']' {
+                break
+            }
+            if reader.peek != ',' {
+                return Err("expected a comma or the end of the JSON array")
+            }
+            reader.at++
+            reader.space()
+        }
+    }
+    reader.at++
+    reader.space()
+    if reader.at != text.size {
+        return Err("expected the end of the JSON text")
+    }
+    Ok(elements)
+}
+
 JsonWriter {
     out: Text
     pretty: Bool

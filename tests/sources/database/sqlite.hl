@@ -6,6 +6,28 @@ test_pool -> Result<db.Pool> {
     sqlite.open_pool(":memory:", 1, 10)
 }
 
+test transaction_commits_success_and_rolls_back_failure {
+    connection = sqlite.open_database(":memory:")?
+    connection.run("CREATE TABLE changes (value INTEGER)", [])?
+    value = db.transaction<I64>(connection, write_change(a, 1))?
+    expect(value == 1)
+    result = db.transaction_unit(connection, fail_after_change)
+    expect(result { Err(reason) reason == "rejected change" Ok false })
+    rows = connection.query("SELECT value FROM changes", [])?
+    expect(rows.count == 1)
+    expect(rows[0].get("value")?.encoded == "1")
+}
+
+write_change(connection: db.Database, value: I64) -> Result<I64> {
+    connection.run("INSERT INTO changes VALUES ($1)", [db.bind(value)])?
+    Ok(value)
+}
+
+fail_after_change(connection: db.Database) -> Result {
+    write_change(connection, 2)?
+    Err("rejected change")
+}
+
 release_failed(pool: db.Pool) -> Result {
     conn = pool.acquire?
     conn.begin?

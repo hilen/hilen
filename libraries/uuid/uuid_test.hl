@@ -1,0 +1,14 @@
+test parse_normalizes_supported_uuid_forms {
+    expected = "550e8400-e29b-41d4-a716-446655440000"
+    expect(parse("550E8400E29B41D4A716446655440000")? == expected)
+    expect(parse("urn:uuid:{expected}")? == expected)
+    expect(parse("\{{expected}}")? == expected)
+    expect(parse("550e8400-e29b-41d4-a716-44665544000z") != Ok(expected))
+}
+
+test v4_sets_version_and_variant {
+    id = v4?
+    expect(parse(id)? == id)
+    expect(id.byte(14) == '4')
+    expect("89ab".contains(id.part(19, 19)))
+}

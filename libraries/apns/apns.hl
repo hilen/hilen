@@ -1,0 +1,104 @@
+import std { json process thread time }
+
+ProviderClaims { iss: Text iat: I64 }
+ProviderToken { token: Text = "" expires: I64 = 0 }
+PushError { reason: Text }
+
+Client {
+    key: Text
+    key_id: Text
+    team: Text
+    topic: Text
+    auth: Mutex<ProviderToken>
+}
+
+connect(key: Text, key_id: Text, team: Text, topic: Text) -> Result<Client> {
+    if key_id.trim.is_empty or team.trim.is_empty or topic.trim.is_empty or topic.contains("\n") or topic.contains(letter(13)) {
+        return Err("invalid APNs configuration")
+    }
+    client = Client { key: apns_key_pem(key) key_id: key_id team: team topic: topic auth: Mutex.new(ProviderToken {}) }
+    client.token?
+    Ok(client)
+}
+
+valid_device_token(token: Text) -> Bool {
+    if token.is_empty or token.size > 200 {
+        return false
+    }
+    for byte in token.bytes {
+        if not ('0' <= byte <= '9' or 'a' <= byte <= 'f' or 'A' <= byte <= 'F') {
+            return false
+        }
+    }
+    true
+}
+
+apns_key_pem(key: Text) -> Text {
+    if key.starts_with("-----BEGIN PRIVATE KEY-----") {
+        return key
+    }
+    "-----BEGIN PRIVATE KEY-----\n{key}\n-----END PRIVATE KEY-----\n"
+}
+
+Client {
+    token -> Result<Text> {
+        guard = auth.lock.join
+        cached = guard.load
+        time = now.stamp / 1000
+        if time < cached.expires and not cached.token.is_empty {
+            return Ok(cached.token)
+        }
+        token = jwt.sign(ProviderClaims { iss: team.clone() iat: time }, key_id.clone(), key.clone())?
+        guard.store(ProviderToken { token: token.clone() expires: time + 3000 })
+        Ok(token)
+    }
+
+    async send(device_token: Text, sandbox: Bool, payload: Text) -> Result<Bool> {
+        if not valid_device_token(device_token) {
+            return Err("invalid APNs device token")
+        }
+        host = if sandbox {
+            "api.sandbox.push.apple.com"
+        } else {
+            "api.push.apple.com"
+        }
+        config = [
+            "url = \"https://{host}/3/device/{device_token}\""
+            "header = \"authorization: bearer {token?}\""
+            "header = {json("apns-topic: " + topic)}"
+            "header = \"apns-push-type: alert\""
+            "data-binary = {json(payload)}"
+        ].join("\n")
+        child = Child.launch("curl", ["-q" "--config" "-" "--http2" "--proto" "=https" "--silent" "--max-time" "10" "--write-out" `%{response_code}`],
+            ProcessOptions { unset: ["APNS_KEY" "APNS_KEY_ID" "APNS_TEAM_ID"] })?
+        child.write(config.bytes).await?
+        child.close_input()
+        bytes: [U8] = []
+        while true {
+            part = child.stdout.await?
+            if part.is_empty {
+                break
+            }
+            bytes += part
+        }
+        if child.wait.await? != 0 or bytes.count < 3 {
+            return Err("APNs connection failed")
+        }
+        text = Text.from_bytes(bytes)?
+        status = text.part(text.size - 3, text.size - 1)
+        if status == "200" {
+            return Ok(false)
+        }
+        error: Result<PushError> = from_json(text.part(0, text.size - 4))
+        error {
+            Ok(value) {
+                if ["BadDeviceToken" "DeviceTokenNotForTopic" "Unregistered"].contains(value.reason) {
+                    return Ok(true)
+                }
+                return Err("APNs {status}: {value.reason}")
+            }
+            Err(_) {}
+        }
+        Err("APNs {status}")
+    }
+}

@@ -25,3 +25,11 @@ test typed_json {
     Err("1:1: expected an object, found \"\"\"")
     `)
 }
+
+test raw_json_array_elements {
+    parts = json_array_elements(" [ \"a,b\", [1, 2], null ] ")?
+    expect(parts == ["\"a,b\"" "[1, 2]" "null"])
+    expect(json_array_elements("[]")?.is_empty)
+    expect(json_array_elements("[1,]") { Ok(_) false Err(_) true })
+    expect(json_array_elements("[1] 2") { Ok(_) false Err(_) true })
+}

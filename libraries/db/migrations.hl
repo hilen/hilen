@@ -9,12 +9,5 @@ install(connection: Database, version: I64, change: Database -> Result) -> Resul
 }
 
 migrate(connection: Database, version: I64, change: Database -> Result) -> Result {
-    connection.begin?
-    install(connection, version, change) {
-        Ok connection.commit
-        Err(reason) {
-            connection.rollback?
-            Err(reason)
-        }
-    }
+    transaction_unit(connection, install(a, version, change))
 }

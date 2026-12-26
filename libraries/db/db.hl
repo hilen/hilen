@@ -302,6 +302,35 @@ Database {
     rollback -> Result = run("ROLLBACK", [])
 }
 
+transaction<T>(connection: Database, work: Database -> Result<T>) -> Result<T> {
+    connection.begin?
+    work(connection.clone()) {
+        Ok(value) {
+            connection.commit {
+                Ok Ok(value)
+                Err(reason) {
+                    connection.rollback?
+                    Err(reason)
+                }
+            }
+        }
+        Err(reason) {
+            connection.rollback?
+            Err(reason)
+        }
+    }
+}
+
+transaction_unit(connection: Database, work: Database -> Result) -> Result {
+    transaction<Bool>(connection, run_transaction_work(a, work))?
+    Ok
+}
+
+run_transaction_work(connection: Database, work: Database -> Result) -> Result<Bool> {
+    work(connection)?
+    Ok(true)
+}
+
 decode_rows<T>(rows: [Row]) -> Result<[T]> {
     result: [T] = []
     for row in rows { result.append(row.decode<T>()?) }

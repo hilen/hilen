@@ -1,0 +1,40 @@
+parse(text: Text) -> Result<Text> {
+    value = text.clone()
+    if value.starts_with("urn:uuid:") and value.size == 45 {
+        value = value.part(9, 44).clone()
+    } else if value.size == 38 and value.starts_with("\{") and value.ends_with("}") {
+        value = value.part(1, 36).clone()
+    }
+    if value.size != 32 and value.size != 36 {
+        return Err("invalid UUID")
+    }
+    result = ""
+    for i = 0..value.size {
+        if value.size == 36 and (i == 8 or i == 13 or i == 18 or i == 23) {
+            if value.byte(i) != '-' {
+                return Err("invalid UUID")
+            }
+            result += "-"
+            continue
+        }
+        if value.size == 32 and (i == 8 or i == 12 or i == 16 or i == 20) {
+            result += "-"
+        }
+        byte = value.byte(i)
+        if 'A' <= byte <= 'F' {
+            result += letter(I64(byte) + 32)
+        } else if '0' <= byte <= '9' or 'a' <= byte <= 'f' {
+            result += letter(I64(byte))
+        } else {
+            return Err("invalid UUID")
+        }
+    }
+    Ok(result)
+}
+
+v4 -> Result<Text> {
+    bytes = crypto.secure_bytes(16)?
+    bytes[6] = 64 + bytes[6] % 16
+    bytes[8] = 128 + bytes[8] % 64
+    parse(crypto.hex(bytes))
+}
