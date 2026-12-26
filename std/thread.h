@@ -62,6 +62,8 @@ typedef void (HILEN_CALL *hilen_task_fn)(void *work, void *output);
 
 HILEN_CALL int64_t hilen_task_new(int32_t mode, const hilen_type *type, const void *work,
                        const hilen_type *output, hilen_task_fn run);
+HILEN_CALL int64_t hilen_task_new_moving(int32_t mode, const hilen_type *type, const void *work,
+                       const hilen_type *output, hilen_task_fn run);
 HILEN_CALL void hilen_task_clone(int64_t id);
 HILEN_CALL void hilen_task_drop(int64_t id);
 HILEN_CALL void hilen_task_cancel(int64_t id);
@@ -75,6 +77,13 @@ HILEN_CALL void hl_gate_drop(HilenGate gate);
 HILEN_CALL void hl_slot_clone(HilenSlot slot);
 HILEN_CALL void hl_slot_drop(HilenSlot slot);
 HILEN_CALL bool hilen_task_finished(int64_t id);
+typedef enum HTaskResult : uint8_t {
+    H_TASK_READY,
+    H_TASK_CANCELLED,
+    H_TASK_TAKEN
+} HTaskResult;
+
+HILEN_CALL HTaskResult hilen_task_result(int64_t id, void *output, int32_t interruptible);
 HILEN_CALL void hilen_task_wait(int64_t id, void *output, int32_t interruptible);
 // Waits too, and tells if the task has a result, a cancelled one has none.
 HILEN_CALL bool hilen_task_finish(int64_t id, void *output, int32_t interruptible);

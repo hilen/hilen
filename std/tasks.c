@@ -24,6 +24,7 @@ typedef struct Job {
     void *work;
     void *result;
     size_t handles;
+    bool move_result;
     bool started;
     bool done;
     bool cancel;
@@ -93,7 +94,7 @@ static void destroy(Job *job) {
     if (job->work) {
         release(job->type, job->work);
     }
-    if (job->output) {
+    if (job->result) {
         release(job->output, job->result);
     }
     dispose(job);
@@ -319,14 +320,15 @@ static void start_pool() {
     check(atexit(shutdown_pool));
 }
 
-HILEN_CALL int64_t hilen_task_new(int32_t mode, const hilen_type *type, const void *work,
-                       const hilen_type *output, hilen_task_fn run) {
+static int64_t new_task(int32_t mode, const hilen_type *type, const void *work,
+                        const hilen_type *output, hilen_task_fn run, bool move_result) {
     Job *job = allocate(sizeof(Job));
     job->mode = mode;
     job->handles = 1;
     job->type = type;
     job->output = output;
     job->run = run;
+    job->move_result = move_result;
     job->work = allocate(type->size);
     copy(type, job->work, work);
     if (output) {
@@ -349,6 +351,16 @@ HILEN_CALL int64_t hilen_task_new(int32_t mode, const hilen_type *type, const vo
         check(pthread_mutex_unlock(&lock));
     }
     return (intptr_t)job;
+}
+
+HILEN_CALL int64_t hilen_task_new(int32_t mode, const hilen_type *type, const void *work,
+                       const hilen_type *output, hilen_task_fn run) {
+    return new_task(mode, type, work, output, run, false);
+}
+
+HILEN_CALL int64_t hilen_task_new_moving(int32_t mode, const hilen_type *type, const void *work,
+                       const hilen_type *output, hilen_task_fn run) {
+    return new_task(mode, type, work, output, run, true);
 }
 
 HILEN_CALL void hilen_task_clone(int64_t id) {
@@ -422,31 +434,52 @@ static void wait_job(Job *job, bool interruptible) {
     }
 }
 
-HILEN_CALL bool hilen_task_finish(int64_t id, void *output, int32_t interruptible) {
+HILEN_CALL HTaskResult hilen_task_result(int64_t id, void *output, int32_t interruptible) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     if (!job->started) {
         job->started = true;
         check(pthread_mutex_unlock(&lock));
-        if (!hilen_task_cancelled()) {
+        bool skip = hilen_task_cancelled();
+        if (!skip) {
             execute(job);
         }
         check(pthread_mutex_lock(&lock));
+        if (skip) job->cancel = true;
         job->done = true;
         notify_locked();
     }
     wait_job(job, interruptible);
-    bool done = job->done;
-    check(pthread_mutex_unlock(&lock));
-    if (done && output && job->cancel) return false;
-    if (done && output) {
+    if (!job->done || !output || (interruptible && current && cancelled(current->job))) {
+        check(pthread_mutex_unlock(&lock));
+        return H_TASK_READY;
+    }
+    if (job->cancel) {
+        check(pthread_mutex_unlock(&lock));
+        return H_TASK_CANCELLED;
+    }
+    if (job->move_result) {
+        void *result = job->result;
+        job->result = nullptr;
+        check(pthread_mutex_unlock(&lock));
+        if (!result) return H_TASK_TAKEN;
+        memcpy(output, result, job->output->size);
+        dispose(result);
+    } else {
+        check(pthread_mutex_unlock(&lock));
         copy(job->output, output, job->result);
     }
-    return true;
+    return H_TASK_READY;
+}
+
+HILEN_CALL bool hilen_task_finish(int64_t id, void *output, int32_t interruptible) {
+    return hilen_task_result(id, output, interruptible) == H_TASK_READY;
 }
 
 HILEN_CALL void hilen_task_wait(int64_t id, void *output, int32_t interruptible) {
-    if (!hilen_task_finish(id, output, interruptible)) hilen_stop("cancelled task has no result");
+    HTaskResult result = hilen_task_result(id, output, interruptible);
+    if (result == H_TASK_CANCELLED) hilen_stop("cancelled task has no result");
+    if (result == H_TASK_TAKEN) hilen_stop("task result was already taken");
 }
 
 HILEN_CALL void hilen_task_drop(int64_t id) {

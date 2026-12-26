@@ -1,4 +1,35 @@
 CEmitter {
+    moves_task_result(ty: I64) -> Bool {
+        candidates = [ty]
+        checked = Set<I64>()
+        while not candidates.is_empty {
+            id = candidates.pop!
+            if not checked.insert(id) {
+                continue
+            }
+            item = program.types[id]
+            if item.destructor >= 0 and item.clone_method < 0 or
+                item.c_options.contains("drop") and not item.c_options.contains("retain") or
+                item.family == "Heap" or item.family == "MutexGuard" {
+                return true
+            }
+            if item.parent >= 0 {
+                candidates.append(item.parent)
+            }
+            if item.element >= 0 {
+                candidates.append(item.element)
+            }
+            if item.key >= 0 {
+                candidates.append(item.key)
+            }
+            if item.mapped >= 0 {
+                candidates.append(item.mapped)
+            }
+            for field in item.fields { candidates.append(program.locals[field].ty) }
+        }
+        false
+    }
+
     shared_lifetime(ty: I64, drop: Bool) {
         family = program.types[ty].family
         action = if drop {
@@ -156,7 +187,12 @@ CEmitter {
             } else {
                 "&h_desc{output}"
             }
-            source += "    int64_t t{id} = hilen_task_new({mode}, &h_work{id}, &work{id}, {descriptor}, h_worker{id});\n"
+            constructor = if owning.contains(output) and moves_task_result(output) {
+                "hilen_task_new_moving"
+            } else {
+                "hilen_task_new"
+            }
+            source += "    int64_t t{id} = {constructor}({mode}, &h_work{id}, &work{id}, {descriptor}, h_worker{id});\n"
         }
         Ok
     }

@@ -4,20 +4,15 @@
 
 ### Ownership of native resource fields
 
-Fix copying of native resources with a `drop` hook and no `clone` hook.
-A match arm can return a field of an owning payload as a copied handle.
-Waiting on a future can also copy its result. Dropping the payload or the
-future releases the only owner, and the copy can then use the freed
-resource. Shopping's first frame exercises both paths through
-`Result<Option<WindowSurface>>`.
+Verify ownership when a match arm returns a native resource field from a
+nested result or option. Check that the resource stays live through its
+last use and is released once on success and early exit. Shopping's first
+frame borrows its surface from an option while drawing. Verify that path
+with the desktop app.
 
-The compiler must move the field and clear it from the original owner,
-retain ownership through a valid clone, or reject the expression. A borrow
-must keep the owner alive through its last use. Add compiler tests for
-field extraction through nested result and option matches and for awaiting
-and joining futures, with and without a clone hook. Run a native regression
-that uses the resource after the match or wait and verifies one release
-across success and early returns.
+[Futures and tasks](platforms.md#threads) transfer a move-only result
+once. Native tests cover awaiting and joining, repeat waits, select,
+cancellation and cleanup of an unclaimed result.
 
 ### Portable graphics and libraries
 

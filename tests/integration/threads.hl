@@ -1,3 +1,114 @@
+test task_result_moves_through_join_and_nested_awaits {
+    source = `import C <stdio.h> {
+        File = FILE *
+        tmpfile -> File?
+        fputs(text: Text, file: File) -> I32
+        fclose File -> I32
+    }
+    Resource { file: File releases: Atomic<I64> }
+    Resource {
+        drop {
+            fclose(file)
+            releases.add(1)
+        }
+    }
+    async open(releases: Atomic<I64>) -> Result<Resource?> = tmpfile {
+        Some(file) Ok(Some(Resource { file: file releases: releases }))
+        None Err("cannot open temporary file")
+    }
+    get(releases: Atomic<I64>) -> Result<Resource?> {
+        future = open(releases)
+        future.join
+    }
+    main {
+        releases = Atomic.new(0)
+        result = get(releases)?
+        print(releases.load)
+        result {
+            Some(resource) print(resource.releases.load == 0 and fputs("ready", resource.file) >= 0)
+            None print("missing")
+        }
+        print(releases.load)
+    }
+    `
+    expected = `0
+    true
+    1
+    `
+    freed(source.clone(), expected.clone())
+    awaited = source.replace("get(releases:", "async get(releases:").replace("future.join", "future.await")
+    freed(awaited.replace(`main {`, `async main {`).replace("get(releases)?", "get(releases).await?"), expected)
+}
+
+test task_result_can_only_move_once_across_aliases {
+    trial = stop_report(`Resource { value: I64 }
+    Resource {
+        drop { print("released") }
+    }
+    async open -> Resource = Resource { value: 42 }
+    main {
+        pending = open()
+        alias = pending.clone()
+        resource = pending.join
+        print(resource.value)
+        resource.drop()
+        other = alias.join
+        print(other.value)
+    }
+    `)
+    expect(trial.output == "42\nreleased\n")
+    expect(trial.errors.contains("task result was already taken"))
+}
+
+test task_result_still_uses_clone_hooks_on_each_wait {
+    freed(`Resource { value: I64 }
+    Resource {
+        clone { print("clone {value}") }
+        drop { print("drop {value}") }
+    }
+    async open -> Resource = Resource { value: 42 }
+    main {
+        pending = open()
+        first = pending.join
+        second = pending.join
+        print(first.value + second.value)
+    }
+    `, "clone 42\nclone 42\n84\ndrop 42\ndrop 42\ndrop 42\n")
+}
+
+test task_result_stays_owned_until_taken_or_cancelled {
+    freed_with_workers(`Resource { releases: Atomic<I64> }
+    Resource {
+        drop { releases.add(1) }
+    }
+    async open(releases: Atomic<I64>) -> Resource = Resource { releases: releases }
+    async hold(releases: Atomic<I64>, ready: Channel<I64>, empty: Channel<I64>) -> Resource {
+        resource = Resource { releases: releases }
+        ready.send(1)
+        empty.receive.await
+        resource
+    }
+    discard(releases: Atomic<I64>) {
+        job = spawn open(releases)
+        print(job.wait_for(10.0))
+    }
+    cancel(releases: Atomic<I64>) {
+        ready: Channel<I64> = Channel.new
+        empty: Channel<I64> = Channel.new
+        job = spawn hold(releases, ready, empty)
+        print(ready.receive.join!)
+        job.cancel()
+    }
+    main {
+        releases = Atomic.new(0)
+        discard(releases.clone())
+        print(releases.load)
+        cancel(releases.clone())
+        print(releases.load)
+    }
+    `, "1", "true\n1\n1\n2\n")
+}
+
 test joins_worker {
     freed(`double I64 = 2 * a
 

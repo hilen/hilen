@@ -147,11 +147,11 @@ WorkProof {
         if at >= lines.count or end + 6 >= lines.count {
             return Err("incomplete task launch {name}")
         }
-        launch = groups(lines[at].trim, "int64_t t{id} = hilen_task_new\\((HILEN_LAZY|HILEN_SCOPED|HILEN_DETACHED), &h_work{id}, &{local}, (NULL|&h_desc[0-9]+), h_worker{id}\\);")?
+        launch = groups(lines[at].trim, "int64_t t{id} = hilen_task_new(_moving)?\\((HILEN_LAZY|HILEN_SCOPED|HILEN_DETACHED), &h_work{id}, &{local}, (NULL|&h_desc[0-9]+), h_worker{id}\\);")?
         if launch.is_empty {
             return Err("incorrect task launch {name}")
         }
-        output = launch[2]
+        output = launch[3]
         run = lines[end + 5].trim
         if output == "NULL" {
             if run.contains("out") or lines[end + 6] != "}" {

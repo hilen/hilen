@@ -32,6 +32,11 @@ function and `.join` in an ordinary function. Both `sleep` and channel
 `receive` follow this rule. Use `try_receive` to check for a message
 without waiting.
 
+A future or task transfers a result that cannot be cloned only once.
+A second `.await` or `.join` reports that the result has already been
+taken. A `select` arm for that result receives `None`. When the result
+supports cloning, each wait returns its own copy.
+
 [Spawn](../../examples/threads/spawn.hl) schedules a call on the worker
 pool. Leaving the block cancels unfinished work and waits for cleanup.
 Cancellation takes effect at suspension points. A running calculation

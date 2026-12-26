@@ -581,7 +581,9 @@ static inline uint64_t h_hash_bits(uint64_t bits) {
 }
 
 static inline void h_task_wait_at(int64_t task, void *output, int32_t interruptible, const char *file, int line) {
-    if (!hilen_task_finish(task, output, interruptible)) h_stop(file, line, "cancelled task has no result", "", 0, 0, 0);
+    HTaskResult result = hilen_task_result(task, output, interruptible);
+    if (result == H_TASK_CANCELLED) h_stop(file, line, "cancelled task has no result", "", 0, 0, 0);
+    if (result == H_TASK_TAKEN) h_stop(file, line, "task result was already taken", "", 0, 0, 0);
 }
 
 static inline void h_refuse_null_at(const void *address, const char *function, const char *file, int line) {
