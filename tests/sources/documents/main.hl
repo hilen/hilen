@@ -12,6 +12,13 @@ main {
             exit(1)
         }
     }
+    archive.pack("zip", path.clone(), ["data/check": "first".bytes "data/CHECK": "second".bytes "empty": []])?
+    content = archive.read_zip_member(path.clone(), "data/CHECK")?
+    empty = archive.read_zip_member(path.clone(), "empty")?
+    missing = archive.read_zip_member(path.clone(), "data/Check")
+    if Text.from_bytes(content)? != "second" or not empty.is_empty or missing.is_ok {
+        exit(11)
+    }
     write_file(path.clone(), "hello")?
     archive.gzip(path.clone(), output.clone())?
     archive.gunzip(output.clone(), path.clone())?
@@ -31,6 +38,20 @@ main {
     message = mail.parse(path.clone())?
     if message.subject != "Žemė" or message.text.trim != "ok" or message.attachments[0].name != "a" or Text.from_bytes(message.attachments[0].bytes)? != "x" {
         exit(5)
+    }
+    write_file(path.clone(), "Content-Type: multipart/related; boundary=mhtml\n\n--mhtml\nContent-Type: text/html\nContent-Location: https://example.test/mail/index.html\n\n<link rel=stylesheet href=layout.css><p>First</p><p class=next>Second</p>\n--mhtml\nContent-Type: text/css\nContent-Location: https://example.test/mail/layout.css\n\n" + `@media screen { .next { break-before: page } }` + "\n--mhtml--\n")?
+    saved = mail.parse(path.clone())?
+    if saved.html_location != "https://example.test/mail/index.html" or saved.attachments.count != 1 or saved.attachments[0].location != "https://example.test/mail/layout.css" {
+        exit(12)
+    }
+    options = html.PdfOptions {
+        screen: true
+        base_url: saved.html_location.clone()
+        resources: [saved.attachments[0].location.clone(): html.Resource { content_type: saved.attachments[0].mime.clone() bytes: saved.attachments[0].bytes.clone() }]
+    }
+    html.render_pdf_with(saved.html.clone(), "", output.clone(), options)?
+    if pdf.pages(output.clone())? != 2 {
+        exit(13)
     }
     pdf.create(path.clone(), "hello")?
     pdf.edit(path.clone(), output.clone(), ["missing": "changed"], [pdf.Box { page: 1 x: 1.0 y: 1.0 width: 10.0 height: 10.0 }])?

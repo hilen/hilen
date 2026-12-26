@@ -71,6 +71,13 @@ int64_t hl_zip_entry(ArchiveHandle handle, int64_t index) {
     return n - 1;
 }
 
+bool hl_zip_read_member(ArchiveHandle handle, const char *path) {
+    ArchiveBuffer *a = handle;
+    int index = mz_zip_reader_locate_file(&a->zip, path, NULL, MZ_ZIP_FLAG_CASE_SENSITIVE);
+    if (index < 0 || mz_zip_reader_is_file_a_directory(&a->zip, index)) return false;
+    return hl_zip_entry(handle, index) > 0;
+}
+
 int64_t hl_archive_size(ArchiveHandle handle) { return ((ArchiveBuffer *)handle)->size; }
 
 bool hl_archive_copy(ArchiveHandle handle, bool name, uint8_t *out, size_t size) {

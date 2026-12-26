@@ -9,6 +9,7 @@ import C <hilen_archive.h> {
     hl_zip_finish BufferHandle -> Bool
     hl_zip_open(handle: BufferHandle, data: [U8]) -> I64
     hl_zip_entry(handle: BufferHandle, index: I64) -> I64
+    hl_zip_read_member(handle: BufferHandle, path: Text) -> Bool
     hl_archive_copy(handle: BufferHandle, name: Bool, mut data: [U8]) -> Bool
     hl_archive_size BufferHandle -> I64
     hl_gzip(handle: BufferHandle, data: [U8], decompress: Bool) -> Bool
@@ -126,6 +127,18 @@ unpack(kind: Text, source: Text) -> Result<[Text: [U8]]> {
         files[name] = buffer.bytes?
     }
     Ok(files)
+}
+
+read_zip_member(source: Text, name: Text) -> Result<[U8]> {
+    safe_path(name.clone())?
+    buffer = new_buffer?
+    if hl_zip_open(buffer.handle, read_bytes(source)?) < 0 {
+        return Err("invalid zip archive")
+    }
+    if not hl_zip_read_member(buffer.handle, name.clone()) {
+        return Err("cannot read zip member {name}")
+    }
+    buffer.bytes
 }
 
 gzip(source: Text, output: Text) -> Result {

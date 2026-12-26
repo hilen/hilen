@@ -8,7 +8,7 @@ import {gzipSync, gunzipSync} from "node:zlib"
 import {createPatch, applyPatch} from "diff"
 import {zipSync, unzipSync} from "fflate"
 import tar from "tar-stream"
-import PostalMime from "postal-mime"
+import PostalMime, {type Attachment, type Header} from "postal-mime"
 import plist from "plist"
 import {PDFContentStream, PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream, rgb} from "pdf-lib"
 import {chromium} from "playwright-core"
@@ -23,7 +23,51 @@ type Render = {
     css:string
     output:string
     image:boolean
-    options?: {screen?:boolean, resources?:Record<string,Resource>}
+    options?: {screen?:boolean, resources?:Record<string,Resource>, base_url?:string}
+}
+
+type MailPart = {
+    headers:Header[]
+    contentType:{parsed:{value:string}}
+    childNodes:MailPart[]
+}
+
+type ParsedMail = PostalMime & {
+    root:MailPart
+    isInlineTextNode(node:MailPart):boolean
+}
+
+function contentLocation(part:MailPart) {
+    return part.headers.find(header => header.key === "content-location")?.value.trim() ?? ""
+}
+
+function mailBodyLocations(parser:ParsedMail) {
+    const locations = new Map<string,string>()
+    const visit = (part:MailPart) => {
+        const type = part.contentType.parsed.value
+        if (parser.isInlineTextNode(part) && !locations.has(type))
+            locations.set(type, contentLocation(part))
+        for (const child of part.childNodes) visit(child)
+    }
+    visit(parser.root)
+    return {html_location:locations.get("text/html") ?? "", text_location:locations.get("text/plain") ?? ""}
+}
+
+type MailPartCollector = PostalMime & {
+    attachments:Attachment[]
+    collectAttachment(node:MailPart, content:ArrayBuffer, related:boolean, depthExceeded:boolean):void
+}
+
+class MailWithLocations extends PostalMime {
+    readonly locations = new WeakMap<Attachment,string>()
+
+    collectAttachment(node:MailPart, content:ArrayBuffer, related:boolean, depthExceeded:boolean) {
+        // PostalMime does not expose MIME part headers on its attachments.
+        const collector = PostalMime.prototype as MailPartCollector
+        collector.collectAttachment.call(this, node, content, related, depthExceeded)
+        const attachments = (this as unknown as MailPartCollector).attachments
+        this.locations.set(attachments[attachments.length - 1], contentLocation(node))
+    }
 }
 
 function safeName(name:string) {
@@ -140,7 +184,9 @@ async function render(data:Render) {
 
 async function renderPage(browser:Awaited<ReturnType<typeof chromium.launch>>, data:Render) {
     const page = await browser.newPage({javaScriptEnabled:false,serviceWorkers:"block"})
-    const base = "https://hilen.invalid/"
+    const base = new URL(data.options?.base_url || "https://hilen.invalid/")
+    if (base.protocol !== "http:" && base.protocol !== "https:")
+        throw Error("unsupported render base URL")
     const resources = new Map<string,{contentType:string, body:Buffer}>()
     const embedded: Record<string,string> = Object.create(null)
     for (const [key, resource] of Object.entries(data.options?.resources ?? {})) {
@@ -179,7 +225,8 @@ async function renderPage(browser:Awaited<ReturnType<typeof chromium.launch>>, d
         }, {source:html, urls:embedded})
     }
     const style = String(data.css).replace(/<\/style/gi,"<\\/style")
-    await page.setContent(`<base href="${base}"><style>${style}</style>${html}`,{timeout:15000})
+    const baseHref = base.href.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
+    await page.setContent(`<base href="${baseHref}"><style>${style}</style>${html}`,{timeout:15000})
     await page.evaluate(async () => { await document.fonts.ready })
     if (missing.size) throw Error("missing render resource: "+[...missing][0])
     if (data.image) await page.screenshot({path:data.output,type:"png",fullPage:true})
@@ -213,11 +260,14 @@ async function run(command:string, input:string) {
         case "plist.write": return plist.build(plistValue(data))
         case "plist.read": return plistValue(plist.parse(data))
         case "mail": {
-            const message = await PostalMime.parse(await readFile(data))
+            const parser = new MailWithLocations()
+            const message = await parser.parse(await readFile(data))
             return {subject:message.subject ?? "", sender:message.from?.address ?? "",
+                ...mailBodyLocations(parser as unknown as ParsedMail),
                 text:message.text ?? "", html:message.html ?? "", headers:message.headers.map(({key,value})=>({key,value})),
                 attachments:message.attachments.map(item=>({name:item.filename ?? "", mime:item.mimeType,
-                    cid:item.contentId ?? "", bytes:Array.from(new Uint8Array(item.content))}))}
+                    cid:item.contentId ?? "", location:parser.locations.get(item) ?? "",
+                    bytes:Array.from(new Uint8Array(item.content))}))}
         }
         case "pdf.pages": return (await PDFDocument.load(await readFile(data))).getPageCount()
         case "pdf.edit": return edit(data)

@@ -111,9 +111,14 @@ Run `make install-formats` with Node, npm and Bun
 installed. Keep the checkout in place and put `$HOME/.local/bin` on PATH.
 `HILEN_FORMATS` selects another executable. The HTML renderer uses headless
 Chromium with page scripts disabled. Use `html.render_pdf_with` and
-`PdfOptions` to select screen styles or supply resources by URL. The renderer
+`PdfOptions` to select screen styles or supply resources by URL. Set
+`base_url` to resolve relative URLs against the original document. The mail
+parser returns the HTML and text body locations and each attachment location.
+These fields carry MIME `Content-Location` values. The renderer
 blocks requests for resources that the caller did not supply. `HILEN_CHROMIUM`
 selects a browser executable. Archive reads limit expanded data to 64 MiB.
+Use `archive.read_zip_member` to read one named entry without expanding the
+other entries.
 The plist package handles XML. PDF edits support white rectangles and
 UTF-16BE replacements in page content streams.
 

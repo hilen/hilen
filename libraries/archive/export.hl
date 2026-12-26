@@ -1,4 +1,5 @@
 pack
 unpack
+read_zip_member
 gzip
 gunzip
