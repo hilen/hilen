@@ -1,9 +1,10 @@
 #ifndef HILEN_CALLBACKS_H
 #define HILEN_CALLBACKS_H
 
+#include "abi.h"
 #include "array.h"
 
-typedef void hilen_element_callback(void *, const hilen_type *);
+typedef void HILEN_CALL hilen_element_callback(void *, const hilen_type *);
 
 extern hilen_element_callback Text_clone_callback;
 extern hilen_element_callback Text_drop_callback;
@@ -14,12 +15,6 @@ extern hilen_element_callback Array_write_callback;
 extern hilen_element_callback Dictionary_clone_callback;
 extern hilen_element_callback Dictionary_drop_callback;
 extern hilen_element_callback Dictionary_write_callback;
-extern hilen_element_callback Heap_clone_callback;
-extern hilen_element_callback Heap_drop_callback;
-extern hilen_element_callback Weak_copy_callback;
-extern hilen_element_callback Weak_drop_callback;
-extern hilen_element_callback hilen_closure_clone_callback;
-extern hilen_element_callback hilen_closure_drop_callback;
 extern hilen_element_callback hilen_write_int8_callback;
 extern hilen_element_callback hilen_write_int16_callback;
 extern hilen_element_callback hilen_write_int32_callback;
@@ -34,7 +29,7 @@ extern hilen_element_callback hilen_write_double_callback;
 extern hilen_element_callback hilen_write_float_callback;
 extern hilen_element_callback hilen_write_bool_callback;
 
-bool Text_same_callback(const void *first, const void *second);
-uint64_t Text_hash_callback(const void *ptr);
+HILEN_CALL int32_t Text_same_callback(const void *first, const void *second);
+HILEN_CALL uint64_t Text_hash_callback(const void *ptr);
 
 #endif

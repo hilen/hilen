@@ -61,12 +61,11 @@ exercise_models(driver: Driver) -> Result {
 }
 
 model_cluster(driver: Driver) -> Result {
-    bin = join_path(current_folder?, "target/pg/bin")
-    init = capture_with("{bin}/initdb", ["-D" "pg" "--no-locale" "-E" "UTF8" "-A" "trust"], driver.root, [:])?
-    if init.code != 0 {
-        return Err(init.errors)
-    }
-    started = capture_with("{bin}/pg_ctl", ["-D" "pg" "-o" "-h '' -k {driver.root}" "-l" "pg.log" "-w" "start"], driver.root, [:])?
+    repo = current_folder?
+    helper = join_path(repo, "tests/support/postgres.sh")
+    search = env("PATH").value_or("")
+    variables = ["PATH": "{repo}/target/pg/bin:{search}"]
+    started = capture_with("/bin/sh", [helper.clone() "start" driver.root.clone() "-h '' -k {driver.root}" "-E" "UTF8"], driver.root, variables.clone())?
     if started.code != 0 {
         return Err(started.errors)
     }
@@ -75,7 +74,7 @@ model_cluster(driver: Driver) -> Result {
     } else {
         exercise_models(driver.clone())
     }
-    stopped = capture_with("{bin}/pg_ctl", ["-D" "pg" "-m" "fast" "-w" "stop"], driver.root, [:])?
+    stopped = capture_with("/bin/sh", [helper "stop" driver.root.clone()], driver.root, variables)?
     if stopped.code != 0 {
         return Err(stopped.errors)
     }

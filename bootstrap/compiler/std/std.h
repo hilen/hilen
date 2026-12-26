@@ -4,10 +4,9 @@
 #define _DARWIN_C_SOURCE
 #include "array.h"
 #include "callbacks.h"
+#include "core.h"
 #include "dictionary.h"
 #include "file.h"
-#include "function.h"
-#include "heap.h"
 #include "memory.h"
 #include "number.h"
 #include "option.h"
@@ -19,4 +18,5 @@
 #include "text.hl.h"
 #include "thread.h"
 #include "time.h"
+#include "values.h"
 #endif

@@ -32,6 +32,15 @@ for every C file and header. Each build has a separate home folder.
 Its search path contains only `target/tools`.
 The verified executable is `target/self-host/hl`.
 
+To refresh the bundled seed, build `driver` into an empty output folder
+with a compiler that supports the current source. Copy `program.c` and
+`program.h` from that output and the matching runtime C files and headers
+from the `std` folder beside the archive printed by `hl prepare-std`. Keep only C sources and
+headers in `bootstrap/compiler`. Verify the new seed with `make driver`.
+
+Hilen reports its own diagnostics and native build errors. To see warnings
+from the C compiler, pass a flag such as `-Wall`.
+
 `make install` then installs the verified compiler and prepares the static
 runtime with `hl prepare-std`. When the system `cc` is older than the
 compiler the script found, `hl` is a small script that puts that compiler

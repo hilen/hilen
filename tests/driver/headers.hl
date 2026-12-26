@@ -51,6 +51,33 @@ test a_header_declares_its_functions_types_and_cases {
         ], imported_headers)!
 }
 
+test native_warnings_require_explicit_flags_and_errors_still_show {
+    driver_case([
+            "sample.h": `#warning native_test_warning
+            static inline int sample(void) { return 7; }`
+            "main.hl": `import C <sample.h> {
+                sample -> I32
+            }
+            main { print(sample) }`
+        ], native_diagnostics)!
+}
+
+native_diagnostics(driver: Driver) -> Result {
+    quiet = driver.launch(["run" "-I." "main.hl"])?
+    if quiet.code != 0 or quiet.output != "7\n" or quiet.errors.contains("native_test_warning") {
+        return Err(quiet.errors)
+    }
+    verbose = driver.launch(["-Wall" "-I." "main.hl"])?
+    if verbose.code != 0 or not verbose.errors.contains("native_test_warning") {
+        return Err(verbose.errors)
+    }
+    driver.write("sample.h", "#error native_test_error\n")?
+    if not driver.failure(["-I." "main.hl"])?.contains("native_test_error") {
+        return Err("the native error was hidden")
+    }
+    Ok
+}
+
 imported_headers(driver: Driver) -> Result {
     output = driver.success(["run" "-I." "main.hl"])?
     if output != "12\n9\n" {

@@ -215,13 +215,14 @@ compile_object(cc: Text, target: Text, folder: Text, flags: [Text]) -> Result<[U
 
 compile_unit(cc: Text, target: Text, folder: Text, flags: [Text], source: Text, file: Text) -> Result<[U8]> {
     arguments = ["-std=c23" "-nostdlibinc" "-c" source "-o" file.clone()]
+    arguments += native_warning_flags(flags.clone())
     separate = false
     for flag in flags {
         if not separate and flag.starts_with("-I") and flag.size > 2 {
             arguments.append("-idirafter" + flag.part(2, flag.size - 1))
         } else if not separate and (flag == "-isystem" or flag == "-I") {
             arguments.append("-idirafter")
-        } else if separate or optimization(flag) or flag.starts_with("-D") or flag.starts_with("-U") or flag.starts_with("-idirafter") or flag == "-include" {
+        } else if separate or optimization(flag) or flag.starts_with("-D") or flag.starts_with("-U") or flag.starts_with("-idirafter") or flag == "-include" or flag == "-w" or flag.starts_with("-pedantic") or (flag.starts_with("-W") and not flag.contains(",")) {
             arguments.append(flag.clone())
         }
         separate = not separate and (flag == "-I" or flag == "-D" or flag == "-U" or flag == "-include" or flag == "-isystem")

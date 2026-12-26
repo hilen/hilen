@@ -58,6 +58,7 @@ windows_object(folder: Text, cc: Text, flags: [Text], name: Text) -> Result {
         return write_bytes(join_path(folder, "{name}.o"), elf.coff(target)?)
     }
     args = ["-std=gnu23" "-mabi=sysv" "-mno-red-zone" "-fno-omit-frame-pointer" "-ffreestanding" "-D_WIN64" "-D_WIN32" "-Dmain=hilen_app_main" "-ffunction-sections" "-fdata-sections"]
+    args += native_warning_flags(flags.clone())
     args += flags
     // objcopy can only rename calls after the compiler has emitted machine code.
     args += ["-fno-lto" "-c" "{name}.c" "-o" "{name}.obj"]

@@ -234,7 +234,7 @@ runtime_archive(version: Text, tools: Toolchain) -> Result<Text> {
     work = join_path(root, "build-{now.stamp}-{I64(random * 1000000000)}")
     make_folder(work)?
     write_files(work, tools.files)?
-    arguments = ["-std=c23" "-pthread" "-ffunction-sections" "-fdata-sections" "-O2" "-c"]
+    arguments = ["-std=c23" "-pthread" "-ffunction-sections" "-fdata-sections" "-O2" "-w" "-c"]
     for flag in tools.flags { arguments.append(flag.clone()) }
     members = ["rcs" "libhilen.a"]
     for file in tools.files {

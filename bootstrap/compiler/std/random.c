@@ -8,12 +8,12 @@
 static thread_local uint64_t hilen_chance = 0;
 static thread_local int hilen_chance_set = 0;
 
-void hilen_seed(uint64_t start) {
+HILEN_CALL void hilen_seed(uint64_t start) {
     hilen_chance = start;
     hilen_chance_set = 1;
 }
 
-double hilen_random() {
+HILEN_CALL double hilen_random() {
     if (!hilen_chance_set) {
         struct timespec now = {};
         clock_gettime(CLOCK_REALTIME, &now);

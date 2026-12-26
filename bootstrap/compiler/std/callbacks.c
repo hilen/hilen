@@ -1,19 +1,17 @@
 #include "callbacks.h"
 #include "dictionary.h"
-#include "function.h"
-#include "heap.h"
 #include "number.h"
 #include "print.h"
 #include "text.h"
 
 #define ELEMENT(name, type, action) \
-    void name(void *ptr, const hilen_type *) { \
+    HILEN_CALL void name(void *ptr, const hilen_type *) { \
         type *value = ptr; \
         action; \
     }
 
 #define NESTED(name, type, action) \
-    void name(void *ptr, const hilen_type *inner) { \
+    HILEN_CALL void name(void *ptr, const hilen_type *inner) { \
         type *value = ptr; \
         action; \
     }
@@ -22,13 +20,13 @@ ELEMENT(Text_clone_callback, Text, *value = Text_clone(value->view))
 ELEMENT(Text_drop_callback, Text, Text_drop(*value))
 ELEMENT(hilen_write_text_callback, Text, hilen_print_quoted(value->view))
 
-bool Text_same_callback(const void *first, const void *second) {
+HILEN_CALL int32_t Text_same_callback(const void *first, const void *second) {
     const Text *one = first;
     const Text *other = second;
     return Text_eq(one->view, other->view);
 }
 
-uint64_t Text_hash_callback(const void *ptr) {
+HILEN_CALL uint64_t Text_hash_callback(const void *ptr) {
     const Text *text = ptr;
     return Text_hash(text->view);
 }
@@ -39,16 +37,6 @@ NESTED(Array_write_callback, Array, Array_write(*value, inner))
 NESTED(Dictionary_clone_callback, Dictionary, *value = Dictionary_clone(value, inner))
 NESTED(Dictionary_drop_callback, Dictionary, Dictionary_drop(*value, inner))
 NESTED(Dictionary_write_callback, Dictionary, Dictionary_write(*value, inner))
-
-void Heap_clone_callback(void *, const hilen_type *) {
-    Heap_clone();
-}
-
-NESTED(Heap_drop_callback, Heap *, Heap_drop(*value, inner))
-ELEMENT(Weak_copy_callback, Heap *, Weak_copy(*value))
-ELEMENT(Weak_drop_callback, Heap *, Weak_drop(*value))
-ELEMENT(hilen_closure_clone_callback, hilen_closure, *value = hilen_closure_clone(value))
-ELEMENT(hilen_closure_drop_callback, hilen_closure, hilen_closure_drop(*value))
 
 ELEMENT(hilen_write_int8_callback, int8_t, hilen_print_int64(*value))
 ELEMENT(hilen_write_int16_callback, int16_t, hilen_print_int64(*value))

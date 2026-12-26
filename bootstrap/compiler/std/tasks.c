@@ -4,17 +4,15 @@
 
 #include <errno.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <sys/mman.h>
-#if !defined(__aarch64__) && !defined(__x86_64__)
-#include <ucontext.h>
-#endif
-#include <unistd.h>
 
 #include "memory.h"
 #include "print.h"
+#include "stack.h"
+#include "system.h"
 #include "thread.h"
 #include "time.h"
 
@@ -26,91 +24,16 @@ typedef struct Job {
     void *work;
     void *result;
     size_t handles;
+    bool move_result;
     bool started;
     bool done;
     bool cancel;
     struct Job *next;
 } Job;
 
-// Save the registers preserved by a normal C call. A fresh stack enters
-// through the third argument. A resumed stack returns to the caller.
-#if defined(__aarch64__) || defined(__x86_64__)
-typedef void *Stack;
-
-__attribute__((naked)) static void switch_stack(Stack *save, Stack next, void (*entry)()) {
-#if defined(__aarch64__)
-    __asm__ volatile(
-        "stp x29, x30, [sp, #-176]!\n"
-        "stp x19, x20, [sp, #16]\n"
-        "stp x21, x22, [sp, #32]\n"
-        "stp x23, x24, [sp, #48]\n"
-        "stp x25, x26, [sp, #64]\n"
-        "stp x27, x28, [sp, #80]\n"
-        "stp d8, d9, [sp, #96]\n"
-        "stp d10, d11, [sp, #112]\n"
-        "stp d12, d13, [sp, #128]\n"
-        "stp d14, d15, [sp, #144]\n"
-        "mrs x9, fpcr\n"
-        "str x9, [sp, #160]\n"
-        "mov x9, sp\n"
-        "str x9, [x0]\n"
-        "mov sp, x1\n"
-        "cbz x2, 1f\n"
-        "blr x2\n"
-        "brk #0\n"
-        "1: ldr x9, [sp, #160]\n"
-        "msr fpcr, x9\n"
-        "ldp d14, d15, [sp, #144]\n"
-        "ldp d12, d13, [sp, #128]\n"
-        "ldp d10, d11, [sp, #112]\n"
-        "ldp d8, d9, [sp, #96]\n"
-        "ldp x27, x28, [sp, #80]\n"
-        "ldp x25, x26, [sp, #64]\n"
-        "ldp x23, x24, [sp, #48]\n"
-        "ldp x21, x22, [sp, #32]\n"
-        "ldp x19, x20, [sp, #16]\n"
-        "ldp x29, x30, [sp], #176\n"
-        "ret");
-#else
-    __asm__ volatile(
-        "pushq %rbp\n"
-        "pushq %rbx\n"
-        "pushq %r12\n"
-        "pushq %r13\n"
-        "pushq %r14\n"
-        "pushq %r15\n"
-        "subq $8, %rsp\n"
-        "stmxcsr (%rsp)\n"
-        "fnstcw 4(%rsp)\n"
-        "movq %rsp, (%rdi)\n"
-        "movq %rsi, %rsp\n"
-        "testq %rdx, %rdx\n"
-        "jz 1f\n"
-        "callq *%rdx\n"
-        "ud2\n"
-        "1: ldmxcsr (%rsp)\n"
-        "fldcw 4(%rsp)\n"
-        "addq $8, %rsp\n"
-        "popq %r15\n"
-        "popq %r14\n"
-        "popq %r13\n"
-        "popq %r12\n"
-        "popq %rbx\n"
-        "popq %rbp\n"
-        "retq");
-#endif
-}
-#else
-typedef ucontext_t Stack;
-#endif
-
-#define STACK_SIZE (512 * 1024)
-
 typedef struct Fiber {
     Job *job;
-    Stack context;
-    void *stack;
-    void (*entry)();
+    HilenStack *stack;
     Job *waiting;
     double deadline;
     const _Atomic uint64_t *signal;
@@ -129,9 +52,9 @@ static bool stopping = false;
 static Job *first = nullptr;
 static Job *last = nullptr;
 
-// A suspended stack always returns to its original worker.
-static thread_local Stack scheduler = {};
 static thread_local Fiber *current = nullptr;
+static _Atomic uint64_t selection_signal = 0;
+static _Atomic size_t selectors = 0;
 
 static void check(int status) {
     if (status != 0) {
@@ -171,7 +94,7 @@ static void destroy(Job *job) {
     if (job->work) {
         release(job->type, job->work);
     }
-    if (job->output) {
+    if (job->result) {
         release(job->output, job->result);
     }
     dispose(job);
@@ -181,7 +104,7 @@ static bool cancelled(Job *job) {
     return job->cancel || stopping;
 }
 
-bool hilen_task_cancelled() {
+HILEN_CALL bool hilen_task_cancelled() {
     if (!current) {
         return false;
     }
@@ -191,49 +114,58 @@ bool hilen_task_cancelled() {
     return stop;
 }
 
-static void suspend() {
-#if defined(__aarch64__) || defined(__x86_64__)
-    switch_stack(&current->context, scheduler, nullptr);
-#else
-    check(swapcontext(&current->context, &scheduler));
-#endif
-}
-
-bool hilen_task_pause(double seconds, bool interruptible) {
+HILEN_CALL bool hilen_task_pause(double seconds, int32_t interruptible) {
     if (!current) {
         return false;
     }
     current->deadline = hilen_clock() + seconds;
     current->interruptible = interruptible;
-    suspend();
+    hilen_stack_leave();
     return true;
 }
 
-bool hilen_task_running() {
+HILEN_CALL bool hilen_task_running() {
     return current != nullptr;
 }
 
-void hilen_task_park(const _Atomic uint64_t *signal, uint64_t observed, bool interruptible) {
+HILEN_CALL void hilen_task_park(const _Atomic uint64_t *signal, uint64_t observed, int32_t interruptible) {
+    if (!current) {
+        check(pthread_mutex_lock(&lock));
+        while (*signal == observed) {
+            check(pthread_cond_wait(&ready, &lock));
+        }
+        check(pthread_mutex_unlock(&lock));
+        return;
+    }
     current->deadline = 0;
     current->signal = signal;
     current->observed = observed;
     current->interruptible = interruptible;
-    suspend();
+    hilen_stack_leave();
     current->signal = nullptr;
 }
 
-void hilen_task_park_until(const _Atomic uint64_t *signal, double deadline) {
+HILEN_CALL void hilen_task_park_until(const _Atomic uint64_t *signal, double deadline) {
     current->deadline = deadline;
     current->signal = signal;
     current->observed = 0;
     current->interruptible = true;
-    suspend();
+    hilen_stack_leave();
     current->signal = nullptr;
 }
 
-void hilen_task_notify() {
-    check(pthread_mutex_lock(&lock));
+static void notify_locked(void) {
+    if (selectors) selection_signal++;
     check(pthread_cond_broadcast(&ready));
+}
+
+HILEN_CALL void hilen_notify_selectors(void) {
+    if (selectors) hilen_task_notify();
+}
+
+HILEN_CALL void hilen_task_notify() {
+    check(pthread_mutex_lock(&lock));
+    notify_locked();
     check(pthread_mutex_unlock(&lock));
 }
 
@@ -248,29 +180,12 @@ static void enter() {
         execute(current->job);
     }
     current->finished = true;
-    suspend();
 }
 
 static Fiber *start(Job *job) {
     Fiber *fiber = allocate(sizeof(Fiber));
     fiber->job = job;
-    size_t guard = sysconf(_SC_PAGESIZE);
-    fiber->stack = mmap(nullptr, STACK_SIZE, PROT_READ | PROT_WRITE,
-                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (fiber->stack == MAP_FAILED || mprotect(fiber->stack, guard, PROT_NONE)) {
-        hilen_stop("cannot allocate a task stack");
-    }
-#if defined(__aarch64__) || defined(__x86_64__)
-    fiber->context = (char *)fiber->stack + STACK_SIZE;
-    fiber->entry = enter;
-#else
-    check(getcontext(&fiber->context));
-    fiber->context.uc_stack.ss_size = STACK_SIZE - guard;
-    fiber->context.uc_stack.ss_sp = (char *)fiber->stack + guard;
-    fiber->context.uc_stack.ss_flags = 0;
-    fiber->context.uc_link = &scheduler;
-    makecontext(&fiber->context, enter, 0);
-#endif
+    fiber->stack = hilen_stack_new(enter);
     return fiber;
 }
 
@@ -296,20 +211,23 @@ static void wait_until(double delay) {
     }
 }
 
+static bool runnable(Fiber *fiber, double now) {
+    if (fiber->interruptible && cancelled(fiber->job)) return true;
+    if (fiber->deadline > 0 && fiber->deadline <= now) return true;
+    if (fiber->waiting) return fiber->waiting->done;
+    if (fiber->signal) return *fiber->signal != fiber->observed;
+    return fiber->deadline <= now;
+}
+
 static Fiber *take_ready(Fiber **parked, double *delay) {
     double now = hilen_clock();
     for (Fiber **link = parked; *link; link = &(*link)->next) {
         Fiber *fiber = *link;
-        bool wake = fiber->waiting ? fiber->waiting->done : fiber->deadline <= now;
-        if (fiber->signal) {
-            wake = *fiber->signal != fiber->observed || (fiber->deadline > 0 && wake);
-        }
-        if (wake || (fiber->interruptible && cancelled(fiber->job))) {
+        if (runnable(fiber, now)) {
             *link = fiber->next;
             return fiber;
         }
-        if (!fiber->waiting && (!fiber->signal || fiber->deadline > 0) &&
-            (*delay < 0 || fiber->deadline - now < *delay)) {
+        if (fiber->deadline > 0 && (*delay < 0 || fiber->deadline - now < *delay)) {
             *delay = fiber->deadline - now;
         }
     }
@@ -318,6 +236,7 @@ static Fiber *take_ready(Fiber **parked, double *delay) {
 
 static void *worker(void *unused) {
     Fiber *parked = nullptr;
+    hilen_stack_watch();
     check(pthread_mutex_lock(&lock));
     while (!stopping || active) {
         double delay = -1;
@@ -338,12 +257,7 @@ static void *worker(void *unused) {
             check(pthread_mutex_unlock(&lock));
         }
         current = fiber;
-#if defined(__aarch64__) || defined(__x86_64__)
-        switch_stack(&scheduler, fiber->context, fiber->entry);
-        fiber->entry = nullptr;
-#else
-        check(swapcontext(&scheduler, &fiber->context));
-#endif
+        hilen_stack_enter(fiber->stack);
         current = nullptr;
         if (!fiber->finished) {
             fiber->next = parked;
@@ -352,13 +266,13 @@ static void *worker(void *unused) {
             continue;
         }
         Job *job = fiber->job;
-        check(munmap(fiber->stack, STACK_SIZE));
+        hilen_stack_drop(fiber->stack);
         dispose(fiber);
         check(pthread_mutex_lock(&lock));
         job->done = true;
         active--;
         bool free_job = !job->handles;
-        check(pthread_cond_broadcast(&ready));
+        notify_locked();
         if (free_job) {
             check(pthread_mutex_unlock(&lock));
             destroy(job);
@@ -367,6 +281,7 @@ static void *worker(void *unused) {
     }
     check(pthread_mutex_unlock(&lock));
     hilen_print_worker_end();
+    hilen_stack_unwatch();
     return nullptr;
 }
 
@@ -376,7 +291,7 @@ static void shutdown_pool() {
     }
     check(pthread_mutex_lock(&lock));
     stopping = true;
-    check(pthread_cond_broadcast(&ready));
+    notify_locked();
     check(pthread_mutex_unlock(&lock));
     for (size_t i = 0; i < count; i++) {
         check(pthread_join(workers[i], nullptr));
@@ -385,7 +300,7 @@ static void shutdown_pool() {
 }
 
 static void start_pool() {
-    long limit = sysconf(_SC_NPROCESSORS_ONLN);
+    long limit = (long)hilen_processors();
     const char *setting = getenv("HILEN_WORKERS");
     if (setting) {
         char *end = nullptr;
@@ -405,14 +320,15 @@ static void start_pool() {
     check(atexit(shutdown_pool));
 }
 
-int64_t hilen_task_new(hilen_task_mode mode, const hilen_type *type, const void *work,
-                       const hilen_type *output, hilen_task_fn run) {
+static int64_t new_task(int32_t mode, const hilen_type *type, const void *work,
+                        const hilen_type *output, hilen_task_fn run, bool move_result) {
     Job *job = allocate(sizeof(Job));
     job->mode = mode;
     job->handles = 1;
     job->type = type;
     job->output = output;
     job->run = run;
+    job->move_result = move_result;
     job->work = allocate(type->size);
     copy(type, job->work, work);
     if (output) {
@@ -431,25 +347,72 @@ int64_t hilen_task_new(hilen_task_mode mode, const hilen_type *type, const void 
             first = job;
         }
         last = job;
-        check(pthread_cond_broadcast(&ready));
+        notify_locked();
         check(pthread_mutex_unlock(&lock));
     }
     return (intptr_t)job;
 }
 
-void hilen_task_clone(int64_t id) {
+HILEN_CALL int64_t hilen_task_new(int32_t mode, const hilen_type *type, const void *work,
+                       const hilen_type *output, hilen_task_fn run) {
+    return new_task(mode, type, work, output, run, false);
+}
+
+HILEN_CALL int64_t hilen_task_new_moving(int32_t mode, const hilen_type *type, const void *work,
+                       const hilen_type *output, hilen_task_fn run) {
+    return new_task(mode, type, work, output, run, true);
+}
+
+HILEN_CALL void hilen_task_clone(int64_t id) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     job->handles++;
     check(pthread_mutex_unlock(&lock));
 }
 
-bool hilen_task_finished(int64_t id) {
+HILEN_CALL bool hilen_task_finished(int64_t id) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     bool done = job->done;
     check(pthread_mutex_unlock(&lock));
     return done;
+}
+
+HILEN_CALL void hilen_task_cancel(int64_t id) {
+    Job *job = (Job *)(intptr_t)id;
+    check(pthread_mutex_lock(&lock));
+    if (!job->done) job->cancel = true;
+    notify_locked();
+    check(pthread_mutex_unlock(&lock));
+}
+
+HILEN_CALL bool hilen_task_wait_for(int64_t id, double seconds) {
+    Job *job = (Job *)(intptr_t)id;
+    double end = hilen_clock() + seconds;
+    check(pthread_mutex_lock(&lock));
+    while (!job->done && !job->cancel && !(current && cancelled(current->job))) {
+        double left = end - hilen_clock();
+        if (!(left > 0)) {
+            job->cancel = true;
+            notify_locked();
+            break;
+        }
+        if (!current) {
+            wait_until(left);
+        } else {
+            current->waiting = job;
+            current->deadline = end;
+            current->interruptible = true;
+            check(pthread_mutex_unlock(&lock));
+            hilen_stack_leave();
+            current->waiting = nullptr;
+            current->deadline = 0;
+            check(pthread_mutex_lock(&lock));
+        }
+    }
+    bool success = job->done && !job->cancel;
+    check(pthread_mutex_unlock(&lock));
+    return success;
 }
 
 static void wait_job(Job *job, bool interruptible) {
@@ -460,43 +423,71 @@ static void wait_job(Job *job, bool interruptible) {
             if (interruptible && cancelled(current->job)) {
                 break;
             }
+            current->deadline = 0;
             current->waiting = job;
             current->interruptible = interruptible;
             check(pthread_mutex_unlock(&lock));
-            suspend();
+            hilen_stack_leave();
             current->waiting = nullptr;
             check(pthread_mutex_lock(&lock));
         }
     }
 }
 
-void hilen_task_wait(int64_t id, void *output, bool interruptible) {
+HILEN_CALL HTaskResult hilen_task_result(int64_t id, void *output, int32_t interruptible) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     if (!job->started) {
         job->started = true;
         check(pthread_mutex_unlock(&lock));
-        if (!hilen_task_cancelled()) {
+        bool skip = hilen_task_cancelled();
+        if (!skip) {
             execute(job);
         }
         check(pthread_mutex_lock(&lock));
+        if (skip) job->cancel = true;
         job->done = true;
-        check(pthread_cond_broadcast(&ready));
+        notify_locked();
     }
     wait_job(job, interruptible);
-    bool done = job->done;
-    check(pthread_mutex_unlock(&lock));
-    if (done && output) {
+    if (!job->done || !output || (interruptible && current && cancelled(current->job))) {
+        check(pthread_mutex_unlock(&lock));
+        return H_TASK_READY;
+    }
+    if (job->cancel) {
+        check(pthread_mutex_unlock(&lock));
+        return H_TASK_CANCELLED;
+    }
+    if (job->move_result) {
+        void *result = job->result;
+        job->result = nullptr;
+        check(pthread_mutex_unlock(&lock));
+        if (!result) return H_TASK_TAKEN;
+        memcpy(output, result, job->output->size);
+        dispose(result);
+    } else {
+        check(pthread_mutex_unlock(&lock));
         copy(job->output, output, job->result);
     }
+    return H_TASK_READY;
 }
 
-void hilen_task_drop(int64_t id) {
+HILEN_CALL bool hilen_task_finish(int64_t id, void *output, int32_t interruptible) {
+    return hilen_task_result(id, output, interruptible) == H_TASK_READY;
+}
+
+HILEN_CALL void hilen_task_wait(int64_t id, void *output, int32_t interruptible) {
+    HTaskResult result = hilen_task_result(id, output, interruptible);
+    if (result == H_TASK_CANCELLED) hilen_stop("cancelled task has no result");
+    if (result == H_TASK_TAKEN) hilen_stop("task result was already taken");
+}
+
+HILEN_CALL void hilen_task_drop(int64_t id) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     if (job->handles == 1 && job->mode == HILEN_SCOPED && !job->done) {
         job->cancel = true;
-        check(pthread_cond_broadcast(&ready));
+        notify_locked();
         wait_job(job, false);
     }
     bool free_job = !--job->handles && (!job->started || job->done);
@@ -504,4 +495,134 @@ void hilen_task_drop(int64_t id) {
     if (free_job) {
         destroy(job);
     }
+}
+
+static void wait_selection(uint64_t observed, double deadline, bool interruptible) {
+    if (!current) {
+        check(pthread_mutex_lock(&lock));
+        while (selection_signal == observed) {
+            double left = deadline ? deadline - hilen_clock() : -1;
+            if (deadline && left <= 0) break;
+            wait_until(left);
+        }
+        check(pthread_mutex_unlock(&lock));
+        return;
+    }
+    current->deadline = deadline;
+    current->signal = &selection_signal;
+    current->observed = observed;
+    current->interruptible = interruptible;
+    hilen_stack_leave();
+    current->signal = nullptr;
+}
+
+// Poll a lazy operation on its caller's thread, including nested selects.
+static bool poll_job(HChoice *choice, double *deadline) {
+    Job *job = (Job *)(intptr_t)choice->id;
+    check(pthread_mutex_lock(&lock));
+    if (!job->started) {
+        job->started = true;
+        check(pthread_mutex_unlock(&lock));
+        choice->fiber = start(job);
+    } else {
+        bool done = job->done;
+        bool resume = choice->fiber && runnable(choice->fiber, hilen_clock());
+        check(pthread_mutex_unlock(&lock));
+        if (!choice->fiber) return done;
+        if (!resume) {
+            double end = choice->fiber->deadline;
+            if (end > 0 && (!*deadline || end < *deadline)) *deadline = end;
+            return false;
+        }
+    }
+    Fiber *parent = current;
+    current = choice->fiber;
+    hilen_stack_enter(current->stack);
+    current = parent;
+    if (!choice->fiber->finished) {
+        double end = choice->fiber->deadline;
+        if (end > 0 && (!*deadline || end < *deadline)) *deadline = end;
+        return false;
+    }
+    hilen_stack_drop(choice->fiber->stack);
+    dispose(choice->fiber);
+    choice->fiber = nullptr;
+    check(pthread_mutex_lock(&lock));
+    job->done = true;
+    notify_locked();
+    check(pthread_mutex_unlock(&lock));
+    return true;
+}
+
+static void cancel_pending(HChoice *choices, int64_t count) {
+    for (int64_t i = 0; i < count; i++) {
+        if (choices[i].fiber) hilen_task_cancel(choices[i].id);
+    }
+    for (;;) {
+        uint64_t observed = selection_signal;
+        double deadline = 0;
+        bool pending = false;
+        for (int64_t i = 0; i < count; i++) {
+            if (choices[i].fiber && !poll_job(&choices[i], &deadline)) pending = true;
+        }
+        if (!pending) return;
+        wait_selection(observed, deadline, false);
+    }
+}
+
+static bool poll_choice(HChoice *choice, double start_time, double *deadline, bool *received) {
+    switch (choice->kind) {
+        case H_RECEIVE:
+            return hilen_select_receive(choice->id, choice->output, received);
+        case H_SEND:
+            *received = hilen_send(choice->id, choice->input);
+            return true;
+        case H_TIMER: {
+            double end = start_time + choice->seconds;
+            if (end > hilen_clock()) {
+                if (!*deadline || end < *deadline) *deadline = end;
+                return false;
+            }
+            *received = true;
+            return true;
+        }
+        case H_WAIT:
+            if (!poll_job(choice, deadline)) return false;
+            Job *job = (Job *)(intptr_t)choice->id;
+            *received = !job->cancel && hilen_task_finish(choice->id, choice->output, false);
+            return true;
+    }
+    return false;
+}
+
+HILEN_CALL int64_t hilen_select(HChoice *choices, int64_t count, _Atomic uint64_t *turn, bool *received) {
+    double start_time = hilen_clock();
+    uint64_t ticket = atomic_fetch_add(turn, 1);
+    int64_t first_arm = (int64_t)(ticket % (uint64_t)count);
+    int64_t winner = -1;
+    selectors++;
+    while (!hilen_task_cancelled()) {
+        uint64_t observed = selection_signal;
+        double deadline = 0;
+        int64_t i = first_arm;
+        do {
+            if (poll_choice(&choices[i], start_time, &deadline, received)) {
+                winner = i;
+                break;
+            }
+            i = i + 1 == count ? 0 : i + 1;
+        } while (i != first_arm);
+        if (winner >= 0) {
+            if (winner != first_arm) {
+                uint64_t next = ticket + 1;
+                uint64_t skipped = (uint64_t)((winner - first_arm + count) % count);
+                atomic_compare_exchange_strong(turn, &next, ticket + 1 + skipped);
+            }
+            break;
+        }
+        wait_selection(observed, deadline, true);
+    }
+    cancel_pending(choices, count);
+    selectors--;
+    return winner;
 }

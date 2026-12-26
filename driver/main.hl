@@ -10,8 +10,16 @@ cache_folder -> Result<Text> {
     Ok(join_path(home?, ".cache"))
 }
 
+native_warning_flags(flags: [Text]) -> [Text] {
+    if flags.any(a == "-w" or (a.starts_with("-W") and not a.contains(",") and not a.starts_with("-Wno-")) or a.starts_with("-pedantic")) {
+        return []
+    }
+    ["-w"]
+}
+
 compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolchain) -> Result<[Text]> {
     arguments = ["-std=c23" "-ffunction-sections" "-fdata-sections" "-pthread"]
+    arguments += native_warning_flags(flags.clone())
     for flag in tools.flags { arguments.append(flag.clone()) }
     if tools.target == "macos" and flags.contains("-O0") {
         arguments.append("-Wl,-stack_size,0x4000000")

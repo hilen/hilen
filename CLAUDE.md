@@ -17,11 +17,14 @@ Rules for an agent that works in this repo.
   to commit or push.
 - A test keeps the Hilen programs it needs in the test itself or in
   `tests/sources`, never in `examples`.
-- Every change of the compiler, of the language server or of the standard library
-  is deployed at once, with no question: after the tests of the change pass, run
-  `far make install` in this repo. It replaces
-  the `hl` on the far account’s path on kotik, the program codeloom runs for
-  Cmd R and as the language server.
+- After a pull changes Hilen, verify the installed compiler before using the
+  updated libraries. After a compiler, runtime, standard library or language
+  server change passes its tests, install the same revision in every local
+  development environment and every eligible builder account that uses Hilen.
+  Run `make install` on local build hosts and `far make install` for builders.
+  Check which host and install path each call updates. Verify the compiler on
+  the path used by every shell and by CodeLoom for Play, Run and the language
+  server. Follow the shared Hilen skill's installed compiler rules.
 - The install alone is not the whole deploy. A language server keeps the program
   it started with, so right after the install every server of Hilen that runs is
   replaced by a new one, with no question. `pgrep -fl 'hl lsp'` on the work
@@ -31,9 +34,9 @@ Rules for an agent that works in this repo.
   `hilen-inspect apps` lists the ids. The deploy is done when the newest log
   of codeloom has `hilen starts again` and then `the server hilen is ready`, and
   `pgrep` lists no server from before the install.
-- A change of `std` puts its C into a new folder of `~/.cache/hilen/c` of the
-  far account on kotik. The new server of Hilen deletes the old folder at its
-  first request for C. clangd still knows the old folder, so after that
+- A change of `std` puts its C into a new folder of `~/.cache/hilen/c` for the
+  account running the language server. The new Hilen server deletes the old
+  folder at its first request for C. clangd still knows the old folder, so after that
   request every tab of a file from the old folder is closed, and
   `hilen-inspect --app <id> app restart-server c` starts a new clangd. The
   deploy is done when the newest log of codeloom has `the server clangd is

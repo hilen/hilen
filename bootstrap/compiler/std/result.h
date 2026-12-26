@@ -1,6 +1,7 @@
 #ifndef HILEN_RESULT_H
 #define HILEN_RESULT_H
 
+#include "abi.h"
 #include <stdint.h>
 
 #include "array.h"
@@ -52,6 +53,6 @@ typedef struct Result_U8_list {
     } as;
 } Result_U8_list;
 
-Result_Text Text_from_bytes(const Array *bytes);
+HILEN_CALL Result_Text Text_from_bytes(const Array *bytes);
 
 #endif

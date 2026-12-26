@@ -390,6 +390,7 @@ template_object(generated: compiler.GeneratedC, flags: [Text], tools: Toolchain)
     write_file(join_path(work, "program.h"), unit.header)?
     write_file(join_path(work, "templates.c"), unit.source)?
     arguments = ["-std=c23" "-pthread" "-ffunction-sections" "-fdata-sections" "-c" "templates.c" "-o" "templates.o"]
+    arguments += native_warning_flags(flags.clone())
     for flag in flags { arguments.append(flag.clone()) }
     if tools.target == "windows" {
         windows_object(work.clone(), tools.cc.clone(), flags, "templates")?
