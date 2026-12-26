@@ -178,53 +178,23 @@ parse_head(text: Text) -> Result<Head> {
     Ok(Head { headers: header_fields(lines, 1)? method: words[0].clone() path: words[1] length: length keep: keep })
 }
 
-Reader {
-    buffer: Text
+ServerRequest {
+    request: Request
     keep: Bool
 }
 
-Reader {
-    next(stream: tls.TlsStream, socket: TcpStream) -> Result<Request?> {
-        at = 0
-        while true {
-            while at + 3 < buffer.size {
-                if at >= 16384 {
-                    return Err("headers too large")
-                }
-                if buffer.byte(at) == 13 and buffer.byte(at + 1) == 10 and buffer.byte(at + 2) == 13 and buffer.byte(at + 3) == 10 {
-                    if at == 0 {
-                        return Err("empty request")
-                    }
-                    head = parse_head(buffer.part(0, at - 1))?
-                    start = at + 4
-                    end = start + head.length
-                    while buffer.size < end {
-                        more = stream.read?
-                        if more.is_empty {
-                            return Err("incomplete body")
-                        }
-                        buffer += more
-                    }
-                    if end < buffer.size and 128 <= buffer.byte(end) < 192 {
-                        return Err("invalid length")
-                    }
-                    body = buffer.part(start, end - 1).clone()
-                    buffer = buffer.part(end, buffer.size - 1).clone()
-                    keep = head.keep
-                    target = parse_target(head.path)?
-                    return Ok(Some(Request { headers: head.headers method: head.method path: target.path query: target.query socket: socket.clone() body: body }))
-                }
-                at++
-            }
-            chunk = stream.read?
-            if chunk.is_empty {
-                if buffer.is_empty {
-                    return Ok(None)
-                }
-                return Err("incomplete request")
-            }
-            buffer += chunk
+HttpStream {
+    read_request(socket: TcpStream) -> Result<ServerRequest?> {
+        raw = read_header_text(limits.headers + 3)? {
+            Some(value) value
+            None { return Ok(None) }
         }
-        Err("incomplete request")
+        head = parse_head(raw)?
+        remaining = head.length
+        body = Text.from_bytes(read_body?)?
+        target = parse_target(head.path)?
+        keep = head.keep
+        request = Request { headers: head.headers method: head.method path: target.path query: target.query socket: socket.clone() body: body }
+        Ok(Some(ServerRequest { request: request keep: keep }))
     }
 }

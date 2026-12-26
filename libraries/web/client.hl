@@ -177,16 +177,16 @@ HttpsClient {
     }
 
     async send(method: Text, path: Text, body: Text) -> Result<Response> {
-        if method != "GET" and method != "POST" {
+        if method != "GET" and method != "POST" and method != "PUT" {
             return Err("unsupported method")
         }
         validate?
-        if not secure or not certificate_name.is_empty or ip_version != 0 or not proxy_host.is_empty {
+        if method == "PUT" or not secure or not certificate_name.is_empty or ip_version != 0 or not proxy_host.is_empty {
             if method == "GET" and not body.is_empty {
                 return Err("unexpected GET body")
             }
             head = request_head(method.clone(), path)?
-            if method == "POST" and not head.headers.contains("content-type") {
+            if method != "GET" and not head.headers.contains("content-type") {
                 head.headers["content-type"] = "application/json"
             }
             stream = open_stream.await?

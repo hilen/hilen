@@ -24,14 +24,6 @@ main {
     if image.width != 1 or image.height != 1 {
         exit(4)
     }
-    canvas = ui.new_canvas(64, 64, 64, 64)?
-    canvas.fill(64, 64, gm.color(0, 0, 1))
-    batch = ui.RenderBatch {}
-    batch.rectangles.append(ui.UniformRect { box: gm.rect(4, 4, 24, 24) tint: gm.color(1, 0, 0) })
-    batch.submit(canvas)
-    if batch.drawn != 1 or ui.hl_canvas_rgb(canvas.handle, 16, 16) != gm.rgb(255, 0, 0).packed {
-        exit(5)
-    }
     device = gpu.request_device?
     start = now
     while not device.ready? {
@@ -39,9 +31,23 @@ main {
             exit(6)
         }
     }
-    surface = device.offscreen(64, 64)?
-    if not canvas.present(surface)? {
-        exit(7)
+    for scale in [1 2] {
+        size = I32(64 * scale)
+        sample = I32(16 * scale)
+        canvas = ui.new_canvas(size, size, 64, 64)?
+        canvas.fill(64, 64, gm.color(0, 0, 1))
+        batch = ui.RenderBatch {}
+        edge = F32(4 * scale)
+        side = F32(24 * scale)
+        batch.rectangles.append(ui.UniformRect { box: gm.rect(edge, edge, side, side) tint: gm.color(1, 0, 0) })
+        batch.submit(canvas)
+        if batch.drawn != 1 or ui.hl_canvas_rgb(canvas.handle, sample, sample) != gm.rgb(255, 0, 0).packed {
+            exit(5)
+        }
+        surface = device.offscreen(size, size)?
+        if not canvas.present(surface)? {
+            exit(7)
+        }
     }
     print("frames")
 }

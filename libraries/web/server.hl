@@ -1,5 +1,6 @@
 import std.net
 import std.thread
+import std.time
 
 serve_one(listener: TcpListener, config: tls.TlsConfig, route: Request -> Response) -> Result {
     socket = listener.accept?
@@ -8,20 +9,35 @@ serve_one(listener: TcpListener, config: tls.TlsConfig, route: Request -> Respon
 }
 
 respond(socket: TcpStream, config: tls.TlsConfig, route: Request -> Response) -> Result {
-    stream = config.accept(socket)?
-    reader = Reader { buffer: "" keep: true }
+    respond_on(socket, Some(config), route, None)
+}
+
+respond_on(socket: TcpStream, config: tls.TlsConfig?, route: Request -> Response, websocket: WebSocketDispatch?) -> Result {
+    limits = HttpLimits {}
+    stream = config {
+        Some(settings) secure_stream(settings.accept(socket)?, limits)
+        None plain_stream(socket.clone(), limits)
+    }
     for i = 0..100 {
-        stream.begin()
-        reader.next(stream, socket) {
+        stream.deadline = clock + limits.timeout
+        stream.read_request(socket) {
             Ok(next) {
                 next {
-                    Some(request) {
-                        response = route(request)
-                        keep = reader.keep and i < 99
-                        stream.write(response.wire_for(keep))?
-                        if not response.data.is_empty {
-                            stream.write_bytes(response.data)?
+                    Some(call) {
+                        keep = call.keep and i < 99
+                        request = call.request
+                        if request.headers.contains("upgrade") and lower_ascii(request.headers["upgrade"]) == "websocket" {
+                            websocket {
+                                Some(dispatch) {
+                                    if dispatch.route.matches(request.clone()) {
+                                        return dispatch.upgrade(request, stream)
+                                    }
+                                }
+                                None {}
+                            }
                         }
+                        response = route(request)
+                        stream.send_response(response, keep)?
                         if not keep {
                             return Ok
                         }
@@ -35,7 +51,7 @@ respond(socket: TcpStream, config: tls.TlsConfig, route: Request -> Response) ->
                 } else {
                     400
                 }
-                stream.write(problem(code, "invalid request").wire)?
+                stream.send_response(problem(code, "invalid request"), false)?
                 return Ok
             }
         }
@@ -43,24 +59,97 @@ respond(socket: TcpStream, config: tls.TlsConfig, route: Request -> Response) ->
     Ok
 }
 
+HttpStream {
+    send_response(response: Response, keep: Bool) -> Result {
+        transport.send_bytes(response.wire_for(keep).bytes, time_left?)?
+        if not response.data.is_empty {
+            transport.send_bytes(response.data, time_left?)?
+        }
+        Ok
+    }
+}
+
 async serve_async<T>(listener: TcpListener, cert: Text, key: Text, handler: T, limit: I64) -> Result {
+    config = tls.load_certificate(cert, key)?
+    serve_routes(listener, Some(config), handler.route(a.clone()), limit, None).await
+}
+
+WebSocketRoute {
+    matches: Request -> Bool
+    handle: (Request, WebSocket) -> Result
+    limit: I64
+}
+
+async serve_routes(listener: TcpListener, config: tls.TlsConfig?, route: Request -> Response, http_limit: I64, websocket: WebSocketRoute?) -> Result {
+    websocket {
+        Some(upgrade) {
+            limit = upgrade.limit
+            if limit < 1 or limit > 256 {
+                return Err("expected 1 to 256 WebSocket connections")
+            }
+            slots = semaphore(limit)?
+            dispatch = WebSocketDispatch { route: upgrade slots: slots.clone() }
+            result = serve_connections(listener, config, route, Some(dispatch), http_limit).await
+            // Hold each permit so shutdown waits for every WebSocket handler.
+            permits: [Permit] = []
+            for i = 0..limit {
+                permits.append(slots.acquire.await?)
+            }
+            result
+        }
+        None serve_connections(listener, config, route, None, http_limit).await
+    }
+}
+
+WebSocketDispatch {
+    route: WebSocketRoute
+    slots: Semaphore
+}
+
+WebSocketDispatch {
+    upgrade(request: Request, stream: HttpStream) -> Result {
+        message = HttpHead { method: request.method.clone() headers: request.headers.clone() length: request.body.size }
+        reply = websocket_reply(message) {
+            Ok(value) value
+            Err(_) {
+                stream.send_response(problem(400, "invalid WebSocket upgrade"), false)?
+                return Ok
+            }
+        }
+        slots.try_acquire {
+            Some(permit) {
+                socket = begin_websocket(stream, reply)?
+                job = detach run_websocket(route.handle, request, socket, permit)
+            }
+            None {
+                stream.send_response(problem(503, "WebSocket capacity reached"), false)?
+            }
+        }
+        Ok
+    }
+}
+
+async run_websocket(handle: (Request, WebSocket) -> Result, request: Request, socket: WebSocket, permit: Permit) -> Result {
+    handle(request, socket)
+}
+
+async serve_connections(listener: TcpListener, config: tls.TlsConfig?, route: Request -> Response, websocket: WebSocketDispatch?, limit: I64) -> Result {
     if limit < 1 or limit > 256 {
         return Err("expected 1 to 256 connections")
     }
     if limit > 1 {
-        left = spawn serve_async(listener, cert, key, handler, limit / 2)
-        serve_async(listener, cert, key, handler, limit - limit / 2).await?
+        left = spawn serve_connections(listener, config, route, websocket, limit / 2)
+        serve_connections(listener, config, route, websocket, limit - limit / 2).await?
         left.await?
         return Ok
     }
-    config = tls.load_certificate(cert, key)?
     while not listener.stopped {
         listener.accept_async.await {
             Ok(socket) {
                 if listener.stopped {
                     return Ok
                 }
-                respond(socket, config, handler.route(a.clone())) {
+                respond_on(socket, config, route, websocket) {
                     Ok {}
                     Err(_) {}
                 }

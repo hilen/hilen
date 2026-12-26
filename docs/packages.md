@@ -124,9 +124,16 @@ parameters, `send_bytes` for binary data and `post_form` for multipart
 uploads. Check `web.is_timeout` when handling a failed request.
 For HTTPS text replies, the client joins the body bytes before checking UTF-8.
 A chunk can split a letter. Invalid text returns an error.
+`client.send("PUT", path, body)` sends a JSON body when the caller
+supplies no content type.
 
-Open a WebSocket with `client.websocket(path).await?`. On the server use
-`web.accept_websocket(stream, head)?` after reading the request headers.
+Open a WebSocket with `client.websocket(path).await?`. On a shared listener,
+pass a `web.WebSocketRoute` to `web.serve_routes`. Give the route a request
+matcher, a socket handler and a connection limit. Open sockets use their
+own slots, leaving the HTTP workers available. The first frame can arrive
+with the upgrade request.
+For servers that manage their own streams, use `web.accept_websocket(stream,
+head)?` after reading the request headers.
 `socket.poll(seconds)?` returns a `web.WsMessage`. Handle idle and closed
 connections separately. The [WebSocket tests](../tests/sources/websocket/main.hl)
 cover text, binary frames, fragmented characters and secure connections.

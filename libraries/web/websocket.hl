@@ -70,6 +70,10 @@ HttpsClient {
 }
 
 accept_websocket(stream: HttpStream, head: HttpHead) -> Result<WebSocket> {
+    begin_websocket(stream, websocket_reply(head)?)
+}
+
+websocket_reply(head: HttpHead) -> Result<HttpHead> {
     ws_upgrade(head.clone())?
     fields = head.headers
     if head.method != "GET" or not fields.contains("sec-websocket-version") or fields["sec-websocket-version"] != "13" or not fields.contains("sec-websocket-key") {
@@ -79,7 +83,10 @@ accept_websocket(stream: HttpStream, head: HttpHead) -> Result<WebSocket> {
     if key.size != 24 or crypto.unbase64(key)?.count != 16 {
         return Err("invalid WebSocket key")
     }
-    reply = HttpHead { status: 101 headers: ["Connection": "Upgrade" "Upgrade": "websocket" "Sec-WebSocket-Accept": ws_accept(key)?] }
+    Ok(HttpHead { status: 101 headers: ["Connection": "Upgrade" "Upgrade": "websocket" "Sec-WebSocket-Accept": ws_accept(key)?] })
+}
+
+begin_websocket(stream: HttpStream, reply: HttpHead) -> Result<WebSocket> {
     stream.write_head(reply)?
     stream.deadline = 0.0
     Ok(WebSocket { stream: stream client: false })

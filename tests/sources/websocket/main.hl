@@ -117,7 +117,12 @@ test websocket_round_trip {
     round_trip(web.http("127.0.0.1"), None).join?
 }
 
-test websocket_secure_round_trip {
+SecurePeer {
+    config: tls.TlsConfig
+    client: web.HttpsClient
+}
+
+secure_peer -> Result<SecurePeer> {
     prefix = "target/websocket-{now.stamp}"
     key = prefix + ".key"
     cert = prefix + ".crt"
@@ -127,7 +132,9 @@ test websocket_secure_round_trip {
             "-addext" "basicConstraints=critical,CA:FALSE"
             "-out" cert "-keyout" key
     ])?
-    expect(result.code == 0)
+    if result.code != 0 {
+        return Err("could not create test certificate")
+    }
     config = tls.load_certificate(cert, key)?
     trust = read_file(cert)?
     remove_file(cert)?
@@ -135,28 +142,40 @@ test websocket_secure_round_trip {
     client = web.https("127.0.0.1")
     client.certificate_name = "localhost"
     client.trust = trust
-    round_trip(client, Some(config)).join?
+    Ok(SecurePeer { config: config client: client })
+}
+
+test websocket_secure_round_trip {
+    peer = secure_peer?
+    round_trip(peer.client, Some(peer.config)).join?
+}
+
+upgrade_request(path: Text, version: Text) -> [U8] {
+    newline = letter(13) + "\n"
+    [
+        "GET {path} HTTP/1.1"
+        "Host: localhost"
+        "Upgrade: WebSocket"
+        "Connection: keep-alive, Upgrade"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="
+        "Sec-WebSocket-Version: {version}" "" ""
+    ].join(newline).bytes
+}
+
+upgrade_with_frame(path: Text) -> [U8] {
+    bytes = upgrade_request(path, "13")
+    masked: [U8] = [129 133 55 250 33 61 127 159 77 81 88]
+    for byte in masked {
+        bytes.append(byte)
+    }
+    bytes
 }
 
 test websocket_upgrade_with_buffered_frame {
     listener = tcp_listen("127.0.0.1", 0)?
     client = tcp_connect("127.0.0.1", listener.port?)?
     peer = listener.accept?
-    newline = letter(13) + "\n"
-    request = [
-        "GET /chat HTTP/1.1"
-        "Host: localhost"
-        "Upgrade: WebSocket"
-        "Connection: keep-alive, Upgrade"
-        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="
-        "Sec-WebSocket-Version: 13" "" ""
-    ].join(newline)
-    bytes = request.bytes
-    masked: [U8] = [129 133 55 250 33 61 127 159 77 81 88]
-    for byte in masked {
-        bytes.append(byte)
-    }
-    client.write_bytes(bytes)?
+    client.write_bytes(upgrade_with_frame("/chat"))?
     server = web.plain_stream(peer, web.HttpLimits {})
     head = server.read_head?
     socket = web.accept_websocket(server, head)?
@@ -172,6 +191,111 @@ test websocket_upgrade_with_buffered_frame {
             expect(false)
         }
     }
+}
+
+http_route(request: web.Request) -> web.Response {
+    if request.path == "/health" {
+        return web.text(200, "ready")
+    }
+    if request.path == "/echo" and request.method == "POST" {
+        return web.text(200, request.body)
+    }
+    if request.path == "/echo" and request.method == "PUT" and request.headers["content-type"] == "application/json" {
+        return web.text(200, request.body)
+    }
+    web.problem(404, "missing route")
+}
+
+chat_route(request: web.Request) -> Bool = request.path == "/chat"
+
+chat(request: web.Request, connection: web.WebSocket) -> Result {
+    socket = connection
+    socket.receive? {
+        Message(value) {
+            who = request.query.get("who").value_or("")
+            socket.send_text("{who}: {value}")?
+        }
+        _ { return Err("expected text") }
+    }
+    socket.receive? {
+        Closed(_) Ok
+        _ Err("expected close")
+    }
+}
+
+async upgrade_status(client: web.HttpsClient, path: Text, version: Text) -> Result<I64> {
+    stream = client.open_stream.await?
+    stream.transport.send_bytes(upgrade_request(path, version), 2.0)?
+    reply = stream.read_head?
+    Ok(reply.status)
+}
+
+async http_pipeline(client: web.HttpsClient) -> Result {
+    stream = client.open_stream.await?
+    newline = letter(13) + "\n"
+    body = "žinutė"
+    wire = [
+        "POST /echo HTTP/1.1" "Host: localhost" "Content-Length: {body.size}" ""
+        "{body}GET /health HTTP/1.1" "Host: localhost" "Connection: close" "" ""
+    ].join(newline)
+    stream.transport.send_bytes(wire.bytes, 2.0)?
+    first = stream.read_head?
+    expect(first.status == 200 and first.headers["connection"] == "keep-alive")
+    expect(Text.from_bytes(stream.read_body?)? == body)
+    second = stream.read_head?
+    expect(second.status == 200 and second.headers["connection"] == "close")
+    expect(Text.from_bytes(stream.read_body?)? == "ready")
+    Ok
+}
+
+async shared_listener(options: web.HttpsClient, config: tls.TlsConfig?) -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = options
+    client.port = listener.port?
+    client.limits.timeout = 2.0
+    route = web.WebSocketRoute { matches: chat_route handle: chat limit: 1 }
+    server = spawn web.serve_routes(listener, config, http_route, 1, Some(route))
+    expect(upgrade_status(client, "/missing", "13").await? == 404)
+    expect(upgrade_status(client, "/chat", "12").await? == 400)
+    stream = client.open_stream.await?
+    stream.transport.send_bytes(upgrade_with_frame("/chat?who=alice"), 2.0)?
+    reply = stream.read_head?
+    expect(reply.status == 101)
+    expect(reply.headers["sec-websocket-accept"] == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+    socket = web.WebSocket { stream: stream client: true }
+    socket.receive? {
+        Message(value) { expect(value == "alice: Hello") }
+        _ { expect(false) }
+    }
+    expect(upgrade_status(client, "/chat", "13").await? == 503)
+    http_pipeline(client).await?
+    put = client.send("PUT", "/echo", "\"žinutė\"").await?
+    expect(put.status == 200 and put.body == "\"žinutė\"")
+    socket.close(1000, "done")?
+    socket.receive? {
+        Closed(_) {}
+        _ { expect(false) }
+    }
+    for i = 0..50 {
+        status = upgrade_status(client, "/chat", "13").await?
+        if status == 101 {
+            listener.stop()
+            server.await?
+            return Ok
+        }
+        expect(status == 503)
+        sleep(0.01).await
+    }
+    Err("WebSocket slot was not released")
+}
+
+test http_and_websocket_share_a_listener {
+    shared_listener(web.http("127.0.0.1"), None).join?
+}
+
+test https_and_websocket_share_a_listener {
+    peer = secure_peer?
+    shared_listener(peer.client, Some(peer.config)).join?
 }
 
 test websocket_fragmented_unicode {

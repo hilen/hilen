@@ -2,17 +2,14 @@ import std.time
 import std.file
 
 main {
-    device = gpu.request_device?
     start = now
-    while not device.ready? {
-        if now - start > 10 {
-            exit(1)
-        }
-    }
     screen = window.open("Surface test", 320, 240, false)?
-    surface = device.surface(screen)?
-    pipeline = device.pipeline(read_file("triangle.wgsl")?)?
-    if not surface.draw(pipeline, 3)? {
+    graphics = gpu.request_surface(screen, 10.0)?
+    pipeline = graphics {
+        Some(value) value.device.pipeline(read_file("triangle.wgsl")?)?
+        None { exit(1) }
+    }
+    if not presented(graphics, pipeline)? {
         exit(2)
     }
     before_w = screen.pixel_width
@@ -23,8 +20,13 @@ main {
             exit(3)
         }
     }
-    if not surface.draw(pipeline, 3)? {
+    if not presented(graphics, pipeline)? {
         exit(4)
     }
     print("presented and resized")
+}
+
+presented(graphics: gpu.WindowSurface?, pipeline: gpu.Pipeline) -> Result<Bool> = graphics {
+    Some(value) Ok(value.surface.draw_frame(pipeline, 3)? == gpu.FrameOutcome.Presented)
+    None Ok(false)
 }

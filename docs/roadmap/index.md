@@ -2,6 +2,25 @@
 
 ## Highest priority
 
+### Ownership of native resource fields
+
+Fix copying of native resources with a `drop` hook and no `clone` hook.
+A match arm can return a field of an owning payload as a copied handle.
+Waiting on a future can also copy its result. Dropping the payload or the
+future releases the only owner, and the copy can then use the freed
+resource. Shopping's first frame exercises both paths through
+`Result<Option<WindowSurface>>`.
+
+The compiler must move the field and clear it from the original owner,
+retain ownership through a valid clone, or reject the expression. A borrow
+must keep the owner alive through its last use. Add compiler tests for
+field extraction through nested result and option matches and for awaiting
+and joining futures, with and without a clone hook. Run a native regression
+that uses the resource after the match or wait and verifies one release
+across success and early returns.
+
+### Portable graphics and libraries
+
 The [portable graphics tests](graphics.md#5-verify-browser-support) run
 in Chromium, Firefox and WebKit. Next, verify hardware WebGPU readback
 and presentation, then run Safari on macOS and iOS. Keep physical devices

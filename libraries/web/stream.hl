@@ -151,28 +151,34 @@ HttpStream {
         })
     }
 
-    refill -> Result {
+    fill -> Result<Bool> {
         if offset < available {
-            return Ok
+            return Ok(true)
         }
         offset = 0
         available = 0
         delay = time_left?
         available = transport.receive(buffer, delay)?
-        if available == 0 {
+        Ok(available > 0)
+    }
+
+    refill -> Result {
+        if not fill? {
             return Err("unexpected end of stream")
         }
         Ok
     }
 
-    read_head -> Result<HttpHead> {
-        if reading_chunks or remaining != 0 or not form_done {
-            return Err("previous body is unfinished")
-        }
+    read_header_text(limit: I64) -> Result<Text?> {
         raw: [U8] = []
         while true {
-            refill?
-            if raw.count >= limits.headers {
+            if not fill? {
+                if raw.is_empty {
+                    return Ok(None)
+                }
+                return Err("unexpected end of stream")
+            }
+            if raw.count >= limit {
                 return Err("headers too large")
             }
             raw.append(buffer[offset])
@@ -182,7 +188,17 @@ HttpStream {
                 break
             }
         }
-        text = Text.from_bytes(raw.slice(0, raw.count - 5))?
+        Ok(Some(Text.from_bytes(raw.slice(0, raw.count - 5))?))
+    }
+
+    read_head -> Result<HttpHead> {
+        if reading_chunks or remaining != 0 or not form_done {
+            return Err("previous body is unfinished")
+        }
+        text = read_header_text(limits.headers)? {
+            Some(value) value
+            None { return Err("unexpected end of stream") }
+        }
         lines = text.split("{letter(13)}\n")
         if lines.is_empty {
             return Err("missing request or status line")

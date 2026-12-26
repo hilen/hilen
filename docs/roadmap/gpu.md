@@ -1,7 +1,8 @@
 # GPU library
 
-The [gpu package](https://github.com/hilen/gpu) uses wgpu-native on
-macOS and Linux. See the [graphics roadmap](graphics.md) for tested
+The [gpu package](https://github.com/hilen/gpu) uses wgpu-native by default
+on macOS and Linux. macOS ARM64 also supports Dawn. See the
+[graphics roadmap](graphics.md) for tested
 configurations, the browser implementation order and open device checks.
 The [pixel test](https://github.com/hilen/gpu/blob/main/tests/pixels.c)
 checks shader drawing, image transfer and behavior after device destruction.
@@ -9,7 +10,7 @@ checks shader drawing, image transfer and behavior after device destruction.
 ## The choice
 
 - The API is WebGPU.
-- On macOS, wgpu-native implements it through Metal.
+- On macOS, both native implementations use Metal.
 - Hilen reaches it through a flat C wrapper, the way it reaches SQLite.
 - The browser runtime uses TypeScript to provide the same functions over
   `navigator.gpu`.
@@ -113,14 +114,13 @@ WebGPU in Chrome.
 
 ### Native implementation
 
-The [native wrapper](https://github.com/hilen/gpu/tree/main/native) uses the
-headers and static library from the same wgpu-native release. The wrapper
-keeps backend types out of the Hilen interface.
+The [native wrapper](https://github.com/hilen/gpu/tree/main/native) uses
+the headers and static library from the selected release. The wrapper keeps
+backend types out of the Hilen interface.
 
 ## Select a native WebGPU implementation at build time
 
-Start on macOS ARM64. Add Dawn as a second implementation inside `gpu` and
-keep wgpu-native available. Both use Metal on this target. `gpu` owns adapter
+Dawn is a second implementation inside `gpu` on macOS ARM64. `gpu` owns adapter
 and device creation, drawing and presentation. `window` supplies the native
 window handle. The UI renderer and applications use the same Hilen `gpu` API
 with either implementation. Keep native handles and graphics API calls behind
@@ -135,13 +135,15 @@ cache key. Report the implementation, revision, graphics API and adapter in
 diagnostics. Consider runtime selection if a single executable needs to
 offer both implementations.
 
-Use the Dawn integration to improve the shared API where it helps callers.
-Keep the device, surface and pipeline types. Let the UI request a ready
-surface for a window asynchronously, with adapter selection and device setup
-inside `gpu`. Keep a separate device request for offscreen rendering. Use
-named frame outcomes so the UI can act on resize, a hidden window or a
-temporary failure. Let bitmap uploads take a borrowed pixel buffer with
-its dimensions and the number of bytes per row.
+Use `GPU_BACKEND=dawn` when building the macOS ARM64 archive. Set
+`HILEN_GPU_DIAGNOSTICS=1` to print the backend and adapter when the device
+becomes ready.
+
+`gpu.request_surface` requests a ready surface on the calling thread.
+Keep its window graphics result alive while drawing. The offscreen path
+can request a device separately. Frame outcomes distinguish a presented
+frame, resize, a hidden window and a retry. The native bitmap upload can
+borrow pixels with their dimensions and row stride.
 
 ### Verify both implementations
 
