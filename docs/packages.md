@@ -18,7 +18,8 @@ specialized method blocks in a package interface.
 
 Rebuild compiled libraries from source with the same compiler as the
 application. Rebuild dependencies first. The binary interface is unstable.
-The compiler does not check whether an archive uses an older memory layout.
+When a registry archive has an incompatible ABI, the driver can rebuild it
+from the verified sources included in that release.
 
 Hilen reads source files beside `hilen.toml` and in subfolders under `src`.
 All files share one package. Keep `export.hl` beside the manifest.

@@ -1,0 +1,6 @@
+[package]
+name = "ios_trust"
+
+[dependencies]
+tls = { path = "../../../libraries/tls" }
+web = { path = "../../../libraries/web" }

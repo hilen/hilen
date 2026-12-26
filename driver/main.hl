@@ -92,6 +92,9 @@ binary_argument(words: [Text], at: I64, previous: Text) -> Result<Text> {
 }
 
 compile(words: [Text]) -> Result<U8> {
+    if not words.is_empty and words[0] == "fly" {
+        return fly_command(words)
+    }
     if words.count >= 2 and words[0] == "db" and (words[1] == "generate" or words[1] == "migrate") {
         return db_command(words)
     }

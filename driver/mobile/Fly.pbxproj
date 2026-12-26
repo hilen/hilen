@@ -1,0 +1,99 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    objectVersion = 56;
+    objects = {
+        100000000000000000000001 = {
+            isa = PBXProject;
+            buildConfigurationList = 100000000000000000000002;
+            compatibilityVersion = "Xcode 14.0";
+            mainGroup = 100000000000000000000003;
+            productRefGroup = 100000000000000000000004;
+            targets = (100000000000000000000005);
+        };
+        100000000000000000000002 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (100000000000000000000006);
+            defaultConfigurationName = Release;
+        };
+        100000000000000000000003 = {
+            isa = PBXGroup;
+            children = (100000000000000000000004, 10000000000000000000000B);
+            sourceTree = "<group>";
+        };
+        100000000000000000000004 = {
+            isa = PBXGroup;
+            children = (100000000000000000000007);
+            name = Products;
+            sourceTree = "<group>";
+        };
+        100000000000000000000005 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 100000000000000000000008;
+            buildPhases = (10000000000000000000000C, 100000000000000000000009);
+            name = App;
+            productName = App;
+            productReference = 100000000000000000000007;
+            productType = "com.apple.product-type.application";
+        };
+        100000000000000000000006 = {
+            isa = XCBuildConfiguration;
+            buildSettings = { SDKROOT = iphoneos; };
+            name = Release;
+        };
+        100000000000000000000007 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.application;
+            path = App.app;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        100000000000000000000008 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (10000000000000000000000A);
+            defaultConfigurationName = Release;
+        };
+        100000000000000000000009 = {
+            isa = PBXShellScriptBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            inputPaths = ("$(SRCROOT)/program", "$(SRCROOT)/AppResources");
+            outputPaths = ("$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)");
+            runOnlyForDeploymentPostprocessing = 0;
+            showEnvVarsInLog = 0;
+            shellPath = /bin/sh;
+            shellScript = "set -eu\ninstall -m 755 \"$SRCROOT/program\" \"$TARGET_BUILD_DIR/$EXECUTABLE_PATH\"\nditto \"$SRCROOT/AppResources\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\n";
+        };
+        10000000000000000000000A = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ALWAYS_SEARCH_USER_PATHS = NO;
+                ARCHS = arm64;
+                ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = NO;
+                INFOPLIST_FILE = Info.plist;
+                PRODUCT_NAME = App;
+                SKIP_INSTALL = NO;
+                SUPPORTED_PLATFORMS = iphoneos;
+            };
+            name = Release;
+        };
+        10000000000000000000000B = {
+            isa = PBXFileReference;
+            lastKnownFileType = folder.assetcatalog;
+            path = Assets.xcassets;
+            sourceTree = "<group>";
+        };
+        10000000000000000000000C = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (10000000000000000000000D);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        10000000000000000000000D = {
+            isa = PBXBuildFile;
+            fileRef = 10000000000000000000000B;
+        };
+    };
+    rootObject = 100000000000000000000001;
+}

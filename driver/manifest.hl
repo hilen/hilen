@@ -112,7 +112,7 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
     reader.document?
     entries = reader.nodes[0].children
     for key in entries.keys.sorted {
-        if key != "package" and key != "dependencies" and key != "profile" and key != "native" and key != "targets" and key != "features" {
+        if key != "package" and key != "dependencies" and key != "profile" and key != "native" and key != "targets" and key != "features" and key != "app-store" {
             start = manifest_key(reader, entries[key])
             return Err(reader.problem(start, "unsupported project key {key}"))
         }

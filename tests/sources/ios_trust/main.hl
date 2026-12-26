@@ -1,0 +1,68 @@
+import std.file
+import std.net
+import std.system
+import std.thread
+import tls
+import web
+
+Peer {
+    port: I64
+    name: Text
+    trust: Text
+    rejection: Text
+}
+
+check_peer(peer: Peer) -> Result {
+    socket = tcp_connect("127.0.0.1", peer.port)?
+    connection = tls.connect_named(socket, peer.name, peer.trust)?
+    connection.handshake(5.0) {
+        Ok {
+            if not peer.rejection.is_empty {
+                return Err("accepted an invalid certificate")
+            }
+            Ok
+        }
+        Err(why) {
+            if peer.rejection.is_empty or not why.contains(peer.rejection) {
+                return Err("unexpected certificate result: {why}")
+            }
+            Ok
+        }
+    }
+}
+
+check_local(name: Text, trust: Text, rejection: Text) -> Result {
+    settings = tls.load_certificate("cert.pem", "key.pem")?
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = Thread.spawn(Peer { port: listener.port? name: name trust: trust rejection: rejection.clone() }, check_peer)
+    server = settings.accept(listener.accept_for(5.0).join?)?
+    server.handshake(5.0) {
+        Ok {
+            if not rejection.is_empty {
+                return Err("server accepted an invalid certificate")
+            }
+        }
+        Err(why) {
+            if rejection.is_empty {
+                return Err(why)
+            }
+        }
+    }
+    client.join
+}
+
+async main {
+    host = env("HILEN_TRUST_TEST_HOST").value_or("example.com")
+    path = env("HILEN_TRUST_TEST_PATH").value_or("/")
+    response = web.https(host).get(path).await?
+    expect(response.status == 200)
+    print("System trust accepted the HTTPS server")
+
+    check_local("localhost", "", "UnknownIssuer")?
+    print("System trust rejected an untrusted certificate")
+
+    certificate = read_file("cert.pem")?
+    check_local("localhost", certificate.clone(), "")?
+    check_local("wrong.invalid", certificate, "not valid for name")?
+    print("Explicit trust accepted its certificate and rejected the wrong name")
+}

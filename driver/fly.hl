@@ -1,0 +1,349 @@
+FLY_PROJECT = embed_text("mobile/Fly.pbxproj")
+FLY_EXPORT = embed_text("mobile/FlyExport.plist")
+FLY_USAGE = "usage: hl fly [--archive-only] [folder]"
+
+FlyApp {
+    project: Text
+    binary: Text
+    name: Text
+    bundle_id: Text
+    team: Text
+    version: Text
+    build: Text
+    icon: Text
+    info: Text
+    entitlements: Text
+    resources: Text
+    native_prefix: Text
+    graphics_runtime: Text
+    uses_non_exempt_encryption: Bool?
+}
+
+fly_app(folder: Text) -> Result<FlyApp> {
+    path = join_path(folder, "hilen.toml")
+    reader = TomlReader { text: read_file(path)? at: 0 nodes: [] }
+    reader.document?
+    root = reader.nodes[0].children
+    if not root.contains("app-store") {
+        return Err("{path}: add an [app-store] table")
+    }
+    table = root["app-store"]
+    if reader.nodes[table].kind != "table" and reader.nodes[table].kind != "inline" {
+        return Err("{path}: expected an [app-store] table")
+    }
+    fields = reader.nodes[table].children
+    values: [Text: Text] = [:]
+    encryption: Bool? = None
+    for key in fields.keys {
+        node = reader.nodes[fields[key]]
+        if key == "uses-non-exempt-encryption" {
+            if node.kind != "bool" {
+                return Err("{path}: app-store.{key} must be true or false")
+            }
+            encryption = Some(node.scalar == "true")
+            continue
+        }
+        if not ["project" "bin" "name" "bundle-id" "team" "version" "build" "icon" "info" "entitlements"
+            "resources" "native-prefix" "graphics-runtime"].contains(key.clone()) {
+            return Err("{path}: unknown app-store key {key}")
+        }
+        if node.kind != "text" {
+            return Err("{path}: app-store.{key} must be a string")
+        }
+        values[key.clone()] = node.scalar.clone()
+    }
+    for key in ["name" "bundle-id" "team" "version" "build" "icon"] {
+        if values.get(key).value_or("").trim.is_empty {
+            return Err("{path}: app-store.{key} is required")
+        }
+    }
+    project = values.get("project").value_or(".")
+    for part in project.split("/") {
+        if part.is_empty or part == ".." or part.starts_with("-") {
+            return Err("{path}: app-store.project must be inside the release folder")
+        }
+    }
+    if project.contains("\\") {
+        return Err("{path}: app-store.project must be inside the release folder")
+    }
+    bundle_id = values["bundle-id"].clone()
+    for part in bundle_id.split(".") {
+        if part.is_empty or not part.bytes.all((a >= 'a' and a <= 'z') or (a >= 'A' and a <= 'Z') or (a >= '0' and a <= '9') or a == '-') {
+            return Err("{path}: invalid app-store.bundle-id")
+        }
+    }
+    for key in ["version" "build"] {
+        for part in values[key].split(".") {
+            if part.is_empty or not part.bytes.all(a >= '0' and a <= '9') {
+                return Err("{path}: app-store.{key} must contain numbers separated by dots")
+            }
+        }
+    }
+    Ok(FlyApp {
+            project: project binary: values.get("bin").value_or("") name: values["name"].clone()
+            bundle_id: bundle_id team: values["team"].clone()
+            version: values["version"].clone() build: values["build"].clone()
+            icon: values["icon"].clone() info: values.get("info").value_or("")
+            entitlements: values.get("entitlements").value_or("") resources: values.get("resources").value_or("")
+            native_prefix: values.get("native-prefix").value_or("") graphics_runtime: values.get("graphics-runtime").value_or("")
+            uses_non_exempt_encryption: encryption
+    })
+}
+
+fly_temp(parent: Text, prefix: Text) -> Result<Text> {
+    result = capture("mktemp", ["-d" join_path(parent, "{prefix}.XXXXXXXX")])?
+    if result.code != 0 {
+        return Err(result.errors.trim)
+    }
+    Ok(result.output.trim)
+}
+
+fly_binary(app: FlyApp, folder: Text, work: Text) -> Result {
+    project = join_path(folder, app.project.clone())
+    manifest = read_manifest(project.clone(), "")?
+    selected = select_binary(project.clone(), project.clone(), manifest.targets, app.binary.clone())?
+    name = if selected.is_empty {
+        manifest.name.clone()
+    } else {
+        selected
+    }
+    artifact = "target/ios/{name}.app/program"
+    build = ["--release" "--target" "ios"]
+    if not app.binary.is_empty {
+        build += ["--bin" app.binary.clone()]
+    }
+    tool = env("HILEN_FLY_HL").value_or("hl")
+    if hostname?.split(".")[0] == "m1" {
+        relative = join_path(app.project.clone(), artifact)
+        output = "target/fly/{file_name(work)}/program"
+        command = "set -eu; input=$1; output=$2; native=$3; graphics=$4; tool=$5; shift 5; " +
+            "if test -n \"$native\"; then export PKG_CONFIG_LIBDIR=\"$PWD/$native/lib/pkgconfig\" PKG_CONFIG_PATH=; set -- \"-L$PWD/$native/lib\" \"$@\"; fi; " +
+            "if test -n \"$graphics\"; then export HILEN_GRAPHICS_RUNTIME=\"$PWD/$graphics\"; fi; " +
+            "\"$tool\" \"$@\"; mkdir -p \"$output\"; cp \"$input\" \"$output/program\""
+        remote = ["sh" "-c" command "hl-fly" relative parent_folder(output.clone()) app.native_prefix.clone() app.graphics_runtime.clone() tool.clone()]
+        remote += build
+        remote.append(app.project.clone())
+        mobile_command(folder.clone(), "far", remote)?
+        mobile_command(folder, "far", ["get" output])?
+    } else {
+        status = if app.native_prefix.is_empty and app.graphics_runtime.is_empty {
+            build.append(project.clone())
+            compile(build)?
+        } else {
+            variables: [Text: Text] = [:]
+            if not app.native_prefix.is_empty {
+                lib = join_path(join_path(folder, app.native_prefix.clone()), "lib")
+                variables["PKG_CONFIG_LIBDIR"] = join_path(lib, "pkgconfig")
+                variables["PKG_CONFIG_PATH"] = ""
+                build.append("-L{lib}")
+            }
+            if not app.graphics_runtime.is_empty {
+                variables["HILEN_GRAPHICS_RUNTIME"] = join_path(folder, app.graphics_runtime.clone())
+            }
+            build.append(app.project.clone())
+            run_with(tool, build, folder.clone(), variables)?
+        }
+        if status != 0 {
+            return Err("the iPhone build exited with status {status}")
+        }
+        copy_file(join_path(project, artifact), join_path(work.clone(), "program"))?
+    }
+    result = capture("xcrun", ["vtool" "-show-build" join_path(work, "program")])?
+    if result.code != 0 or not result.output.split("\n").any(a.words.join(" ") == "platform IOS") {
+        return Err("hl fly requires an iPhone device executable")
+    }
+    Ok
+}
+
+fly_stage(app: FlyApp, folder: Text, work: Text) -> Result {
+    project = join_path(work, "App.xcodeproj")
+    make_folder(project)?
+    write_file(join_path(project, "project.pbxproj"), FLY_PROJECT)?
+    write_file(join_path(work, "ExportOptions.plist"), FLY_EXPORT)?
+    plist = join_path(work, "Info.plist")
+    write_file(plist.clone(), mobile_manifest(IOS_INFO, "ios", "app"))?
+    if not app.info.is_empty {
+        copy_file(join_path(folder, app.info.clone()), join_path(work, "AppInfo.plist"))?
+        mobile_command(work.clone(), "/usr/libexec/PlistBuddy", ["-c" "Merge AppInfo.plist" "Info.plist"])?
+    }
+    app.uses_non_exempt_encryption {
+        Some(uses_encryption) {
+            key = "ITSAppUsesNonExemptEncryption"
+            operation = if capture("plutil", ["-extract" key.clone() "xml1" "-o" "-" plist.clone()])?.code == 0 {
+                "-replace"
+            } else {
+                "-insert"
+            }
+            mobile_command(work.clone(), "plutil", [operation key "-bool" "{uses_encryption}" plist.clone()])?
+        }
+        None {}
+    }
+    for field in ["CFBundleIdentifier" "CFBundleExecutable" "CFBundleDisplayName" "CFBundleName" "CFBundleVersion" "CFBundleShortVersionString" "MinimumOSVersion" "UIDeviceFamily"] {
+        if capture("plutil", ["-extract" field.clone() "xml1" "-o" "-" plist.clone()])?.code == 0 {
+            mobile_command(work.clone(), "plutil", ["-remove" field.clone() plist.clone()])?
+        }
+    }
+    metadata = ["CFBundleDisplayName": app.name.clone() "CFBundleName": app.name.clone()
+        "CFBundleIdentifier": app.bundle_id.clone() "CFBundleExecutable": "App"
+        "CFBundleVersion": app.build.clone() "CFBundleShortVersionString": app.version.clone()]
+    for field in metadata.keys {
+        mobile_command(work.clone(), "plutil", ["-insert" field.clone() "-string" metadata[field].clone() plist.clone()])?
+    }
+    orientations = "<array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>"
+    if capture("plutil", ["-extract" "UISupportedInterfaceOrientations~ipad" "xml1" "-o" "-" plist.clone()])?.code != 0 {
+        mobile_command(work.clone(), "plutil", ["-insert" "UISupportedInterfaceOrientations~ipad" "-xml" orientations plist.clone()])?
+    }
+    icon = join_path(folder, app.icon.clone())
+    assets = join_path(work, "Assets.xcassets")
+    icons = join_path(assets, "AppIcon.appiconset")
+    make_folder(icons.clone())?
+    copy_file(icon, join_path(icons.clone(), "AppIcon.png"))?
+    write_file(join_path(assets, "Contents.json"), "\{\"info\":\{\"version\":1,\"author\":\"xcode\"}}")?
+    write_file(join_path(icons, "Contents.json"), "\{\"images\":[\{\"filename\":\"AppIcon.png\",\"idiom\":\"universal\",\"platform\":\"ios\",\"size\":\"1024x1024\"}],\"info\":\{\"version\":1,\"author\":\"xcode\"}}")?
+    resources = join_path(work, "AppResources")
+    if app.resources.is_empty {
+        make_folder(resources)?
+    } else {
+        copy_tree(join_path(folder, app.resources.clone()), resources)?
+    }
+    Ok
+}
+
+fly_archive(app: FlyApp, folder: Text, work: Text, signing: [Text]) -> Result {
+    arguments = ["-quiet" "-project" "App.xcodeproj" "-scheme" "App" "-configuration" "Release"
+        "-destination" "generic/platform=iOS" "-archivePath" "App.xcarchive"
+        "DEVELOPMENT_TEAM={app.team}" "PRODUCT_BUNDLE_IDENTIFIER={app.bundle_id}"
+        "IPHONEOS_DEPLOYMENT_TARGET=16.0" "TARGETED_DEVICE_FAMILY=1,2"]
+    if not app.entitlements.is_empty {
+        arguments.append("CODE_SIGN_ENTITLEMENTS={join_path(folder, app.entitlements.clone())}")
+    }
+    arguments += signing
+    arguments.append("archive")
+    mobile_command(work, "xcodebuild", arguments)
+}
+
+FlyKey {
+    id: Text
+    issuer: Text
+    path: Text
+}
+
+fly_secret(project: Text, name: Text) -> Result<Text> {
+    result = capture("infisical", ["secrets" "get" name.clone() "--projectId" project "--env" "prod" "--plain" "--silent"])?
+    if result.code != 0 or result.output.trim.is_empty {
+        return Err("could not read {name} from Infisical")
+    }
+    Ok(result.output.trim)
+}
+
+fly_key(scratch: Text) -> Result<FlyKey> {
+    project = env("HILEN_APPLE_INFISICAL_PROJECT").value_or("")
+    if project.is_empty {
+        id = env("APPLE_ASC_KEY_ID").value_or("")
+        issuer = env("APPLE_ASC_ISSUER_ID").value_or("")
+        path = env("APPLE_ASC_KEY_PATH").value_or("")
+        if id.is_empty or issuer.is_empty or path.is_empty or not file_exists(path.clone()) {
+            return Err("set APPLE_ASC_KEY_ID, APPLE_ASC_ISSUER_ID and APPLE_ASC_KEY_PATH, or HILEN_APPLE_INFISICAL_PROJECT")
+        }
+        return Ok(FlyKey { id: id issuer: issuer path: resolve_path(path)? })
+    }
+    id = fly_secret(project.clone(), "APPLE_ASC_KEY_ID")?
+    issuer = fly_secret(project.clone(), "APPLE_ASC_ISSUER_ID")?
+    path = join_path(scratch, "AuthKey.p8")
+    write_file(path.clone(), fly_secret(project, "APPLE_ASC_KEY_P8")? + "\n")?
+    if chmod(path.clone(), 384) != 0 {
+        return Err("cannot protect the temporary App Store Connect key")
+    }
+    Ok(FlyKey { id: id issuer: issuer path: path })
+}
+
+fly_upload(app: FlyApp, folder: Text, work: Text, key: FlyKey) -> Result {
+    signing = ["-allowProvisioningUpdates" "-authenticationKeyPath" key.path.clone()
+        "-authenticationKeyID" key.id.clone() "-authenticationKeyIssuerID" key.issuer.clone()]
+    fly_archive(app, folder, work.clone(), signing.clone())?
+    export = ["-exportArchive" "-archivePath" "App.xcarchive" "-exportOptionsPlist" "ExportOptions.plist" "-exportPath" "export"]
+    export += signing
+    code = run_with("xcodebuild", export, work.clone(), ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"])?
+    if code != 0 {
+        return Err("xcodebuild export failed with status {code}")
+    }
+    files = glob(join_path(work, "export"), "*.ipa")?
+    if files.count != 1 {
+        return Err("expected one exported IPA")
+    }
+    result = capture_with("xcrun", ["altool" "--upload-app" "-f" files[0].clone() "--type" "ios"
+            "--api-key" key.id "--api-issuer" key.issuer "--p8-file-path" key.path], work.clone(), [:])?
+    log = join_path(work, "upload.log")
+    output = result.output + "\n" + result.errors
+    write_file(log.clone(), output.clone())?
+    if not fly_upload_accepted(result.code, output) {
+        return Err("App Store Connect upload failed. See {log}")
+    }
+    print("Upload accepted. {log}")
+    Ok
+}
+
+fly_upload_accepted(code: U8, output: Text) -> Bool {
+    code == 0 and not output.contains("UPLOAD FAILED") and
+        (output.contains("UPLOAD SUCCEEDED") or output.contains("No errors uploading"))
+}
+
+test fly_requires_an_explicit_upload_success {
+    expect(fly_upload_accepted(0, "UPLOAD SUCCEEDED"))
+    expect(fly_upload_accepted(0, "No errors uploading"))
+    expect(not fly_upload_accepted(0, "UPLOAD FAILED"))
+    expect(not fly_upload_accepted(0, "Uploaded bytes"))
+    expect(not fly_upload_accepted(1, "UPLOAD SUCCEEDED"))
+}
+
+fly_with_key(app: FlyApp, folder: Text, work: Text, scratch: Text) -> Result {
+    key = fly_key(scratch)?
+    fly_upload(app, folder, work, key)
+}
+
+fly_command(words: [Text]) -> Result<U8> {
+    if words.count == 2 and words[1] == "--help" {
+        print(FLY_USAGE)
+        print("Set name, bundle-id, team, version, build and icon as strings in [app-store] in hilen.toml.")
+        print("Use a 1024 by 1024 PNG icon. Optional fields: project, bin, info, entitlements and resources.")
+        print("Set native-prefix and graphics-runtime for native libraries built outside Hilen.")
+        print("Set uses-non-exempt-encryption to true or false to record the app's export declaration.")
+        print("Provide APPLE_ASC_KEY_ID, APPLE_ASC_ISSUER_ID and APPLE_ASC_KEY_PATH, or HILEN_APPLE_INFISICAL_PROJECT.")
+        print("--archive-only makes an unsigned iPhone archive.")
+        return Ok(0)
+    }
+    unsigned = words.count > 1 and words[1] == "--archive-only"
+    at = if unsigned {
+        2
+    } else {
+        1
+    }
+    if words.count > at + 1 or (words.count > at and words[at].starts_with("-")) {
+        return Err(FLY_USAGE)
+    }
+    if platform != "macos" {
+        return Err("hl fly requires Xcode on macOS")
+    }
+    folder = resolve_path(if words.count > at {
+            words[at].clone()
+        } else {
+            "."
+    })?
+    app = fly_app(folder.clone())?
+    target = join_path(folder, "target/fly")
+    make_folder(target)?
+    work = fly_temp(target, "release")?
+    fly_stage(app, folder.clone(), work.clone())?
+    fly_binary(app, folder.clone(), work.clone())?
+    print("Release files: {work}")
+    if unsigned {
+        fly_archive(app, folder, work, ["CODE_SIGNING_ALLOWED=NO"])?
+        return Ok(0)
+    }
+    temp = env("TMPDIR").value_or("/tmp")
+    scratch = fly_temp(temp, "hilen-fly-key")?
+    result = fly_with_key(app, folder, work, scratch.clone())
+    remove_tree(scratch)?
+    result?
+    Ok(0)
+}

@@ -19,12 +19,22 @@
 #include <sys/un.h>
 #endif
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
+__asm__(".linker_option \"-framework\", \"CoreFoundation\"");
+__asm__(".linker_option \"-framework\", \"Security\"");
+#endif
+#endif
 #ifdef _WIN32
 #define close closesocket
 #endif
@@ -213,6 +223,54 @@ HILEN_CALL char *hl_net_roots(void) {
     }
     fclose(file);
     return data;
+}
+
+HILEN_CALL bool hl_net_use_system_trust(void) {
+#if defined(__APPLE__) && TARGET_OS_IOS
+    const char *path = getenv("SSL_CERT_FILE");
+    return !path || !*path;
+#else
+    return false;
+#endif
+}
+
+HILEN_CALL bool hl_net_verify_server(const char *host, void *chain, HilenCertificateReader next) {
+#if defined(__APPLE__) && TARGET_OS_IOS
+    if (!host || !*host) return false;
+    CFStringRef name = CFStringCreateWithCString(NULL, host, kCFStringEncodingUTF8);
+    if (!name) return false;
+    SecPolicyRef policy = SecPolicyCreateSSL(true, name);
+    CFRelease(name);
+    if (!policy) return false;
+
+    CFMutableArrayRef certificates = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    SecTrustRef trust = NULL;
+    bool valid = false;
+    if (!certificates) goto done;
+    const uint8_t *bytes;
+    size_t length;
+    while (next(&chain, &bytes, &length)) {
+        if (!bytes || !length || length > LONG_MAX) goto done;
+        CFDataRef der = CFDataCreate(NULL, bytes, (CFIndex)length);
+        if (!der) goto done;
+        SecCertificateRef certificate = SecCertificateCreateWithData(NULL, der);
+        CFRelease(der);
+        if (!certificate) goto done;
+        CFArrayAppendValue(certificates, certificate);
+        CFRelease(certificate);
+    }
+    if (CFArrayGetCount(certificates) &&
+        SecTrustCreateWithCertificates(certificates, policy, &trust) == errSecSuccess &&
+        SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess)
+        valid = SecTrustEvaluateWithError(trust, NULL);
+done:
+    if (trust) CFRelease(trust);
+    if (certificates) CFRelease(certificates);
+    CFRelease(policy);
+    return valid;
+#else
+    return false;
+#endif
 }
 
 HILEN_CALL int64_t tcp_port(HilenSocket *s) {

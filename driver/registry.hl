@@ -439,7 +439,7 @@ Resolution {
             } else {
                 ""
             }
-            cached = file_exists(join_path(folder, "build-{identity.hash}/{name}.hllib"))
+            cached = file_exists(join_path(folder, "build-{identity.hash}-{LIBRARY_ABI}/{name}.hllib"))
             if (not cached or not checksum.is_empty) and extra_index("{root}/{target}", directory.clone(), checksum)? {
                 root += "/{target}"
                 folder = directory
@@ -478,12 +478,15 @@ Resolution {
             if binary == UNIVERSAL_FILE and archive.objects.keys.is_empty {
                 return Err("{key}: expected a universal library")
             }
-            if not archive.objects.keys.is_empty or archive.identity == identity {
+            if (not archive.objects.keys.is_empty and archive.identity == LIBRARY_ABI) or archive.identity == identity {
                 paths[name.clone()] = path
                 return Ok
             }
+            if not entries.contains("export.hl") {
+                return Err("{key}: incompatible library ABI and no published source to rebuild")
+            }
         }
-        source = join_path(folder, "build-{identity.hash}")
+        source = join_path(folder, "build-{identity.hash}-{LIBRARY_ABI}")
         make_folder(source)?
         path = join_path(source, "{name}.hllib")
         if not file_exists(path) {

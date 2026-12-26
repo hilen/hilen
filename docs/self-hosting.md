@@ -116,6 +116,24 @@ the iOS window, Dawn and UI archives. Supply simulator builds of any
 native libraries declared by the app. Simulator bundles carry their own
 application identifier for Keychain access.
 
+For an iPhone release, run `make graphics-ios` for the device graphics
+archives and build the app's native dependencies for iPhone OS.
+`hl fly` builds an ARM64 release, signs it with Xcode, exports an IPA,
+and returns after App Store Connect accepts the upload.
+`hl fly --archive-only` creates an unsigned archive for local checks.
+
+Set `name`, `bundle-id`, `team`, `version`, `build`, and the path to a
+1024 by 1024 PNG `icon` in the `[app-store]` table of `hilen.toml`.
+Use `project` for a nested app, `native-prefix` for its device
+libraries, and `graphics-runtime` for the graphics archive directory.
+Set `uses-non-exempt-encryption` to the app's export declaration.
+Use `hl fly --help` for signing credentials and the other fields.
+
+iPhone HTTPS clients use Apple's system trust when no explicit CA is
+configured. Test the signed app's Google sign-in on an iPhone, through
+account selection, the return to the app, and session restoration after
+reopening it.
+
 For Android, set `ANDROID_HOME` to an SDK with platform 35, build tools
 and platform tools. Set `ANDROID_NDK_HOME` if the NDK is outside the SDK.
 Put the JDK tools and `zip` on the search path. The driver builds a

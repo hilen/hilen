@@ -9,14 +9,14 @@ GRAPHICS_TARGET := linux-arm64
 endif
 GRAPHICS_RUNTIME := $(if $(GRAPHICS_TARGET),target/graphics-$(GRAPHICS_TARGET))
 
-.PHONY: graphics-runtime graphics-toolchain graphics-ios-simulator
-graphics-ios-simulator:
-	$(MAKE) -C "$(GRAPHICS_ROOT)/window" package-ios-simulator
-	$(MAKE) -C "$(GRAPHICS_ROOT)/gpu" package-ios-simulator GPU_BACKEND=dawn
-	$(MAKE) -C "$(GRAPHICS_ROOT)/ui" package-ios-simulator
-	@set -eu; runtime=target/graphics-ios/ios-simulator; mkdir -p "$$runtime"; \
+.PHONY: graphics-runtime graphics-toolchain graphics-ios graphics-ios-simulator
+graphics-ios graphics-ios-simulator: graphics-%:
+	$(MAKE) -C "$(GRAPHICS_ROOT)/window" package-$*
+	$(MAKE) -C "$(GRAPHICS_ROOT)/gpu" package-$* GPU_BACKEND=dawn
+	$(MAKE) -C "$(GRAPHICS_ROOT)/ui" package-$*
+	@set -eu; runtime=target/graphics-ios/$*; mkdir -p "$$runtime"; \
 	for name in window gpu ui; do \
-		src="$(GRAPHICS_ROOT)/$$name/target/ios-simulator"; \
+		src="$(GRAPHICS_ROOT)/$$name/target/$*"; \
 		cp "$$src/libhilen_$$name.a" "$$runtime/"; \
 		cp "$$src/LICENSE.txt" "$$runtime/$$name-LICENSE.txt"; \
 	done

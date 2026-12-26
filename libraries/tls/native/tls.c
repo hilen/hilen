@@ -89,6 +89,7 @@ typedef struct TlsContext {
     mbedtls_ssl_config config;
     mbedtls_x509_crt cert;
     mbedtls_pk_context key;
+    bool system_trust;
 } TlsContext;
 
 typedef struct TlsChannel {
@@ -125,6 +126,25 @@ static int tls_verify(void *unused, mbedtls_x509_crt *crt, int depth, uint32_t *
     return 0;
 }
 
+static bool tls_next_certificate(void **chain, const uint8_t **bytes, size_t *length) {
+    mbedtls_x509_crt *crt = *chain;
+    if (!crt) return false;
+    *bytes = crt->raw.p;
+    *length = crt->raw.len;
+    *chain = crt->next;
+    return true;
+}
+
+static int tls_verify_system(void *handle, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
+    TlsChannel *s = handle;
+    tls_verify(NULL, crt, depth, flags);
+    if (!depth && !hl_net_verify_server(s->ssl.hostname, crt, tls_next_certificate))
+        *flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+    else
+        *flags &= ~MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+    return 0;
+}
+
 static TlsContext *tls_context(const char *cert, const char *key, bool http) {
     static const char *protocols[] = {"http/1.1", NULL};
     if (!tls_init()) return tls_failed("cannot initialize TLS");
@@ -139,11 +159,14 @@ static TlsContext *tls_context(const char *cert, const char *key, bool http) {
         goto fail;
     mbedtls_ssl_conf_rng(&ctx->config, tls_random, NULL);
     if (http && mbedtls_ssl_conf_alpn_protocols(&ctx->config, protocols)) goto fail;
-    char *roots = !key && !*cert ? hl_net_roots() : NULL;
-    const char *pem = roots ? roots : cert;
-    int status = mbedtls_x509_crt_parse(&ctx->cert, (const uint8_t *)pem, strlen(pem) + 1);
-    hl_free(roots);
-    if (status < 0 || (status && (key || *cert)) || !ctx->cert.raw.p) goto fail;
+    ctx->system_trust = !key && !*cert && hl_net_use_system_trust();
+    if (!ctx->system_trust) {
+        char *roots = !key && !*cert ? hl_net_roots() : NULL;
+        const char *pem = roots ? roots : cert;
+        int status = mbedtls_x509_crt_parse(&ctx->cert, (const uint8_t *)pem, strlen(pem) + 1);
+        hl_free(roots);
+        if (status < 0 || (status && (key || *cert)) || !ctx->cert.raw.p) goto fail;
+    }
     if (key) {
         if (mbedtls_pk_parse_key(&ctx->key, (const uint8_t *)key, strlen(key) + 1, NULL, 0, tls_random, NULL)) goto fail;
         if (mbedtls_pk_check_pair(&ctx->cert.pk, &ctx->key, tls_random, NULL)) {
@@ -201,6 +224,7 @@ static TlsChannel *tls_stream(TlsContext *ctx, int fd) {
         tls_destroy(s);
         return tls_failed("cannot open TLS stream");
     }
+    if (ctx->system_trust) mbedtls_ssl_set_verify(&s->ssl, tls_verify_system, s);
     mbedtls_ssl_set_bio(&s->ssl, s, tls_send, tls_receive, NULL);
     s->end = hilen_clock() + 10;
     return s;
