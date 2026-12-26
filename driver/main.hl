@@ -194,6 +194,9 @@ compile(words: [Text]) -> Result<U8> {
         }
         return export_command(words[1].clone())
     }
+    if words[0] == "prepare-ios" {
+        return prepare_ios_command(words)
+    }
     execute = words[0] == "run"
     at = if execute {
         1
@@ -255,6 +258,9 @@ compile(words: [Text]) -> Result<U8> {
     }
     input = words[at].clone()
     at++
+    if (mobile == "ios" or mobile == "ios-simulator") and platform != "macos" {
+        return Err("building for iOS requires Xcode on macOS")
+    }
     identity = if not mobile.is_empty {
         mobile_identity(mobile.clone())
     } else if web {
@@ -355,6 +361,14 @@ compile(words: [Text]) -> Result<U8> {
         native_tools
     }
     flags = options.arguments.clone()
+    if (mobile == "ios" or mobile == "ios-simulator") and not env("PKG_CONFIG_LIBDIR").is_some and ios_native_libraries(generated.libraries.clone()) {
+        prefix = ios_native_prefix(mobile.clone())?
+        for flag in ["-I{prefix}/include" "-L{prefix}/lib"] {
+            if not flags.contains(flag) {
+                flags.append(flag.clone())
+            }
+        }
+    }
     if generated.external_headers {
         flags.insert(0, "-I.headers")
     }
@@ -390,7 +404,7 @@ compile(words: [Text]) -> Result<U8> {
     }
     cached = cached_program(root.clone(), name, project.sources, generated, flags, execute or project.script, tools)?
     if not mobile.is_empty {
-        path = mobile_package(root.clone(), mobile.clone(), name.clone(), cached.program)?
+        path = mobile_package(root.clone(), mobile.clone(), name.clone(), project.display_name, cached.program)?
         print(path)
         if execute {
             launch_mobile(mobile, name, path)?

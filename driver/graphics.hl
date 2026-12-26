@@ -36,14 +36,22 @@ runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> 
     if not required {
         return Ok(links)
     }
+    folders = library_folders(flags)
     root = env("HILEN_GRAPHICS_RUNTIME").value_or("")
-    if apple_mobile and not root.is_empty {
-        root = join_path(root, target.clone())
-        if not folder_exists(root) {
+    if apple_mobile {
+        if not root.is_empty and folder_exists("{root}/{target}") {
+            root = "{root}/{target}"
+        } else {
+            archives = libraries.filter(graphics_library(a))
             root = ""
+            for archive in archives {
+                if not folders.any(file_exists("{a}/lib{archive}.a")) {
+                    root = join_path(ios_graphics_runtime(target.clone(), archives.clone())?, target.clone())
+                    break
+                }
+            }
         }
     }
-    folders = library_folders(flags)
     if not root.is_empty {
         if apple_mobile {
             folders = [root.clone()]

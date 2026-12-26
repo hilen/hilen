@@ -98,7 +98,7 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
         if name == "ProcessOptions" or name == "Child" or name == "start_process" {
             needed.insert("process");
         }
-        if ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info"].contains(name) or name == "temp_path" or name == "set_permissions" or name == "glob" or name == "walk_folder" or name == "copy_tree" or name == "remove_tree" or name == "open_file" or name == "FileStream" {
+        if ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info"].contains(name) or name == "temp_path" or name == "set_permissions" or name == "glob" or name == "walk_folder" or name == "copy_tree" or name == "remove_tree" or name == "open_file" or name == "FileStream" or name == "application_data_folder" {
             needed.insert("file");
         }
         if name == "UdpSocket" or name == "udp_open" or name == "resolve_host" or name == "network_interfaces" or name == "TcpStream" or name == "TcpListener" or name == "tcp_connect" or name == "tcp_connect_for" or name == "tcp_connect_async" or name == "tcp_listen" {
@@ -249,7 +249,7 @@ Project {
         if needed.contains("file") {
             stream = source_unit("std/stream.hl", STREAM_SOURCE)?
             stream.package = "std"
-            stream.exports = ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info" "FileStream" "open_file" "temp_path" "set_permissions" "glob" "walk_folder" "copy_tree" "remove_tree"]
+            stream.exports = ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info" "FileStream" "open_file" "temp_path" "set_permissions" "glob" "walk_folder" "copy_tree" "remove_tree" "application_data_folder"]
             files.append(stream)
         }
         if needed.contains("net") {

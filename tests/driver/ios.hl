@@ -1,0 +1,30 @@
+ios_sdk_only_case(driver: Driver) -> Result {
+    bundle = driver.path("app/target/ios-simulator/ios_demo.app")
+    driver.success(["--target" "ios-simulator" "app"])?
+    expect(file_exists("{bundle}/program"))
+    display = capture("plutil", ["-extract" "CFBundleDisplayName" "raw" "{bundle}/Info.plist"])?
+    expect(display.code == 0)
+    expect(display.output.trim == "Shop & Play")
+    expect(not folder_exists(driver.path(".cache/hilen/ios")))
+    Ok
+}
+
+test ios_sdk_only_app_builds_without_provisioning {
+    if platform != "macos" {
+        return
+    }
+    sdk = capture("xcrun", ["--sdk" "iphonesimulator" "--show-sdk-path"])?
+    if sdk.code != 0 {
+        return
+    }
+    driver_case([
+            "app/hilen.toml": `[package]
+            name = "ios_demo"
+            display-name = "Shop & Play"`
+            "app/main.hl": `import std.file
+
+            main {
+                print(application_data_folder("ios-demo", "")?)
+            }`
+        ], ios_sdk_only_case)?
+}

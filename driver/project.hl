@@ -17,6 +17,7 @@ source_paths(directory: Text, root: Bool) -> Result<[Text]> {
 }
 
 Project {
+    display_name: Text = ""
     conditions: [Text] = []
     portable_c: [Text: Text] = [:]
     build_version: Text = ""
@@ -471,6 +472,7 @@ read_project(input: Text, buffers: [Text: Text], identity: Text, sources: Text, 
         project.conditions = manifest.select_features(project.conditions, features)?
         resolve_versions(folder, manifest)?
         project.build_version = manifest.version.clone()
+        project.display_name = manifest.display_name.clone()
         project.profiles = manifest.profiles.clone()
         project.name = if selected.is_empty {
             manifest.name.clone()

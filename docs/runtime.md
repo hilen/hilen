@@ -52,6 +52,10 @@ regular file, preserving its access bits.
 
 ## System information and shutdown
 
+Use `application_data_folder` from `std.file` for persistent app data.
+It creates the folder and honors `HILEN_DATA_DIR`. On iOS it uses
+Application Support and can reopen a legacy folder in Documents.
+
 Import `std.system` to read `system_info` and `build_info`. Two snapshots
 give process usage through `cpu_percent_since`. One fully busy core counts
 as 100 percent. Available memory on macOS includes inactive pages.

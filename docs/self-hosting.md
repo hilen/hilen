@@ -118,23 +118,23 @@ On macOS with Xcode, use `hl run --target ios-simulator app` with a
 booted simulator. Set `HILEN_SIMULATOR` to select a device. The device
 build from `hl --target ios app` needs signing before installation.
 
-For native simulator graphics, run `make graphics-ios-simulator` with
-the graphics checkouts beside Hilen. Set `HILEN_GRAPHICS_RUNTIME` to
-`target/graphics-ios`. The driver uses its `ios-simulator` subfolder for
-the iOS window, Dawn and UI archives. Supply simulator builds of any
-native libraries declared by the app. Simulator bundles carry their own
-application identifier for Keychain access.
+Hilen prepares the shared graphics runtime and native libraries on demand
+and caches them for the selected SDK. Run `hl prepare-ios` to fill the
+simulator cache ahead of a build. Use `hl prepare-ios ios` for the device
+cache. A project can set `display-name` in its `[package]` table to name
+its app in the launcher. Simulator bundles carry their own application
+identifier for Keychain access.
 
-For an iPhone release, run `make graphics-ios` for the device graphics
-archives and build the app's native dependencies for iPhone OS.
 `hl fly` builds an ARM64 release, signs it with Xcode, exports an IPA,
 and returns after App Store Connect accepts the upload.
 `hl fly --archive-only` creates an unsigned archive for local checks.
 
 Set `name`, `bundle-id`, `team`, `version`, `build`, and the path to a
 1024 by 1024 PNG `icon` in the `[app-store]` table of `hilen.toml`.
-Use `project` for a nested app, `native-prefix` for its device
-libraries, and `graphics-runtime` for the graphics archive directory.
+Use `project` for a nested app. For custom native libraries, set
+`HILEN_IOS_NATIVE_PREFIX` to a directory with `lib/pkgconfig`. In an
+App Store release manifest, `native-prefix` and `graphics-runtime`
+select a custom library directory and graphics runtime.
 Set `uses-non-exempt-encryption` to the app's export declaration.
 Use `hl fly --help` for signing credentials and the other fields.
 

@@ -96,6 +96,29 @@ FileStream {
     }
 }
 
+application_data_folder(name: Text, legacy: Text) -> Result<Text> {
+    configured = env("HILEN_DATA_DIR").value_or("")
+    if not configured.is_empty {
+        make_folder(configured.clone())?
+        return Ok(configured)
+    }
+    root = home?
+    if platform == "ios" {
+        support = join_path(root.clone(), "Library/Application Support/{name}")
+        if not legacy.is_empty and not folder_exists(support.clone()) {
+            previous = join_path(root, "Documents/{legacy}")
+            if folder_exists(previous.clone()) {
+                return Ok(previous)
+            }
+        }
+        make_folder(support.clone())?
+        return Ok(support)
+    }
+    path = join_path(root, ".config/{name}")
+    make_folder(path.clone())?
+    Ok(path)
+}
+
 temp_path(folder: Bool) -> Result<Text> {
     path: Text = hl_temp_path(folder)
     if path.is_empty {

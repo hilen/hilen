@@ -1,4 +1,5 @@
 Manifest {
+    display_name: Text = ""
     platforms: [Text] = []
     defaults: [Text] = []
     conditions: [Text: [Text]] = [:]
@@ -83,7 +84,7 @@ manifest_field(reader: TomlReader, index: I64, table: Text, field: Text) -> Resu
         return Err(reader.problem(node.start, "expected a {table} table"))
     }
     for key in node.children.keys.sorted {
-        if table == "package" and (key == "version" or key == "portable-c") and reader.nodes[node.children[key]].kind == "text" {
+        if table == "package" and (key == "version" or key == "portable-c" or key == "display-name") and reader.nodes[node.children[key]].kind == "text" {
             continue
         }
         if table == "dependency" and (key == "os" or key == "test" or key == "feature") {
@@ -199,6 +200,9 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
         }
     }
     fields = reader.nodes[entries["package"]].children
+    if fields.contains("display-name") {
+        manifest.display_name = reader.nodes[fields["display-name"]].scalar.clone()
+    }
     if fields.contains("platforms") {
         list = reader.nodes[fields["platforms"]].clone()
         if list.kind != "array" or list.items.is_empty {

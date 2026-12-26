@@ -21,7 +21,7 @@ mobile_command(folder: Text, tool: Text, arguments: [Text]) -> Result {
 
 apple_tool(sdk: Text, option: Text) -> Result<Text> {
     arguments = ["--sdk" sdk]
-    if option == "--show-sdk-path" {
+    if option.starts_with("--show-sdk-") {
         arguments.append(option)
     } else {
         arguments += ["--find" option]
@@ -81,11 +81,7 @@ mobile_tools(target: Text) -> Result<Toolchain> {
         return Err("building for iOS requires Xcode on macOS")
     }
     simulator = target == "ios-simulator"
-    sdk = if simulator {
-        "iphonesimulator"
-    } else {
-        "iphoneos"
-    }
+    sdk = ios_sdk(target)
     triple = if simulator {
         "arm64-apple-ios16.0-simulator"
     } else {
@@ -162,7 +158,7 @@ android_package(work: Text, program: Text, name: Text) -> Result {
     mobile_command(work, join_path(tools, "apksigner"), ["verify" "{name}.apk"])
 }
 
-mobile_package(root: Text, target: Text, name: Text, program: Text) -> Result<Text> {
+mobile_package(root: Text, target: Text, name: Text, display_name: Text, program: Text) -> Result<Text> {
     suffix = if target == "android" {
         "apk"
     } else {
@@ -179,7 +175,11 @@ mobile_package(root: Text, target: Text, name: Text, program: Text) -> Result<Te
     } else {
         app = join_path(work, leaf.clone())
         make_folder(app)?
-        write_file(join_path(app, "Info.plist"), mobile_manifest(IOS_INFO, target.clone(), name.clone()))?
+        info = join_path(app, "Info.plist")
+        write_file(info.clone(), mobile_manifest(IOS_INFO, target.clone(), name.clone()))?
+        if not display_name.is_empty {
+            mobile_command(work.clone(), "plutil", ["-insert" "CFBundleDisplayName" "-string" display_name info])?
+        }
         copy_file(program, join_path(app, "program"))?
         if chmod(join_path(app, "program"), 493) != 0 {
             return Err("cannot mark the iOS app executable")

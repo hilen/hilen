@@ -1,0 +1,371 @@
+IOS_VCPKG = "84281172fbfc99aa9f24eb48f67009c6a777f228"
+IOS_GRAPHICS_MAKE = embed_text("../bootstrap/graphics.mk")
+IOS_DEVICE_TRIPLET = embed_text("mobile/ios-device.cmake")
+
+prepare_ios_command(words: [Text]) -> Result<U8> {
+    target = if words.count == 1 {
+        "ios-simulator"
+    } else {
+        words[1].clone()
+    }
+    if words.count > 2 or (target != "ios" and target != "ios-simulator") {
+        return Err("usage: hl prepare-ios [ios|ios-simulator]")
+    }
+    if platform != "macos" {
+        return Err("preparing iOS build tools requires Xcode on macOS")
+    }
+    ios_native_prefix(target.clone())?
+    ios_graphics_runtime(target, ["hilen_window" "hilen_gpu" "hilen_ui"])?
+    Ok(0)
+}
+
+ios_target(identity: Text) -> Text {
+    if identity == mobile_identity("ios") {
+        return "ios"
+    }
+    if identity == mobile_identity("ios-simulator") {
+        return "ios-simulator"
+    }
+    ""
+}
+
+ios_sdk(target: Text) -> Text {
+    if target == "ios" {
+        return "iphoneos"
+    }
+    "iphonesimulator"
+}
+
+ios_cache -> Result<Text> {
+    root = join_path(cache_folder?, "hilen/ios")
+    make_folder(root.clone())?
+    resolve_path(root)
+}
+
+ios_lock(root: Text) -> Result<I32> {
+    descriptor = open(root.clone(), O_RDONLY)
+    if descriptor < 0 {
+        return Err("{root}: cannot open the iOS cache")
+    }
+    if flock(descriptor, LOCK_EX) != 0 {
+        if close(descriptor) != 0 {
+            return Err("{root}: cannot close the iOS cache")
+        }
+        return Err("{root}: cannot lock the iOS cache")
+    }
+    Ok(descriptor)
+}
+
+ios_unlock(root: Text, descriptor: I32) -> Result {
+    if close(descriptor) != 0 {
+        return Err("{root}: cannot close the iOS cache")
+    }
+    Ok
+}
+
+ios_checkout(folder: Text, url: Text, revision: Text) -> Result {
+    if not folder_exists("{folder}/.git") {
+        make_folder(folder.clone())?
+        mobile_command(folder.clone(), "git", ["init" "-q"])?
+    }
+    current = capture_with("git", ["rev-parse" "HEAD"], folder.clone(), [:])?
+    if current.code != 0 or current.output.trim != revision {
+        mobile_command(folder.clone(), "git", ["fetch" "--depth" "1" url revision])?
+        mobile_command(folder, "git", ["checkout" "--detach" "FETCH_HEAD"])?
+    }
+    Ok
+}
+
+ios_graphics_present(root: Text, target: Text, libraries: [Text]) -> Bool {
+    libraries.all(file_exists("{root}/{target}/lib{a}.a"))
+}
+
+ios_graphics_runtime(target: Text, libraries: [Text]) -> Result<Text> {
+    chosen = env("HILEN_GRAPHICS_RUNTIME").value_or("")
+    if not chosen.is_empty and folder_exists("{chosen}/{target}") {
+        return Ok(chosen)
+    }
+    root = ios_cache?
+    sdk = apple_tool(ios_sdk(target.clone()), "--show-sdk-build-version")?
+    sources = ["window": "22e54ac10c55db69c5187c178f530f3f4e2a4d04"
+        "gpu": "0aa60af05165ff2aff41af79efc0de3abb015152"
+        "ui": "428e8acb352e87307c6f5953d45e577f63e79af8"
+        "libs/images": "9c8242ac4899664415004d91dc80f111f7492724"]
+    stamp = BuildStamp {}
+    stamp.record(sdk)
+    stamp.record(IOS_GRAPHICS_MAKE)
+    for path in sources.keys.sorted {
+        stamp.record(path.clone())
+        stamp.record(sources[path].clone())
+    }
+    key = stamp.text.hash
+    work = "{root}/graphics-{key}"
+    runtime = "{work}/target/graphics-ios"
+    if file_exists("{runtime}/{target}/.hilen-ready") and ios_graphics_present(runtime.clone(), target.clone(), libraries.clone()) {
+        return Ok(runtime)
+    }
+    lock = ios_lock(root.clone())?
+    result = prepare_ios_graphics(work, target, runtime.clone(), libraries, sources)
+    ios_unlock(root, lock)?
+    result?
+    Ok(runtime)
+}
+
+prepare_ios_graphics(work: Text, target: Text, runtime: Text, libraries: [Text], sources: [Text: Text]) -> Result {
+    ready = "{runtime}/{target}/.hilen-ready"
+    if file_exists(ready.clone()) and ios_graphics_present(runtime.clone(), target.clone(), libraries.clone()) {
+        return Ok
+    }
+    eprint("Preparing the Hilen graphics runtime for {target}")
+    for path in sources.keys.sorted {
+        name = file_name(path.clone())
+        ios_checkout("{work}/{path}", "https://github.com/hilen/{name}.git", sources[path].clone())?
+    }
+    make = "{work}/graphics.mk"
+    write_file(make.clone(), IOS_GRAPHICS_MAKE)?
+    path = env("PATH").value_or("")
+    for tool in ["cmake" "ninja"] {
+        if find_executable(tool.clone()) == None {
+            vcpkg = ios_vcpkg(ios_cache?)?
+            found = capture_with("./vcpkg", ["fetch" tool.clone()], vcpkg, [:])?
+            path = "{parent_folder(ios_output(tool.clone(), found)?)}:{path}"
+        }
+    }
+    ios_build_command(work, "make", ["-f" make "GRAPHICS_ROOT=." "graphics-{target}"], ["PATH": path], "")?
+    if not ios_graphics_present(runtime.clone(), target.clone(), libraries) {
+        return Err("{runtime}/{target}: missing iOS graphics archives after build")
+    }
+    write_file(ready, "")
+}
+
+ios_native_libraries(libraries: [Text]) -> Bool {
+    libraries.any(["sodium" "png16" "turbojpeg" "webp" "webpdemux" "webpmux" "plutosvg" "plutovg" "qrencode" "cairo" "harfbuzz"
+            "freetype" "fontconfig" "icuuc" "icui18n" "avformat" "avcodec" "avutil" "swscale" "swresample"].contains(a))
+}
+
+ios_native_prefix(target: Text) -> Result<Text> {
+    chosen = env("HILEN_IOS_NATIVE_PREFIX").value_or("")
+    if not chosen.is_empty {
+        prefix = resolve_path(chosen)?
+        if not folder_exists("{prefix}/lib/pkgconfig") {
+            return Err("{prefix}: missing lib/pkgconfig")
+        }
+        return Ok(prefix)
+    }
+    root = ios_cache?
+    sdk = apple_tool(ios_sdk(target.clone()), "--show-sdk-build-version")?
+    install = "{root}/native-{IOS_VCPKG}-{target}-{sdk}-1"
+    triplet = if target == "ios" {
+        "arm64-ios-16-release"
+    } else {
+        "arm64-ios-simulator-release"
+    }
+    prefix = "{install}/{triplet}"
+    ready = "{prefix}/.hilen-ready"
+    if file_exists(ready.clone()) and folder_exists("{prefix}/lib/pkgconfig") {
+        return Ok(prefix)
+    }
+    lock = ios_lock(root.clone())?
+    result = prepare_ios_native(root.clone(), install, triplet, ready)
+    ios_unlock(root, lock)?
+    result?
+    Ok(prefix)
+}
+
+ios_native_flags(target: Text, requirements: [Text]) -> Result<[Text]> {
+    args = ["--cflags" "--libs" "--print-errors"] + requirements
+    if target.is_empty {
+        found = capture("pkg-config", args)?
+        return native_words(ios_output("pkg-config", found)?)
+    }
+    root = ios_cache?
+    tool = ios_pkg_config(root.clone())?
+    if env("PKG_CONFIG_LIBDIR").is_some {
+        found = capture(tool, args)?
+        return native_words(ios_output("pkg-config", found)?)
+    }
+    prefix = ios_native_prefix(target)?
+    found = capture_with(tool, args, "", ["PKG_CONFIG_LIBDIR": "{prefix}/lib/pkgconfig" "PKG_CONFIG_PATH": ""])?
+    native_words(ios_output("pkg-config", found)?)
+}
+
+ios_output(tool: Text, found: Captured) -> Result<Text> {
+    if found.code != 0 {
+        return Err("{tool}: {found.errors.trim}")
+    }
+    Ok(found.output.trim)
+}
+
+ios_vcpkg(root: Text) -> Result<Text> {
+    vcpkg = "{root}/vcpkg-{IOS_VCPKG}"
+    ios_checkout(vcpkg.clone(), "https://github.com/microsoft/vcpkg.git", IOS_VCPKG)?
+    if find_executable("{vcpkg}/vcpkg") == None {
+        mobile_command(vcpkg.clone(), "./bootstrap-vcpkg.sh", ["-disableMetrics"])?
+    }
+    Ok(vcpkg)
+}
+
+ios_pkg_config(root: Text) -> Result<Text> {
+    find_executable("pkg-config") {
+        Some(path) {
+            return Ok(path)
+        }
+        None {}
+    }
+    tool = "{root}/host-tools/pkg-config"
+    if not file_exists(tool.clone()) {
+        lock = ios_lock(root.clone())?
+        result = prepare_ios_pkg_config(root.clone(), tool.clone())
+        ios_unlock(root, lock)?
+        result?
+    }
+    Ok(tool)
+}
+
+prepare_ios_pkg_config(root: Text, tool: Text) -> Result {
+    if file_exists(tool.clone()) {
+        return Ok
+    }
+    vcpkg = ios_vcpkg(root.clone())?
+    uname = capture("uname", ["-m"])?
+    arch = ios_output("uname", uname)?
+    triplet = if arch == "arm64" {
+        "arm64-osx"
+    } else {
+        "x64-osx"
+    }
+    path = ios_python_path(root)?
+    ios_build_command(vcpkg.clone(), "./vcpkg", ["install" "pkgconf:{triplet}"], ["PATH": path], "")?
+    make_folder(parent_folder(tool.clone()))?
+    make_symlink("{vcpkg}/installed/{triplet}/tools/pkgconf/pkgconf", tool)
+}
+
+prepare_ios_native(root: Text, install: Text, triplet: Text, ready: Text) -> Result {
+    if file_exists(ready.clone()) and folder_exists("{parent_folder(ready.clone())}/lib/pkgconfig") {
+        return Ok
+    }
+    eprint("Preparing native iOS libraries for {triplet}")
+    if find_executable("pkg-config") == None {
+        prepare_ios_pkg_config(root.clone(), "{root}/host-tools/pkg-config")?
+    }
+    tools = "{root}/gnu-tools"
+    make_folder(tools.clone())?
+    path = ios_python_path(root.clone())?
+    variables = ["PATH": "{tools}/install/bin:{root}/host-tools:{path}"]
+    ios_gnu_tool(tools.clone(), variables.clone(), "m4", "1.4.20", "e236ea3a1ccf5f6c270b1c4bb60726f371fa49459a8eaaebc90b216b328daf2b")?
+    ios_gnu_tool(tools.clone(), variables.clone(), "autoconf", "2.72", "ba885c1319578d6c94d46e9b0dceb4014caafe2490e437a0dbca3f270a223f5a")?
+    ios_gnu_tool(tools.clone(), variables.clone(), "autoconf-archive", "2024.10.16", "7bcd5d001916f3a50ed7436f4f700e3d2b1bade3ed803219c592d62502a57363")?
+    ios_gnu_tool(tools.clone(), variables.clone(), "automake", "1.17", "8920c1fc411e13b90bf704ef9db6f29d540e76d232cb3b2c9f4dc4cc599bd990")?
+    ios_gnu_tool(tools, variables.clone(), "libtool", "2.5.4", "f81f5860666b0bc7d84baddefa60d1cb9fa6fceb2398cc3baca6afaa60266675")?
+
+    vcpkg = ios_vcpkg(root)?
+    overlays = "{vcpkg}/hilen-overlays"
+    ports = "{overlays}/ports"
+    triplets = "{overlays}/triplets"
+    make_folder(ports.clone())?
+    make_folder(triplets.clone())?
+    write_file("{triplets}/arm64-ios-16-release.cmake", IOS_DEVICE_TRIPLET)?
+    mobile_command(vcpkg.clone(), "cp", ["-R" "ports/icu" ports.clone()])?
+    portfile = "{ports}/icu/portfile.cmake"
+    text = read_file(portfile.clone())?
+    marker = "vcpkg_list(SET BUILD_OPTIONS)\n"
+    if not text.contains(marker.clone()) {
+        return Err("ICU configure options missing in {portfile}")
+    }
+    write_file(portfile, text.replace(marker, `vcpkg_list(SET BUILD_OPTIONS)
+    if(VCPKG_TARGET_IS_IOS)
+        vcpkg_list(APPEND CONFIGURE_OPTIONS icu_cv_host_frag=mh-darwin)
+    endif()
+    `))?
+    ios_build_command(vcpkg, "./vcpkg", ["install" "--recurse" "--overlay-ports={ports}" "--overlay-triplets={triplets}" "--x-install-root={install}"
+            "--triplet" triplet "libsodium" "harfbuzz" "freetype" "icu" "cairo" "fontconfig"
+            "ffmpeg[avcodec,avformat,swresample,swscale]" "libpng" "libjpeg-turbo[turbojpeg]" "libwebp" "plutosvg" "plutovg" "libqrencode"], variables, "")?
+    write_file(ready, "")
+}
+
+ios_gnu_tool(work: Text, variables: [Text: Text], name: Text, version: Text, digest: Text) -> Result {
+    folder = "{name}-{version}"
+    marker = "{work}/install/.installed-{folder}"
+    if file_exists(marker.clone()) {
+        return Ok
+    }
+    archive = "{work}/{folder}.tar.xz"
+    source = "https://ftpmirror.gnu.org/gnu/{name}/{folder}.tar.xz"
+    ios_download(work.clone(), source, archive.clone(), digest)?
+    mobile_command(work.clone(), "tar", ["-xf" archive])?
+    source_folder = "{work}/{folder}"
+    ios_build_command(source_folder.clone(), "./configure", ["--prefix={work}/install"], variables.clone(), "{work}/{folder}-configure.log")?
+    ios_build_command(source_folder.clone(), "make", ["-j8"], variables.clone(), "{work}/{folder}-build.log")?
+    ios_build_command(source_folder, "make", ["install"], variables, "{work}/{folder}-install.log")?
+    write_file(marker, "")
+}
+
+ios_python_path(root: Text) -> Result<Text> {
+    path = env("PATH").value_or("")
+    if find_executable("python3") != None {
+        version = run("python3", ["-c" "import sys; sys.exit(sys.version_info < (3, 10))"])?
+        if version == 0 {
+            return Ok(path)
+        }
+    }
+    uname = capture("uname", ["-m"])?
+    arm = ios_output("uname", uname)? == "arm64"
+    arch = if arm {
+        "aarch64"
+    } else {
+        "x86_64"
+    }
+    digest = if arm {
+        "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8"
+    } else {
+        "f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0"
+    }
+    name = "cpython-3.13.18+20261215-{arch}-apple-darwin-install_only_stripped"
+    prefix = "{root}/{name}"
+    if not file_exists("{prefix}/python/bin/python3") {
+        url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/{name}.tar.gz"
+        archive = "{prefix}.tar.gz"
+        ios_download(root.clone(), url, archive.clone(), digest)?
+        work = "{prefix}.partial"
+        if folder_exists(work.clone()) {
+            remove_cache_folder(work.clone())?
+        }
+        make_folder(work.clone())?
+        mobile_command(work.clone(), "tar", ["-xf" archive])?
+        rename(work, prefix.clone())?
+    }
+    Ok("{prefix}/python/bin:{path}")
+}
+
+ios_download(folder: Text, source: Text, archive: Text, digest: Text) -> Result {
+    if not file_exists(archive.clone()) {
+        partial = "{archive}.part"
+        mobile_command(folder, "curl", ["-q" "-fsSL" "--retry" "3" "--proto" "=https" "--proto-redir" "=https" "-o" partial.clone() source.clone()])?
+        if digest_file(partial.clone())? != digest {
+            return Err("{source}: checksum mismatch")
+        }
+        rename(partial, archive.clone())?
+    }
+    if digest_file(archive.clone())? != digest {
+        return Err("{archive}: checksum mismatch")
+    }
+    Ok
+}
+
+ios_build_command(folder: Text, tool: Text, args: [Text], variables: [Text: Text], log: Text) -> Result {
+    if log.is_empty {
+        status = run_with(tool.clone(), args, folder, variables)?
+        if status == 0 {
+            return Ok
+        }
+        return Err("{tool} exited with status {status}")
+    }
+    child = Child.launch(tool.clone(), args, ProcessOptions {
+            folder: folder environment: variables output: log.clone() errors: "stdout" input: "null"
+    })?
+    if child.wait.join? != 0 {
+        output = capture("tail", ["-50" log.clone()])?
+        return Err("{tool} failed, see {log}\n{output.output}")
+    }
+    Ok
+}

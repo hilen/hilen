@@ -509,13 +509,12 @@ Resolution {
 
 resolve_versions(folder: Text, data: Manifest) -> Result {
     if not data.native.is_empty {
-        args = ["--cflags" "--libs" "--print-errors"]
-        args += data.native.clone()
-        found = capture("pkg-config", args)?
-        if found.code != 0 {
-            return Err("{folder}: pkg-config: {found.errors.trim}")
+        flags = ios_native_flags(ios_target(data.identity.clone()), data.native.clone()) {
+            Ok(value) value
+            Err(message) {
+                return Err("{folder}: {message}")
+            }
         }
-        flags = native_words(found.output)?
         data.profiles.debug.flags += flags.clone()
         data.profiles.release.flags += flags
     }
