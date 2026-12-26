@@ -1,5 +1,4 @@
-import std.net
-import std.thread
+import std { net thread }
 
 async proxy(listener: TcpListener) -> Result {
     for i = 0..4 {

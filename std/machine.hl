@@ -133,6 +133,8 @@ environment -> [Text: Text] {
     result
 }
 
+script_path -> Text? = env("HILEN_SCRIPT_PATH")
+
 set_env(name: Text, value: Text) -> Result {
     if name.contains(letter(0)) or value.contains(letter(0)) or hl_setenv(name, value, 1) != 0 {
         return Err("invalid environment variable")

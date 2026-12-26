@@ -1,7 +1,4 @@
-import std.net
-import std.time
-import std.file
-import std.thread
+import std { net time file thread }
 
 import C <hilen_tls.h> {
     SettingsHandle = TlsSettings

@@ -1,6 +1,4 @@
-import std.net
-import std.file
-import std.thread
+import std { net file thread }
 
 Attempt {
     port: I64

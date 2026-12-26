@@ -1,5 +1,4 @@
-import std.file
-import std.system
+import std { file system }
 
 GUARD_START = "#ifndef HILEN_PROGRAM_H"
 GUARD_DEFINE = "#define HILEN_PROGRAM_H"

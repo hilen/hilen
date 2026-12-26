@@ -1,5 +1,4 @@
-import std.time
-import std.thread
+import std { time thread }
 
 import C <check.h> {
     sample(canvas: ui.CanvasHandle, x: I32, y: I32) -> I32

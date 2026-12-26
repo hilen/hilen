@@ -1,6 +1,4 @@
-import std.text
-import std.file
-import std.time
+import std { text file time }
 
 decode_points(field: Text) -> Text {
     text = ""

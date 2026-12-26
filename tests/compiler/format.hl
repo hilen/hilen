@@ -1,3 +1,31 @@
+test format_groups_imports_by_library_and_namespace {
+    source = `import std.file
+    import std.json
+    import ui { Button }
+    import ui { Label View }
+    import tools.build { compile }
+    import tools.build.cache { clear stats }
+    import tools { format { check } version as tool_version }
+    import std.thread // needed by a worker
+    import shopping
+    `
+    expected = `import std { file json }
+    import ui { Button Label View }
+    import tools {
+        build {
+            compile
+            cache { clear stats }
+        }
+        format { check }
+        version as tool_version
+    }
+    import std.thread // needed by a worker
+    import shopping
+    `
+    expect(compiler.format_source(source)? == expected)
+    expect(compiler.format_source(expected)? == expected)
+}
+
 test a_child_struct_keeps_its_parent {
     expect(compiler.format_source(`Dog:Animal{breed:Text}
     `)! == `Dog: Animal { breed: Text }

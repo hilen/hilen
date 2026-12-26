@@ -82,7 +82,7 @@ Resolver {
             if unit.package != "std" and not program.files[file].imports.contains(unit.package) {
                 continue
             }
-            if not qualifier.is_empty and unit.package != qualifier {
+            if not qualifier.is_empty and unit.package != qualifier and "{unit.package}.{unit.tree.space}" != qualifier {
                 continue
             }
             if qualifier.is_empty and not tree.opened.contains(unit.package) {
@@ -93,7 +93,8 @@ Resolver {
                     }
                 }
                 for alias in tree.selections.keys {
-                    if tree.selections[alias][0] == unit.package {
+                    scope = tree.selections[alias][0]
+                    if scope == unit.package or scope.starts_with("{unit.package}.") {
                         restricted = true
                     }
                 }
@@ -132,6 +133,9 @@ Resolver {
         if name != "std" and not program.files[file].imports.contains(name) {
             for unit in program.files {
                 if unit.package == program.files[file].package and unit.tree.space == name {
+                    return base.token
+                }
+                if not unit.tree.space.is_empty and "{unit.package}.{unit.tree.space}" == name and program.files[file].imports.contains(unit.package) {
                     return base.token
                 }
             }

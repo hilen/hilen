@@ -1,10 +1,4 @@
-import std.process
-import std.thread
-import std.system
-import std.file
-import std.terminal
-import std.time
-import std.text
+import std { process thread system file terminal time text }
 
 check_system -> Result {
     sample = system_info?

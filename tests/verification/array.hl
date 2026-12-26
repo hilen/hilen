@@ -1,7 +1,6 @@
 #!/usr/bin/env hl
 
-import std.file
-import std.system
+import std { file system }
 
 definition(source: Text, head: Text, end: Text) -> Result<Text> {
     pieces = source.split("\n{head}\n")

@@ -638,12 +638,25 @@ parse_tokens(tokens: [Lexeme]) -> Result<[SyntaxNode]> {
     Ok(parser.nodes)
 }
 
+ImportName {
+    path: [Text]
+    name: Text
+    alias: Text = ""
+}
+
+ImportGroup {
+    first: I64
+    end: I64
+    names: [ImportName]
+}
+
 SyntaxTree {
     space: Text = ""
     opened: [Text] = []
     aliases: [Text: Text] = [:]
     selections: [Text: [Text]] = [:]
     modules: [I64] = []
+    import_groups: [ImportGroup] = []
     properties: [Text: [I64]] = [:]
     source: Text = ""
     tokens: [Lexeme]
@@ -694,7 +707,7 @@ parse_configured(source: Text, empty_matches: Bool, conditions: [Text]) -> Resul
             validate_import(source, parser.tokens, parser.nodes, node)?
         }
     }
-    Ok(SyntaxTree { source: source tokens: parser.tokens comments: comments nodes: parser.nodes space: parser.space opened: parser.opened aliases: parser.aliases selections: parser.selections modules: parser.modules properties: parser.properties })
+    Ok(SyntaxTree { source: source tokens: parser.tokens comments: comments nodes: parser.nodes space: parser.space opened: parser.opened aliases: parser.aliases selections: parser.selections modules: parser.modules import_groups: parser.import_groups properties: parser.properties })
 }
 
 import_name(text: Text, header: Bool) -> Bool {

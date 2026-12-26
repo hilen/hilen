@@ -1,6 +1,4 @@
-import std.net
-import std.thread
-import std.file
+import std { net thread file }
 
 Client {
     port: I64

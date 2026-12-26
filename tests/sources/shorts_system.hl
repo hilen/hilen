@@ -1,6 +1,4 @@
-import std.file
-import std.system
-import std.terminal
+import std { file system terminal }
 
 main {
     set_env("SHORTS_TEST", "a=b")?

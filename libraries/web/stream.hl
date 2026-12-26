@@ -1,6 +1,4 @@
-import std.net
-import std.file
-import std.time
+import std { net file time }
 
 Transport {
     Plain(TcpStream)

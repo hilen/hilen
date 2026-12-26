@@ -1,7 +1,4 @@
-import std.file
-import std.json
-import std.time
-import std.thread
+import std { file json time thread }
 
 verify(path: Text) -> Result {
     logger = log.logger(log.Settings { console: false path: path.clone() structured: true rotate_bytes: 1 backups: 2 })?

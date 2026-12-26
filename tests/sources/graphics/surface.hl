@@ -1,5 +1,4 @@
-import std.time
-import std.file
+import std { time file }
 
 main {
     start = now

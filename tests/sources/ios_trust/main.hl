@@ -1,7 +1,4 @@
-import std.file
-import std.net
-import std.system
-import std.thread
+import std { file net system thread }
 import tls
 import web
 

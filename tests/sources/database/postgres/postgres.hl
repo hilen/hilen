@@ -1,7 +1,4 @@
-import std.system
-import std.json
-import std.thread
-import std.time
+import std { system json thread time }
 
 async cancel_query(conn: db.Database) -> Result {
     watcher = postgres.open_database("dbname=postgres")?

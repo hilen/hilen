@@ -1,8 +1,4 @@
-import std.system
-import std.file
-import std.net
-import std.thread
-import std.time
+import std { system file net thread time }
 
 async echo(listener: TcpListener, config: tls.TlsConfig?) -> Result {
     peer = listener.accept_async.await?

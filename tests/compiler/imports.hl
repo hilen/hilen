@@ -69,6 +69,15 @@ refused_import(source: Text, expected: Text) {
     }
 }
 
+test standard_library_group_uses_the_named_modules {
+    tree = compiler.parse_source("import std \{ file json system thread }\n")?
+    names: [Text] = []
+    for name in tree.modules {
+        names.append(tree.tokens[name].value.clone())
+    }
+    expect(names.join(" ") == "file json system thread")
+}
+
 test a_wrong_line_in_a_block_is_refused {
     refused_import(`import Other {
     }

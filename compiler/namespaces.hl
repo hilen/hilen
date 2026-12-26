@@ -1,4 +1,32 @@
 SyntaxParser {
+    use_standard_library(enabled: Bool) -> Result {
+        first = at
+        at += 2
+        names: [I64] = []
+        if take(Dot) {
+            names.append(name?)
+        } else if take(LeftBrace) {
+            names.append(name?)
+            while not take(RightBrace) {
+                names.append(name?)
+            }
+        } else {
+            return Err("expected a standard library name or group")
+        }
+        if not ended {
+            return Err("expected the end of the line")
+        }
+        if enabled {
+            modules += names
+        }
+        entries: [ImportName] = []
+        for id in names {
+            entries.append(ImportName { path: ["std"] name: tokens[id].value.clone() })
+        }
+        import_groups.append(ImportGroup { first: first end: at names: entries })
+        Ok
+    }
+
     namespace_path -> Result<Text> {
         path = tokens[name?].value.clone()
         while peek == LexKind.Dot and kind(at + 1) == LexKind.Ident and not newline {
@@ -8,7 +36,41 @@ SyntaxParser {
         Ok(path)
     }
 
+    import_names(path: [Text], entries: [ImportName], enabled: Bool) -> Result {
+        while not take(RightBrace) {
+            original = tokens[name?].value.clone()
+            if take(LeftBrace) {
+                if peek == LexKind.RightBrace {
+                    return Err("expected a name in the namespace import")
+                }
+                import_names(path + [original], entries, enabled)?
+            } else {
+                alias = if word(at, "as") {
+                    at++
+                    tokens[name?].value.clone()
+                } else {
+                    ""
+                }
+                if enabled {
+                    local = if alias.is_empty {
+                        original.clone()
+                    } else {
+                        alias.clone()
+                    }
+                    if selections.contains(local) or aliases.contains(local) {
+                        return Err("duplicate import alias {local}")
+                    }
+                    selections[local] = [path.join(".") original.clone()]
+                }
+                entries.append(ImportName { path: path.clone() name: original alias: alias })
+            }
+            if take(Comma) {}
+        }
+        Ok
+    }
+
     use_namespace(enabled: Bool) -> Result {
+        first = at
         at++
         path = namespace_path?
         if word(at, "as") {
@@ -21,20 +83,19 @@ SyntaxParser {
                 aliases[alias] = path.clone()
             }
         } else if take(LeftBrace) {
-            while not take(RightBrace) {
-                original = tokens[name?].value.clone()
-                alias = original.clone()
-                if word(at, "as") {
-                    at++
-                    alias = tokens[name?].value.clone()
+            entries: [ImportName] = []
+            import_names(path.split("."), entries, enabled)?
+            if not entries.is_empty {
+                import_groups.append(ImportGroup { first: first end: at names: entries.clone() })
+            }
+            if enabled {
+                paths = Set<Text>()
+                for entry in entries {
+                    paths.insert(entry.path.join("."));
                 }
-                if enabled {
-                    if selections.contains(alias) or aliases.contains(alias) {
-                        return Err("duplicate import alias {alias}")
-                    }
-                    selections[alias] = [path.clone() original]
+                for scope in paths.values {
+                    qualify_namespace(scope.clone())
                 }
-                if take(Comma) {}
             }
         } else if enabled {
             opened.append(path.clone())
@@ -42,27 +103,38 @@ SyntaxParser {
         if not ended {
             return Err("expected the end of the line")
         }
-        if enabled and path.contains(".") {
+        if enabled {
+            qualify_namespace(path)
+        }
+        Ok
+    }
+
+    qualify_namespace(path: Text) {
+        if path.contains(".") {
             parts = path.split(".")
             i = at
-            while i + parts.count * 2 < tokens.count {
-                if word(i, parts[0].clone()) and kind(i - 1) != LexKind.Import and kind(i - 1) != LexKind.Dot {
-                    j = 1
-                    while j < parts.count and kind(i + 2 * j - 1) == LexKind.Dot and word(i + 2 * j, parts[j].clone()) {
-                        j++
-                    }
-                    if j == parts.count and kind(i + 2 * j - 1) == LexKind.Dot {
-                        tokens[i].value = path.clone()
-                        tokens[i].end = tokens[i + 2 * j - 2].end
-                        for k = 1..(2 * j - 1) {
-                            tokens.remove(i + 1)
+            while i + 2 < tokens.count {
+                if kind(i) == LexKind.Ident and kind(i - 1) != LexKind.Import and kind(i - 1) != LexKind.Dot {
+                    prefix = tokens[i].value.clone()
+                    if path.starts_with(prefix + ".") {
+                        j = prefix.split(".").count
+                        tail = i
+                        while j < parts.count and kind(tail + 1) == LexKind.Dot and word(tail + 2, parts[j].clone()) {
+                            j++
+                            tail += 2
+                        }
+                        if j == parts.count and kind(tail + 1) == LexKind.Dot {
+                            tokens[i].value = path.clone()
+                            tokens[i].end = tokens[tail].end
+                            for k = i..tail {
+                                tokens.remove(i + 1)
+                            }
                         }
                     }
                 }
                 i++
             }
         }
-        Ok
     }
 }
 

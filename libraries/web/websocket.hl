@@ -1,5 +1,4 @@
-import std.math
-import std.time
+import std { math time }
 
 WsMessage {
     Message(Text)

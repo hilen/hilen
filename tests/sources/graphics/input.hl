@@ -1,5 +1,4 @@
-import std.system
-import std.time
+import std { system time }
 
 main {
     screen = window.open("Hilen input check", 320, 240, true)?

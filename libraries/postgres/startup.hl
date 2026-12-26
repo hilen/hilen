@@ -1,5 +1,4 @@
-import std.system
-import std.file
+import std { system file }
 
 import C <hilen_pg.h> {
     pg_backend_key(link: PgHandle, data: [U8]) -> Bool

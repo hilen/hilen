@@ -1,0 +1,61 @@
+script_location_case(driver: Driver) -> Result {
+    script = driver.path("tools/script with spaces.hl")
+    output = driver.success(["tools/script with spaces.hl" "first" "second"])?
+    if output != "{resolve_path(script)?}\nfirst second\n" {
+        return Err(output)
+    }
+    Ok
+}
+
+test scripts_know_their_source_path {
+    driver_case(["tools/script with spaces.hl": `#!/usr/bin/env hl
+
+    import std.system
+
+    main {
+        print(script_path?)
+        print(args.join(" "))
+    }
+    `], script_location_case)?
+}
+
+merged_output_case(driver: Driver) -> Result {
+    output = driver.success(["run" "main.hl"])?
+    if output != "out\nerr\n" {
+        return Err(output)
+    }
+    Ok
+}
+
+test children_can_write_both_streams_to_one_file {
+    driver_case(["main.hl": `import std.file
+    import std.process
+    import std.thread
+
+    main {
+        child = Child.launch("/bin/sh", ["-c" "echo out; echo err >&2"], ProcessOptions {
+            output: "child.log" errors: "stdout"
+        })?
+        expect(child.wait.join? == 0)
+        print(read_file("child.log")?.trim)
+    }
+    `], merged_output_case)?
+}
+
+grouped_standard_imports_case(driver: Driver) -> Result {
+    expect(driver.success(["run" "main.hl"])? == "false 23\n")
+    driver.write("main.hl", "import std \{ file unknown }\nmain \{}\n")?
+    expect(driver.failure(["run" "main.hl"])?.contains("unknown standard library unknown"))
+    driver.write("main.hl", "import std.file\nimport std \{ json file }\nmain \{}\n")?
+    expect(driver.failure(["run" "main.hl"])?.contains("duplicate import std.file"))
+    Ok
+}
+
+test grouped_standard_imports_load_the_same_libraries {
+    driver_case(["main.hl": `import std { file json }
+
+    main {
+        print("{file_exists("absent")} {from_json<I64>("23")?}")
+    }
+    `], grouped_standard_imports_case)?
+}

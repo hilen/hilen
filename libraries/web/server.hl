@@ -1,6 +1,4 @@
-import std.net
-import std.thread
-import std.time
+import std { net thread time }
 
 serve_one(listener: TcpListener, config: tls.TlsConfig, route: Request -> Response) -> Result {
     socket = listener.accept?

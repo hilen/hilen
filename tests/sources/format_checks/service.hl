@@ -1,5 +1,4 @@
-import std.system
-import std.file
+import std { system file }
 
 Record { label: Text bytes: [U8] }
 Nested { items: [Record] active: Bool }

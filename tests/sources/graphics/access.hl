@@ -1,5 +1,4 @@
-import std.file
-import std.time
+import std { file time }
 
 Access: ui.View {
     field: ui.TextField

@@ -26,7 +26,8 @@ Import `std.process` to use `start_process` or `Child.start`. The latter
 accepts a working directory and environment overrides. Read both output
 streams while the child runs so a full pipe cannot stall it. Close input
 after the last write. Use `wait` to collect the exit code. Dropping the
-last child handle kills and reaps a running child.
+last child handle kills and reaps a running child. Set `errors: "stdout"`
+in `ProcessOptions` to send both streams to the same destination.
 
 ## Files and volumes
 

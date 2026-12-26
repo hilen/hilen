@@ -1,9 +1,4 @@
-import std.text
-import std.time
-import std.process
-import std.terminal
-import std.net
-import std.file
+import std { text time process terminal net file }
 
 main {
     if normalize_text("é", "NFD")? != "e" + letter(769) or display_width("界é")? != 3 {

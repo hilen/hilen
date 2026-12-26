@@ -54,7 +54,7 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
             if ["is_terminal" "TerminalSize" "terminal_size" "terminal_raw" "read_key" "terminal_background" "cursor_at" "terminal_style" "PseudoTerminal" "open_pty"].contains(key) {
                 needed.insert("terminal");
             }
-            if ["process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable"].contains(key) {
+            if ["process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable" "script_path"].contains(key) {
                 needed.insert("system");
             }
             if key == "VolumeInfo" or key == "mounted_volumes" or key == "system_info" or key == "SystemInfo" or key == "BuildInfo" or key == "build_info" or key == "watch_shutdown" or key == "shutdown_signal" or key == "restore_signals" {
@@ -231,7 +231,7 @@ Project {
         if needed.contains("system") {
             machine = source_unit("std/machine.hl", MACHINE_SOURCE)?
             machine.package = "std"
-            machine.exports = ["VolumeInfo" "mounted_volumes" "process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable" "SystemInfo" "system_info" "BuildInfo" "build_info" "watch_shutdown" "shutdown_signal" "restore_signals"]
+            machine.exports = ["VolumeInfo" "mounted_volumes" "process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable" "script_path" "SystemInfo" "system_info" "BuildInfo" "build_info" "watch_shutdown" "shutdown_signal" "restore_signals"]
             files.append(machine)
         }
         if needed.contains("thread") {

@@ -1,6 +1,4 @@
-import std.net
-import std.json
-import std.time
+import std { net json time }
 
 HttpsClient {
     certificate_name: Text = ""

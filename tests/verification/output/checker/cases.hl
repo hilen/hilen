@@ -1,7 +1,4 @@
-import std.file
-import std.system
-import std.time
-import std.json
+import std { file system time json }
 
 Trial {
     inputs: [Text: Text] = [:]

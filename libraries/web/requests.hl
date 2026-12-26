@@ -1,5 +1,4 @@
-import std.random
-import std.time
+import std { random time }
 
 http(host: Text) -> HttpsClient = HttpsClient { host: host port: 80 trust: "" secure: false }
 

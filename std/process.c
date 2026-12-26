@@ -365,7 +365,11 @@ HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count
         if (!error) error = posix_spawn_file_actions_adddup2(&actions, input[1], STDIN_FILENO);
     }
     if (!error) error = strcmp(out_path, "pipe") ? redirect_path(&actions, STDOUT_FILENO, out_path) : hilen_redirect(&actions, &out, STDOUT_FILENO);
-    if (!error) error = strcmp(err_path, "pipe") ? redirect_path(&actions, STDERR_FILENO, err_path) : hilen_redirect(&actions, &err, STDERR_FILENO);
+    if (!error && !strcmp(err_path, "stdout")) {
+        error = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
+    } else if (!error) {
+        error = strcmp(err_path, "pipe") ? redirect_path(&actions, STDERR_FILENO, err_path) : hilen_redirect(&actions, &err, STDERR_FILENO);
+    }
     if (!error && input[0] >= 0) error = nonblocking(input[0]);
     if (!error && out.reader >= 0) error = nonblocking(out.reader);
     if (!error && err.reader >= 0) error = nonblocking(err.reader);

@@ -1,5 +1,4 @@
-import std.process
-import std.thread
+import std { process thread }
 
 async verify -> Result {
     child = Child.start("/bin/sh", ["-c" "read line; echo $line; echo $TAG >&2; exit 7"], "/tmp", ["TAG": "test"])?

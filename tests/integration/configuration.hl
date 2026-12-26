@@ -162,6 +162,48 @@ test configured_namespaces {
     expect(runs[4].code != 0)
 }
 
+test nested_imports_select_the_matching_namespace {
+    files = [
+        "tools/hilen.toml": `[package]
+        name = "tools"`
+        "tools/export.hl": "version\ncompile\nclear\ncheck\nextra\n"
+        "tools/root.hl": `version -> I64 = 10
+        extra -> I64 = 100`
+        "tools/build.hl": `namespace build
+        compile -> I64 = 20`
+        "tools/cache.hl": `namespace build.cache
+        clear -> I64 = 30`
+        "tools/format.hl": `namespace format
+        check -> I64 = 40`
+        "app/hilen.toml": `[package]
+        name = "app"
+        [dependencies]
+        tools = { path = "../tools" }`
+        "app/main.hl": `import tools {
+            build { compile cache { clear as reset } }
+            format { check }
+            version
+        }
+        main { print(version() + compile() + reset() + check() + tools.build.cache.clear()) }`
+    ]
+    runs = project_steps(files, [
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("app/main.hl" `import tools { format { clear } }
+            main { print(clear()) }`)
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("app/main.hl" `import tools { build { compile } }
+            main { print(extra()) }`)
+            ProjectStep.Invoke(["run" "app"])
+    ])?
+    if runs[0].code != 0 {
+        eprint(runs[0].errors.clone())
+    }
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "130\n")
+    expect(runs[1].code != 0)
+    expect(runs[2].code != 0)
+}
+
 test configured_imports_obey_exports {
     files = [
         "lib/hilen.toml": `[package]

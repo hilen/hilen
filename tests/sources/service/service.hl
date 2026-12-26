@@ -1,8 +1,4 @@
-import std.net
-import std.thread
-import std.file
-import std.json
-import std.text
+import std { net thread file json text }
 
 dispatch(label: Text, data: [I64], transform: I64 -> I64) -> Result<Text> {
     pipeline.process(label, data, transform)

@@ -407,6 +407,8 @@ compile(words: [Text]) -> Result<U8> {
     built = now.stamp
     status = if web {
         serve_page(name, cached.program, passed)?
+    } else if project.script {
+        run_with(cached.program, passed, "", ["HILEN_SCRIPT_PATH": resolve_path(input)?])?
     } else {
         run(cached.program, passed)?
     }

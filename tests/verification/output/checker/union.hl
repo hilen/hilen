@@ -1,6 +1,4 @@
-import std.file
-import std.json
-import std.system
+import std { file json system }
 
 Tools {
     filtered_tree(source: Text, name: Text, selected: Set<Text>) -> Result<Unit> {

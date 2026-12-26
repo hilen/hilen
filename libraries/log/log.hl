@@ -1,8 +1,4 @@
-import std.system
-import std.file
-import std.thread
-import std.time
-import std.json
+import std { system file thread time json }
 
 Level {
     Trace

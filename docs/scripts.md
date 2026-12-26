@@ -6,6 +6,9 @@ or make it executable and run it directly. Both forms pass every argument
 after the filename to the script and keep the caller's working folder.
 The compiler prints no timing line in script mode.
 
+Import `std.system` and read `script_path` to locate files next to the script.
+It gives the absolute source path when Hilen runs the script.
+
 The nearest `hilen.toml` above the real script path supplies the project
 settings and dependencies. Scripts share ordinary Hilen files beside the
 manifest and under `src`. Each script has its own `main` and runs independently. Without a

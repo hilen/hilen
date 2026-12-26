@@ -128,8 +128,13 @@ HILEN_CALL HilenChild *hl_child_open(const char *program, const uint8_t *args, s
     bool initialized = info.lpAttributeList && InitializeProcThreadAttributeList(info.lpAttributeList, 1, 0, &bytes);
     bool ok = initialized && command && (!*paths[0] || folder) && (!size || env);
     for (int i = 0; ok && i < 3; i++) {
-        handles[i] = redirect(paths[i+1], i, &child->streams[i]);
-        ok = handles[i] != NULL;
+        if (i == 2 && !strcmp(paths[i+1], "stdout")) {
+            HANDLE self = GetCurrentProcess();
+            ok = DuplicateHandle(self, handles[1], self, &handles[i], 0, TRUE, DUPLICATE_SAME_ACCESS);
+        } else {
+            handles[i] = redirect(paths[i+1], i, &child->streams[i]);
+            ok = handles[i] != NULL;
+        }
     }
     info.StartupInfo.hStdInput = handles[0];
     info.StartupInfo.hStdOutput = handles[1];

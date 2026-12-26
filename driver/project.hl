@@ -108,7 +108,7 @@ configured_unit(path: Text, code: Text, active: [Text]) -> Result<compiler.Sourc
         Ok(tree) {
             modules: [Text] = []
             for i in tree.modules {
-                module = tree.tokens[i + 3].value.clone()
+                module = tree.tokens[i].value.clone()
                 known = ["text" "terminal" "process" "file" "system" "thread" "event" "random" "net" "json" "toml" "serialization" "cli" "time" "math"]
                 if not known.contains(module) {
                     return Err("{path}:{tree.tokens[i].start.line}: unknown standard library {module}")

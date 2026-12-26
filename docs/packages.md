@@ -29,6 +29,19 @@ Use a file namespace to separate names within a package. A namespace can
 span files. Imports can select names or introduce an alias. See
 [configuration examples](../tests/integration/configuration.hl).
 
+```hilen
+import tools {
+    build {
+        compile
+        cache { clear as clear_cache }
+    }
+    format { check }
+}
+```
+
+Each nested block selects names from that namespace. The formatter combines
+adjacent selections from the same package and preserves comments and aliases.
+
 In `[targets]`, map each executable name to its entry file. Select one
 with `--bin NAME`. All ordinary sources are shared. Unselected entry files
 are excluded. In `[features]`, declare defaults. Use `--features a,b` to
@@ -54,7 +67,7 @@ dependencies and rejects conflicting versions of the same name.
 Only direct dependencies are visible to your code.
 
 A versioned project or a project with registry dependencies needs explicit
-standard library imports such as `import std.file` and `import std.json`.
+standard library imports such as `import std { file json }`.
 Unversioned projects without registry dependencies keep automatic imports
 in files without an explicit standard library import.
 

@@ -391,6 +391,107 @@ format_source(source: Text) -> Result<Text> {
     }
 }
 
+group_imports(source: Text, tree: SyntaxTree) -> Text {
+    if tree.import_groups.is_empty {
+        return source
+    }
+    comments = Set<I64>()
+    for comment in tree.comments {
+        for line = comment.start.line..=comment.last_line {
+            comments.insert(line);
+        }
+    }
+    lines = source.split("\n")
+    output: [Text] = []
+    line = 1
+    at = 0
+    while at < tree.import_groups.count {
+        first = tree.import_groups[at]
+        start = tree.tokens[first.first].start
+        if not tree.clean_import_group(first, comments) {
+            at++
+            continue
+        }
+        root = first.names[0].path[0].clone()
+        for row = line..start.line {
+            output.append(lines[row - 1].clone())
+        }
+        names: [ImportName] = []
+        line = start.line
+        while at < tree.import_groups.count {
+            item = tree.import_groups[at]
+            head = tree.tokens[item.first].start
+            if head.line != line or head.column != start.column or item.names[0].path[0] != root or not tree.clean_import_group(item, comments) {
+                break
+            }
+            names += item.names
+            line = tree.tokens[item.end - 1].last_line + 1
+            at++
+        }
+        indent = format_spaces(start.column - 1)
+        if names.count == 1 and root == "std" {
+            output.append("{indent}import std.{names[0].name}")
+        } else {
+            output.append("{indent}import {root} {format_import_names(names, 1, indent)}")
+        }
+    }
+    for row = line..=lines.count {
+        output.append(lines[row - 1].clone())
+    }
+    output.join("\n")
+}
+
+format_import_names(names: [ImportName], depth: I64, indent: Text) -> Text {
+    parts: [Text] = []
+    nested = false
+    at = 0
+    while at < names.count {
+        entry = names[at]
+        if entry.path.count == depth {
+            parts.append(if entry.alias.is_empty {
+                    entry.name.clone()
+                } else {
+                    "{entry.name} as {entry.alias}"
+            })
+            at++
+        } else {
+            nested = true
+            scope = entry.path[depth].clone()
+            end = at + 1
+            while end < names.count and names[end].path.count > depth and names[end].path[depth] == scope {
+                end++
+            }
+            group = format_import_names(names.slice(at, end - 1).clone(), depth + 1, indent + "    ")
+            parts.append("{scope} {group}")
+            at = end
+        }
+    }
+    if nested {
+        inside = parts.join("\n" + indent + "    ")
+        return "\{\n{indent}    {inside}\n{indent}}"
+    }
+    "\{ {parts.join(" ")} }"
+}
+
+SyntaxTree {
+    clean_import_group(item: ImportGroup, comments: Set<I64>) -> Bool {
+        first = tokens[item.first].start.line
+        last = tokens[item.end - 1].last_line
+        if item.first > 0 and tokens[item.first - 1].last_line == first {
+            return false
+        }
+        if tokens[item.end].kind != LexKind.End and tokens[item.end].start.line == last {
+            return false
+        }
+        for line = first..=last {
+            if comments.contains(line) {
+                return false
+            }
+        }
+        true
+    }
+}
+
 render_checked(source: Text, tree: SyntaxTree) -> Result<Text> {
     layout = FormatNotes { tree: tree }
     layout.collect()
@@ -398,7 +499,7 @@ render_checked(source: Text, tree: SyntaxTree) -> Result<Text> {
     parse_source(output.clone()) {
         Ok(after) {
             if layout.same(source, output, after) {
-                return Ok(output)
+                return Ok(group_imports(output, after))
             }
         }
         Err(_) {}

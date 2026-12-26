@@ -104,6 +104,7 @@ SyntaxParser {
     selections: [Text: [Text]] = [:]
     conditions: [Text] = []
     modules: [I64] = []
+    import_groups: [ImportGroup] = []
     properties: [Text: [I64]] = [:]
     native_calls: Set<Text> = Set<Text>()
     empty_matches: Bool = false
