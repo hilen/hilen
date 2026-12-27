@@ -22,15 +22,15 @@ test database_migrates_embedded_sql_files {
     `
     run = ["run" "-I{repository}/libraries/db/native" "-L{repository}/target/native" "."]
     results = project_steps([
-        "hilen.toml": manifest
-        "main.hl": source.clone()
-        "migrations/001_items.sql": "CREATE TABLE items (name TEXT); INSERT INTO items VALUES ('pear');"
-    ], [
-        ProjectStep.Invoke(run.clone())
-        ProjectStep.Bytes("migrations/002_invalid.sql" [255])
-        ProjectStep.Invoke(run)
-        ProjectStep.Write("main.hl" source.replace(`embed_folder("migrations")`, `["001_items.sql"]`))
-        ProjectStep.Invoke(["c" "."])
+            "hilen.toml": manifest
+            "main.hl": source.clone()
+            "migrations/001_items.sql": "CREATE TABLE items (name TEXT); INSERT INTO items VALUES ('pear');"
+        ], [
+            ProjectStep.Invoke(run.clone())
+            ProjectStep.Bytes("migrations/002_invalid.sql" [255])
+            ProjectStep.Invoke(run)
+            ProjectStep.Write("main.hl" source.replace(`embed_folder("migrations")`, `["001_items.sql"]`))
+            ProjectStep.Invoke(["c" "."])
     ])!
     if results[0].code != 0 {
         print(results[0].errors)

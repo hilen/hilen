@@ -224,7 +224,7 @@ test text_buffer_reset_and_single_byte_append {
         short += short
         print(short)
     }`
-    freed(source.clone(), `0
+    c = check_fixture(source, `0
     68
     ėa
     0
@@ -234,8 +234,8 @@ test text_buffer_reset_and_single_byte_append {
     68
     ėa
     xx
-    `)
-    expect(generated_c(source).contains("h_clear_text("))
+    `, FixtureChecks { lists: true inspect: true })
+    expect(c.contains("h_clear_text("))
 }
 
 test text_buffer_reset_preserves_shared_words {
@@ -569,14 +569,13 @@ test texts_use_length_for_equality_and_bytes_for_order {
         print(["z" "apple" "app"].sorted)
     }
     `
-    prints(source.clone(), `false
+    c = check_fixture(source, `false
     true
     true
     true
     true
     ["app" "apple" "z"]
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { inspect: true })
     expect(c.contains("h_compare("))
     expect(c.contains("h_order("))
 }
@@ -610,11 +609,10 @@ test a_text_a_function_only_reads_is_not_counted {
         print(keep("x"))
     }
     `
-    freed(source.clone(), `h
+    c = check_fixture(source, `h
     hi!
     ["x"]
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`static Text first(Text word)`))
     expect(c.contains(`first(h_text("hey"))`))
     expect(c.contains(`static void shout(Text *word)`))
@@ -638,11 +636,10 @@ test a_text_in_quotes_needs_no_block {
         print(names)
     }
     `
-    freed(source.clone(), `world!
+    c = check_fixture(source, `world!
     Ann
     ["Ann" "John" "Bob"]
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(not c.contains(`Text_new(`))
     expect(c.contains(`Text word = h_text("world");`))
     expect(c.contains(`(Person){.name = h_text("Ann")}`))
@@ -672,7 +669,7 @@ test a_local_keeps_its_text_in_quotes_with_no_copy {
         print(keep(kept))
     }
     `
-    freed(source.clone(), `Ann
+    c = check_fixture(source, `Ann
     Ann!
     true
     Ann and 3
@@ -680,8 +677,7 @@ test a_local_keeps_its_text_in_quotes_with_no_copy {
     yAnn
     ab
     ["k"]
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`Text name = h_text("Ann");`))
     expect(c.contains(`shout(name);`))
     expect(c.contains(`Text grown = h_text("a");`))
@@ -709,14 +705,13 @@ test a_text_constant_is_a_c_constant_and_known_texts_join {
         print(word + "!")
     }
     `
-    freed(source.clone(), `hello
+    c = check_fixture(source, `hello
     hello
     hello world
     hello!
     ab
     Ann!
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`hilen_print_text_line(h_view(h_text("hello")));`))
     expect(c.contains(`hilen_print_text_line(h_view(h_text("hello world")));`))
     expect(c.contains(`(Person){.name = h_text("hello")}`))
@@ -752,7 +747,7 @@ test a_part_that_is_only_read_is_a_view {
         print(other)
     }
     `
-    freed(source.clone(), `a b
+    c = check_fixture(source, `a b
     a!
     true
     [a b]
@@ -764,8 +759,7 @@ test a_part_that_is_only_read_is_a_view {
     y
     a b
       a b  a b
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`h_trim(line)`))
     expect(c.contains(`h_Text_part_view(line, 2, 2)`))
     expect(c.contains(`h_share_texts(Text_split_views(h_view(line), h_view(h_text(" "))), line)`))
@@ -853,12 +847,11 @@ test the_first_value_of_a_text_drops_nothing {
         }
     }
     `
-    freed(source.clone(), `Hello world!
+    c = check_fixture(source, `Hello world!
     Hello world!!
     aHello
     bHello
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`Text message = h_join(text, h_text(" world!"));`))
     expect(c.split(`h_drop_text(message);`).count - 1 == 2)
     expect(not c.contains(`message = (Text){0};`))
@@ -888,7 +881,7 @@ test text_search_returns_byte_offsets_in_either_direction {
         print(("x" + letter(0) + "y").index_of(letter(0)))
     }
     `
-    freed(source.clone(), `Some(2)
+    c = check_fixture(source, `Some(2)
     Some(4)
     Some(4)
     Some(2)
@@ -905,8 +898,7 @@ test text_search_returns_byte_offsets_in_either_direction {
     Some(0)
     None
     Some(1)
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains("Text_index_of("))
     expect(c.contains("Text_last_index_of("))
 }
@@ -934,7 +926,7 @@ test text_search_repeat_and_limited_replace_own_their_results {
         print("éé".replace("é", "", 1))
     }
     `
-    freed(source.clone(), `éaaaéaaa
+    c = check_fixture(source, `éaaaéaaa
     éxxa
     éaaa!?
     xyxyxyxyxy
@@ -947,8 +939,7 @@ test text_search_repeat_and_limited_replace_own_their_results {
     aa
     aa
     é
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains("Text_repeat("))
     expect(c.contains("Text_replace_limited("))
 }
@@ -1045,7 +1036,7 @@ test direct_text_loops_keep_inputs_alive {
         print(text)
     }
     `
-    freed(source.clone(), `early
+    code = check_fixture(source, `early
     [a]
     []
     [b]
@@ -1058,8 +1049,7 @@ test direct_text_loops_keep_inputs_alive {
     one
     two
     one two!!
-    `)
-    code = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(code.contains("Text_next_part("))
     expect(code.contains("Text_next_line("))
     expect(not code.contains("Text_words_views("))

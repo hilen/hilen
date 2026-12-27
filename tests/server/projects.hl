@@ -425,10 +425,10 @@ test diagnostics_publish_multiple_files_and_clear_each_file {
     editor = start_editor!
     source = "main \{ print(caller()) }\n"
     editor.put([
-        "app/hilen.toml": APP
-        "app/main.hl": source.clone()
-        "app/a.hl": "caller = first()\nfirst = missing\nsecond = other\n"
-        "app/b:extra.hl": "third = absent\n"
+            "app/hilen.toml": APP
+            "app/main.hl": source.clone()
+            "app/a.hl": "caller = first()\nfirst = missing\nsecond = other\n"
+            "app/b:extra.hl": "third = absent\n"
     ])!
     main_file = editor.file("app/main.hl")
     first = editor.file("app/a.hl")

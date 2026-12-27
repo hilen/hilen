@@ -11,9 +11,9 @@ build_command_case(driver: Driver) -> Result {
 
 test build_command_accepts_a_folder_named_after_a_command {
     driver_case([
-        "test/hilen.toml": "[package]\nname = 'example'\n"
-        "test/main.hl": "main \{ print(42) }\n"
-    ], build_command_case)?
+            "test/hilen.toml": "[package]\nname = 'example'\n"
+            "test/main.hl": "main \{ print(42) }\n"
+        ], build_command_case)?
 }
 
 refuse_bare_folder(driver: Driver) -> Result {
@@ -29,7 +29,7 @@ refuse_bare_folder(driver: Driver) -> Result {
 
 test build_command_refuses_a_bare_folder_and_unknown_command {
     driver_case([
-        "app/hilen.toml": "[package]\nname = 'app'\n"
-        "app/main.hl": "main \{ print(42) }\n"
-    ], refuse_bare_folder)?
+            "app/hilen.toml": "[package]\nname = 'app'\n"
+            "app/main.hl": "main \{ print(42) }\n"
+        ], refuse_bare_folder)?
 }

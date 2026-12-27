@@ -130,8 +130,7 @@ test stored_borrow_collection_updates {
         print(other)
     }
     `
-    freed(source.clone(), "ab\ncd\nab\nab!\ncd!\n")
-    copies(source, 0)
+    _ = check_fixture(source, "ab\ncd\nab\nab!\ncd!\n", FixtureChecks { lists: true clones: Some(0) })
     rejects_with(`main {
         word = "abc"
         values: [Borrow<Text>] = []
@@ -323,8 +322,7 @@ test stored_borrow_loop_and_forwarding {
         print(words.count)
     }
     `
-    freed(source.clone(), "[\"abc\" \"def\"]\nd\n3\n")
-    copies(source, 0)
+    _ = check_fixture(source, "[\"abc\" \"def\"]\nd\n3\n", FixtureChecks { lists: true clones: Some(0) })
     rejects_with(`main {
         words = ["abc"]
         labels: [Borrow<Text>] = []

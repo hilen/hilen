@@ -10,12 +10,10 @@ test borrowed_text_return_keeps_the_owner_through_the_last_read {
         print(word)
     }
     `
-    freed(source.clone(), `ab
+    c = check_fixture(source, `ab
     b
     abc!
-    `)
-    copies(source.clone(), 0)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true clones: Some(0) inspect: true })
     expect(c.contains("h_Text_part_view("))
     expect(not c.contains("h_copy_text("))
 }

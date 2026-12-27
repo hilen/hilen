@@ -40,6 +40,9 @@ typedef struct HilenChild {
 
 extern char **environ;
 
+/* A spawn must not see a pipe between creation and FD_CLOEXEC. */
+static pthread_mutex_t spawn_lock = PTHREAD_MUTEX_INITIALIZER;
+
 typedef struct Launch {
     char **arguments;
     char **environment;
@@ -233,6 +236,7 @@ static int hilen_process(const Launch *launch, bool collect, Stream streams[2], 
     if (launch->folder[0] != 0) {
         error = hilen_add_chdir(&actions, launch->folder);
     }
+    pthread_mutex_lock(&spawn_lock);
     if (error == 0 && collect) {
         error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
     }
@@ -245,6 +249,7 @@ static int hilen_process(const Launch *launch, bool collect, Stream streams[2], 
         fflush(stderr);
         error = hilen_start_child(launch, &actions, &pid, NULL);
     }
+    pthread_mutex_unlock(&spawn_lock);
     posix_spawn_file_actions_destroy(&actions);
     for (int i = 0; i < 2; i++) {
         hilen_close_stream(&streams[i].writer);
@@ -351,6 +356,7 @@ HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count
     if (!error && *folder) error = hilen_add_chdir(&actions, folder);
     int input[2] = {-1, -1};
     Stream out = {.reader = -1, .writer = -1}, err = {.reader = -1, .writer = -1};
+    pthread_mutex_lock(&spawn_lock);
     if (strcmp(in, "pipe")) {
         if (!error) error = redirect_path(&actions, STDIN_FILENO, in);
     } else {
@@ -386,6 +392,7 @@ HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count
 #endif
     }
     if (!error) error = hilen_start_child(&launch, &actions, &pid, ready ? &attrs : NULL);
+    pthread_mutex_unlock(&spawn_lock);
     if (ready) posix_spawnattr_destroy(&attrs);
     if (initialized) posix_spawn_file_actions_destroy(&actions);
     hilen_release_launch(launch);

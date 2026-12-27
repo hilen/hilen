@@ -39,10 +39,9 @@ https_demo(root: Text, compiler: Text) -> Result {
             arguments.append("--port")
             arguments.append("0")
         }
-        result = capture_with("/bin/sh", arguments, "", [
-                "HILEN_WORKERS": "1"
-                "XDG_CACHE_HOME": join_path(root, ".cache")
-        ])?
+        environment = fixture_cache(join_path(root, ".cache"))?
+        environment["HILEN_WORKERS"] = "1"
+        result = capture_with("/bin/sh", arguments, "", environment)?
         if result.code != 0 {
             return Err(result.errors)
         }
@@ -73,7 +72,7 @@ build_https(root: Text, compiler: Text, name: Text, source: Text, manifest: Text
     write_file(join_path(folder, "hilen.toml"), config)?
     result = capture_with(compiler, [
             "-I{repository}/libraries/tls/native" name
-        ], root, ["XDG_CACHE_HOME": join_path(root, ".cache")])?
+        ], root, fixture_cache(join_path(root, ".cache"))?)?
     if result.code != 0 {
         return Err(result.errors)
     }
@@ -221,7 +220,7 @@ reject_wrong_key(root: Text, compiler: Text) -> Result {
     result = capture_with(compiler, [
             "run" "examples/network/https/main.hl" "--"
             join_path(root, "cert.pem") join_path(other, "key.pem") "--port" "0"
-        ], "", ["XDG_CACHE_HOME": join_path(root, ".cache")])?
+        ], "", fixture_cache(join_path(root, ".cache"))?)?
     if result.code == 0 or not result.errors.contains("key values mismatch") {
         return Err("{result.code} {result.output} {result.errors}")
     }

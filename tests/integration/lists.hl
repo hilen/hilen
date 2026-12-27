@@ -535,8 +535,8 @@ test record_keys_use_field_values_across_growth_and_replacement {
         print(items.contains(Key { unit: 17 name: "other" visible: true }))
         print(items.keys[17].unit)
     }`
-    freed(source.clone(), "128\n900\nfalse\nfalse\n17\n")
-    expect(generated_c(source).contains("sizeof key, h_hash_Key, h_same_Key)"))
+    c = check_fixture(source, "128\n900\nfalse\nfalse\n17\n", FixtureChecks { lists: true inspect: true })
+    expect(c.contains("sizeof key, h_hash_Key, h_same_Key)"))
 }
 
 test record_keys_include_the_high_half_of_wide_integers {
@@ -549,8 +549,8 @@ test record_keys_include_the_high_half_of_wide_integers {
         print(items.count)
         print(items[Key { number: U128(19) shl 80 }])
     }`
-    freed(source.clone(), "40\n19\n")
-    expect(generated_c(source).contains("->number >> 64"))
+    c = check_fixture(source, "40\n19\n", FixtureChecks { lists: true inspect: true })
+    expect(c.contains("->number >> 64"))
 }
 
 test record_keys_respect_custom_equality_without_a_hash {
@@ -567,8 +567,8 @@ test record_keys_respect_custom_equality_without_a_hash {
         print(items.count)
         print(items[Key { id: 12 label: "third" }])
     }`
-    freed(source.clone(), "40\n99\n")
-    expect(not generated_c(source).contains("h_hash_Key("))
+    c = check_fixture(source, "40\n99\n", FixtureChecks { lists: true inspect: true })
+    expect(not c.contains("h_hash_Key("))
 }
 
 test text_keys_use_the_hash_of_std {
@@ -579,10 +579,9 @@ test text_keys_use_the_hash_of_std {
         print(names.contains("Sam"))
     }
     `
-    prints(source.clone(), `10
+    c = check_fixture(source, `10
     true
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { inspect: true })
     expect(c.contains(`sizeof key, h_hash_text, h_same_text);`))
     expect(not c.contains(`h_same_Text`))
     expect(not c.contains(`h_hash_Text`))
@@ -602,11 +601,10 @@ test dictionary_updates_reuse_the_same_lookup {
         print(counts["key-199"])
     }
     `
-    freed(source.clone(), `200
+    c = check_fixture(source, `200
     22
     22
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains("h_put_found_Text_I64_map(counts,"))
     expect(not c.contains("h_find_Text_I64_map(map, pair.key)"))
 }
@@ -622,9 +620,9 @@ test dictionary_updates_preserve_floating_point_arithmetic {
         print(totals[key] == 2.0)
     }
     `
-    freed(source.clone(), `true
-    `)
-    expect(generated_c(source).contains("h_put_found_"))
+    c = check_fixture(source, `true
+    `, FixtureChecks { lists: true inspect: true })
+    expect(c.contains("h_put_found_"))
 }
 
 test dictionary_updates_check_both_variables_and_calls {
@@ -651,12 +649,12 @@ test dictionary_updates_check_both_variables_and_calls {
         print(other["a"])
     }
     `
-    freed(source.clone(), `13
+    c = check_fixture(source, `13
     6
     3
     9
-    `)
-    expect(not generated_c(source).contains("h_put_found_"))
+    `, FixtureChecks { lists: true inspect: true })
+    expect(not c.contains("h_put_found_"))
 }
 
 test cloned_dictionary_keys_survive_replacement_and_growth {
@@ -675,10 +673,10 @@ test cloned_dictionary_keys_survive_replacement_and_growth {
         print(counts["section-0"])
     }
     `
-    freed(source.clone(), `257
+    c = check_fixture(source, `257
     value-771
     value-770
     end
-    `)
-    expect(generated_c(source).contains("h_put_copy_Text_Text_map("))
+    `, FixtureChecks { lists: true inspect: true })
+    expect(c.contains("h_put_copy_Text_Text_map("))
 }

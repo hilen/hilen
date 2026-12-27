@@ -66,40 +66,40 @@ test diagnostics_resume_after_a_failed_closure {
 
 test diagnostics_keep_only_the_error_that_leaves_a_function {
     runs = project_steps([
-        "first/hilen.toml": `[package]
-        name = "first"
-        `
-        "first/point.hl": `Point { x: I64 }`
-        "first/export.hl": "Point"
-        "second/hilen.toml": `[package]
-        name = "second"
-        `
-        "second/point.hl": `Point { y: I64 }`
-        "second/export.hl": "Point"
-        "app/hilen.toml": `[package]
-        name = "app"
+            "first/hilen.toml": `[package]
+            name = "first"
+            `
+            "first/point.hl": `Point { x: I64 }`
+            "first/export.hl": "Point"
+            "second/hilen.toml": `[package]
+            name = "second"
+            `
+            "second/point.hl": `Point { y: I64 }`
+            "second/export.hl": "Point"
+            "app/hilen.toml": `[package]
+            name = "app"
 
-        [dependencies]
-        first = { path = "../first" }
-        second = { path = "../second" }
-        `
-        "app/main.hl": `show T {
-            if Point<I64>.type == "Point<I64>" {
-                print(a)
+            [dependencies]
+            first = { path = "../first" }
+            second = { path = "../second" }
+            `
+            "app/main.hl": `show T {
+                if Point<I64>.type == "Point<I64>" {
+                    print(a)
+                }
             }
-        }
-        main { show(42) }
-        `
-    ], [
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Write("app/main.hl" `show T {
-            if Point<I64>.type == "Point<I64>" {
-                print(missing)
+            main { show(42) }
+            `
+        ], [
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("app/main.hl" `show T {
+                if Point<I64>.type == "Point<I64>" {
+                    print(missing)
+                }
             }
-        }
-        main { show(42) }
-        `)
-        ProjectStep.Invoke(["run" "app"])
+            main { show(42) }
+            `)
+            ProjectStep.Invoke(["run" "app"])
     ])!
     expect(runs[0].code == 0)
     expect(runs[0].output == "42\n")

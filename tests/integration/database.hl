@@ -94,11 +94,11 @@ test database_migration_and_config_work_in_a_weak_method_callback {
     }
     `
     invalid = source.split(`connection.first<ChosenItem>("SELECT label FROM items WHERE id = $1",`).join(`sql = env("TEST_SQL").value_or("")
-            connection.first<ChosenItem>(sql,`)
+    connection.first<ChosenItem>(sql,`)
     runs = project_steps(["hilen.toml": manifest "main.hl": source], [
-        ProjectStep.Invoke(["run" "-I{repository}/libraries/db/native" "-L{repository}/target/native" "."])
-        ProjectStep.Write("main.hl" invalid)
-        ProjectStep.Invoke(["c" "."])
+            ProjectStep.Invoke(["run" "-I{repository}/libraries/db/native" "-L{repository}/target/native" "."])
+            ProjectStep.Write("main.hl" invalid)
+            ProjectStep.Invoke(["c" "."])
     ])!
     if runs[0].code != 0 {
         print(runs[0].errors)

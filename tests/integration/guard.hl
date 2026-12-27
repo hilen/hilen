@@ -87,12 +87,11 @@ test a_guard_on_a_local_or_a_field_reads_it_with_no_copy {
         print(size)
     }
     `
-    c = generated_c(source.clone())
-    expect(not c.contains(` value = `))
-    freed(source, `3
+    c = check_fixture(source, `3
     3
     7
-    `)
+    `, FixtureChecks { lists: true inspect: true })
+    expect(not c.contains(` value = `))
 }
 
 test a_heap_guard_borrows_a_field_through_its_last_read {

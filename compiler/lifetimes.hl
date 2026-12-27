@@ -412,7 +412,7 @@ LifetimePlan {
                         uses[arg] = Read
                     } else if step.guard_new and places[arg].local >= 0 and
                         (p.expressions[arg].kind == SyntaxKind.Member and p.expressions[arg].target >= 0 or
-                            heap_field(p, arg) and heap_part(p, arg, no_loans, true) >= 0) {
+                        heap_field(p, arg) and heap_part(p, arg, no_loans, true) >= 0) {
                         elements[step.local] = arg
                         field_guards.insert(step.local);
                     } else if step.guard_new and loaned_element(arg) {
@@ -425,7 +425,7 @@ LifetimePlan {
                     modes[step.local] = Change
                 }
             } else if step.kind == SyntaxKind.MatchValue and (loaned_element(step.args[0]) or
-                condition_match(p, step) and match_place(p, step.args[0])) {
+                    condition_match(p, step) and match_place(p, step.args[0])) {
                 for bindings in step.bindings {
                     for local in bindings {
                         if local >= 0 and owning[p.locals[local].ty] {
@@ -672,7 +672,7 @@ LifetimeCheck {
                     if guard {
                         if target >= 0 and (plan.heap_field(p, target) or
                             plan.uses[target] == AccessMode.Change and plan.heap_receiver(p, local) >= 0 or
-                            not plan.places[from].overlaps(plan.places[target])) {
+                                not plan.places[from].overlaps(plan.places[target])) {
                             break
                         }
                         line = p.expressions[from].site.pos.line

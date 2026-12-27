@@ -595,15 +595,14 @@ test a_match_is_a_switch_and_its_break_leaves_the_loop {
         print(area)
     }
     `
-    c = generated_c(source.clone())
-    expect(c.contains(`case STEP_STOP: {`))
-    expect(c.contains(`.tag) {`))
-    expect(c.contains(`goto done`))
-    prints(source, `2
+    c = check_fixture(source, `2
     3
     4
     6
-    `)
+    `, FixtureChecks { inspect: true })
+    expect(c.contains(`case STEP_STOP: {`))
+    expect(c.contains(`.tag) {`))
+    expect(c.contains(`goto done`))
 }
 
 test a_match_on_a_local_or_a_field_reads_it_with_no_copy {
@@ -662,18 +661,17 @@ test a_match_on_a_local_or_a_field_reads_it_with_no_copy {
         print(shape)
     }
     `
-    c = generated_c(source.clone())
+    c = check_fixture(source, `Spring
+    false
+    snow
+    6
+    Circle(10)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`switch (self) {`))
     expect(c.contains(`switch (self->season) {`))
     expect(c.contains(`switch (day.note.tag) {`))
     expect(c.contains(`switch (shape.tag) {`))
     expect(not c.contains(` value = `))
-    freed(source, `Spring
-    false
-    snow
-    6
-    Circle(10)
-    `)
 }
 
 test a_match_has_1_arm_for_each_case {
@@ -817,7 +815,11 @@ test the_case_of_an_enum_with_values_is_an_enum_of_c {
         }
     }
     `
-    c = generated_c(source.clone())
+    c = check_fixture(source, `hi
+    Some(3)
+    4
+    no file
+    `, FixtureChecks { inspect: true })
     expect(c.contains(`typedef enum Valued_Case : uint8_t {`))
     expect(c.contains(`    Valued_Case tag;`))
     expect(c.contains(`case VALUED_SOME_TEXT: {`))
@@ -826,11 +828,6 @@ test the_case_of_an_enum_with_values_is_an_enum_of_c {
     expect(not c.contains(`OPTION_I32_`))
     expect(not c.contains(`.tag == 0`))
     expect(not c.contains(`case 0:`))
-    prints(source, `hi
-    Some(3)
-    4
-    no file
-    `)
 }
 
 test a_library_gives_its_enums_with_their_methods {
@@ -921,7 +918,13 @@ test an_enum_with_no_values_is_an_enum_of_c {
         print(rain.contains(Summer))
     }
     `
-    c = generated_c(source.clone())
+    c = check_fixture(source, `Summer
+    None
+    Some(Fall)
+    Day { season: Spring warm: true }
+    120
+    false
+    `, FixtureChecks { inspect: true })
     expect(c.contains(`typedef enum Season : uint8_t {
         SEASON_WINTER,
         SEASON_SPRING,
@@ -930,13 +933,6 @@ test an_enum_with_no_values_is_an_enum_of_c {
     } Season;
     `))
     expect(not c.contains(`.tag`))
-    prints(source, `Summer
-    None
-    Some(Fall)
-    Day { season: Spring warm: true }
-    120
-    false
-    `)
 }
 
 test nested_cases_fall_through_and_bind_only_on_success {

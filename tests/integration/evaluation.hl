@@ -115,8 +115,7 @@ test a_name_of_the_source_stays_where_c_lets_it {
         case = square(int)
         print(case)
     }`
-    prints(source.clone(), "9\n")
-    code = generated_c(source)
+    code = check_fixture(source, "9\n", FixtureChecks { inspect: true })
     expect(code.contains("double square("))
     expect(not code.contains("double int = ") and not code.contains("double case = "))
 }
@@ -218,8 +217,7 @@ test a_changing_call_goes_where_its_struct_is_not_read {
         print(p.grow(2) + p.x)
         print(p.x + p.grow(3))
     }`
-    prints(source.clone(), "3\n10\n13\n")
-    code = generated_c(source)
+    code = check_fixture(source, "3\n10\n13\n", FixtureChecks { inspect: true })
     expect(not code.contains("Point_grow(&p, 2.0) + p.x"))
     expect(not code.contains("p.x + Point_grow(&p, 3.0)"))
 }
@@ -300,8 +298,7 @@ test a_call_goes_into_the_call_that_takes_it {
         result = twice(half(10))
         print(result)
     }`
-    prints(source.clone(), "10\n")
-    code = generated_c(source)
+    code = check_fixture(source, "10\n", FixtureChecks { inspect: true })
     expect(code.contains("twice(half(10.0))"))
 }
 
@@ -320,8 +317,7 @@ test fields_through_pointers_use_arrows {
         p = Point { x: 4 }
         print(p.double)
     }`
-    prints(source.clone(), "8\n")
-    code = generated_c(source)
+    code = check_fixture(source, "8\n", FixtureChecks { inspect: true })
     expect(code.contains("self->x"))
     expect(not code.contains("(*self).x"))
 }
@@ -339,14 +335,13 @@ test helper_prefixes_preserve_call_order {
         print(internal_mark(1) - internal_mark(2))
         print(h_find_mark(3) - h_find_mark(4))
     }`
-    prints(source.clone(), `1
+    code = check_fixture(source, `1
     2
     -1
     3
     4
     -1
-    `)
-    code = generated_c(source)
+    `, FixtureChecks { inspect: true })
     expect(code.contains("internal_mark_2("))
     expect(code.contains("h_find_mark_2("))
     for line in code.lines {
@@ -369,8 +364,7 @@ test dictionary_lookup_runs_user_equality {
         names = [first: 7]
         print(names.contains(other))
     }`
-    prints(source.clone(), "2\nfalse\n")
-    code = generated_c(source)
+    code = check_fixture(source, "2\nfalse\n", FixtureChecks { inspect: true })
     expect(code.contains("same_Key(&"))
     expect(code.contains("h_find_Key_"))
 }

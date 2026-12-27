@@ -190,9 +190,8 @@ test hilen_h_gives_the_c_functions_of_numbers {
         print(hypot(corner.hypot) + NAN)
     }
     `
-    prints(source.clone(), `11.5
-    `)
-    c = generated_c(source)
+    c = check_fixture(source, `11.5
+    `, FixtureChecks { inspect: true })
     expect(not c.contains(`double pow(`))
     expect(not c.contains(`double sqrt(`))
     expect(not c.contains(`<math.h>`))
@@ -218,12 +217,11 @@ test a_pure_function_goes_into_the_line_of_another_call {
         print(z)
     }
     `
-    prints(source.clone(), `1
+    c = check_fixture(source, `1
     2
     3.5
     3
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { inspect: true })
     expect(c.contains(`    double y = half(x) + half(x + 1.0);
     `))
     expect(c.contains(`    double given = loud(1.0);
@@ -244,10 +242,9 @@ test the_c_includes_the_headers_of_its_c_functions {
         print(strchr(97))
     }
     `
-    prints(source.clone(), `4
+    c = check_fixture(source, `4
     65
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { inspect: true })
     expect(c.starts_with(`#include "std/std.h"
     #include <ctype.h>
     #include <string.h>
@@ -271,10 +268,9 @@ test a_constant_of_c_is_read_by_its_name {
         print(fflush(stdout))
     }
     `
-    prints(source.clone(), `-1
+    c = check_fixture(source, `-1
     0
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { inspect: true })
     expect(c.contains(`#include <stdio.h>`))
     expect(c.contains(`(EOF)`))
     expect(c.contains(`fflush(stdout)`))
@@ -452,9 +448,9 @@ test native_bindings_references_and_symbols {
         print(n)
         print(WIFEXITED(0))
     }`
-    freed(source.clone(), "0.5\n4\ntrue\n")
+    c = check_fixture(source, "0.5\n4\ntrue\n", FixtureChecks { lists: true inspect: true })
     // On macOS this macro takes the address of its argument.
-    expect(not generated_c(source).contains("WIFEXITED(0)"))
+    expect(not c.contains("WIFEXITED(0)"))
 }
 
 test native_bindings_owned_and_borrowed_text {

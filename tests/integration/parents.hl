@@ -604,9 +604,8 @@ test a_collection_uses_adapters_for_typed_clone_and_drop {
         print(dogs[0].walk)
     }
     `
-    freed(source.clone(), `Rex walks
-    `)
-    c = generated_c(source)
+    c = check_fixture(source, `Rex walks
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`clone_Dog(Dog *self) {`))
     expect(c.contains(`h_copy_Dog(Dog value) {
     ` + `    clone_Dog(&value);`))
@@ -642,11 +641,10 @@ test a_parent_with_one_field_receives_the_struct_for_reads_and_writes {
         print(dog.breed)
     }
     `
-    prints(source.clone(), `Rex walks
+    c = check_fixture(source, `Rex walks
     Max walks
     Beagle
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { inspect: true })
     expect(c.contains(`typedef struct Dog {
         Animal parent;
         Text breed;
@@ -701,7 +699,11 @@ test each_type_keeps_its_methods_before_the_next_type {
         print(puppy.walk)
     }
     `
-    c = generated_c(source.clone())
+    c = check_fixture(source, `Rex walks
+    Rex barks
+    Rex plays
+    Max walks
+    `, FixtureChecks { lists: true inspect: true })
     rest = c.clone()
     for part in [
         `} Animal;`
@@ -726,11 +728,6 @@ test each_type_keeps_its_methods_before_the_next_type {
     }
     expect(not c.contains("h_drop_text(self->parent."))
     expect(not c.contains("void *ptr"))
-    freed(source, `Rex walks
-    Rex barks
-    Rex plays
-    Max walks
-    `)
 }
 
 test parent_signatures_dispatch_on_the_child {

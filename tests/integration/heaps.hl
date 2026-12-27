@@ -987,12 +987,11 @@ test a_part_of_a_heap_needs_no_clone_to_be_read {
         print(w.items.count)
     }
     `
-    freed(source.clone(), `one
+    _ = check_fixture(source, `one
     3
     5
     3
-    `)
-    copies(source, 0)
+    `, FixtureChecks { lists: true clones: Some(0) })
 }
 
 grown_result(name: Text) -> Text {

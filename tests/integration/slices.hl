@@ -71,14 +71,12 @@ test nested_slices_borrow_until_the_last_read {
         print(word)
     }
     `
-    freed(source.clone(), `["b"]
+    c = check_fixture(source, `["b"]
     ["b"]
     4
     é
     aéz!
-    `)
-    copies(source.clone(), 0)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true clones: Some(0) inspect: true })
     expect(c.contains(`Array_slice_view(`))
     expect(c.contains(`Text_part_view(`))
     expect(not c.contains(`Array_slice(`))
@@ -182,11 +180,10 @@ test comparing_views_and_iterating_heaps_do_not_copy {
         print(nodes.count)
     }
     `
-    freed(source.clone(), `1
+    _ = check_fixture(source, `1
     true
     2
-    `)
-    copies(source, 0)
+    `, FixtureChecks { lists: true clones: Some(0) })
 }
 
 test mutable_calls_and_consuming_loops_cannot_take_slices {

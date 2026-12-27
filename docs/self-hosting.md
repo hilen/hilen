@@ -196,6 +196,8 @@ for the browser tests and [packages](packages.md#prepare-the-official-packages)
 for the separate library checks.
 
 The test runner sets `HILEN_TEST_COMPILER` to the verified executable.
+Integration fixtures keep separate working directories and package caches.
+On Unix they share the compiled standard library through the runtime cache.
 The [self-compilation test](../tests/self_host/main.hl) repeats the
 build in an isolated folder and compares generated files.
 For a separate comparison of deterministic programs, the
@@ -206,7 +208,11 @@ different compiler through `HILEN_COMPARE_RUNTIME`.
 
 Use `hl test tests/integration --list` to see the registered names without building.
 Use `--filter` for part of a name or `--test-name` for an exact match.
-A selection with no matches fails. The runner reports all failures after the run.
+A selection with no matches fails.
+
+The runner starts one test process per available logical core while tests are queued.
+Use `--jobs 1` for a serial run, or set `HILEN_TEST_JOBS` to choose a default limit.
+The runner prints the results in test order and reports failures after the run.
 
 For a single test, `hl test --build-only --test-name NAME PROJECT` prints
 the test index and the path to the executable. Pass the index as its argument.

@@ -19,29 +19,29 @@ test unread_assignments_list_locations_in_legacy_code {
     driver_case([
             "app/hilen.toml": "[package]\nname = 'app'\n"
             "app/main.hl": `Resource { label: Text }
-Resource {
-    drop { print("drop {label}") }
-}
-ignore(parameter: I64) {}
-maybe -> I64? = Some(2)
-main {
-    count = 1
-    count = 2
-    id = maybe() else { return }
-    resource = Resource { label: "later" }
-    kept = 9
-    print(kept)
-    ignore(kept)
-    for counter = 0..1 {}
-    maybe() {
-        Some(payload) {}
-        None {}
-    }
-    _ = Resource { label: "now" }
-    _ = 10
-    print("after")
-}
-`
+            Resource {
+                drop { print("drop {label}") }
+            }
+            ignore(parameter: I64) {}
+            maybe -> I64? = Some(2)
+            main {
+                count = 1
+                count = 2
+                id = maybe() else { return }
+                resource = Resource { label: "later" }
+                kept = 9
+                print(kept)
+                ignore(kept)
+                for counter = 0..1 {}
+                maybe() {
+                    Some(payload) {}
+                    None {}
+                }
+                _ = Resource { label: "now" }
+                _ = 10
+                print("after")
+            }
+            `
             "clean.hl": "main \{\n    used = 1\n    print(used)\n}\n"
         ], unread_assignments_case)?
 }
@@ -56,12 +56,12 @@ check_partial_unread(driver: Driver) -> Result {
 
 test unread_reports_completed_bodies_when_another_body_fails {
     driver_case(["partial.hl": `broken {
-    incomplete = 1
-    print(missing)
-}
+        incomplete = 1
+        print(missing)
+    }
 
-main {
-    unused = 2
-}
-`], check_partial_unread)?
+    main {
+        unused = 2
+    }
+    `], check_partial_unread)?
 }

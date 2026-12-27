@@ -34,23 +34,23 @@ build_new_app(compiler: Text, folder: Text) -> Result {
         expect(lock.contains(package + " "))
     }
     write_file(join_path(project, "server/scaffold_tests.hl"), `import db
-import sqlite
-import web
-import std.file
+    import sqlite
+    import web
+    import std.file
 
-test reads_the_seed_message {
-    connection = sqlite.open_database(":memory:")?
-    db.migrate_folder(connection, embed_folder("migrations"), "_hl_migrations")?
-    read_message(connection, 1) {
-        Ok(reply) expect(reply.message == "Hello from the server")
-        Err(_) expect(false)
+    test reads_the_seed_message {
+        connection = sqlite.open_database(":memory:")?
+        db.migrate_folder(connection, embed_folder("migrations"), "_hl_migrations")?
+        read_message(connection, 1) {
+            Ok(reply) expect(reply.message == "Hello from the server")
+            Err(_) expect(false)
+        }
+        read_message(connection, 2) {
+            Ok(_) expect(false)
+            Err(failure) expect(failure.response.status == 404)
+        }
     }
-    read_message(connection, 2) {
-        Ok(_) expect(false)
-        Err(failure) expect(failure.response.status == 404)
-    }
-}
-`)?
+    `)?
     result = capture_with(compiler, ["test" "message_app/server"], folder, environment)?
     if result.code != 0 {
         return Err(result.output + result.errors)

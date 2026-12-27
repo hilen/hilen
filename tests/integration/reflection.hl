@@ -802,11 +802,10 @@ test a_builder_in_a_local_builds_with_no_copy {
         }
     }
     `
-    c = generated_c(source.clone())
-    expect(not c.contains(` value = `))
-    freed(source, `Some(Point { x: 2 near: Some(4) })
+    c = check_fixture(source, `Some(Point { x: 2 near: Some(4) })
     Some(Point { x: 2 near: Some(4) })
-    `)
+    `, FixtureChecks { lists: true inspect: true })
+    expect(not c.contains(` value = `))
 }
 
 test a_builder_runs_the_struct_and_parent_drop_once {

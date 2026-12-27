@@ -512,11 +512,10 @@ test read_only_methods_take_the_address_of_a_place_or_temporary {
         print(Point { x: 4 }.double)
     }
     `
-    prints(source.clone(), `6
+    c = check_fixture(source, `6
     6
     8
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { inspect: true })
     expect(c.contains(`Point_double(const Point *self)`))
     expect(c.contains(`Point_double(self)`))
 }
@@ -540,12 +539,11 @@ test struct_operators_read_the_receiver_in_calls_and_collections {
         print(names[first])
     }
     `
-    prints(source.clone(), `true
+    c = check_fixture(source, `true
     false
     1
     7
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { inspect: true })
     expect(c.contains(`hash_Key(const Key *value)`))
     expect(c.contains(`same_Key(const Key *one, const Key *other)`))
     expect(c.contains(`order_Key(const Key *one, const Key *other)`))
@@ -729,10 +727,9 @@ test a_changing_method_gets_its_struct_by_address {
         print(p.x)
     }
     `
-    prints(source.clone(), `6
+    c = check_fixture(source, `6
     6
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { inspect: true })
     expect(c.contains(`static void Point_grow(Point *self, double a) {`))
     expect(c.contains(`    self->x = self->x + a;`))
     expect(c.contains(`static double Point_grown(Point *self, double a) {`))
@@ -786,10 +783,9 @@ test grouped_methods_can_use_constants_closures_and_later_functions {
         print(counter.add(4))
     }
     `
-    prints(source.clone(), `4
+    c = check_fixture(source, `4
     7
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { inspect: true })
     rest = after(c, `} Counter;`)
     parts = rest.split(`typedef struct Other`)
     expect(parts.count > 1)

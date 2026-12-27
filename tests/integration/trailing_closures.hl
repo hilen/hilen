@@ -108,6 +108,7 @@ test trailing_closures_infer_template_and_zero_argument_callbacks {
     value 4
     `)
 }
+
 test braces_are_values_in_calls_records_defaults_and_arrays {
     freed(`Action { apply: I64 -> I64 = { a + 1 } }
 

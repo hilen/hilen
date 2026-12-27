@@ -392,15 +392,14 @@ test clone_and_drop_share_the_field_operations {
         print(copy.text)
     }
     `
-    c = generated_c(source.clone())
+    c = check_fixture(source, `clone hello
+    hello
+    drop hello
+    drop hello
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.split(`static void clone_Note(`).count - 1 == 1)
     expect(c.split(`static void drop_Note(`).count - 1 == 1)
     expect(c.contains(`clone_Note(Note *self) {`))
     expect(c.split(`static void Note_clone(Note self) {`).count - 1 == 1)
     expect(c.split(`static void Note_drop(Note self) {`).count - 1 == 1)
-    freed(source, `clone hello
-    hello
-    drop hello
-    drop hello
-    `)
 }

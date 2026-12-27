@@ -1,46 +1,46 @@
 closure_fixture(rewritten: Bool) -> Text {
     if rewritten {
         return `Action { apply: I64 -> I64 = { a + 1 } }
-next(f: I64 -> I64 = { a + 2 }) = f(10)
-between(f: I64 -> I64, y: I64) = f(10) + y
-after(x: I64, f: I64 -> I64) = f(x)
-inc I64 = a + 1
+        next(f: I64 -> I64 = { a + 2 }) = f(10)
+        between(f: I64 -> I64, y: I64) = f(10) + y
+        after(x: I64, f: I64 -> I64) = f(x)
+        inc I64 = a + 1
 
-main {
-    action = Action { apply: { a + 3 } }
-    advance: I64 -> I64 = { a + 4 } // keep this comment
-    print(between({ a + 5 }, 1))
-    print(after(10) { a + 6 })
-    print([1].map { a + 7 })
-    callbacks: [I64 -> I64] = [inc ({ a + 8 }) { a + 9 }]
-    print(after(10, inc))
-    first = action.apply
-    print(first(10))
-    print(advance(10))
-    print(callbacks.count)
-}
-`
+        main {
+            action = Action { apply: { a + 3 } }
+            advance: I64 -> I64 = { a + 4 } // keep this comment
+            print(between({ a + 5 }, 1))
+            print(after(10) { a + 6 })
+            print([1].map { a + 7 })
+            callbacks: [I64 -> I64] = [inc ({ a + 8 }) { a + 9 }]
+            print(after(10, inc))
+            first = action.apply
+            print(first(10))
+            print(advance(10))
+            print(callbacks.count)
+        }
+        `
     }
     `Action { apply: I64 -> I64 = a + 1 }
-next(f: I64 -> I64 = a + 2) = f(10)
-between(f: I64 -> I64, y: I64) = f(10) + y
-after(x: I64, f: I64 -> I64) = f(x)
-inc I64 = a + 1
+    next(f: I64 -> I64 = a + 2) = f(10)
+    between(f: I64 -> I64, y: I64) = f(10) + y
+    after(x: I64, f: I64 -> I64) = f(x)
+    inc I64 = a + 1
 
-main {
-    action = Action { apply: a + 3 }
-    advance: I64 -> I64 = a + 4 // keep this comment
-    print(between(a + 5, 1))
-    print(after(10, a + 6))
-    print([1].map(a + 7))
-    callbacks: [I64 -> I64] = [inc a + 8 a + 9]
-    print(after(10, inc))
-    first = action.apply
-    print(first(10))
-    print(advance(10))
-    print(callbacks.count)
-}
-`
+    main {
+        action = Action { apply: a + 3 }
+        advance: I64 -> I64 = a + 4 // keep this comment
+        print(between(a + 5, 1))
+        print(after(10, a + 6))
+        print([1].map(a + 7))
+        callbacks: [I64 -> I64] = [inc a + 8 a + 9]
+        print(after(10, inc))
+        first = action.apply
+        print(first(10))
+        print(advance(10))
+        print(callbacks.count)
+    }
+    `
 }
 
 check_closure_rewrite(driver: Driver) -> Result {
@@ -65,34 +65,34 @@ test closures_lists_and_rewrites_callback_values {
 
 test closures_preserves_comments_and_nested_argument_boundaries {
     driver_case(["sample.hl": `after(n: I64, f: I64 -> I64) = f(n)
-both(f: I64 -> I64, g: I64 -> I64) = f(1) + g(2)
-accepts(f: I64 -> Bool) = f(10)
+    both(f: I64 -> I64, g: I64 -> I64) = f(1) + g(2)
+    accepts(f: I64 -> Bool) = f(10)
 
-main {
-    print(both(a + 1, a + 2))
-    print(after((10), // keep this comment
-        a * 2,))
-    if accepts(a == 10) {
-        print("yes")
+    main {
+        print(both(a + 1, a + 2))
+        print(after((10), // keep this comment
+            a * 2,))
+        if accepts(a == 10) {
+            print("yes")
+        }
     }
-}
-`], check_closure_boundaries)?
+    `], check_closure_boundaries)?
 }
 
 test closures_lists_and_rewrites_thread_and_known_array_callbacks {
     driver_case(["sample.hl": `Point { x: I64 }
 
-main {
-    job = Thread.spawn(4, a * 2)
-    print(job.join)
-    total = Mutex.new(4)
-    total.update(a + 1)
-    Point.type {
-        Struct(info) print(info.fields.filter(a.index < 0).map(a.name))
-        _ {}
+    main {
+        job = Thread.spawn(4, a * 2)
+        print(job.join)
+        total = Mutex.new(4)
+        total.update(a + 1)
+        Point.type {
+            Struct(info) print(info.fields.filter(a.index < 0).map(a.name))
+            _ {}
+        }
     }
-}
-`], check_special_callbacks)?
+    `], check_special_callbacks)?
 }
 
 check_special_callbacks(driver: Driver) -> Result {
@@ -117,14 +117,14 @@ check_closure_boundaries(driver: Driver) -> Result {
 
 test closures_and_unread_scan_workspace_members {
     driver_case([
-        "work/hilen.toml": "[workspace]\nmembers = ['app']\n"
-        "work/app/hilen.toml": "[package]\nname = 'app'\n"
-        "work/app/main.hl": `main {
-    unused = 1
-    print([2].map(a * 3))
-}
-`
-    ], check_workspace_scans)?
+            "work/hilen.toml": "[workspace]\nmembers = ['app']\n"
+            "work/app/hilen.toml": "[package]\nname = 'app'\n"
+            "work/app/main.hl": `main {
+                unused = 1
+                print([2].map(a * 3))
+            }
+            `
+        ], check_workspace_scans)?
 }
 
 check_workspace_scans(driver: Driver) -> Result {
@@ -147,13 +147,13 @@ check_workspace_scans(driver: Driver) -> Result {
 test closures_rewrites_struct_literals_without_turning_them_into_matches {
     driver_case(["sample.hl": `Row { title: Text }
 
-show(rows: [Row]) { print(rows[0].title) }
+    show(rows: [Row]) { print(rows[0].title) }
 
-main {
-    show([1].map(Row { title: "Milk" }))
-    show([1].map(Row {}))
-}
-`], check_struct_literal_closure_rewrite)?
+    main {
+        show([1].map(Row { title: "Milk" }))
+        show([1].map(Row {}))
+    }
+    `], check_struct_literal_closure_rewrite)?
 }
 
 check_struct_literal_closure_rewrite(driver: Driver) -> Result {

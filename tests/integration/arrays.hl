@@ -14,11 +14,10 @@ test shared_storage_survives_moves_between_std_and_generated_code {
         print(word)
     }
     `
-    freed(source.clone(), `xbc|and|d|xbc d
+    code = check_fixture(source, `xbc|and|d|xbc d
     ["and" "d"]
     xbc d
-    `)
-    code = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(code.contains("h_take_array(Text_bytes("))
     expect(code.contains("Array_join("))
     expect(not code.contains("h_import_"))
@@ -309,11 +308,10 @@ test a_method_of_c_is_called_where_it_stands {
         print(array.is_empty)
     }
     `
-    freed(source.clone(), `3
+    c = check_fixture(source, `3
     4
     false
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`Array *array = h_list(int64_t, 1, 2, 3);`))
     expect(c.contains(`h_push(int64_t, array, 4);`))
     expect(c.contains(`hilen_print_int64_line(array->count);`))
@@ -339,12 +337,11 @@ test a_list_of_lists_takes_the_functions_of_the_standard_library {
         print(nodes[0].value)
     }
     `
-    freed(source.clone(), `[[1] [2 3]]
+    c = check_fixture(source, `[[1] [2 3]]
     ["a": [4]]
     [["a": 4]]
     5
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`h_drop_list(((Array **)value->data)[i]);`))
     expect(c.contains(`return h_find_pair(map, &key, sizeof(Text_I64_list_map_pair), sizeof key, h_hash_text, h_same_text);`))
     expect(c.contains(`h_drop_Heap_Node_list(nodes);`))
@@ -365,13 +362,12 @@ test grouped_array_construction_keeps_values_and_call_order {
         print(words)
     }
     `
-    freed(source.clone(), `1
+    code = check_fixture(source, `1
     2
     ["a, b" "c" "a, b" "word 1" "word 2"]
     word 2
     ["a, b" "c" "a, b" "word 1"]
-    `)
-    code = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(code.contains(`h_list(Text, h_text("a, b"), h_text("c"), h_text("a, b"));`))
 }
 
@@ -392,13 +388,12 @@ test stable_sort_preserves_equal_items_and_source {
         print([5 2 4 1 3].sorted)
     }
     `
-    freed(source.clone(), `row0
+    code = check_fixture(source, `row0
     row99
     row1
     row1
     [1 2 3 4 5]
-    `)
-    code = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(code.contains("Array_sorted("))
     expect(code.contains("Array_sorted_by("))
 }

@@ -1,23 +1,23 @@
 test workspace_builds_members_and_shares_a_lock {
     driver_case([
-        "work/hilen.toml": embed_text("../sources/workspace/hilen.toml")
-        "work/app/hilen.toml": embed_text("../sources/workspace/app/hilen.toml")
-        "work/app/main.hl": embed_text("../sources/workspace/app/main.hl")
-        "work/worker/hilen.toml": embed_text("../sources/workspace/worker/hilen.toml")
-        "work/worker/main.hl": embed_text("../sources/workspace/worker/main.hl")
-        "work/utility/hilen.toml": embed_text("../sources/workspace/utility/hilen.toml")
-        "work/utility/export.hl": embed_text("../sources/workspace/utility/export.hl")
-        "work/utility/utility.hl": embed_text("../sources/workspace/utility/utility.hl")
-        "work/local/hilen.toml": embed_text("../sources/workspace/local/hilen.toml")
-        "work/local/export.hl": embed_text("../sources/workspace/local/export.hl")
-        "work/local/local.hl": embed_text("../sources/workspace/local/local.hl")
-        "base/hilen.toml": embed_text("../sources/workspace/packages/base/hilen.toml")
-        "base/export.hl": embed_text("../sources/workspace/packages/base/export.hl")
-        "base/base.hl": embed_text("../sources/workspace/packages/base/base.hl")
-        "extra/hilen.toml": embed_text("../sources/workspace/packages/extra/hilen.toml")
-        "extra/export.hl": embed_text("../sources/workspace/packages/extra/export.hl")
-        "extra/extra.hl": embed_text("../sources/workspace/packages/extra/extra.hl")
-    ], workspace_case)!
+            "work/hilen.toml": embed_text("../sources/workspace/hilen.toml")
+            "work/app/hilen.toml": embed_text("../sources/workspace/app/hilen.toml")
+            "work/app/main.hl": embed_text("../sources/workspace/app/main.hl")
+            "work/worker/hilen.toml": embed_text("../sources/workspace/worker/hilen.toml")
+            "work/worker/main.hl": embed_text("../sources/workspace/worker/main.hl")
+            "work/utility/hilen.toml": embed_text("../sources/workspace/utility/hilen.toml")
+            "work/utility/export.hl": embed_text("../sources/workspace/utility/export.hl")
+            "work/utility/utility.hl": embed_text("../sources/workspace/utility/utility.hl")
+            "work/local/hilen.toml": embed_text("../sources/workspace/local/hilen.toml")
+            "work/local/export.hl": embed_text("../sources/workspace/local/export.hl")
+            "work/local/local.hl": embed_text("../sources/workspace/local/local.hl")
+            "base/hilen.toml": embed_text("../sources/workspace/packages/base/hilen.toml")
+            "base/export.hl": embed_text("../sources/workspace/packages/base/export.hl")
+            "base/base.hl": embed_text("../sources/workspace/packages/base/base.hl")
+            "extra/hilen.toml": embed_text("../sources/workspace/packages/extra/hilen.toml")
+            "extra/export.hl": embed_text("../sources/workspace/packages/extra/export.hl")
+            "extra/extra.hl": embed_text("../sources/workspace/packages/extra/extra.hl")
+        ], workspace_case)!
 }
 
 workspace_case(driver: Driver) -> Result {
@@ -70,10 +70,10 @@ workspace_case(driver: Driver) -> Result {
 
 test workspace_refuses_a_dependency_without_a_root_source {
     driver_case([
-        "hilen.toml": "[workspace]\nmembers = ['app']\n"
-        "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nmissing = \{ workspace = true }\n"
-        "app/main.hl": "main \{}\n"
-    ], workspace_missing_dependency)!
+            "hilen.toml": "[workspace]\nmembers = ['app']\n"
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nmissing = \{ workspace = true }\n"
+            "app/main.hl": "main \{}\n"
+        ], workspace_missing_dependency)!
 }
 
 workspace_missing_dependency(driver: Driver) -> Result {
@@ -85,11 +85,11 @@ workspace_missing_dependency(driver: Driver) -> Result {
 
 test workspace_builds_every_target_after_the_flag_separator {
     driver_case([
-        "work/hilen.toml": "[workspace]\nmembers = ['app']\n"
-        "work/app/hilen.toml": "[package]\nname = 'app'\n[targets]\none = 'one.hl'\ntwo = 'two.hl'\n"
-        "work/app/one.hl": "main \{ print(1) }\n"
-        "work/app/two.hl": "main \{ print(2) }\n"
-    ], workspace_targets_case)?
+            "work/hilen.toml": "[workspace]\nmembers = ['app']\n"
+            "work/app/hilen.toml": "[package]\nname = 'app'\n[targets]\none = 'one.hl'\ntwo = 'two.hl'\n"
+            "work/app/one.hl": "main \{ print(1) }\n"
+            "work/app/two.hl": "main \{ print(2) }\n"
+        ], workspace_targets_case)?
 }
 
 workspace_targets_case(driver: Driver) -> Result {

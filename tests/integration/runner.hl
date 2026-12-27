@@ -17,10 +17,25 @@ compiler_path -> Result<Text> {
     }
 }
 
+fixture_cache(cache: Text) -> Result<[Text: Text]> {
+    local = join_path(cache, "hilen/runtime")
+    if platform != "windows" and not folder_exists(local) {
+        shared = env("XDG_CACHE_HOME").value_or("")
+        if shared.is_empty {
+            shared = join_path(home?, ".cache")
+        }
+        archive_root = join_path(shared, "hilen/runtime")
+        make_folder(archive_root)?
+        make_folder(parent_folder(local))?
+        make_symlink(resolve_path(archive_root)?, local)?
+    }
+    Ok(["XDG_CACHE_HOME": cache])
+}
+
 execute_case(compiler: Text, root: Text, source: Text, variables: [Text: Text], inspect: Bool, execute: Bool) -> Result<Trial> {
     file = join_path(root, "main.hl")
     write_file(file, source)?
-    built = capture_with(compiler, [file], root, ["XDG_CACHE_HOME": join_path(root, ".cache")])?
+    built = capture_with(compiler, [file], root, fixture_cache(join_path(root, ".cache"))?)?
     trial = Trial { root: root.clone() build: built program: None generated: "" }
     if trial.build.code != 0 {
         return Ok(trial)
@@ -60,11 +75,9 @@ compile_only(source: Text) -> Result<Trial> {
     check_source(source, [:], true, false)
 }
 
-check_source(source: Text, variables: [Text: Text], inspect: Bool, execute: Bool) -> Result<Trial> {
-    compiler = compiler_path?
-    peer = env("HILEN_COMPARE_RUNTIME")
-    peer {
-        None { isolated_trial(compiler, source, variables, inspect, execute) }
+comparison_compiler(compiler: Text) -> Result<Text?> {
+    env("HILEN_COMPARE_RUNTIME") {
+        None Ok(None)
         Some(path) {
             if path.is_empty {
                 return Err("empty HILEN_COMPARE_RUNTIME")
@@ -73,6 +86,16 @@ check_source(source: Text, variables: [Text: Text], inspect: Bool, execute: Bool
             if compiler == other {
                 return Err("choose different compilers")
             }
+            Ok(Some(other))
+        }
+    }
+}
+
+check_source(source: Text, variables: [Text: Text], inspect: Bool, execute: Bool) -> Result<Trial> {
+    compiler = compiler_path?
+    comparison_compiler(compiler.clone())? {
+        None { isolated_trial(compiler, source, variables, inspect, execute) }
+        Some(other) {
             trial = isolated_trial(compiler, source.clone(), variables.clone(), inspect, execute)?
             reference = isolated_trial(other, source, variables, false, execute)?
             compare_result("build", trial.build, trial.root, reference.build, reference.root)?
@@ -134,9 +157,10 @@ run_file(compiler: Text, root: Text, name: Text, source: Text, repeats: I64, abs
         name
     }
     write_file(file, source)?
+    cache = fixture_cache(join_path(root, ".cache"))?
     results: [Captured] = []
     for i = 0..repeats {
-        output = capture_with(compiler, ["run" argument.clone()], root, ["XDG_CACHE_HOME": join_path(root, ".cache")])?
+        output = capture_with(compiler, ["run" argument.clone()], root, cache.clone())?
         results.append(output)
     }
     if file_exists(join_path(root, "main")) {
@@ -177,6 +201,32 @@ freed(source: Text, expected: Text) {
     freed_with_workers(source, "", expected)
 }
 
+FixtureChecks {
+    lists: Bool = false
+    clones: I64? = None
+    inspect: Bool = false
+}
+
+check_fixture(source: Text, expected: Text, checks: FixtureChecks) -> Text {
+    variables: [Text: Text] = [:]
+    diagnostics = ""
+    if checks.clones is Some(count) {
+        variables["HILEN_CLONES"] = "1"
+        diagnostics += "clones: {count}\n"
+    }
+    if checks.lists {
+        variables["HILEN_LISTS"] = "1"
+        diagnostics += "lists left: 0\n"
+    }
+    trial = attempt(source, variables, checks.inspect)!
+    program = successful(trial.clone())
+    expect(program.output == expected)
+    if not diagnostics.is_empty {
+        expect(program.errors == diagnostics)
+    }
+    trial.generated
+}
+
 stop_report(source: Text) -> Captured {
     trial = attempt(source, [:], false)!
     expect(trial.build.code == 0)
@@ -187,6 +237,49 @@ stop_report(source: Text) -> Captured {
 
 stopped(source: Text, expected: Text) {
     expect(stop_report(source).errors == expected)
+}
+
+RunCases {
+    trial: Trial
+    cases: [Captured]
+}
+
+capture_cases(compiler: Text, root: Text, source: Text, count: I64) -> Result<RunCases> {
+    trial = execute_case(compiler, root.clone(), source, [:], false, false)?
+    if trial.build.code != 0 {
+        return Err(trial.build.errors)
+    }
+    executable = join_path(root, "target/main")
+    cases: [Captured] = []
+    for i = 0..count {
+        cases.append(capture_with(executable, ["{i}"], root, [:])?)
+    }
+    Ok(RunCases { trial: trial cases: cases })
+}
+
+isolated_cases(compiler: Text, source: Text, count: I64) -> Result<RunCases> {
+    root = temporary_folder?
+    result = capture_cases(compiler, root.clone(), source, count)
+    discard_folder(root)?
+    result
+}
+
+stopped_cases(source: Text, expected: [Text]) -> Result {
+    compiler = compiler_path?
+    peer = comparison_compiler(compiler.clone())?
+    actual = isolated_cases(compiler, source.clone(), expected.count)?
+    if peer is Some(other) {
+        reference = isolated_cases(other, source, expected.count)?
+        compare_result("build", actual.trial.build, actual.trial.root, reference.trial.build, reference.trial.root)?
+        for i = 0..expected.count {
+            compare_result("execution", actual.cases[i], actual.trial.root, reference.cases[i], reference.trial.root)?
+        }
+    }
+    for i = 0..expected.count {
+        expect(actual.cases[i].code == 1)
+        expect(actual.cases[i].errors == expected[i])
+    }
+    Ok
 }
 
 stops(source: Text, output: Text, errors: Text) {
@@ -249,7 +342,7 @@ run_project(compiler: Text, root: Text, files: [Text: Text], steps: [ProjectStep
     for step in steps {
         step {
             Invoke(command) {
-                result = capture_with(compiler, command, root, ["XDG_CACHE_HOME": join_path(root, ".cache")])?
+                result = capture_with(compiler, command, root, fixture_cache(join_path(root, ".cache"))?)?
                 results.append(result)
             }
             Write(name content) { write_file(join_path(root, name.clone()), content)? }
@@ -278,10 +371,9 @@ run_project(compiler: Text, root: Text, files: [Text: Text], steps: [ProjectStep
                 } else {
                     join_path(root, name.clone())
                 }
-                result = capture_with(tool, arguments, root, [
-                        "PATH": "{root}/bin:{path}"
-                        "XDG_CACHE_HOME": join_path(root, ".cache")
-                ])?
+                environment = fixture_cache(join_path(root, ".cache"))?
+                environment["PATH"] = "{root}/bin:{path}"
+                result = capture_with(tool, arguments, root, environment)?
                 results.append(result)
             }
             Missing(name) {

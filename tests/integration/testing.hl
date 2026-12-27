@@ -337,7 +337,7 @@ test hilen_test_selects_original_indices_and_collects_failures {
             `
         ], [
             ["test" "case.hl" "--filter" "tap"]
-            ["test" "--test-name" "tap_inside" "case.hl"]
+            ["test" "--jobs" "1" "--test-name" "tap_inside" "case.hl"]
             ["test" "case.hl" "--test-name" "tap"]
     ])?
     expect(runs[0].code == 1)
@@ -348,6 +348,21 @@ test hilen_test_selects_original_indices_and_collects_failures {
     expect(runs[1].output == "ok tap_inside\n1 passed, 0 failed\n")
     expect(runs[2].code == 1)
     expect(runs[2].output.ends_with("0 passed, 1 failed\n"))
+}
+
+test hilen_test_runs_cases_in_parallel_and_reports_in_order {
+    runs = project_runs([
+            "case.hl": `[timeout: 10] test first {
+                while not file_exists("ready") {
+                    sleep(0.01).join
+                }
+            }
+            test second { write_file("ready", "yes")? }
+            test third { expect(true) }
+            `
+        ], [["test" "case.hl" "--jobs" "2"]])?
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "ok first\nok second\nok third\n3 passed, 0 failed\n")
 }
 
 test hilen_test_rejects_empty_selections {
@@ -361,6 +376,7 @@ test hilen_test_rejects_empty_selections {
             ["test" "case.hl" "--filter"]
             ["test" "case.hl" "--filter" "one" "--test-name" "one"]
             ["test" "case.hl" "--unknown"]
+            ["test" "case.hl" "--jobs" "0"]
     ])?
     for result in runs { expect(result.code == 1) }
     expect(runs[0].errors.contains("no tests match other"))
@@ -369,6 +385,7 @@ test hilen_test_rejects_empty_selections {
     expect(runs[3].errors.contains("expected a name"))
     expect(runs[4].errors.contains("only one test filter"))
     expect(runs[5].errors.contains("unknown test option"))
+    expect(runs[6].errors.contains("positive integer"))
 }
 
 test hilen_test_builds_a_named_test_without_running_it {

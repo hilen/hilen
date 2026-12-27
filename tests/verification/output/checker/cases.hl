@@ -1145,16 +1145,20 @@ Trial {
         write_file("{folder}/consumer.c", inputs["consume"].clone())?
         write_file("{folder}/program.c", read_file("{ROOT}/resize.c")?)?
         for level in ["-O0" "-O3"] {
-            flags = native_arguments.map { if a == "-O0" {
+            flags = native_arguments.map {
+                if a == "-O0" {
                     level.clone()
                 } else {
                     a.clone()
-            } }
-            flags = flags.map { if a == "std/libhilen.a" {
+                }
+            }
+            flags = flags.map {
+                if a == "std/libhilen.a" {
                     "{tools.directory}/std/libhilen.a"
                 } else {
                     a.clone()
-            } }
+                }
+            }
             flags += ["-I" tools.directory.clone()]
             built = capture_with("cc", flags, folder, [:])?
             if built.code != 0 {

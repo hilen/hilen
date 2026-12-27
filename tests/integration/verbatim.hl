@@ -483,11 +483,11 @@ test verbatim_cursor_borrows {
         print(xs.count)
     }
     `
-    freed(source.clone(), `Some("first!")
+    c = check_fixture(source, `Some("first!")
     Some("last!")
     3
-    `)
-    expect(generated_c(source).contains("h_Array_slice_view("))
+    `, FixtureChecks { lists: true inspect: true })
+    expect(c.contains("h_Array_slice_view("))
     rejects_with(`main {
         xs = [1 2]
         cursor = xs.iter

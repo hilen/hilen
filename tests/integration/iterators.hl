@@ -249,11 +249,10 @@ test lazy_cursor_no_payload_copies {
         print(it.collect)
     }
     `
-    freed(source.clone(), `["a!"]
+    _ = check_fixture(source, `["a!"]
     ["c!"]
     [["b!"] ["c!"]]
-    `)
-    copies(source, 0)
+    `, FixtureChecks { lists: true clones: Some(0) })
 }
 
 test lazy_cursor_guards_and_escape {
@@ -352,13 +351,12 @@ test lazy_cursor_text_views {
         print(lengths.collect)
     }
     `
-    freed(source.clone(), `Some("é")
+    _ = check_fixture(source, `Some("é")
     Some("a")
     Some("日")
     None
     [2 3 1]
-    `)
-    copies(source, 0)
+    `, FixtureChecks { lists: true clones: Some(0) })
 }
 
 test lazy_cursor_four_adapters {

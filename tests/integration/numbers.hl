@@ -220,68 +220,114 @@ test a_number_type_with_brackets_changes_the_type_of_a_number {
 }
 
 test a_whole_number_that_leaves_its_type_stops_the_program {
-    stopped(`main {
+    stopped_cases(`unsigned_addition {
         a1: U8 = 200
         b1: U8 = 100
         print(a1 + b1)
     }
-    `, #`main.hl:4: the result of `+` does not fit a `U8`, which holds 0 to 255
-    `#)
-    stopped(`main {
+
+    unsigned_subtraction {
         n: U64 = 0
         print(n - 1)
     }
-    `, #`main.hl:3: the result of `-` does not fit a `U64`, which holds 0 to 18446744073709551615
-    `#)
-    stopped(`main {
+
+    signed_addition {
         m: I64 = 9223372036854775807
         print(m + 1)
     }
-    `, #`main.hl:3: the result of `+` does not fit an `I64`, which holds -9223372036854775808 to 9223372036854775807
-    `#)
-    stopped(`main {
+
+    signed_multiplication {
         m: I32 = 65536
         print(m * m)
     }
-    `, #`main.hl:3: the result of `*` does not fit an `I32`, which holds -2147483648 to 2147483647
-    `#)
-    stopped(`main {
+
+    wide_multiplication {
         big: I128 = 170141183460469231731687303715884105727
         print(big * 2)
     }
-    `, #`main.hl:3: the result of `*` does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727
-    `#)
-    stopped(`main {
+
+    signed_division {
         s: I8 = -128
         print(s / -1)
     }
-    `, #`main.hl:3: the result of `/` does not fit an `I8`, which holds -128 to 127
-    `#)
-    stopped(`main {
+
+    unsigned_power {
         u: U8 = 2
         print(u^8)
     }
-    `, #`main.hl:3: the result of `^` does not fit a `U8`, which holds 0 to 255
-    `#)
-    stopped(`main {
+
+    division_by_zero {
         x = 5
         y = 0
         print(x / y)
     }
-    `, `main.hl:4: division by 0
-    `)
-    stopped(`main {
+
+    remainder_by_zero {
         x = 5
         y = 0
         print(x % y)
     }
-    `, `main.hl:4: division by 0
-    `)
-    stopped(`main {
+
+    negative_power {
         print(2^-1)
     }
-    `, `main.hl:2: a whole number has no power below 0
-    `)
+
+    main {
+        choice = args[0]
+        if choice == "0" {
+            unsigned_addition()
+        }
+        if choice == "1" {
+            unsigned_subtraction()
+        }
+        if choice == "2" {
+            signed_addition()
+        }
+        if choice == "3" {
+            signed_multiplication()
+        }
+        if choice == "4" {
+            wide_multiplication()
+        }
+        if choice == "5" {
+            signed_division()
+        }
+        if choice == "6" {
+            unsigned_power()
+        }
+        if choice == "7" {
+            division_by_zero()
+        }
+        if choice == "8" {
+            remainder_by_zero()
+        }
+        if choice == "9" {
+            negative_power()
+        }
+        exit(2)
+    }
+    `, [
+            #`main.hl:4: the result of `+` does not fit a `U8`, which holds 0 to 255
+            `#
+            #`main.hl:9: the result of `-` does not fit a `U64`, which holds 0 to 18446744073709551615
+            `#
+            #`main.hl:14: the result of `+` does not fit an `I64`, which holds -9223372036854775808 to 9223372036854775807
+            `#
+            #`main.hl:19: the result of `*` does not fit an `I32`, which holds -2147483648 to 2147483647
+            `#
+            #`main.hl:24: the result of `*` does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727
+            `#
+            #`main.hl:29: the result of `/` does not fit an `I8`, which holds -128 to 127
+            `#
+            #`main.hl:34: the result of `^` does not fit a `U8`, which holds 0 to 255
+            `#
+            #`main.hl:40: division by 0
+            `#
+            #`main.hl:46: division by 0
+            `#
+            #`main.hl:50: a whole number has no power below 0
+            `#
+    ])?
 }
 
 test a_written_number_that_does_not_fit_its_type_is_refused {

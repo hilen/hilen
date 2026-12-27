@@ -616,14 +616,13 @@ test local_atomics_use_native_storage {
         print(flag.swap(true))
     }
     `
-    freed(source.clone(), `7
+    c = check_fixture(source, `7
     9
     127
     -128
     true
     false
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`_Atomic int64_t n`))
     expect(c.contains(`_Atomic int8_t small`))
     expect(c.contains(`_Atomic bool flag`))
@@ -817,11 +816,10 @@ test shared_clone_and_drop_call_the_runtime_directly {
         print(shared.load)
     }
     `
-    freed(source.clone(), `hello
+    c = check_fixture(source, `hello
     1
     word
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     for line in c.lines {
         expect(not (line.starts_with("static ") and line.ends_with(");")))
     }

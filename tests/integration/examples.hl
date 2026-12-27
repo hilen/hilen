@@ -195,6 +195,9 @@ example_names(folder: Text, relative: Text) -> Result<[Text]> {
     found: [Text] = []
     project = file_exists(join_path(folder, "hilen.toml"))
     for name in read_folder(folder)? {
+        if name == "target" {
+            continue
+        }
         path = join_path(folder, name.clone())
         key = join_path(relative, name.clone())
         if folder_exists(path) {
@@ -228,10 +231,7 @@ example_output(compiler: Text, root: Text, arguments: [Text], environment: [Text
     Ok(result.output)
 }
 
-check_examples(compiler: Text, root: Text) -> Result {
-    folder = resolve_path(root)?
-    examples = resolve_path("examples")?
-    write_file(join_path(folder, "notes.txt"), "hello")?
+expected_examples(folder: Text) -> Result<[Text: Text]> {
     host = capture("uname", ["-n"])?
     if host.code != 0 {
         return Err(host.errors)
@@ -243,40 +243,17 @@ check_examples(compiler: Text, root: Text) -> Result {
     expected["system/paths.hl"] = "notes.txt\n{folder}\ntxt\n{folder}\n1970-01-01 00:00:00\nfalse\n"
     expected["system/process.hl"] = "Hello from Hilen\n0\n{folder}\n0\n"
     expected["system/subcommands.hl"] = "Flash disk2\n"
-    names = example_names(examples.clone(), "")?
-    if names.sorted.join("\n") != expected.keys.sorted.join("\n") {
-        return Err("example list differs: {names}")
-    }
-    environment = ["HOME": folder.clone() "HILEN_NAME": "Sam" "XDG_CACHE_HOME": folder.clone()]
-    for name in names.sorted {
-        stamp = capture_with("touch", ["-t" "197001010000" folder.clone()], root, ["TZ": "UTC"])?
-        if stamp.code != 0 {
-            return Err(stamp.errors)
-        }
-        file = join_path(examples, name.clone())
-        result = example_output(compiler, folder, example_words(name, file), environment)?
-        if result != expected[name] {
-            return Err("{name}: {result}")
-        }
-    }
-    exported = example_output(compiler, folder, ["export" join_path(examples, "libraries/gm")], environment)?
-    if not exported.contains("hello -> Text = \"hello from gm\"\n") {
-        return Err(exported)
-    }
-    Ok
+    Ok(expected)
 }
 
-test every_example_runs {
-    root = temporary_folder!
-    result = check_examples(compiler_path!, root.clone())
-    discard_folder(root)!
-    result!
+test list_of_examples_matches_expected_outputs {
+    names = example_names(resolve_path("examples")?, "")?
+    expected = expected_examples("")?
+    expect(names.sorted == expected.keys.sorted)
 }
 
-explicit_example(compiler: Text, root: Text, name: Text, file: Text, project: Text) -> Result {
-    cache = ["XDG_CACHE_HOME": root.clone()]
-    implicit = example_output(compiler, root, example_words(name, file.clone()), cache)?
-    written = example_output(compiler, root, ["explicit" file.clone()], cache)?
+explicit_example(compiler: Text, root: Text, name: Text, file: Text, project: Text, environment: [Text: Text]) -> Result<Text> {
+    written = example_output(compiler, root, ["explicit" file.clone()], environment.clone())?
     folder = parent_folder(file)
     manifest = join_path(folder, "hilen.toml")
     if file_exists(manifest) {
@@ -284,46 +261,67 @@ explicit_example(compiler: Text, root: Text, name: Text, file: Text, project: Te
         for other in read_folder(folder)? {
             if other.ends_with(".hl") and other != file_name(file) {
                 path = join_path(folder, other.clone())
-                code = example_output(compiler, root, ["explicit" path], cache)?
+                code = example_output(compiler, root, ["explicit" path], environment.clone())?
                 write_file(join_path(project, other.clone()), code)?
             }
         }
     }
     main_file = join_path(project, file_name(file))
     write_file(main_file, written)?
-    explicit = example_output(compiler, root, example_words(name, main_file), cache)?
-    if explicit != implicit {
-        return Err("{name}: {explicit} instead of {implicit}")
-    }
-    Ok
+    example_output(compiler, root, example_words(name, main_file), environment)
 }
 
-check_explicit_examples(compiler: Text, root: Text) -> Result {
+EXAMPLE_GROUPS = 8
+
+check_examples(compiler: Text, root: Text, group: I64) -> Result {
+    folder = resolve_path(root)?
     examples = resolve_path("examples")?
-    names = example_names(examples.clone(), "")?
-    errors: [Text] = []
-    for name in names.sorted {
+    write_file(join_path(folder, "notes.txt"), "hello")?
+    expected = expected_examples(folder)?
+    names = expected.keys.sorted
+    environment = fixture_cache(folder.clone())?
+    environment["HOME"] = folder.clone()
+    environment["HILEN_NAME"] = "Sam"
+    for i = 0..names.count {
+        if i % EXAMPLE_GROUPS != group {
+            continue
+        }
+        name = names[i]
+        stamp = capture_with("touch", ["-t" "197001010000" folder.clone()], folder, ["TZ": "UTC"])?
+        if stamp.code != 0 {
+            return Err(stamp.errors)
+        }
+        file = join_path(examples, name.clone())
+        original = example_output(compiler, folder, example_words(name, file.clone()), environment.clone())?
+        if original != expected[name] {
+            return Err("{name}: {original} instead of {expected[name]}")
+        }
         if name.starts_with("libraries") {
             continue
         }
         project = temporary_folder?
-        file = join_path(examples, name.clone())
-        result = explicit_example(compiler, root, name, file, project.clone())
+        result = explicit_example(compiler, folder, name, file, project.clone(), environment.clone())
         discard_folder(project)?
-        result {
-            Ok {}
-            Err(why) { errors.append("{name}: {why}") }
+        explicit = result?
+        if explicit != original {
+            return Err("{name}: {explicit} instead of {original}")
         }
-    }
-    if not errors.is_empty {
-        return Err(errors.join("\n"))
     }
     Ok
 }
 
-test every_example_runs_the_same_in_explicit_code {
+test example_library_exports_hello {
+    compiler = compiler_path?
+    path = resolve_path("examples/libraries/gm")?
+    exported = example_output(compiler, "", ["export" path], [:])?
+    expect(exported.contains("hello -> Text = \"hello from gm\"\n"))
+}
+
+[case: 0, case: 1, case: 2, case: 3, case: 4, case: 5, case: 6, case: 7]
+
+test every_example_runs(group: I64) {
     root = temporary_folder!
-    result = check_explicit_examples(compiler_path!, root.clone())
+    result = check_examples(compiler_path!, root.clone(), group)
     discard_folder(root)!
     result!
 }

@@ -628,7 +628,6 @@ CEmitter {
         Ok(false)
     }
 
-
     finish_value(id: I64, expr: ProgramExpr, line: Text, ty: Text, text: Text) -> Result {
         if expr.ty == UNIT_TYPE {
             source += "{line}    {text};\n"
@@ -645,6 +644,7 @@ CEmitter {
         heap_call(expr, false)
         Ok
     }
+
     emit_case_value(id: I64, expr: ProgramExpr, line: Text, ty: Text) -> Result {
         text = ""
         tag = case_name(expr.ty, expr.target)
@@ -875,7 +875,6 @@ CEmitter {
         }
         finish_value(id, expr, line, ty, text)
     }
-
 }
 
 real_literal(value: F64) {

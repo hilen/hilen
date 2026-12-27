@@ -30,6 +30,59 @@ TestSelection {
     filter: Text = ""
     exact: Text = ""
     interactive: Bool = false
+    jobs: I64 = 0
+}
+
+TestCompletion {
+    index: I64
+    result: Result<Captured>
+}
+
+TestWorker {
+    program: Text
+    indices: [I64]
+    next: Atomic<I64>
+    completed: Channel<TestCompletion>
+    child_jobs: I64
+}
+
+test_jobs(value: Text) -> Result<I64> {
+    jobs = value.number.value_or(0)
+    if jobs < 1 or jobs > 65536 or floor(jobs) != jobs {
+        return Err("test jobs needs a positive integer from 1 to 65536")
+    }
+    Ok(I64(jobs))
+}
+
+test_job_budget(jobs: I64) -> Result<I64> {
+    if jobs > 0 {
+        return Ok(jobs)
+    }
+    env("HILEN_TEST_JOBS") {
+        Some(value) test_jobs(value)
+        None system_info {
+            Ok(info) Ok(max(1, info.logical_cores))
+            Err(_) Ok(1)
+        }
+    }
+}
+
+capture_test(program: Text, index: I64, child_jobs: I64) -> Result<Captured> {
+    capture_with(program, ["{index}"], "", ["HILEN_TEST_JOBS": "{child_jobs}"])
+}
+
+run_test_worker(work: TestWorker) {
+    while true {
+        slot = work.next.add(1)
+        if slot >= work.indices.count {
+            break
+        }
+        index = work.indices[slot]
+        result = capture_test(work.program.clone(), index, work.child_jobs)
+        if not work.completed.send(TestCompletion { index: index result: result }) {
+            break
+        }
+    }
 }
 
 run_tests(project: Project, selection: TestSelection, flags: [Text], workspace: Bool) -> Result<U8> {
@@ -97,22 +150,54 @@ run_tests(project: Project, selection: TestSelection, flags: [Text], workspace: 
         print("{indices[0]} {cached.program}")
         return Ok(0)
     }
+    if selection.interactive {
+        i = indices[0]
+        if ignored.contains(i) and not selection.include_ignored {
+            print("ignored {names[i]}: {ignored[i]}")
+            print("0 passed, 0 failed")
+            return Ok(0)
+        }
+        status = run(cached.program, ["{i}"])?
+        if status == 0 {
+            print("ok {names[i]}")
+        }
+        return Ok(status)
+    }
+    budget = test_job_budget(selection.jobs)?
+    runnable = indices.filter { selection.include_ignored or not ignored.contains(a) }
+    jobs = min(budget, runnable.count)
+    child_jobs = budget / max(1, jobs)
+    completed: Channel<TestCompletion> = Channel.new
+    workers: [Thread<Void>] = []
+    if jobs > 1 {
+        next = Atomic.new(I64(0))
+        for i = 0..jobs {
+            workers.append(Thread.spawn(TestWorker {
+                        program: cached.program.clone() indices: runnable.clone() next: next.clone()
+                        completed: completed.clone() child_jobs: child_jobs
+                    }, run_test_worker))
+        }
+    }
     passed = 0
     failures: [Text] = []
+    pending: [I64: Result<Captured>] = [:]
     for i in indices {
         name = names[i]
         if ignored.contains(i) and not selection.include_ignored {
             print("ignored {name}: {ignored[i]}")
             continue
         }
-        if selection.interactive {
-            status = run(cached.program, ["{i}"])?
-            if status == 0 {
-                print("ok {name}")
+        result = if jobs > 1 {
+            while not pending.contains(i) {
+                entry = completed.receive.join!
+                pending[entry.index] = entry.result
             }
-            return Ok(status)
+            received = pending[i].clone()
+            pending.remove(i)
+            received?
+        } else {
+            capture_test(cached.program, i, child_jobs)?
         }
-        result = capture(cached.program, ["{i}"])?
         if result.code == 0 {
             print("ok {name}")
             passed++
@@ -126,6 +211,7 @@ run_tests(project: Project, selection: TestSelection, flags: [Text], workspace: 
             failures.append(report)
         }
     }
+    for worker in workers { worker.join }
     for report in failures { print(report) }
     print("{passed} passed, {failures.count} failed")
     if not failures.is_empty {
@@ -147,6 +233,12 @@ test_command(words: [Text]) -> Result<U8> {
             selection.list = true
         } else if word == "--include-ignored" {
             selection.include_ignored = true
+        } else if word == "--jobs" {
+            if at == words.count or selection.jobs > 0 {
+                return Err("expected one positive integer after --jobs")
+            }
+            selection.jobs = test_jobs(words[at])?
+            at++
         } else if word == "--features" {
             if at == words.count or words[at].is_empty or not features.is_empty {
                 return Err("expected one comma-separated feature list")

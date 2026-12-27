@@ -78,15 +78,14 @@ test options_and_results_have_1_writer_for_each_type {
         print(done)
     }
     `
-    freed(source.clone(), `Some(2.5)
+    c = check_fixture(source, `Some(2.5)
     Some("pear")
     None
     Some([1 2])
     Ok(7)
     Err("bad")
     Ok
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.split(`static void h_print_Option_Text(`).count - 1 == 1)
     expect(c.contains(`OPTION_SOME`))
     expect(c.contains(`RESULT_OK`))
@@ -121,13 +120,12 @@ test a_print_with_values_in_braces_is_1_call {
         print("{2 + 3} {a * 0} {5} {-5}")
     }
     `
-    c = generated_c(source.clone())
-    freed(source, `Peter is 10 years old
+    c = check_fixture(source, `Peter is 10 years old
     -3 4000000000 -7 7 0.5 2.25 true 100%
     ["a" "b"] Point { x: 1 y: 2 } Peter
     Peter: 10
     5 0 5 -5
-    `)
+    `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`hilen_print_parts("%t is %d years old\n", (HilenPart[]){{.text = h_view(name)}, {.whole = b}}, 2);`))
     expect(c.contains(`hilen_print_parts("%d %u %D %U %F %f %b 100%%\n", (HilenPart[]){{.whole = small}, {.natural = big}, {.wide = wide}, {.wide_natural = huge}, {.real = half}, {.real = real}, {.truth = yes}}, 7);`))
     expect(c.contains(`Text line = h_format("%t: %d", (HilenPart[]){{.text = h_view(name)}, {.whole = b}});`))
@@ -201,7 +199,7 @@ test each_type_in_a_list_has_1_writer_next_to_it {
         print("{[1 2]} and {[make(8)]}")
     }
     `
-    freed(source.clone(), `[-1 2]
+    c = check_fixture(source, `[-1 2]
     [200 7]
     [-300]
     [4000000000]
@@ -220,8 +218,7 @@ test each_type_in_a_list_has_1_writer_next_to_it {
     [Weak<Point>]
     [Heap<Point> { x: 7 y: 7 }]
     [1 2] and [Point { x: 8 y: 8 }]
-    `)
-    c = generated_c(source)
+    `, FixtureChecks { lists: true inspect: true })
     for name in ["I8_list" "U128_list" "I64_list" "I64_list_list" "Text_list" "Point_list" "Tagged" "Text_Tagged_map"] {
         expect(c.split("static void h_print_{name}(HWriter stream, ").count - 1 <= 2)
         expect(c.contains("static void h_print_{name}(HWriter stream, "))

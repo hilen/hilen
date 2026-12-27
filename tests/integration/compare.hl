@@ -16,7 +16,7 @@ compare_variants(root: Text, compiler: Text) -> Result {
         print(7)
     }
     `)?
-    cache = ["XDG_CACHE_HOME": join_path(root, ".cache")]
+    cache = fixture_cache(join_path(root, ".cache"))?
     alone = capture_with(compiler, ["compare" "main.hl" "--runs" "1"], root, cache)?
     if alone.code != 0 {
         return Err(alone.errors)
