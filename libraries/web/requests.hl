@@ -38,11 +38,6 @@ query_path(path: Text, query: [Text: Text]) -> Text {
 }
 
 HttpsClient {
-    async get_query(path: Text, query: [Text: Text]) -> Result<Response> {
-        response = get(query_path(path, query)).await?
-        Ok(response)
-    }
-
     async post_form(path: Text, parts: [FormPart]) -> Result<Response> {
         head = request_head(Method.Post, path)?
         stream = open_stream.await?

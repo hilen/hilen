@@ -23,7 +23,7 @@ FileStream {
     handle: FileHandle
 }
 
-open_file(path: Text, mode: Text) -> Result<FileStream> {
+open_file(path: Text, mode: Text = "r") -> Result<FileStream> {
     if mode != "r" and mode != "w" and mode != "a" and mode != "r+" and mode != "w+" and mode != "a+" {
         return Err("invalid file mode")
     }

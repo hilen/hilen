@@ -165,16 +165,15 @@ HttpsClient {
 
     close_idle { tls.close_idle(host, port, trust) }
 
-    async get(path: Text) -> Result<Response> {
-        response = send(Method.Get, path, "").await?
-        Ok(response)
+    async get(path: Text, query: [Text: Text] = [:]) -> Result<Response> {
+        send(Method.Get, query_path(path, query)).await
     }
 
     async post<T>(path: Text, message: T) -> Result<Response> {
         send(Method.Post, path, json(message)).await
     }
 
-    async send(method: Method, path: Text, body: Text) -> Result<Response> {
+    async send(method: Method, path: Text, body: Text = "") -> Result<Response> {
         if method != Method.Get and method != Method.Post and method != Method.Put {
             return Err("unsupported method")
         }

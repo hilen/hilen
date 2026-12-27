@@ -92,6 +92,9 @@ CEmitter {
         }
         source += line
         list = params.join(", ")
+        if expr.text_default_size {
+            list += ", t{expr.args[0]}.size"
+        }
         call = "hilen_{name}({list})"
         if name == "from_bytes" or name == "from_bytes_lossy" {
             call = "Text_{name}({list})"
@@ -137,11 +140,6 @@ CEmitter {
             } else {
                 "Option_I64"
             }
-            if name == "index_of" and params.count == 2 {
-                list += ", 0"
-            } else if name == "last_index_of" and params.count == 2 {
-                list += ", t{expr.args[0]}.size"
-            }
             some = case_name(expr.ty, 0)
             none = case_name(expr.ty, 1)
             field = program.types[expr.ty].payloads[0][0]
@@ -172,9 +170,9 @@ CEmitter {
                 call = "h_share_texts(Text_{name}_views({list}), t{expr.args[0]})"
             } else if name == "repeat" {
                 call = "Text_repeat({list}, __FILE__, __LINE__)"
-            } else if name == "replace" and params.count == 4 {
+            } else if name == "replace" {
                 call = "Text_replace_limited({list}, __FILE__, __LINE__)"
-            } else if name == "lowercase" or name == "uppercase" or name == "replace" {
+            } else if name == "lowercase" or name == "uppercase" {
                 call = "Text_{name}({list})"
             } else if name == "is_letter" or name == "is_digit" or name == "is_alphanumeric" or name == "is_whitespace" {
                 call = "Text_{name}({list})"

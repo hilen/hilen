@@ -24,7 +24,7 @@ Resolver {
     }
 
     named_argument_type(head: TemplateHead, params: [I64], inputs: [I64]) -> Result<I64> {
-        for i = 0..params.count {
+        for i = 0..inputs.count {
             if node_at(inputs[i]).kind != SyntaxKind.Variable {
                 continue
             }

@@ -673,7 +673,9 @@ Resolver {
         } else {
             node.parts[5]
         }
-        block = if node_at(body_index).kind == SyntaxKind.HiddenBody {
+        block = if program.functions[id].default_target >= 0 {
+            default_body(id)?
+        } else if node_at(body_index).kind == SyntaxKind.HiddenBody {
             library_body(id, body_index)?
         } else {
             body(body_index, true)?
@@ -694,7 +696,7 @@ Resolver {
             }
             check_test_error(site.node, result)?
         }
-        if node.kind != SyntaxKind.Test and node.kind != SyntaxKind.Constant and constrained(node.parts[3])? {
+        if program.functions[id].default_target < 0 and node.kind != SyntaxKind.Test and node.kind != SyntaxKind.Constant and constrained(node.parts[3])? {
             check_limit(node.parts[3], program.functions[id].result)?
         }
         file = previous_file
@@ -726,6 +728,12 @@ Resolver {
         while next < program.functions.count {
             if not program.functions[next].deferred {
                 resolve_function(next)?
+                f = program.functions[next].clone()
+                if f.required >= 0 and (not program.files[f.site.file].prebuilt or specialized_function(program, f)) {
+                    for count in f.required..f.params.count {
+                        default_call(f.site.node, next, count)?;
+                    }
+                }
             }
             next++
         }

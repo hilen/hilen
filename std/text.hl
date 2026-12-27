@@ -7,9 +7,7 @@ Text {
 
     uppercase -> Text { import C }
 
-    replace(pattern: Text, replacement: Text, count: I64) -> Text { import C }
-
-    replace(pattern: Text, replacement: Text) -> Text { import C }
+    replace(pattern: Text, replacement: Text, count: I64 = 9223372036854775807) -> Text { import C }
 
     repeat(count: I64) -> Text { import C }
 
@@ -51,13 +49,9 @@ Text {
 
     contains(part: Text) -> Bool { import C }
 
-    index_of(part: Text, start: I64) -> I64? { import C }
+    index_of(part: Text, start: I64 = 0) -> I64? { import C }
 
-    index_of(part: Text) -> I64? { import C }
-
-    last_index_of(part: Text, start: I64) -> I64? { import C }
-
-    last_index_of(part: Text) -> I64? { import C }
+    last_index_of(part: Text, start: I64 = self.size) -> I64? { import C }
 
     starts_with(part: Text) -> Bool { import C }
 

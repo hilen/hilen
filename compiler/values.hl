@@ -604,7 +604,7 @@ Resolver {
                     if target < 0 and receiver >= 0 and owner_token < 0 {
                         owner = program.locals[receiver].ty
                         target = method_id(index, owner, name.clone(), false)?
-                        if target >= 0 and program.functions[target].params.count != inputs.count + 1 {
+                        if target >= 0 and not accepts_arguments(target, inputs.count + 1) {
                             free = imported(index, 1, NO_INDEX)?
                             if free >= 0 and program.functions[free].params.count == inputs.count {
                                 target = NO_INDEX
@@ -631,6 +631,9 @@ Resolver {
                         return Err(error_at(index, "the library `{library}` has no function `{name}`"))
                     }
                     resolve_use(index, target)?
+                    if accepts_arguments(target, args.count + inputs.count) {
+                        target = default_call(index, target, args.count + inputs.count)?
+                    }
                     if target == function_id and real_type(expected) and program.functions[target].literal_result >= 0 {
                         first = program.functions[target].literal_result
                         program.expressions[first].ty = expected
@@ -658,7 +661,12 @@ Resolver {
                     }
                 }
                 if inputs.count != count {
-                    return Err(error_at(index, "wrong number of arguments for `{name}`: {count} needed, {inputs.count} given"))
+                    needed = if target >= 0 and program.functions[target].required >= 0 {
+                        program.functions[target].required - args.count
+                    } else {
+                        count
+                    }
+                    return Err(default_count_error(index, name, needed, count, inputs.count))
                 }
                 for part in inputs {
                     want = NO_INDEX

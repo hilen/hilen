@@ -45,21 +45,39 @@ Resolver {
         }
         ty = TEXT_TYPE
         texts = 0
-        if name == "replace" {
-            if inputs.count != 2 and inputs.count != 3 {
-                return Err(error_at(index, "replace takes a pattern, a replacement and an optional count"))
+        size_default = false
+        fallback = NO_INDEX
+        if name == "replace" or name == "index_of" or name == "last_index_of" {
+            declaration = operations["Text.{name}"]
+            tree = program.files[declaration.file].tree
+            head = tree.nodes[declaration.node]
+            params = tree.nodes[head.parts[2]].parts.clone()
+            needed = required_parameters(tree, params)
+            if inputs.count < needed or inputs.count > params.count {
+                if name == "replace" {
+                    return Err(error_at(index, "replace takes a pattern, a replacement and an optional count"))
+                }
+                return Err(error_at(index, "{name} takes a text and an optional byte offset"))
             }
-            texts = 2
+            if inputs.count < params.count {
+                default_value = tree.nodes[tree.nodes[params[inputs.count]].parts[3]]
+                token = tree.tokens[default_value.token].clone()
+                if default_value.kind == SyntaxKind.Member and token.value == "size" and tree.tokens[tree.nodes[default_value.parts[0]].token].kind == LexKind.SelfValue {
+                    size_default = true
+                } else if default_value.kind == SyntaxKind.Atom and token.kind == LexKind.Whole {
+                    fallback = constant_expr(index, fold_integer(I128(token.whole)))
+                } else {
+                    return Err(error_at(index, "unsupported default for Text.{name}"))
+                }
+            }
+            texts = needed
+            if name != "replace" {
+                ty = wrapped(index, "Option", INT_TYPE, UNIT_TYPE)
+            }
         } else if name == "repeat" {
             if inputs.count != 1 {
                 return Err(error_at(index, "repeat takes a count"))
             }
-        } else if name == "index_of" or name == "last_index_of" {
-            if inputs.count != 1 and inputs.count != 2 {
-                return Err(error_at(index, "{name} takes a text and an optional byte offset"))
-            }
-            texts = 1
-            ty = wrapped(index, "Option", INT_TYPE, UNIT_TYPE)
         } else if name == "split_once" or name == "rsplit_once" {
             if inputs.count != 1 {
                 return Err(error_at(index, "{name} takes a separator"))
@@ -90,6 +108,9 @@ Resolver {
             require_type(part, want, program.expressions[arg].ty)?
             args.append(arg)
         }
+        if fallback >= 0 {
+            args.append(fallback)
+        }
         if name.starts_with("is_") {
             ty = BOOL_TYPE
         }
@@ -112,7 +133,7 @@ Resolver {
             ty = wrapped(index, "Option", REAL_TYPE, UNIT_TYPE)
         }
         id = program.expressions.count
-        program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: SYSTEM_CALL args: args fields: [] })
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: SYSTEM_CALL args: args fields: [] text_default_size: size_default })
         Ok(id)
     }
 }

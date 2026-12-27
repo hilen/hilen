@@ -279,7 +279,7 @@ Database {
 
     drop { hl_release(handle) }
 
-    query(sql_literal: Text, values: [Value]) -> Result<[Row]> {
+    query(sql_literal: Text, values: [Value] = []) -> Result<[Row]> {
         statement = start_query(handle, sql_literal, values, false)?
         statement.result
     }
@@ -289,17 +289,17 @@ Database {
         statement.result
     }
 
-    run(sql_literal: Text, values: [Value]) -> Result {
+    run(sql_literal: Text, values: [Value] = []) -> Result {
         statement = start_query(handle, sql_literal, values, false)?
         statement.result?
         Ok
     }
 
-    begin -> Result = run("BEGIN", [])
+    begin -> Result = run("BEGIN")
 
-    commit -> Result = run("COMMIT", [])
+    commit -> Result = run("COMMIT")
 
-    rollback -> Result = run("ROLLBACK", [])
+    rollback -> Result = run("ROLLBACK")
 }
 
 transaction<T>(connection: Database, work: Database -> Result<T>) -> Result<T> {

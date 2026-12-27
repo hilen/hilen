@@ -3,6 +3,9 @@ import std { json net thread }
 JsonSample { message: Text }
 
 json_fixture(request: Request) -> Response {
+    if request.path == "/query" and request.method == Method.Get {
+        return reply(200, JsonSample { message: request.query.get("text").value_or("") })
+    }
     if request.path == "/empty" {
         return Response { status: 204 body: "" }
     }
@@ -25,7 +28,7 @@ json_fixture(request: Request) -> Response {
 }
 
 json_fixture_server(listener: TcpListener) -> Result {
-    for i = 0..4 {
+    for i = 0..6 {
         respond_on(listener.accept?, None, json_fixture, None)?
     }
     Ok
@@ -48,6 +51,10 @@ test typed_json_requests_and_responses {
         Ok(_) expect(false)
         Err(reason) expect(not reason.is_empty)
     }
+    empty = client.send(Method.Get, "/query").join?.decode<JsonSample>()?
+    expect(empty.message.is_empty)
+    query = client.get("/query", ["text": "a b"]).join?.decode<JsonSample>()?
+    expect(query.message == "a b")
     server.join?
 }
 

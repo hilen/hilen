@@ -2,6 +2,7 @@ TERMINAL_SOURCE = embed_text("../std/terminal.hl")
 MACHINE_SOURCE = embed_text("../std/machine.hl")
 SEMAPHORE_SOURCE = embed_text("../std/semaphore.hl")
 PROCESS_SOURCE = embed_text("../std/process.hl")
+SYSTEM_SOURCE = embed_text("../std/system.hl")
 STREAM_SOURCE = embed_text("../std/stream.hl")
 SOCKET_SOURCE = embed_text("../std/socket.hl")
 NETWORK_SOURCE = embed_text("../std/net.hl")
@@ -98,6 +99,9 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
         if name == "ProcessOptions" or name == "Child" or name == "start_process" {
             needed.insert("process");
         }
+        if name == "run" or name == "capture" {
+            needed.insert("process_defaults");
+        }
         if ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info"].contains(name) or name == "temp_path" or name == "set_permissions" or name == "glob" or name == "walk_folder" or name == "copy_tree" or name == "remove_tree" or name == "open_file" or name == "FileStream" or name == "application_data_folder" {
             needed.insert("file");
         }
@@ -151,10 +155,10 @@ OPERATION_NAMES = `Deque OrderedMap OrderedSet ArrayCursor
 and_then binary_search chain chunk_by chunks clear copy_from_slice count_where dedup drain
 drain_filter drain_range enumerate eq_ignore_ascii_case eq_ignore_case err fill filter filter_map
 find_last find_map flat_map flatten get get_or_insert get_or_insert_with insert into_iter is_ascii
-is_char_boundary is_err is_err_and is_none is_none_or is_ok is_ok_and is_some is_some_and is_sorted
-iter_mut last_position map map_err map_or map_while match_indices matches max max_by_key min
+index_of is_char_boundary is_err is_err_and is_none is_none_or is_ok is_ok_and is_some is_some_and is_sorted
+iter_mut last_index_of last_position map map_err map_or map_while match_indices matches max max_by_key min
 min_by_key ok ok_or ok_or_else or_else pairs partition pop_back pop_front position push_back
-push_front remove replace_range resize retain reverse rotate_left rotate_right rsplit rsplit_n skip
+push_front remove replace replace_range resize retain reverse rotate_left rotate_right rsplit rsplit_n skip
 skip_while sort sort_by sort_by_key sorted_by_key splice splice_owned split_at split_n step_by
 strip_prefix strip_suffix sum take take_while to_ascii_lowercase to_ascii_uppercase transpose
 trim_end trim_matches trim_start truncate truncate_bytes truncate_chars unique update_at
@@ -249,6 +253,9 @@ Project {
             child.package = "std"
             child.exports = ["Child" "ProcessOptions" "start_process"]
             files.append(child)
+        }
+        if needed.contains("process_defaults") {
+            files.append(reader_unit("std/system.hl", SYSTEM_SOURCE, ["run" "capture"], [])?)
         }
         if needed.contains("file") {
             stream = source_unit("std/stream.hl", STREAM_SOURCE)?

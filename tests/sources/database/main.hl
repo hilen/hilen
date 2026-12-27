@@ -8,7 +8,7 @@ Fruit {
 }
 
 schema(connection: db.Database) -> Result {
-    connection.run("CREATE TABLE \"Fruit\" (id BIGINT PRIMARY KEY, name TEXT NOT NULL)", [])
+    connection.run("CREATE TABLE \"Fruit\" (id BIGINT PRIMARY KEY, name TEXT NOT NULL)")
 }
 
 broken(connection: db.Database) -> Result {

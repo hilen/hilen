@@ -95,6 +95,18 @@ test binary_files_and_text_preserve_bytes {
     `)
 }
 
+test open_file_defaults_to_read_mode {
+    prints(`main {
+        write_bytes("mode.bin", [U8(42)])?
+        file = open_file("mode.bin")?
+        bytes: [U8] = [0]
+        print(file.read_into(bytes)?)
+        print(bytes[0])
+        file.close?
+    }
+    `, "1\n42\n")
+}
+
 FILE_PROGRAM = `main {
     print(folder_exists("data"))
     print(make_folder("data/inner"))

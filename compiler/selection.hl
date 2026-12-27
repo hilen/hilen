@@ -173,9 +173,10 @@ Resolver {
         file = head.site.file
         node = node_at(head.site.node)
         params = node_at(node.parts[2])
-        candidate = Candidate { id: id viable: params.parts.count == actual.count }
+        needed = required_parameters(program.files[head.site.file].tree, params.parts)
+        candidate = Candidate { id: id viable: needed <= actual.count and actual.count <= params.parts.count }
         declared = node_at(node.parts[1])
-        for i = 0..params.parts.count {
+        for i = 0..actual.count {
             if not candidate.viable {
                 break
             }

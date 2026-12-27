@@ -134,8 +134,8 @@ UTF-16BE replacements in page content streams.
 
 The [web client](../libraries/web) supports plain HTTP through `web.http`
 and encrypted connections through `web.https`. Use `web.client_from_origin`
-for an origin that includes its scheme and optional port. Use `get_query` for encoded
-parameters, `send_bytes` for binary data and `post_form` for multipart
+for an origin that includes its scheme and optional port. Pass query values
+as the optional second argument to `get`. Use `send_bytes` for binary data and `post_form` for multipart
 uploads. Check `web.is_timeout` when handling a failed request.
 For HTTPS text replies, the client joins the body bytes before checking UTF-8.
 A chunk can split a letter. Invalid text returns an error.

@@ -71,6 +71,18 @@ parameter such as `<T: Number>` and write both arguments as `T` when they
 must agree. Fields use named parameters. A constraint on a local variable
 or a return value checks the inferred concrete type.
 
+## Default function arguments
+
+Use `=` after a parameter's type to give it a default. Default parameters
+come after required parameters. A default runs only when its argument is
+omitted. Defaults can use earlier parameters and run in declaration order.
+
+```hilen
+offset(value: F32, delta: F32 = 0) = value + delta
+```
+
+Default arguments belong to the declaration and work across package boundaries.
+
 ## Choosing an implementation
 
 ```hilen

@@ -39,13 +39,12 @@ Captured {
     }
 }
 
-run(program: Text, arguments: [Text]) -> Result<U8> {
-    result = Captured.execute(program, arguments, "", [], false)?
-    Ok(result.code)
+run(program: Text, arguments: [Text] = [], folder: Text = "", environment: [Text: Text] = [:]) -> Result<U8> {
+    run_with(program, arguments, folder, environment)
 }
 
-capture(program: Text, arguments: [Text]) -> Result<Captured> {
-    Captured.execute(program, arguments, "", [], true)
+capture(program: Text, arguments: [Text] = [], folder: Text = "", environment: [Text: Text] = [:]) -> Result<Captured> {
+    capture_with(program, arguments, folder, environment)
 }
 
 run_with(program: Text, arguments: [Text], folder: Text, environment: [Text: Text]) -> Result<U8> {

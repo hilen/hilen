@@ -22,6 +22,7 @@ database_rejection(body: Text, both: Bool, reason: Text) -> Result {
 test database_rejects_unsafe_queries {
     for call in [
         `conn.run(input, [])?`
+        `conn.run(input)?`
         `conn.query("SELECT " + input, [])?`
         `conn.query_async("SELECT {input}", []).join?`
         `conn.mapped<Fruit>(input, [])?`

@@ -13,11 +13,11 @@ test script_process_folder_environment_and_large_output {
         original = current_folder()?
         before = env("HOME").value_or("")
         settings = ["HOME": "new home" "PATH": "."]
-        child = capture_with("local-tool", ["-c" "printf '%s' \"$HOME\"; pwd >&2; exit 9"], "child", settings)?
+        child = capture("local-tool", ["-c" "printf '%s' \"$HOME\"; pwd >&2; exit 9"], "child", settings)?
         print(child.output)
         print(child.errors.trim == resolve_path("child")?)
         print(child.code)
-        print(run_with("/bin/sh", ["-c" "printf '%s' \"$HOME\"; exit 6"], "child", settings)?)
+        print(run("/bin/sh", ["-c" "printf '%s' \"$HOME\"; exit 6"], "child", settings)?)
         print(current_folder()? == original)
         print(env("HOME").value_or("") == before)
         large = capture("sh", ["-c" "head -c 200000 /dev/zero >&2; head -c 180000 /dev/zero"])?
@@ -42,7 +42,7 @@ test script_process_arguments_status_and_streams {
         print(child.errors)
         print(child.code)
         print(run("sh", ["-c" "exit 5"])?)
-        print(capture("missing-hilen-program-abc", []))
+        print(capture("missing-hilen-program-abc"))
     }
     `, "")
     expect(output.starts_with(`a b; *

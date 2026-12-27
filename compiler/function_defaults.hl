@@ -1,0 +1,127 @@
+required_parameters(tree: SyntaxTree, params: [I64]) -> I64 {
+    for i = 0..params.count {
+        node = tree.nodes[params[i]]
+        if node.kind == SyntaxKind.Parameter and node.parts.count > 3 and node.parts[3] >= 0 {
+            return i
+        }
+    }
+    params.count
+}
+
+default_function_name(name: Text, count: I64) -> Text = "hilen_default_{name}_{count}"
+
+Resolver {
+    default_count_error(index: I64, name: Text, required: I64, total: I64, supplied: I64) {
+        needed = if required == total {
+            "{total}"
+        } else {
+            "{required} to {total}"
+        }
+        error_at(index, "wrong number of arguments for `{name}`: {needed} needed, {supplied} given")
+    }
+
+    accepts_arguments(id: I64, count: I64) -> Bool {
+        f = program.functions[id]
+        count == f.params.count or (f.required >= 0 and f.required <= count and count < f.params.count)
+    }
+
+    call_result(id: I64) -> I64 {
+        f = program.functions[id].clone()
+        if f.asynchronous {
+            return shared_type("Future", f.result)
+        }
+        f.result
+    }
+
+    default_call(index: I64, id: I64, count: I64) -> Result<I64> {
+        f = program.functions[id].clone()
+        if f.required < 0 or count >= f.params.count or count < f.required {
+            return Ok(id)
+        }
+        if f.default_calls.contains(count) {
+            return Ok(f.default_calls[count])
+        }
+        name = default_function_name(f.name.clone(), count)
+        unit = program.files[f.site.file].clone()
+        if unit.prebuilt and not specialized_function(program, f) {
+            owner = if f.receiver >= 0 {
+                program.locals[f.receiver].ty
+            } else {
+                f.static_owner
+            }
+            target = if owner < 0 {
+                names.find(1, namespace_symbol(unit.package, unit.tree.space, name))
+            } else {
+                method_id(index, owner, name, f.static_owner >= 0)?
+            }
+            if target < 0 {
+                return Err(error_at(index, "missing default arguments in library `{unit.package}`"))
+            }
+            return Ok(target)
+        }
+
+        params: [I64] = []
+        for i = 0..count {
+            copy = program.locals[f.params[i]].clone()
+            copy.default_node = NO_INDEX
+            params.append(program.locals.count)
+            program.locals.append(copy)
+        }
+        target = program.functions.count
+        helper = f
+        helper.default_target = id
+        helper.required = NO_INDEX
+        helper.default_calls = [:]
+        helper.result = call_result(id)
+        helper.name = name
+        helper.params = params
+        helper.body = NO_INDEX
+        helper.asynchronous = false
+        helper.inferred = false
+        helper.deferred = false
+        helper.literal_result = NO_INDEX
+        if helper.receiver >= 0 {
+            helper.receiver = helper.params[0]
+        }
+        program.functions.append(helper)
+        method_patterns[target] = method_patterns.get(id).value_or(Candidate {})
+        program.functions[id].default_calls[count] = target
+        Ok(target)
+    }
+
+    default_body(id: I64) -> Result<I64> {
+        target = program.functions[id].default_target
+        f = program.functions[target].clone()
+        items: [I64] = []
+        for i = active.count..f.params.count {
+            param = program.locals[f.params[i]].clone()
+            index = param.default_node
+            expr = expected_value(index, param.ty)?
+            require_type(index, param.ty, program.expressions[expr].ty)?
+            slot = program.locals.count
+            param.default_node = NO_INDEX
+            program.locals.append(param)
+            active.append(slot)
+            items.append(program.statements.count)
+            program.statements.append(ProgramStmt { kind: Declare site: site_at(index) local: slot inclusive: false args: [expr] blocks: [] })
+        }
+        args: [I64] = []
+        site = f.site
+        for param in active {
+            args.append(program.expressions.count)
+            program.expressions.append(ProgramExpr { kind: Variable site: site ty: program.locals[param].ty target: param args: [] fields: [] })
+        }
+        call = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: result target: target args: args fields: [] })
+        items.append(program.statements.count)
+        kind = if result == UNIT_TYPE {
+            SyntaxKind.Evaluate
+        } else {
+            SyntaxKind.Leave
+        }
+        program.statements.append(ProgramStmt { kind: kind site: site local: NO_INDEX inclusive: false args: [call] blocks: [] })
+        block = program.blocks.count
+        program.blocks.append(ProgramBlock { statements: items })
+        Ok(block)
+    }
+}

@@ -136,7 +136,7 @@ Resolver {
         head = templates[template].clone()
         for id = 0..program.functions.count {
             item = program.functions[id]
-            if item.template == template and same_types(item.arguments, arguments) and specialization_scopes[id] == extension_package {
+            if item.template == template and item.default_target < 0 and same_types(item.arguments, arguments) and specialization_scopes[id] == extension_package {
                 if item.result < 0 {
                     resolve_function(id)?
                 }
@@ -225,8 +225,9 @@ Resolver {
         node = program.files[head.site.file].tree.nodes[head.site.node].clone()
         params = program.files[head.site.file].tree.nodes[node.parts[2]].parts.clone()
         name = name_at(index)
-        if inputs.count != params.count {
-            return Err(error_at(index, "wrong number of arguments for `{name}`: {params.count} needed, {inputs.count} given"))
+        needed = required_parameters(program.files[head.site.file].tree, params)
+        if inputs.count < needed or inputs.count > params.count {
+            return Err(default_count_error(index, name, needed, params.count, inputs.count))
         }
         if not written.is_empty and written.count != head.parameters.count {
             return Err(error_at(index, type_count_error(name, head.parameters, written.count, true)))
@@ -358,10 +359,8 @@ Resolver {
             require_type(inputs[i], want, got)?
             args.append(arg)
         }
-        output = func.result
-        if func.asynchronous {
-            output = shared_type("Future", output)
-        }
+        target = default_call(index, target, args.count)?
+        output = call_result(target)
         id = program.expressions.count
         program.expressions.append(ProgramExpr { kind: Call site: site ty: output target: target args: args fields: [] })
         Ok(id)

@@ -56,6 +56,7 @@ ProgramType {
 }
 
 ProgramLocal {
+    default_node: I64 = -1
     borrow_node: I64 = -1
     read_only_borrow: Bool = false
     mutable_item: Bool = false
@@ -71,6 +72,9 @@ ProgramLocal {
 }
 
 ProgramFunction {
+    default_target: I64 = -1
+    required: I64 = -1
+    default_calls: [I64: I64] = [:]
     borrow_node: I64 = -1
     borrow_result: Bool = false
     extension_owner: Text = ""
@@ -95,6 +99,7 @@ ProgramFunction {
 }
 
 ProgramExpr {
+    text_default_size: Bool = false
     bound: Bool = false
     tags: [I64] = []
     patterns: [[PatternStep]] = []

@@ -1,0 +1,103 @@
+test function_arguments_default_in_declaration_order {
+    prints(`default_step(calls: [I64], value: I64) -> I64 {
+        calls.append(value)
+        value + 1
+    }
+
+    count(calls: [I64], start: I64 = 10, middle: I64 = default_step(calls, start), end: I64 = default_step(calls, middle)) -> I64 {
+        end
+    }
+
+    Value {
+        center: Bool = false
+        origin: I64
+    }
+
+    Value {
+        center(offset: I64 = 0) -> I64 = origin + offset
+
+        static at(origin: I64 = 20) -> Value = Value { origin: origin }
+    }
+
+    async label(name: Text = "Ada") -> Result<Text> = Ok(name)
+
+    async main {
+        calls: [I64] = []
+        print(count(calls))
+        print(count(calls, 30, 40))
+        print(count(calls, 30, 40, 50))
+        print(calls)
+        value = Value.at()
+        print(value.center())
+        print(value.center(12))
+        print(value.center)
+        print(label().await?)
+    }
+    `, "12\n41\n50\n[10 11 40]\n20\n32\nfalse\nAda\n")
+}
+
+test generic_functions_can_default_trailing_arguments {
+    prints(`pair<T>(first: T, second: T = first.clone()) -> [T] = [first second]
+
+    main {
+        print(pair("echo"))
+        print(pair(3, 5))
+    }
+    `, "[\"echo\" \"echo\"]\n[3 5]\n")
+}
+
+test function_defaults_check_positions_and_types {
+    rejects_with(`take(first: I64 = 0, second: I64) -> I64 = first + second
+    main {}`, "required parameter after a default")
+    rejects_with(`take(first: I64, second: I64 = "wrong") -> I64 = first + second
+    main {}`, "is needed here")
+    rejects_with(`take(first: I64, second: I64 = 0) -> I64 = first + second
+    main { print(take()) }`, "1 to 2 needed, 0 given")
+}
+
+test function_defaults_work_in_binary_packages {
+    runs = project_runs([
+        "fixture/hilen.toml": `[package]
+        name = "fixture"
+        `
+        "fixture/export.hl": "Number\nsum\ngreeting\n"
+        "fixture/values.hl": `Number { value: I64 }
+
+        next(value: I64) -> I64 = value + 2
+
+        sum(left: I64, right: I64 = next(left)) -> I64 = left + right
+
+        async greeting(name: Text = "Ada") -> Result<Text> = Ok(name)
+
+        Number {
+            add(value: I64 = next(self.value)) -> I64 = self.value + value
+
+            shift(offset: I64 = 2) { self.value += offset }
+        }
+        `
+        "app/hilen.toml": `[package]
+        name = "app"
+        [dependencies]
+        fixture = { lib = "../fixture/fixture.hllib" }
+        `
+        "app/main.hl": `import fixture
+
+        async main {
+            first = Number { value: 5 }
+            print(sum(3))
+            print(first.add())
+            print(first.add(1))
+            first.shift()
+            print(first.value)
+            print(greeting().await?)
+        }
+        `
+    ], [["fixture"] ["run" "app"]])?
+    for run in runs {
+        if run.code != 0 {
+            print(run.errors)
+        }
+        expect(run.code == 0)
+    }
+    expect(runs[1].output == "8\n12\n6\n7\nAda\n")
+}

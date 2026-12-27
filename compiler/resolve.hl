@@ -408,6 +408,9 @@ Resolver {
     signature(index: I64, owner: I64) -> Result {
         node = node_at(index)
         name = name_at(index)
+        if name.starts_with("hilen_default_") and not program.files[file].prebuilt {
+            return Err(error_at(index, "function name is reserved for default arguments"))
+        }
         if owner < 0 and program.files[file].package.is_empty {
             if name == "eprint" or name == "expect" {
                 return Err(error_at(index, "`{name}` is built in and cannot be defined"))
@@ -508,6 +511,9 @@ Resolver {
             }
             slot = local(param, ty)
             slot.read_only_borrow = borrow_storage(input)?
+            if part.kind == SyntaxKind.Parameter and part.parts.count > 3 {
+                slot.default_node = part.parts[3]
+            }
             if slot.read_only_borrow {
                 slot.borrow_node = input
             }
@@ -597,6 +603,12 @@ Resolver {
             item.borrow_node = result_node
         }
         item.inferred = output < 0
+        for i = 0..item.params.count {
+            if program.locals[item.params[i]].default_node >= 0 {
+                item.required = i
+                break
+            }
+        }
         item.template = specializing
         item.deferred = (current_record >= 0 or collections_bound.contains(owner)) and specializing < 0 and self_id >= 0 and name != "text" and name != "drop" and name != "clone"
         item.arguments = concrete.clone()

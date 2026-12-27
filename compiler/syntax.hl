@@ -438,6 +438,7 @@ SyntaxParser {
 
     parameters(method: Bool, foreign: Bool) -> Result<I64> {
         items: [I64] = []
+        optional = false
         while peek != LexKind.RightParen {
             start = at
             if foreign and word(at, "take") and kind(at + 1) == LexKind.Ident {
@@ -462,7 +463,17 @@ SyntaxParser {
             } else {
                 Parameter
             }
-            items.append(node(tag, id, [ty start type_start]))
+            fallback = -1
+            if take(Equals) {
+                if foreign or receiver {
+                    return Err("this parameter cannot have a default")
+                }
+                optional = true
+                fallback = expression?
+            } else if optional {
+                return Err("required parameter after a default")
+            }
+            items.append(node(tag, id, [ty start type_start fallback]))
             if not take(Comma) {
                 break
             }

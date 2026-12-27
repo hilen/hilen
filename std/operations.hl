@@ -714,6 +714,12 @@ TextSplit {
 }
 
 Text {
+    replace(pattern: Text, replacement: Text, count: I64 = 9223372036854775807) -> Text { import C }
+
+    index_of(part: Text, start: I64 = 0) -> I64? { import C }
+
+    last_index_of(part: Text, start: I64 = self.size) -> I64? { import C }
+
     is_char_boundary(at: I64) {
         at >= 0 and at <= self.size and (at == self.size or self.byte(at) < 128 or self.byte(at) >= 192)
     }
