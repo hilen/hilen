@@ -153,9 +153,9 @@ test an_and_marks_a_value_that_is_lent {
 test a_function_value_cannot_change_what_it_is_lent {
     reject(`main {
         ys = [[1 2] [3]]
-        print(ys.map(a.pop()))
+        print(ys.map { a.pop() })
     }
-    `, #`main.hl:3:20: `pop` changes an array, and `a` is lent to this function value, which cannot change
+    `, #`main.hl:3:22: `pop` changes an array, and `a` is lent to this function value, which cannot change
     `#)
 }
 
@@ -270,7 +270,7 @@ test element_reads_prevent_changes_before_the_last_use {
     `, #`borrowed by `word``#)
     rejects_with(`main {
         names = ["ann"]
-        word = names.find(a.count > 0)
+        word = names.find { a.count > 0 }
         names.append("john")
         print(word)
     }
@@ -743,7 +743,7 @@ test nothing_is_copied_that_the_code_does_not_write {
             print(shout(word))
         }
         suffix = "?"
-        print(words.map(a + suffix))
+        print(words.map { a + suffix })
         p = Pair { name: "a" tags: words }
         print(count(p))
         print(p.name)
@@ -781,7 +781,7 @@ test element_reads_borrow_through_the_last_use {
         names = ["ann" "john"]
         first = names.first
         last = names.last
-        found = names.find(a.count > 3)
+        found = names.find { a.count > 3 }
         word = names[0]
         print(first)
         print(last)
@@ -793,7 +793,7 @@ test element_reads_borrow_through_the_last_use {
             Some(name) print(name)
             None print("empty")
         }
-        names.find(a.count == 4) {
+        names.find { a.count == 4 } {
             Some(name) print(name)
             None print("empty")
         }
@@ -905,7 +905,7 @@ test element_reads_support_values_with_a_drop_and_no_clone {
 
     main {
         files = [File { name: "one" } File { name: "two" }]
-        files.find(a.name == "two") {
+        files.find { a.name == "two" } {
             Some(file) print(file.name)
             None print("missing")
         }

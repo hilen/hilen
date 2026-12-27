@@ -127,6 +127,7 @@ SyntaxParser {
         matched = false
         while true {
             values: [Text: [I64]] = [:]
+            start = at
             enabled = active and not matched
             while peek == LexKind.LeftBracket and (top or conditional) {
                 if not attributes(values)? {
@@ -183,6 +184,9 @@ SyntaxParser {
                     save_properties(id, values)
                 }
                 if nodes[id].kind == SyntaxKind.Structure or nodes[id].kind == SyntaxKind.Enumeration {
+                    if start < nodes[id].token and not values.keys.is_empty {
+                        properties["{id}:declaration_start"] = [start]
+                    }
                     if not properties.keys.is_empty {
                         check_wire(id)?
                     }

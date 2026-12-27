@@ -110,16 +110,16 @@ test collection_phase_storage {
         words = ["ccc" "a" "aa" "b" "zz" "a"]
         words.reserve(100)
         space = words.capacity
-        words.sort_by_key(a.size)
+        words.sort_by_key { a.size }
         print(words)
-        words.sort_by(a > b)
+        words.sort_by { a > b }
         print(words)
         words.sort()
         words.dedup()
         print(words)
         print(words.splice(1, 4, ["x" "y"]))
         print(words)
-        print(words.drain_filter(a != "y"))
+        print(words.drain_filter { a != "y" })
         print(words)
         print(words.capacity == space)
     }

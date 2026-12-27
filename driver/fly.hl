@@ -68,7 +68,18 @@ fly_app(folder: Text) -> Result<FlyApp> {
     if project.contains("\\") {
         return Err("{path}: app-store.project must be inside the release folder")
     }
-    source = read_manifest(join_path(folder, project.clone()), "")?
+    source_folder = join_path(folder, project.clone())
+    errors: [compiler.BuildError] = []
+    source = if root.contains("workspace") {
+        workspace = read_manifest_report(folder.clone(), "", errors)?
+        workspace.workspace_root = resolve_path(folder)?
+        if not workspace_folders(workspace)?.contains(resolve_path(source_folder)?) {
+            return Err("{path}: app-store.project must name a workspace member")
+        }
+        project_manifest(source_folder, errors)?
+    } else {
+        read_manifest(source_folder, "")?
+    }
     name = values.get("name").value_or(source.display_name.clone())
     bundle_id = values.get("bundle-id").value_or(source.apple.bundle_id.clone())
     if name.trim.is_empty {
@@ -78,10 +89,8 @@ fly_app(folder: Text) -> Result<FlyApp> {
         return Err("{path}: set a valid app-store.bundle-id or apple.bundle-id in the app project")
     }
     for key in ["version" "build"] {
-        for part in values[key].split(".") {
-            if part.is_empty or not part.bytes.all(a >= '0' and a <= '9') {
-                return Err("{path}: app-store.{key} must contain numbers separated by dots")
-            }
+        if not apple_release_number(values[key].clone()) {
+            return Err("{path}: app-store.{key} must contain numbers separated by dots")
         }
     }
     Ok(FlyApp {
@@ -159,7 +168,8 @@ fly_binary(app: FlyApp, folder: Text, work: Text) -> Result {
         }
     }
     result = capture("xcrun", ["vtool" "-show-build" join_path(work, "program")])?
-    if result.code != 0 or not result.output.split("\n").any(a.words.join(" ") == "platform IOS") {
+    ios = result.output.split("\n").any { a.words.join(" ") == "platform IOS" }
+    if result.code != 0 or not ios {
         return Err("hl fly requires an iPhone device executable")
     }
     Ok

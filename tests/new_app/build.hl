@@ -1,0 +1,60 @@
+test new_app_builds_every_workspace_member_and_reads_the_seed_message {
+    check_new_app?
+}
+
+check_new_app -> Result {
+    compiler = resolve_path(env("HILEN_TEST_COMPILER")!)?
+    created = capture("mktemp", ["-d" "/tmp/hilen-new-app.XXXXXXXX"])?
+    if created.code != 0 {
+        return Err(created.errors)
+    }
+    folder = created.output.trim.clone()
+    result = build_new_app(compiler, folder.clone())
+    removed = capture("rm", ["-rf" folder])?
+    if removed.code != 0 {
+        return Err(removed.errors)
+    }
+    result
+}
+
+build_new_app(compiler: Text, folder: Text) -> Result {
+    environment = ["XDG_CACHE_HOME": join_path(folder, "cache")]
+    for words in [["new" "message_app" "--app"] ["build" "message_app"]] {
+        result = capture_with(compiler, words, folder, environment)?
+        if result.code != 0 {
+            return Err(result.output + result.errors)
+        }
+    }
+    project = join_path(folder, "message_app")
+    expect(file_exists(join_path(project, "api/api.hllib")))
+    expect(file_exists(join_path(project, "server/target/server")))
+    expect(file_exists(join_path(project, "app/target/app")))
+    lock = read_file(join_path(project, "hilen.lock"))?
+    for package in ["web/1.4.5" "db/1.2.0" "sqlite/1.1.2" "ui/0.2.2"] {
+        expect(lock.contains(package + " "))
+    }
+    write_file(join_path(project, "server/scaffold_tests.hl"), `import db
+import sqlite
+import web
+import std.file
+
+test reads_the_seed_message {
+    connection = sqlite.open_database(":memory:")?
+    db.migrate_folder(connection, embed_folder("migrations"), "_hl_migrations")?
+    read_message(connection, 1) {
+        Ok(reply) expect(reply.message == "Hello from the server")
+        Err(_) expect(false)
+    }
+    read_message(connection, 2) {
+        Ok(_) expect(false)
+        Err(failure) expect(failure.response.status == 404)
+    }
+}
+`)?
+    result = capture_with(compiler, ["test" "message_app/server"], folder, environment)?
+    if result.code != 0 {
+        return Err(result.output + result.errors)
+    }
+    expect(result.output.contains("ok reads_the_seed_message"))
+    Ok
+}

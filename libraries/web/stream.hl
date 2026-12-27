@@ -6,6 +6,19 @@ Transport {
 }
 
 Transport {
+    descriptor -> I32 = self {
+        Plain(s) s.descriptor
+        Secure(s) s.descriptor
+    }
+
+    try_read_into(data: [U8]) -> Result<tls.TlsRead> = self {
+        Plain(s) s.try_read_into(data)? {
+            Some(count) Ok(Read(count))
+            None Ok(WaitRead)
+        }
+        Secure(s) s.try_read_into(data)
+    }
+
     receive(data: [U8], seconds: F64) -> Result<I64> = self {
         Plain(s) s.read_for(data, seconds)
         Secure(s) s.read_for(data, seconds)

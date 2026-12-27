@@ -44,10 +44,10 @@ ThreadValues {
     // The result stands at 0, the first parameter at 1.
     typed_node(p: TypedProgram, ty: I64, slot: I64) -> I64 = p.locals.count + p.functions.count + p.expressions.count + ty * 32 + min(slot, 31)
 
-    stored_function(p: TypedProgram, ty: I64, target: I64) {
+    stored_function(p: TypedProgram, ty: I64, target: I64, offset: I64) {
         link(p.locals.count + target, typed_node(p, ty, 0))
         params = p.functions[target].params
-        for i = 0..min(params.count, p.types[ty].inputs.count) { link(typed_node(p, ty, i + 1), params[i]) }
+        for i = 0..min(params.count - offset, p.types[ty].inputs.count) { link(typed_node(p, ty, i + 1), params[i + offset]) }
     }
 
     flow(p: TypedProgram, id: I64, to: I64) {
@@ -223,7 +223,7 @@ library_marks(p: TypedProgram, f: ProgramFunction) -> [Text] {
     tree = p.files[f.site.file].tree
     head = tree.nodes[f.site.node]
     marks: [Text] = []
-    if head.kind != SyntaxKind.Function and head.kind != SyntaxKind.StaticMethod {
+    if head.kind != SyntaxKind.Function and head.kind != SyntaxKind.StaticMethod or head.parts[5] < 0 {
         return marks
     }
     part = tree.nodes[head.parts[5]]
@@ -263,7 +263,12 @@ Resolver {
             if expr.kind != SyntaxKind.Lambda or expr.target < 0 {
                 continue
             }
-            flows.stored_function(program, expr.ty, expr.target)
+            offset = if expr.bound {
+                1
+            } else {
+                0
+            }
+            flows.stored_function(program, expr.ty, expr.target, offset)
             for arg in expr.args {
                 if not thread_safe(program.expressions[arg].ty) {
                     weak.append(closures + id)

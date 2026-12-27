@@ -5,7 +5,7 @@ on this machine and prints a link. Open the link in a browser. The terminal
 and the console of the page show what the program prints. The run ends with
 `main` or with Ctrl C. Words after `--` are the arguments of the program.
 
-`hl --target web app` writes the page into `target/web`. The folder holds
+`hl build --target web app` writes the page into `target/web`. The folder holds
 `index.html`, `page.js` and the program as a `.wasm` file. Any web server can
 serve it over https with these headers:
 

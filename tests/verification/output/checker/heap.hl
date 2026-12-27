@@ -36,7 +36,7 @@ Analysis {
             unit.nodes[top[3]].name != "hilen_main" or unit.line(top[4]) != `int main() { hilen_main(); return 0; }` {
             return Err("unsupported heap program")
         }
-        lines = unit.raw(top[3]).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        lines = unit.raw(top[3]).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
         if lines.count != 11 or lines[0] != "static void hilen_main() \{" or lines.last! != "}" {
             return Err("unsupported heap body")
         }
@@ -109,7 +109,7 @@ Analysis {
 Trial {
     verify_shared -> Result {
         source = tools.generate("tests/verification/output/shared.hl")?
-        code = source.lines.filter(not a.starts_with("#line ")).join("\n")
+        code = source.lines.filter { not a.starts_with("#line ") }.join("\n")
         copy = "static HHeap * h_copy_Shared_Counter(HHeap * value)"
         body = between(code, "{copy} \{\n", "\n}")?
         client = between(code, "static void hilen_main() \{\n", "\n}")?

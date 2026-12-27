@@ -65,10 +65,10 @@ test a_constant_is_a_line_of_the_c_and_the_head_of_the_c_has_no_source {
 test a_function_value_with_no_copies_has_no_struct_of_them {
     editor = start_editor!
     c = editor.c_view(`main {
-        half: F64 -> F64 = a / 2
+        half: F64 -> F64 = { a / 2 }
         print(half(5))
         step = 10
-        add: F64 -> F64 = a + step
+        add: F64 -> F64 = { a + step }
         print(add(1))
     }
     `)!.at("text").string
@@ -86,8 +86,8 @@ test a_function_value_is_named_by_its_name_or_its_line {
     c = editor.c_view(`twice(f: F64 -> F64, x: F64) = f(f(x))
 
     main {
-        half: F64 -> F64 = a / 2
-        print(twice(a + 1, 3))
+        half: F64 -> F64 = { a / 2 }
+        print(twice({ a + 1 }, 3))
         print(half(5))
     }
     `)!.at("text").string

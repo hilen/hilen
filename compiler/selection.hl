@@ -180,6 +180,9 @@ Resolver {
             if not candidate.viable {
                 break
             }
+            if actual[i] < 0 {
+                continue
+            }
             pattern = node_at(params.parts[i]).parts[0]
             key = "{i}"
             record = bare_record(pattern)?
@@ -210,18 +213,67 @@ Resolver {
         if not template_choices.contains(initial) {
             return Ok(initial)
         }
-        actual: [I64] = []
-        for i = 0..inputs.count {
-            arg = value(inputs[i])?
-            saved[i] = arg
-            actual.append(program.expressions[arg].ty)
-        }
-        matches: [Candidate] = []
-        ids = template_choices[initial].clone()
-        for id in ids {
-            if not written.is_empty and written.count != templates[id].parameters.count {
+        ids: [I64] = []
+        for id in template_choices[initial] {
+            head = templates[id]
+            if not written.is_empty and written.count != head.parameters.count {
                 continue
             }
+            tree = program.files[head.site.file].tree
+            params = tree.nodes[tree.nodes[head.site.node].parts[2]].parts
+            needed = required_parameters(tree, params)
+            if needed <= inputs.count and inputs.count <= params.count {
+                ids.append(id)
+            }
+        }
+        if ids.count == 1 {
+            return Ok(ids[0])
+        }
+        if ids.is_empty {
+            return Err(error_at(index, "no matching specialization of `{name_at(index)}`"))
+        }
+        actual: [I64] = []
+        for i = 0..inputs.count {
+            callback = true
+            for id in ids {
+                site = templates[id].site
+                tree = program.files[site.file].tree
+                params = tree.nodes[tree.nodes[site.node].parts[2]].parts
+                if tree.nodes[tree.nodes[params[i]].parts[0]].kind != SyntaxKind.FunctionType {
+                    callback = false
+                    break
+                }
+            }
+            if callback {
+                // A callback can need its expected signature before it has a type.
+                actual.append(NO_INDEX)
+            } else {
+                arg = value(inputs[i])?
+                saved[i] = arg
+                actual.append(program.expressions[arg].ty)
+            }
+        }
+        selected = best_template(index, ids, actual)
+        if not actual.contains(NO_INDEX) {
+            return selected
+        }
+        selected {
+            Ok(id) { return Ok(id) }
+            Err(_) {}
+        }
+        for i = 0..inputs.count {
+            if actual[i] < 0 {
+                arg = value(inputs[i])?
+                saved[i] = arg
+                actual[i] = program.expressions[arg].ty
+            }
+        }
+        best_template(index, ids, actual)
+    }
+
+    best_template(index: I64, ids: [I64], actual: [I64]) -> Result<I64> {
+        matches: [Candidate] = []
+        for id in ids {
             candidate = function_candidate(id, actual)?
             if candidate.viable {
                 matches.append(candidate)

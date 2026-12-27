@@ -16,7 +16,7 @@ stdenv.mkDerivation {
   '';
   buildPhase = ''
     export HOME="$TMPDIR"
-    hl ${lib.escapeShellArgs flags} ${lib.escapeShellArg entry} "$TMPDIR/compiled"
+    hl build ${lib.escapeShellArgs flags} ${lib.escapeShellArg entry} "$TMPDIR/compiled"
   '';
   installPhase = ''
     install -Dm755 "$TMPDIR/compiled/program" "$out/bin/$pname"

@@ -11,6 +11,7 @@ SyntaxTree
 parse_source
 parse_document
 parse_configured
+parse_file
 DeclarationKey
 Declarations
 Lookup
@@ -106,6 +107,7 @@ OperatorTree
 operator_tree
 ComparisonRule
 comparison_rule
+BuildError
 NativeDeclaration
 SourceUnit
 SourceSite
@@ -119,6 +121,10 @@ ProgramBlock
 TypedProgram
 check_program
 check_entry
+check_entry_report
+BareClosure
+ClosureScan
+scan_bare_closures
 ProgramOwnership
 GeneratedC
 generate_c
@@ -126,10 +132,15 @@ generate_certified_c
 format_source
 export_tokens
 method_spelling
+classify_parent_methods
 explicit_source
 explicit_code
 ExplicitCode
 check_tests
+AssignmentUse
+assignment_uses
+AssignmentScan
+scan_assignments
 test_name
 generate_project
 generate_build

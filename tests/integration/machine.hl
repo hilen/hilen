@@ -13,3 +13,126 @@ test system_snapshot_and_process_usage {
     }
     `, "true\ntrue\ntrue\ntrue\ntrue\n")
 }
+
+test from_env_reads_a_struct_and_reports_all_errors {
+    trial = attempt(`import std.system
+
+    Config {
+        database_url: Text
+        port: U16 = 8080
+        ready: Bool [rename: "APP_READY_TEST"]
+        disabled: Bool = false
+        workers: U8?
+        label: Text? = Some("default")
+        ratio: F32
+        count: I64
+        missing: Text?
+    }
+
+    main {
+        unset_env("PORT")?
+        unset_env("DISABLED")?
+        unset_env("LABEL")?
+        unset_env("MISSING")?
+        set_env("APP_READY_TEST", "true")?
+        set_env("WORKERS", "5")?
+        set_env("RATIO", "0.5")?
+        set_env("COUNT", "9007199254740993")?
+        config: Config = from_env?
+        print(config)
+        set_env("PORT", "1234")?
+        set_env("DISABLED", "true")?
+        unset_env("WORKERS")?
+        set_env("LABEL", "custom")?
+        print(from_env<Config>()?)
+        unset_env("DATABASE_URL")?
+        unset_env("COUNT")?
+        set_env("PORT", "65536")?
+        set_env("APP_READY_TEST", "yes")?
+        set_env("RATIO", "3.5e38")?
+        from_env<Config>() {
+            Ok(_) print("unexpected success")
+            Err(error) print(error)
+        }
+    }
+    `, ["DATABASE_URL": "" "HILEN_LISTS": "1"], false)!
+    program = successful(trial)
+    expect(program.errors == "lists left: 0\n")
+    expect(program.output == `Config { database_url: "" port: 8080 ready: true disabled: false workers: Some(5) label: Some("default") ratio: 0.5 count: 9007199254740993 missing: None }
+    Config { database_url: "" port: 1234 ready: true disabled: true workers: None label: Some("custom") ratio: 0.5 count: 9007199254740993 missing: None }
+    DATABASE_URL is missing
+    PORT must be U16
+    APP_READY_TEST must be true or false
+    RATIO must be F32
+    COUNT is missing
+    `)
+}
+
+test from_env_refuses_unsupported_types {
+    rejects_with(`import std.system
+    main {
+        print(from_env<I64>())
+    }
+    `, "from_env needs a struct")
+    rejects_with(`import std.system
+    Config {
+        ports: [I64] = []
+    }
+    main {
+        print(from_env<Config>())
+    }
+    `, "from_env cannot read")
+}
+
+test from_env_distinguishes_empty_defaults_from_missing_values {
+    prints(`import std.system
+
+    Config {
+        title: Text = ""
+        endpoint: Text
+        note: Text?
+    }
+
+    main {
+        unset_env("TITLE")?
+        unset_env("ENDPOINT")?
+        unset_env("NOTE")?
+        from_env<Config>() {
+            Ok(_) print("unexpected success")
+            Err(error) print(error)
+        }
+        set_env("ENDPOINT", "")?
+        print(from_env<Config>()?)
+    }
+    `, `ENDPOINT is missing
+    Config { title: "" endpoint: "" note: None }
+    `)
+}
+
+test from_env_evaluates_a_default_only_when_its_variable_is_missing {
+    prints(`import std.system
+
+    Config {
+        port: U16 = default_port
+    }
+
+    default_port -> U16 {
+        print("read the default")
+        8080
+    }
+
+    main {
+        set_env("PORT", "1234")?
+        present: Result<Config> = from_env
+        print(present?)
+        set_env("PORT", "bad")?
+        print(from_env<Config>().is_err)
+        unset_env("PORT")?
+        print(from_env<Config>()?)
+    }
+    `, `Config { port: 1234 }
+    true
+    read the default
+    Config { port: 8080 }
+    `)
+}

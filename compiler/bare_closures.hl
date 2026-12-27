@@ -1,0 +1,129 @@
+BareClosure {
+    path: Text
+    unit: I64
+    point: LexPoint
+    stop: I64
+    open: I64 = -1
+    separator: I64 = -1
+    close: I64 = -1
+    comma: I64 = -1
+    multiline: Bool = false
+    grouped: Bool = false
+    protect: Bool = false
+    keep_parens: Bool = false
+}
+
+Resolver {
+    record_bare_closure(index: I64) -> Result {
+        if program.files[file].prebuilt {
+            return Ok
+        }
+        source = program.files[file]
+        tree = source.tree
+        node = tree.nodes[index]
+        if node.first < 0 or node.kind == SyntaxKind.Block or node.kind == SyntaxKind.Lambda {
+            return Ok
+        }
+        mode = program.diagnostics.load
+        if not mode.bare {
+            if mode.allow_bare {
+                return Ok
+            }
+            return Err(error_at(index, "write the closure in braces, like `\{ a + 1 }`"))
+        }
+        guard = program.diagnostics.try_lock!
+        state = guard.load
+        key = "{file}:{index}"
+        if state.closures.contains(key) {
+            return Ok
+        }
+        first_token = tree.tokens[node.first]
+        last = tree.tokens[node.last]
+        found = BareClosure { path: source.path.clone() unit: file point: first_token.start stop: last.end }
+        for call in tree.nodes {
+            if call.kind == SyntaxKind.ArrayValue and node.first > 0 and tree.tokens[node.first - 1].kind != LexKind.Comma {
+                for item = 1..call.parts.count {
+                    if call.parts[item] == index {
+                        previous = tree.nodes[call.parts[item - 1]].kind
+                        found.protect = previous == SyntaxKind.Variable or previous == SyntaxKind.Member or
+                            previous == SyntaxKind.Call or previous == SyntaxKind.MethodCall
+                    }
+                }
+            }
+            if call.kind != SyntaxKind.Call and call.kind != SyntaxKind.MethodCall {
+                continue
+            }
+            slot = if call.kind == SyntaxKind.Call {
+                1
+            } else {
+                2
+            }
+            args = tree.nodes[call.parts[slot]]
+            if not args.trailing or args.parts.is_empty or args.parts[args.parts.count - 1] != index {
+                continue
+            }
+            opening = tree.tokens[args.paren]
+            close = tree.tokens[args.end - 1]
+            if node.first <= args.paren or node.last >= args.end - 1 {
+                continue
+            }
+            separator = args.paren
+            if args.parts.count > 1 {
+                previous = tree.nodes[args.parts[args.parts.count - 2]]
+                separator = if previous.last >= 0 {
+                    previous.last + 1
+                } else {
+                    previous.end
+                }
+                if tree.tokens[separator].kind != LexKind.Comma {
+                    continue
+                }
+                found.separator = tree.tokens[separator].start.offset
+            }
+            found.open = opening.start.offset
+            found.close = close.start.offset
+            found.keep_parens = args.paren != call.token + 1 or capital_name(tree.tokens[call.token].value)
+            found.multiline = tree.tokens[separator].last_line != first_token.start.line
+            if tree.tokens[node.last + 1].kind == LexKind.Comma {
+                found.comma = tree.tokens[node.last + 1].start.offset
+            }
+            found.grouped = first_token.kind == LexKind.Ident and
+                (capital_name(first_token.value) or first_token.value == "_" or
+                tree.tokens[node.first + 1].kind == LexKind.Dot and capital_name(tree.tokens[node.first + 2].value))
+            break
+        }
+        state.closures[key] = found
+        guard.store(state)
+        Ok
+    }
+}
+
+capital_name(name: Text) -> Bool = not name.is_empty and name.byte(0) >= 'A' and name.byte(0) <= 'Z'
+
+ClosureScan {
+    closures: [BareClosure]
+    error: Text
+}
+
+scan_errors(recorded: BuildDiagnostics, failure: Text) -> Text {
+    lines: [Text] = []
+    for issue in recorded.errors { lines.append(issue.display) }
+    if not failure.is_empty and lines.is_empty {
+        lines.append(failure)
+    }
+    lines.join("\n")
+}
+
+scan_bare_closures(files: [SourceUnit], testing: Bool) -> ClosureScan {
+    diagnostics = Mutex.new(BuildDiagnostics { bare: true })
+    program = new_program(files, diagnostics.clone())
+    resolver = new_resolver(program, "", testing)
+    failure = resolver.resolve {
+        Ok ""
+        Err(why) why
+    }
+    recorded = diagnostics.load
+    closures: [BareClosure] = []
+    for key in recorded.closures.keys { closures.append(recorded.closures[key].clone()) }
+    ClosureScan { closures: closures error: scan_errors(recorded, failure) }
+}

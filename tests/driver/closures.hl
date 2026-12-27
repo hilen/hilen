@@ -1,0 +1,167 @@
+closure_fixture(rewritten: Bool) -> Text {
+    if rewritten {
+        return `Action { apply: I64 -> I64 = { a + 1 } }
+next(f: I64 -> I64 = { a + 2 }) = f(10)
+between(f: I64 -> I64, y: I64) = f(10) + y
+after(x: I64, f: I64 -> I64) = f(x)
+inc I64 = a + 1
+
+main {
+    action = Action { apply: { a + 3 } }
+    advance: I64 -> I64 = { a + 4 } // keep this comment
+    print(between({ a + 5 }, 1))
+    print(after(10) { a + 6 })
+    print([1].map { a + 7 })
+    callbacks: [I64 -> I64] = [inc ({ a + 8 }) { a + 9 }]
+    print(after(10, inc))
+    first = action.apply
+    print(first(10))
+    print(advance(10))
+    print(callbacks.count)
+}
+`
+    }
+    `Action { apply: I64 -> I64 = a + 1 }
+next(f: I64 -> I64 = a + 2) = f(10)
+between(f: I64 -> I64, y: I64) = f(10) + y
+after(x: I64, f: I64 -> I64) = f(x)
+inc I64 = a + 1
+
+main {
+    action = Action { apply: a + 3 }
+    advance: I64 -> I64 = a + 4 // keep this comment
+    print(between(a + 5, 1))
+    print(after(10, a + 6))
+    print([1].map(a + 7))
+    callbacks: [I64 -> I64] = [inc a + 8 a + 9]
+    print(after(10, inc))
+    first = action.apply
+    print(first(10))
+    print(advance(10))
+    print(callbacks.count)
+}
+`
+}
+
+check_closure_rewrite(driver: Driver) -> Result {
+    bare = driver.failure(["c" "sample.hl"])?
+    expect(bare.contains("write the closure in braces"))
+    listed = driver.launch(["closures" "sample.hl"])?
+    expect(listed.code == 1)
+    expect(listed.output.contains("sample.hl:9:27\n"))
+    expect(not listed.output.contains("sample.hl:14:"))
+    expect(listed.output.ends_with("9 bare closures\n"))
+    rewritten = driver.success(["closures" "--rewrite" "."])?
+    expect(rewritten.ends_with("9 bare closures\n"))
+    expect(read_file(driver.path("sample.hl"))? == closure_fixture(true))
+    _ = driver.success(["c" "sample.hl"])?
+    expect(driver.success(["closures" "."])? == "0 bare closures\n")
+    Ok
+}
+
+test closures_lists_and_rewrites_callback_values {
+    driver_case(["sample.hl": closure_fixture(false)], check_closure_rewrite)?
+}
+
+test closures_preserves_comments_and_nested_argument_boundaries {
+    driver_case(["sample.hl": `after(n: I64, f: I64 -> I64) = f(n)
+both(f: I64 -> I64, g: I64 -> I64) = f(1) + g(2)
+accepts(f: I64 -> Bool) = f(10)
+
+main {
+    print(both(a + 1, a + 2))
+    print(after((10), // keep this comment
+        a * 2,))
+    if accepts(a == 10) {
+        print("yes")
+    }
+}
+`], check_closure_boundaries)?
+}
+
+test closures_lists_and_rewrites_thread_and_known_array_callbacks {
+    driver_case(["sample.hl": `Point { x: I64 }
+
+main {
+    job = Thread.spawn(4, a * 2)
+    print(job.join)
+    total = Mutex.new(4)
+    total.update(a + 1)
+    Point.type {
+        Struct(info) print(info.fields.filter(a.index < 0).map(a.name))
+        _ {}
+    }
+}
+`], check_special_callbacks)?
+}
+
+check_special_callbacks(driver: Driver) -> Result {
+    rewritten = driver.success(["closures" "--rewrite" "sample.hl"])?
+    expect(rewritten.ends_with("4 bare closures\n"))
+    _ = driver.success(["c" "sample.hl"])?
+    expect(driver.success(["closures" "."])? == "0 bare closures\n")
+    Ok
+}
+
+check_closure_boundaries(driver: Driver) -> Result {
+    rewritten = driver.success(["closures" "--rewrite" "sample.hl"])?
+    expect(rewritten.ends_with("4 bare closures\n"))
+    code = read_file(driver.path("sample.hl"))?
+    expect(code.contains(`print(both({ a + 1 }) { a + 2 })`))
+    expect(code.contains("print(after((10)) \{  // keep this comment\n        a * 2 })"))
+    expect(code.contains(`if accepts({ a == 10 }) {`))
+    _ = driver.success(["c" "sample.hl"])?
+    expect(driver.success(["closures" "."])? == "0 bare closures\n")
+    Ok
+}
+
+test closures_and_unread_scan_workspace_members {
+    driver_case([
+        "work/hilen.toml": "[workspace]\nmembers = ['app']\n"
+        "work/app/hilen.toml": "[package]\nname = 'app'\n"
+        "work/app/main.hl": `main {
+    unused = 1
+    print([2].map(a * 3))
+}
+`
+    ], check_workspace_scans)?
+}
+
+check_workspace_scans(driver: Driver) -> Result {
+    closures = driver.launch(["closures" "work"])?
+    expect(closures.code == 1 and closures.errors.is_empty)
+    expect(closures.output == "work/app/main.hl:3:19\n1 bare closures\n")
+    unread = driver.launch(["unread" "work"])?
+    expect(unread.code == 1 and unread.errors.is_empty)
+    expect(unread.output == "work/app/main.hl:2:5: unused\n1 unread assignments\n")
+    expect(not file_exists(driver.path("work/hilen.lock")))
+    expect(driver.success(["closures" "--rewrite" "work"])?.ends_with("1 bare closures\n"))
+    expect(driver.success(["closures" "work"])? == "0 bare closures\n")
+    expect(not file_exists(driver.path("work/hilen.lock")))
+    code = read_file(driver.path("work/app/main.hl"))?
+    driver.write("work/app/main.hl", code.replace("    unused = 1\n", ""))?
+    expect(driver.success(["run" "work/app"])? == "[6]\n")
+    Ok
+}
+
+test closures_rewrites_struct_literals_without_turning_them_into_matches {
+    driver_case(["sample.hl": `Row { title: Text }
+
+show(rows: [Row]) { print(rows[0].title) }
+
+main {
+    show([1].map(Row { title: "Milk" }))
+    show([1].map(Row {}))
+}
+`], check_struct_literal_closure_rewrite)?
+}
+
+check_struct_literal_closure_rewrite(driver: Driver) -> Result {
+    rewritten = driver.success(["closures" "--rewrite" "sample.hl"])?
+    expect(rewritten.ends_with("2 bare closures\n"))
+    code = read_file(driver.path("sample.hl"))?
+    expect(code.contains(`show([1].map { (Row { title: "Milk" }) })`))
+    expect(code.contains(`show([1].map { (Row {}) })`))
+    _ = driver.success(["c" "sample.hl"])?
+    Ok
+}

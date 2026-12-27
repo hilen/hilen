@@ -1,0 +1,193 @@
+new_command(words: [Text]) -> Result<U8> {
+    if words.count < 2 or words.count > 3 or (words.count == 3 and words[2] != "--app") {
+        return Err("usage: hl new <name> [--app]")
+    }
+    name = words[1].clone()
+    if not project_name(name.clone()) {
+        return Err("invalid package name: {name}")
+    }
+    occupied = file_info(name) {
+        Ok(_) true
+        Err(_) false
+    }
+    if occupied or is_symlink(name) {
+        return Err("{name}: already exists")
+    }
+    make_folder(name)?
+    if words.count == 3 {
+        new_app(name)?
+    } else {
+        write_file(join_path(name, "hilen.toml"), "[package]\nname = \"{name}\"\n")?
+        write_file(join_path(name, "main.hl"), NEW_MAIN)?
+        write_file(join_path(name, "greeting_tests.hl"), NEW_TEST)?
+    }
+    Ok(0)
+}
+
+NEW_MAIN = `import std.terminal
+
+greeting = "Hello from Hilen"
+
+main {
+    print(greeting)
+}
+`
+
+NEW_TEST = `test greeting_has_text {
+    expect(greeting == "Hello from Hilen")
+}
+`
+
+new_app(name: Text) -> Result {
+    workspace = NEW_WORKSPACE.replace("BUNDLE_NAME", name.replace("_", "-"))
+    write_file(join_path(name, "hilen.toml"), workspace)?
+    for folder in ["api" "server/migrations" "app"] {
+        make_folder(join_path(name, folder.clone()))?
+    }
+    write_file(join_path(name, "api/hilen.toml"), NEW_API_MANIFEST)?
+    write_file(join_path(name, "api/messages.hl"), NEW_API)?
+    write_file(join_path(name, "api/export.hl"), "MessagePath\nMessageReply\nREAD_MESSAGE\n")?
+    write_file(join_path(name, "server/hilen.toml"), NEW_SERVER_MANIFEST)?
+    write_file(join_path(name, "server/main.hl"), NEW_SERVER)?
+    write_file(join_path(name, "server/migrations/001_messages.sql"), NEW_MIGRATION)?
+    write_file(join_path(name, "app/hilen.toml"), NEW_APP_MANIFEST.replace("APP_NAME", name))?
+    write_file(join_path(name, "app/main.hl"), NEW_APP.replace("APP_NAME", name))
+}
+
+NEW_WORKSPACE = `[workspace]
+members = ["api", "server", "app"]
+
+[dependencies]
+db = "1.2.0"
+sqlite = "1.1.2"
+ui = "0.2.2"
+web = "1.4.5"
+
+[apple]
+bundle-id = "org.example.BUNDLE_NAME"
+macos-version = "0.1.0"
+
+[app-store]
+project = "app"
+version = "0.1.0"
+build = "1"
+`
+
+NEW_API_MANIFEST = `[package]
+name = "api"
+
+[dependencies]
+web = { workspace = true }
+`
+
+NEW_API = `import web { Empty Endpoint Method }
+
+MessagePath { id: I64 }
+MessageReply { message: Text }
+
+READ_MESSAGE = Endpoint<Empty, MessageReply, MessagePath> {
+    method: Method.Get
+    path: "/api/messages/:id"
+}
+`
+
+NEW_SERVER_MANIFEST = `[package]
+name = "server"
+
+[dependencies]
+api = { path = "../api" }
+db = { workspace = true }
+sqlite = { workspace = true }
+web = { workspace = true }
+`
+
+NEW_SERVER = `import api
+import db
+import sqlite
+import web { Failure PublicRouter }
+import std { file net system }
+
+Config {
+    port: I64 = 8080
+    database_path: Text = "messages.db"
+}
+
+read_message(connection: db.Database, id: I64) -> Result<MessageReply, Failure> {
+    row = connection.first<MessageReply>("SELECT message FROM messages WHERE id = $1", [db.bind(id)])?
+    row.ok_or(Failure.Public(404 "message not found"))
+}
+
+async main {
+    config = from_env<Config>()?
+    connection = sqlite.open_database(config.database_path)?
+    db.migrate_folder(connection, embed_folder("migrations"), "_hl_migrations")?
+
+    router = PublicRouter {}
+    router.on_empty(READ_MESSAGE) { read_message(connection, a.id) }?
+    listener = tcp_listen("127.0.0.1", config.port)?
+    web.serve_router(listener, router).await?
+}
+`
+
+NEW_MIGRATION = `CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    message TEXT NOT NULL
+);
+INSERT INTO messages (id, message) VALUES (1, 'Hello from the server');
+`
+
+NEW_APP_MANIFEST = `[package]
+name = "app"
+display-name = "APP_NAME"
+
+[dependencies]
+api = { path = "../api" }
+ui = { workspace = true }
+web = { workspace = true }
+`
+
+NEW_APP = `import api
+import ui
+import web
+import std.system
+
+Config { port: I64 = 8080 }
+
+MessageScreen: View {
+    label: Label
+    button: Button
+}
+
+MessageScreen {
+    setup {
+        set_theme_fill(theme_hex(0xf2f2f6, 0x111113))
+        label.set_text("Load a message from the server")
+        label.place.center(300, 44, -30)
+        button.set_text("Load message")
+        button.place.center(160, 44, 30)
+        button.on_tap(load_message)
+    }
+
+    load_message {
+        label.set_text("Loading message")
+        load(read_message(), show_message);
+    }
+
+    show_message(reply: Result<MessageReply>) {
+        reply {
+            Ok(answer) label.set_text(answer.message)
+            Err(reason) label.set_text(reason)
+        }
+    }
+}
+
+async read_message -> Result<MessageReply> {
+    config = from_env<Config>()?
+    client = web.http_at("127.0.0.1", config.port)
+    client.call(READ_MESSAGE, MessagePath { id: 1 }).await
+}
+
+main {
+    ui.run<MessageScreen>("APP_NAME", 420, 260)?
+}
+`

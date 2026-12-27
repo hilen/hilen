@@ -4,7 +4,7 @@ smoke_case(driver: Driver) -> Result {
         return Err("unexpected output: {output}")
     }
     driver.write("app/main.hl", `main { print(scores.hidden()) }`)?
-    message = driver.failure(["app"])?
+    message = driver.failure(["build" "app"])?
     if not message.contains("no function `hidden`") {
         return Err(message)
     }
@@ -21,7 +21,7 @@ test smoke_nested_library_and_program {
                 if values.is_empty {
                     return Err("empty")
                 }
-                Ok(values.map(a * a).fold(hidden(), a + b))
+                Ok(values.map { a * a }.fold(hidden()) { a + b })
             }
             `
             "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nscores = \{ path = '../scores' }\n"

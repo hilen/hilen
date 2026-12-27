@@ -1,0 +1,8 @@
+import web { Empty Endpoint Method }
+
+NotePath { id: I64 }
+
+DELETE_NOTE = Endpoint<Empty, Empty, NotePath> {
+    method: Method.Delete
+    path: "/api/notes/:id"
+}

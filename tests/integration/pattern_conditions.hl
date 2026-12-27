@@ -1,0 +1,127 @@
+test pattern_condition_binds_each_case_in_its_own_branch {
+    freed(`Role {
+        Owner
+        Guest(Text)
+    }
+
+    label(role: Role) -> Text {
+        if role is Owner {
+            "owner"
+        } else if role is Guest(name) {
+            name
+        } else {
+            "unknown"
+        }
+    }
+
+    main {
+        opened: I64? = Some(7)
+        if opened is Some(id) {
+            print(id)
+        }
+        result: Result<I64> = Err("closed")
+        if result is Ok(value) {
+            print(value)
+        } else if result is Err(why) {
+            print(why)
+        }
+        role = Role.Guest("guest")
+        print(label(Role.Owner))
+        print(label(role))
+        nested: Role? = Some(Role.Guest("nested"))
+        name = if nested is Some(Guest(person)) {
+            person.clone()
+        } else {
+            "missing"
+        }
+        print(name)
+    }
+    `, `7
+    closed
+    owner
+    guest
+    nested
+    `)
+}
+
+test pattern_condition_rechecks_the_subject_and_leaves_the_loop {
+    freed(`main {
+        names = ["last" "stop" "skip" "first"]
+        while names.pop() is Some(name) {
+            if name == "skip" {
+                continue
+            }
+            if name == "stop" {
+                break
+            }
+            print(name)
+        }
+        while names.pop() is Some(name) {
+            print(name)
+        }
+        print(names.count)
+    }
+    `, `first
+    last
+    0
+    `)
+}
+
+test pattern_condition_borrows_a_read_only_binding {
+    output = copy_report(`main {
+        value: Text? = Some("open")
+        if value is Some(name) {
+            print(name)
+        }
+        while value is Some(name) {
+            print(name)
+            break
+        }
+        print(value!)
+    }
+    `, 0)
+    expect(output.trim == "open\nopen\nopen")
+}
+
+test pattern_condition_refuses_boolean_combinations {
+    for condition in ["value is Some(name) and true" "true and value is Some(name)" "value is Some(name) or false" "false or value is Some(name)" "not value is Some(name)" "not (value is Some(name))" "value is not Some(name)"] {
+        rejects_with("main \{\n    value: Text? = None\n    if {condition} \{}\n}\n", "without `and`, `or` or `not`")
+    }
+    rejects_with(`main {
+        value: Text? = None
+        while value is Some(name) and true {}
+    }
+    `, "without `and`, `or` or `not`")
+}
+
+test pattern_condition_refuses_invalid_subjects_and_bindings {
+    rejects_with(`main {
+        value = 5
+        if value is Some(name) {}
+    }
+    `, "an `is` pattern needs an enum value")
+    rejects_with(`main {
+        value: Text? = None
+        if value is Some {}
+    }
+    `, "`Some` holds 1 value")
+    rejects_with(`main {
+        value: Text? = None
+        if value is Some(name) {} else {
+            print(name)
+        }
+    }
+    `, "unknown name `name`")
+    rejects_with(`main {
+        value: Text? = Some("open")
+        if value is Some(name) {
+            value = None
+            print(name)
+        }
+    }
+    `, "`value` is borrowed by `name`")
+    rejects_with(`main {
+        let is = true
+    }
+    `, "expected a name")
+}

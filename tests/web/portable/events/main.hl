@@ -2,7 +2,7 @@ import std { thread json }
 
 work(input: I64) -> Result<Text> {
     factor = input + 1
-    service.dispatch("worker{input}", [1 2 3], a * factor)
+    service.dispatch("worker{input}", [1 2 3]) { a * factor }
 }
 
 events -> Result {

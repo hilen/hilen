@@ -115,6 +115,7 @@ check_connections -> Result {
             }
         }
     }
+    peer.cancel()
     Ok
 }
 

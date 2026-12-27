@@ -18,7 +18,7 @@ matches(word: Text) -> Bool {
     word.size > 0 and word.byte(0) == 97
 }
 
-has_match(words: [Text]) = words.any(matches(a))
+has_match(words: [Text]) = words.any { matches(a) }
 
 main {
     words = ["one" "two"]

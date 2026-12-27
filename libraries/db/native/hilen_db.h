@@ -27,6 +27,7 @@ typedef struct DbRequest {
     DbCell *params, *cells;
     char **names;
     _Atomic bool cancelled;
+    bool script;
 } DbRequest;
 
 typedef struct DbDriver {
@@ -59,6 +60,7 @@ void hl_retain(DbSession session);
 void hl_release(DbSession session);
 const char *hl_db_error(void);
 DbQuery hl_query(DbSession session, const char *sql, int64_t count);
+DbQuery hl_query_script(DbSession session, const char *sql);
 void hl_query_drop(DbQuery q);
 bool hl_bind(DbQuery q, int32_t type, const uint8_t *bytes, size_t length);
 bool hl_execute(DbQuery q, bool background);

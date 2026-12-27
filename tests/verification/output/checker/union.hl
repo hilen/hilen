@@ -38,7 +38,7 @@ Tools {
 
 Unit {
     unique_decl(kind: Text, name: Text) -> Result<I64> {
-        matches = nodes[root].children.filter(nodes[a].kind == kind and nodes[a].name == name)
+        matches = nodes[root].children.filter { nodes[a].kind == kind and nodes[a].name == name }
         if matches.count != 1 {
             return Err("expected one {kind} for {name}")
         }
@@ -167,7 +167,7 @@ Unit {
             }
         }
         if shape.releases.is_empty {
-            if nodes[root].children.any(nodes[a].name == "drop_{name}") {
+            if nodes[root].children.any({ nodes[a].name == "drop_{name}" }) {
                 return Err("unverified release for {name}")
             }
             return Ok
@@ -182,8 +182,8 @@ Unit {
 
     check_tagged_calls(shape: Variant, paths: [Text: [I64]], tags: [Declaration], function: Text) -> Result {
         name = shape.name.clone()
-        definitions = nodes[root].children.filter(nodes[a].kind == "FunctionDecl" and nodes[a].name == function and
-            not nodes[a].children.is_empty and nodes[nodes[a].children.last!].kind == "CompoundStmt")
+        definitions = nodes[root].children.filter { nodes[a].kind == "FunctionDecl" and nodes[a].name == function and
+            not nodes[a].children.is_empty and nodes[nodes[a].children.last!].kind == "CompoundStmt" }
         if definitions.count != 1 {
             return Err("missing or duplicate {function}")
         }
@@ -294,7 +294,7 @@ Unit {
         if at >= nodes[enumeration].children.count or nodes[nodes[enumeration].children[at]].identity != tag.reference_id {
             return Ok(false)
         }
-        active = shape.fields.filter(shape.tag[a] == tag.reference)
+        active = shape.fields.filter { shape.tag[a] == tag.reference }
         if active.count != payload.children.count or not source.part(outer.begin.offset, outer.end.offset).starts_with("\{.tag = {tag.reference}, .{active[0]} = ") {
             return Ok(false)
         }

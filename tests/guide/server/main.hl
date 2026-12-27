@@ -1,0 +1,24 @@
+import api
+import web { PublicRouter }
+import std { net system }
+
+Config {
+    port: I64 = 8080
+    database_path: Text = "messages.db"
+}
+
+async main {
+    config = from_env<Config>()?
+    connection = open_notes(config.database_path)?
+
+    router = PublicRouter {}
+    message_connection = connection.clone()
+    router.on_empty(READ_MESSAGE) { read_message(message_connection, a.id) }?
+    add_connection = connection.clone()
+    router.on(ADD_NOTE) { add_note(add_connection, a) }?
+    list_connection = connection.clone()
+    router.on_empty(LIST_NOTES) { list_notes(list_connection) }?
+    router.on_empty(DELETE_NOTE) { delete_note(connection, a.id) }?
+    listener = tcp_listen("127.0.0.1", config.port)?
+    web.serve_router(listener, router).await?
+}

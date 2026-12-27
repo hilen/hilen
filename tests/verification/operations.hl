@@ -6,7 +6,7 @@ includes(items: [U8], x: U8) = items.contains(x)
 
 position(items: [U8], x: U8) = items.index_of(x)
 
-above(items: [U8], x: U8) = items.find(a > x)
+above(items: [U8], x: U8) = items.find { a > x }
 
 combined(items: [U8], more: [U8]) = items + more
 

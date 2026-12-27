@@ -15,10 +15,55 @@ Use `utf16_length` for offsets measured in UTF-16 units. The methods
 `is_letter`, `is_digit`, `is_alphanumeric` and `is_whitespace` require
 nonempty text. An empty search pattern leaves `replace` unchanged.
 
+`text.number` parses a number and returns an optional value. It gives
+`F64?` without a type context. Write `port: U16? = text.number` or
+`text.number<U16>()` to choose another number type. Integer types accept
+decimal digits with an optional leading sign. Unsigned types reject a minus
+sign. Invalid text and values outside the integer type's range give `None`.
+Integer parsing is exact through 128 bits. The floating-point forms accept
+decimals, exponents, `inf` and `nan`. A finite value that overflows `F32`
+gives `None`. Trim the text first if it may contain surrounding whitespace.
+
+## Environment
+
+Import `std.system` to use `from_env<Config>()`. It returns
+`Result<Config>`, where `Config` is a struct. A field named
+`database_url` reads `DATABASE_URL`. Add `[rename: "DB_URL"]` to the field
+to use an exact variable name.
+
+Fields can hold `Text`, `Bool`, a number or an optional form of one of
+these types. Text keeps its value as written, including an empty value.
+Booleans accept `true` and `false`. Numbers use `text.number`. A set
+variable takes precedence over the field default, even when its value is
+invalid. An absent variable uses the field default if declared, or `None`
+for an optional field. The error lists all absent required variables and
+invalid values in field order. After validation, if any field needs its
+default, the builder evaluates all declared defaults before applying the
+values read from the environment.
+
 ## Tasks and child processes
 
+Import `std.thread` for `Broadcast<T>`. Declare a value of that type with
+`Broadcast.new`, then call `subscribe` for each reader. Each
+`BroadcastReceiver<T>` has a separate queue. `send(value)` copies the value
+to the subscribers present when the send starts and still subscribed when
+it queues the copies. Each receiver reads its messages in queue order.
+A send with no subscribers succeeds. Messages have no replay for later
+subscribers.
+
+Use `receive.await` in an async function, `receive.join` in an ordinary
+function, or `try_receive` to poll once. A receiver's `receive` can also
+be an arm of `select`. Cloning a receiver shares its queue. Dropping its
+last handle removes the subscription and frees its unread messages.
+`close` wakes every receiver. Existing receivers can drain queued messages
+before receiving `None`. After close, new receivers return `None` and
+`send` returns false. Use the same thread-safe value types as for `Channel<T>`.
+
 Import `std.thread` for `semaphore`. Hold a permit while using the resource.
-Dropping the last copy returns the permit. Task cancellation is cooperative.
+Use `permit.release()` to end that handle's lifetime. The last copy returns
+the permit. Use `guard.unlock()` to release a mutex guard.
+
+Task cancellation is cooperative.
 A false result from `wait_for` means the task timed out or cancellation
 was requested. Only read the result after a successful wait.
 
@@ -30,6 +75,15 @@ last child handle kills and reaps a running child. Set `errors: "stdout"`
 in `ProcessOptions` to send both streams to the same destination.
 
 ## Files and volumes
+
+Use `embed_text("file.txt")` for text or `embed_bytes("file.bin")` for bytes
+read at build time. `embed_folder("migrations")` gives an array of
+`EmbeddedFile` values from `std.file`. Each entry has a filename in
+`name: Text` and the file bytes in `data: [U8]`. The compiler includes
+direct regular files in name order and skips subfolders and symbolic links.
+A folder with no regular files gives an empty array. All three calls take
+a string literal path relative to the source file. A missing path is a
+build error.
 
 Import `std.file` for `open_folder(path)?`. Call `next?` to read one name at
 a time in directory order. `None` means the end of the stream. A read error
@@ -56,7 +110,12 @@ Use `application_data_folder` from `std.file` for persistent app data.
 It creates the folder and honors `HILEN_DATA_DIR`. On iOS it uses
 Application Support and can reopen a legacy folder in Documents.
 
-Import `std.system` to read `system_info` and `build_info`. Two snapshots
+Import `std.system` to read `system_info` and `build_info`. The latter
+includes the bundle id, team id and build number as text. It uses empty
+text for unset fields. See [Workspaces](packages.md#workspaces) for shared
+app settings.
+
+Two system snapshots
 give process usage through `cpu_percent_since`. One fully busy core counts
 as 100 percent. Available memory on macOS includes inactive pages.
 
@@ -101,7 +160,12 @@ for Unicode and named zones. `make text-data` regenerates them from
 [verified inputs](../std/data/inputs.mk).
 
 `std.net` provides `unix_listen` and `unix_connect` for filesystem sockets.
-The listener owner removes the socket path. `std.terminal` provides
-`open_pty` with master and slave descriptors. A detached child started
+The listener owner removes the socket path.
+Use `TcpStream.try_read_into` for a nonblocking byte read. It returns
+`Some(count)` when the read completes and `None` when it would block.
+Use `net_wait` to wait for socket readiness. A count of zero with a
+nonempty buffer means the peer closed its end of the stream.
+`std.terminal` provides `open_pty` with master and slave descriptors.
+A detached child started
 with `std.process` can receive a signal as a group through `signal_group`
 while the child is still active.

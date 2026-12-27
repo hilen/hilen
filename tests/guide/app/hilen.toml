@@ -1,0 +1,8 @@
+[package]
+name = "app"
+display-name = "notes"
+
+[dependencies]
+api = { path = "../api" }
+ui = { workspace = true }
+web = { workspace = true }

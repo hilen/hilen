@@ -10,8 +10,9 @@ Access {
         field.place.frame(0, 0, 300, 48)
     }
 
-    file_dropped(path: Text) {
+    file_dropped(path: Text) -> Bool {
         paths.append(path.clone())
+        true
     }
 }
 

@@ -94,11 +94,11 @@ test heap_option_collections_and_propagation {
     main {
         print(forward(false))
         nodes = [forward(true)!]
-        nodes.find(a.n == 7) {
+        nodes.find { a.n == 7 } {
             Some(node) print(node.n)
             None print("missing")
         }
-        print(nodes.find(a.n == 9))
+        print(nodes.find { a.n == 9 })
         by_name = ["a": Heap.new(Node { n: 8 })]
         print(by_name.get("a")!.n)
         print(by_name.get("b"))
@@ -396,7 +396,7 @@ test a_heap_moves_once {
         second = Heap.new(Node { value: 2 next: first })
         taken: Heap<Node>? = second.next
     }
-    `, #`main.hl:9:33: a `Heap<Node>?` cannot move out of a heap, which keeps its value
+    `, #`main.hl:9:33: `second.next` cannot move out of a heap, which keeps its value. A `.clone()` behind it gives a copy
     `#)
     reject(`Node {
         value: I64
@@ -473,9 +473,9 @@ test a_value_that_holds_a_heap_is_lent_and_never_copied {
 
     main {
         t = Tree { root: Heap.new(Node { value: 1 }) count: 0 }
-        f: I64 -> I64 = a + t.count
+        f: I64 -> I64 = { a + t.count }
     }
-    `, #`main.hl:12:23: a function written in place cannot keep `t`, which holds a heap
+    `, #`main.hl:12:21: a function written in place cannot keep `t`, which holds a heap
     `#)
     freed(`Node {
         value: I64
@@ -522,7 +522,7 @@ test json_writes_and_reads_a_heap_and_refuses_a_weak {
         n = Heap.new(Node { value: 1 up: Weak.empty })
         print(json(n))
     }
-    `, #`main.hl:8:11: json cannot write the field up of Node, a `Weak` has no form in JSON. Give Node a method `json`, for the field `up`, in line 153 of `value` with `T` as `Node`
+    `, #`main.hl:8:11: json cannot write the field up of Node, a `Weak` has no form in JSON. Give Node a method `json`, for the field `up`, in line 155 of `value` with `T` as `Node`
     `#)
     reject(`Node {
         value: I64
@@ -532,7 +532,7 @@ test json_writes_and_reads_a_heap_and_refuses_a_weak {
     main {
         back: Node = from_json("")!
     }
-    `, #`main.hl:7:18: from_json cannot read the field up of Node, a `Weak` has no form in JSON, for the field `up`, in line 385 of `value` with `T` as `Node`
+    `, #`main.hl:7:18: from_json cannot read the field up of Node, a `Weak` has no form in JSON, for the field `up`, in line 387 of `value` with `T` as `Node`
     `#)
 }
 
@@ -837,7 +837,7 @@ test a_function_written_in_place_keeps_a_weak_to_a_heap {
 
     main {
         c = Heap.new(Counter { value: 5 })
-        plus: I64 -> I64 = a + c.value
+        plus: I64 -> I64 = { a + c.value }
         print(plus(1))
         c.value = 10
         print(plus(1))
@@ -851,7 +851,7 @@ test a_function_written_in_place_keeps_a_weak_to_a_heap {
 
     main {
         c = Heap.new(Counter { value: 5 })
-        plus: I64 -> I64 = a + c.value
+        plus: I64 -> I64 = { a + c.value }
         c = Heap.new(Counter { value: 0 })
         print(plus(1))
     }
@@ -930,7 +930,7 @@ test a_part_of_a_heap_cannot_be_read_after_a_change {
     `, #`main.hl:15:5: this can change a `Bag` while `first` is still a part of it, use `.clone()` in line 14
     `#)
     reject(head + `
-        grow: I64 -> I64 = grown(w, a)
+        grow: I64 -> I64 = { grown(w, a) }
         part = h.items.slice(0, 1)
         print(grow(1))
         print(part)
@@ -1021,19 +1021,19 @@ test a_function_cannot_grow_the_heap_array_it_runs_over {
         h = Heap.new(Bag { items: [1 2] count: 0 })
         w = h.weak
     `
-    for call in ["map(grow(w, a))" "filter(grow(w, a) > 0)" "any(grow(w, a) > 5)" "all(grow(w, a) > 5)" "find(grow(w, a) > 5)" "fold(0, a + grow(w, b))" `map(fn(x: I64) -> I64 { return grow(w, x) })`] {
+    for call in [`map({ grow(w, a) })` `filter({ grow(w, a) > 0 })` `any({ grow(w, a) > 5 })` `all({ grow(w, a) > 5 })` `find({ grow(w, a) > 5 })` `fold(0, { a + grow(w, b) })` `map(fn(x: I64) -> I64 { return grow(w, x) })`] {
         name = call.split("(")[0]
         rule = "main.hl:11:19: the function of `{name}` can change the array it runs over, which is a part of a `Bag`. Write `.clone()` in front of `.{name}`\n"
         reject(head + "    print(h.items.{call})\n}\n", rule.clone())
         freed(head + "    print(h.items.clone().{call})\n    print(h.items.count > 2)\n}\n", grown_result(name) + "\ntrue\n")
     }
     reject(head + `
-        print(h.items.find(grow(w, a) > 5)!)
+        print(h.items.find { grow(w, a) > 5 }!)
     }
     `, #`main.hl:12:19: the function of `find` can change the array it runs over, which is a part of a `Bag`. Write `.clone()` in front of `.find`
     `#)
     reject(head + `
-        change: I64 -> I64 = grow(w, a)
+        change: I64 -> I64 = { grow(w, a) }
         print(h.items.map(change))
     }
     `, #`main.hl:13:19: the function of `map` can change the array it runs over, which is a part of a `Bag`. Write `.clone()` in front of `.map`
@@ -1051,9 +1051,9 @@ test a_function_can_change_the_rest_of_a_heap_while_it_runs_over_an_array {
     main {
         h = Heap.new(Bag { items: [1 2 3] count: 0 })
         w = h.weak
-        print(h.items.map(note(w, a)))
+        print(h.items.map { note(w, a) })
         print(h.count)
-        print(h.items.sorted_by(note(w, a) > b))
+        print(h.items.sorted_by { note(w, a) > b })
     }
     `, `[2 4 6]
     6
@@ -1071,7 +1071,7 @@ test a_heap_can_change_after_a_function_ran_over_its_array {
         Ok(n / 2)
     }
 
-    halves(w: Weak<Bag>) -> Result<[I64]> = Ok(w.items.map(half(a)?))
+    halves(w: Weak<Bag>) -> Result<[I64]> = Ok(w.items.map { half(a)? })
 
     main {
         h = Heap.new(Bag { items: [2 4] count: 0 })
@@ -1080,10 +1080,10 @@ test a_heap_can_change_after_a_function_ran_over_its_array {
         h.items.append(3)
         print(halves(w))
         h.items.append(8)
-        print(h.items.map(a + 1))
-        print(h.items.find(a == 4))
-        print(h.items.any(a == 3))
-        print(h.items.fold(0, a + b))
+        print(h.items.map { a + 1 })
+        print(h.items.find { a == 4 })
+        print(h.items.any { a == 3 })
+        print(h.items.fold(0) { a + b })
         h.items.append(1)
         h.count = h.items.count
         print(h.count)
@@ -1106,7 +1106,7 @@ test implicit_heap_calls_in_array_callbacks {
     main {
         h = Heap.new(Bag { items: [1 2] count: 0 })
         w = h.weak
-        print(h.items.map(note(w, a)))
+        print(h.items.map { note(w, a) })
     }
     `
     drop_case = `Watch {
@@ -1115,7 +1115,7 @@ test implicit_heap_calls_in_array_callbacks {
         }
     }
     note(w: Weak<Bag>, n: I64) -> I64 {
-        watch = Watch { bag: w.clone() }
+        _ = Watch { bag: w.clone() }
         n
     }
     `
@@ -1133,7 +1133,7 @@ test implicit_heap_calls_in_array_callbacks {
     `
     for body in [
         drop_case
-        drop_case.replace(`watch = Watch { bag: w.clone() }`, `watches = [Watch { bag: w.clone() }]`)
+        drop_case.replace(`_ = Watch { bag: w.clone() }`, `_ = [Watch { bag: w.clone() }]`)
         text_case
         text_case.replace("print(watch)", `print("{watch}")`)
         text_case.replace("print(watch)", "print([watch])")
@@ -1204,7 +1204,7 @@ test implicit_heap_calls_after_a_callback_returns_its_owner {
         h = Heap.new(Bag { items: [1 2] })
         w = h.weak
         if h.items.count > 0 {
-            watches = h.items.map(make_watch(w, a))
+            watches = h.items.map { make_watch(w, a) }
             print(watches.count)
         }
         print(h.items)

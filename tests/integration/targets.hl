@@ -19,7 +19,7 @@ test named_targets_share_sources_and_keep_separate_builds {
             `app/src/math.hl`: `double I64 = a * 2`
             `app/shared.hl`: `test shared { expect(double(2) == 4) }`
         ], [
-            ProjectStep.Invoke(["--bin" "first" "app"])
+            ProjectStep.Invoke(["build" "--bin" "first" "app"])
             ProjectStep.CheckFile("app/target/first")
             ProjectStep.Invoke(["run" "--bin" "second" "app"])
             ProjectStep.CheckFile("app/target/second")
@@ -109,8 +109,8 @@ test named_targets_reject_invalid_selection {
             `app/src/sub/main.hl`: `main { print("nested") }`
             `file.hl`: `main {}`
         ], [
-            ["app"]
-            ["--bin" "unknown" "app"]
+            ["build" "app"]
+            ["build" "--bin" "unknown" "app"]
             ["run" "--bin" "missing" "app"]
             ["test" "app" "--bin" "bad"]
             ["c" "--bin" "nested" "app"]
@@ -144,7 +144,7 @@ test named_targets_reject_invalid_manifest_entries {
         other = "src/a.hl"`: "duplicate target path"
     ]
     for entry in invalid.keys {
-        runs = project_runs(["app/hilen.toml": base + entry], [["app"]])!
+        runs = project_runs(["app/hilen.toml": base + entry], [["build" "app"]])!
         expect(runs[0].code != 0)
         expect(runs[0].errors.contains(invalid[entry]))
     }

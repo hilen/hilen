@@ -69,13 +69,27 @@ HttpStream {
 
 async serve_async<T>(listener: TcpListener, cert: Text, key: Text, handler: T, limit: I64) -> Result {
     config = tls.load_certificate(cert, key)?
-    serve_routes(listener, Some(config), handler.route(a.clone()), limit, None).await
+    serve_routes(listener, Some(config), { handler.route(a.clone()) }, limit, None).await
 }
 
 WebSocketRoute {
     matches: Request -> Bool
     handle: (Request, WebSocket) -> Result
     limit: I64
+}
+
+ServeOptions {
+    tls: tls.TlsConfig? = None
+    workers: I64 = 1
+    websocket: WebSocketRoute? = None
+}
+
+async serve_router<T>(listener: TcpListener, router: T) -> Result {
+    serve_router(listener, router, ServeOptions {}).await
+}
+
+async serve_router<T>(listener: TcpListener, router: T, options: ServeOptions) -> Result {
+    serve_routes(listener, options.tls, { router.route(a) }, options.workers, options.websocket).await
 }
 
 async serve_routes(listener: TcpListener, config: tls.TlsConfig?, route: Request -> Response, http_limit: I64, websocket: WebSocketRoute?) -> Result {
@@ -117,7 +131,7 @@ WebSocketDispatch {
         slots.try_acquire {
             Some(permit) {
                 socket = begin_websocket(stream, reply)?
-                job = detach run_websocket(route.handle, request, socket, permit)
+                _ = detach run_websocket(route.handle, request, socket, permit)
             }
             None {
                 stream.send_response(problem(503, "WebSocket capacity reached"), false)?

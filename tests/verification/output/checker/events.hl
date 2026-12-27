@@ -789,7 +789,7 @@ Analysis {
             if root != call_id {
                 return Err("unexpected call position")
             }
-            if call.starts_with("h_print_") and call.size > 8 and unit.enums.contains(call.part(8, call.size - 1)) and proof.printers.any(a.function == call) {
+            if call.starts_with("h_print_") and call.size > 8 and unit.enums.contains(call.part(8, call.size - 1)) and proof.printers.any({ a.function == call }) {
                 if not operands.refs.is_empty or operands.calls.count != 1 or operands.indexed {
                     return Err("unexpected enum print effect")
                 }

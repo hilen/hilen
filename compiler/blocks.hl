@@ -1,4 +1,24 @@
+pattern_condition_message -> Text = "an `is` pattern must be the whole condition of an `if` or `while`, without `and`, `or` or `not`"
+
+pattern_logic(kind: LexKind) -> Bool = kind == LexKind.And or kind == LexKind.Or or kind == LexKind.Not
+
 SyntaxParser {
+    branch_condition -> Result<I64> {
+        subject = condition?
+        op = at
+        if not take(Is) {
+            return Ok(subject)
+        }
+        if pattern_logic(kind(nodes[subject].token)) or pattern_logic(peek) {
+            return Err(pattern_condition_message())
+        }
+        head = pattern?
+        if pattern_logic(peek) {
+            return Err(pattern_condition_message())
+        }
+        Ok(node(PatternTest, op, [subject head]))
+    }
+
     pattern -> Result<I64> {
         owner = -1
         if qualified(at) and kind(at + 3) == LexKind.Dot or capital(at) and (kind(at + 1) == LexKind.Dot or kind(at + 1) == LexKind.Less) {
@@ -24,6 +44,9 @@ SyntaxParser {
                 } else {
                     if peek == LexKind.Comma {
                         return Err("the names of a case have no `,` between them")
+                    }
+                    if peek != LexKind.Ident {
+                        return Err("a `{tokens[id].value}` pattern takes names or nested cases, fixed values are unsupported")
                     }
                     binding = name?
                     ty = -1
@@ -75,8 +98,44 @@ SyntaxParser {
         Ok(node(MatchValue, nodes[value].token, parts))
     }
 
+    match_or_trailing_call(value: I64) -> Result<I64> {
+        open = at
+        saved = mode
+        saved_split = split
+        saved_properties = properties.clone()
+        count = nodes.count
+        matching(value) {
+            Ok(result) Ok(result)
+            Err(why) {
+                failed_at = at
+                at = open
+                mode = saved
+                split = saved_split
+                properties = saved_properties
+                while nodes.count > count {
+                    nodes.pop!;
+                }
+                trailing_call(value) {
+                    Ok(result) {
+                        for i = count..nodes.count {
+                            if nodes[i].kind == SyntaxKind.Call and word(nodes[i].token, "_") {
+                                at = failed_at
+                                return Err(why)
+                            }
+                        }
+                        Ok(result)
+                    }
+                    Err(_) {
+                        at = failed_at
+                        Err(why)
+                    }
+                }
+            }
+        }
+    }
+
     branch(start: I64) -> Result<I64> {
-        test_value = condition?
+        test_value = branch_condition?
         yes = block?
         no = -1
         if take(Else) {
@@ -159,7 +218,7 @@ SyntaxParser {
             return Ok(node(Declare, id, [ty value]))
         }
         if take(While) {
-            test_value = condition?
+            test_value = branch_condition?
             body = block?
             return Ok(node(WhileLoop, start, [test_value body]))
         }

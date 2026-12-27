@@ -481,7 +481,7 @@ test literal_fields_keep_evaluation_order_and_infer_delayed_functions {
     }
 
     main {
-        gate = Gate { test: a.count > 2 limit: "pear" }
+        gate = Gate { test: { a.count > 2 } limit: "pear" }
         print(gate.test(gate.limit))
         p = Pair { second: mark("two") first: mark("one") }
         print(p.first)
@@ -771,7 +771,7 @@ test grouped_methods_can_use_constants_closures_and_later_functions {
 
         add I64 {
             step = count
-            plus: I64 -> I64 = a + step
+            plus: I64 -> I64 = fn(input: I64) { input + step }
             plus(a)
         }
     }

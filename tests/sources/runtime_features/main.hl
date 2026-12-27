@@ -7,6 +7,7 @@ async use_slot(pool: Semaphore) -> Result {
     permit = pool.acquire.await?
     sleep(0.01).await
     pool.try_acquire { Some(_) { return Err("double permit") } None {} }
+    permit.release()
     Ok
 }
 

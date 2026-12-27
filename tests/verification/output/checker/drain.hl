@@ -3,7 +3,7 @@ import std.file
 Trial {
     verify_drain -> Result {
         source = tools.generate("tests/verification/output/drain.hl")?
-        code = source.lines.filter(not a.starts_with("#line ")).join("\n")
+        code = source.lines.filter { not a.starts_with("#line ") }.join("\n")
         option = between(code, "typedef struct Option_Text \{", "} Option_Text;")?
         tags = between(read_file("{tools.directory}/std/option.h")?, "typedef enum Option_Case : uint8_t \{", "} Option_Case;")?
         template = read_file("{ROOT}/drain.vf")?.replace("@array@", array_fields(tools.directory)?)

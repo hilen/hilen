@@ -19,7 +19,7 @@ test an_exclamation_gives_what_the_some_or_the_ok_holds {
         print(kept![1].count)
         print(words(1)!.count)
         sizes: [F64] = [2 6]
-        print(sizes.map(half(a)!))
+        print(sizes.map { half(a)! })
         print(QUARTER)
         named = Named { nick: Some("far") }
         print(named.nick!)

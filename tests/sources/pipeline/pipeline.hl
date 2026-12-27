@@ -17,7 +17,7 @@ async accumulate(index: I64, count: Atomic<I64>, sum: Mutex<I64>) -> I64 {
     }
     value = data[255] - 255
     held = sum.lock.await
-    held.update(a + value)
+    held.update { a + value }
     count.add(1)
     value
 }

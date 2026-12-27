@@ -21,6 +21,8 @@ import C <hilen_tls.h> {
     hl_tls_accept(settings: SettingsHandle, fd: I32) -> ClientHandle?
     hl_tls_connect(fd: I32, host: Text, trust: Text) -> ClientHandle?
     hl_tls_read_into(client: ClientHandle, mut data: [U8], seconds: F64) -> I64
+    hl_tls_try_read_into(client: ClientHandle, mut data: [U8]) -> I64
+    hl_tls_descriptor ClientHandle -> I32
     hl_tls_write_bytes(client: ClientHandle, data: [U8], seconds: F64) -> I32
     hl_tls_clone ClientHandle
     hl_tls_close ClientHandle
@@ -36,6 +38,12 @@ TlsConfig {
 
 TlsStream {
     client: ClientHandle
+}
+
+TlsRead {
+    Read(I64)
+    WaitRead
+    WaitWrite
 }
 
 load_certificate(cert: Text, key: Text) -> Result<TlsConfig> {
@@ -83,6 +91,22 @@ TlsStream {
     begin { hl_tls_begin(client) }
 
     read_into(data: [U8]) -> Result<I64> = read_for(data, 10.0)
+
+    descriptor = hl_tls_descriptor(client)
+
+    try_read_into(data: [U8]) -> Result<TlsRead> {
+        count = hl_tls_try_read_into(client, data)
+        if count == -2 {
+            return Ok(WaitRead)
+        }
+        if count == -3 {
+            return Ok(WaitWrite)
+        }
+        if count < 0 {
+            return Err(hl_tls_error)
+        }
+        Ok(Read(count))
+    }
 
     read_for(data: [U8], seconds: F64) -> Result<I64> {
         if seconds <= 0.0 {

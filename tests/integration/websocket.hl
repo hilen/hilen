@@ -1,0 +1,15 @@
+test websocket_next_requires_an_async_function {
+    repo = current_folder!
+    manifest = "[package]\nname = 'invalid_next'\n[dependencies]\nweb = \{ path = '{repo}/libraries/web' }\n"
+    source = `import web
+
+    main {
+        client = http("127.0.0.1")
+        socket = client.websocket("/chat").join?
+        socket.next.await?
+    }
+    `
+    result = project_runs(["hilen.toml": manifest "main.hl": source], [["build" "."]])![0]
+    expect(result.code == 1)
+    expect(result.errors.contains("await needs an async function"))
+}

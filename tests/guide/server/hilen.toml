@@ -1,0 +1,8 @@
+[package]
+name = "server"
+
+[dependencies]
+api = { path = "../api" }
+db = { workspace = true }
+sqlite = { workspace = true }
+web = { workspace = true }

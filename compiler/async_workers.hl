@@ -135,12 +135,18 @@ CEmitter {
                 params.append("{address}work->arg{arg}")
             }
             args = params.join(", ")
-            prefix = if output == UNIT_TYPE {
-                ""
+            if expr.kind == SyntaxKind.Schedule and not expr.fields.is_empty {
+                source += "    int64_t future = {symbol_name(expr.target)}({args});\n"
+                source += "    hilen_task_finish(future, out, false);\n"
+                source += "    hilen_task_drop(future);\n"
             } else {
-                "*({name}*)out = "
+                prefix = if output == UNIT_TYPE {
+                    ""
+                } else {
+                    "*({name}*)out = "
+                }
+                source += "    {prefix}{symbol_name(expr.target)}({args});\n"
             }
-            source += "    {prefix}{symbol_name(expr.target)}({args});\n"
         } else {
             operation = program.token(expr.site).value.clone()
             input_name = "work->arg{expr.args[0]}"

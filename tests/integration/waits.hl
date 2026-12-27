@@ -2,7 +2,7 @@ test blocking_guard_and_immediate_attempt {
     freed(`edit(box: Mutex<Text>) {
         held = box.lock.join
         held.store("hello")
-        held.update(a + "!")
+        held.update { a + "!" }
         print(held.load)
         print(box.try_lock { Some(other) other.load None "busy" })
     }
@@ -25,13 +25,13 @@ test waiting_for_a_lock_yields_the_only_worker {
         held.store(40)
         ready.send(1)
         amount = release.receive.await.value_or(0)
-        held.update(a + amount)
+        held.update { a + amount }
     }
 
     async increment(box: Mutex<I64>, release: Channel<I64>) -> I64 {
         release.send(1)
         held = box.lock.await
-        held.update(a + 1)
+        held.update { a + 1 }
         held.load
     }
 
@@ -64,6 +64,7 @@ test cancellation_releases_a_guard {
         empty: Channel<I64> = Channel.new
         job = spawn hold(box, ready, empty)
         print(ready.receive.join.value_or(0))
+        job.cancel()
     }
 
     main {
@@ -89,7 +90,7 @@ test waiting_is_lazy {
         print(inbox.receive().join.value_or(33))
         box = Mutex.new(5)
         lock = box.lock
-        box.update(a + 2)
+        box.update { a + 2 }
         held = lock.join
         box.drop()
         print(held.load)
@@ -114,6 +115,7 @@ test cancelling_a_waiter_keeps_the_owners_lock {
         ready: Channel<I64> = Channel.new
         job = spawn wait(box, ready)
         print(ready.receive.join.value_or(0))
+        job.cancel()
     }
 
     main {
@@ -144,7 +146,7 @@ test a_question_mark_releases_the_lock {
 
     async main {
         box = Mutex.new(1)
-        result = change(box).await
+        _ = change(box).await
         held = box.try_lock!
         print(held.load)
     }

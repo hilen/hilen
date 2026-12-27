@@ -203,7 +203,7 @@ test a_struct_holds_an_array_of_itself {
     main {
         leaf = Tree { value: 1 kids: [] }
         root = Tree { value: 2 kids: [leaf.clone() Tree { value: 3 kids: [leaf.clone()] }] }
-        print(root.kids.map(a.value))
+        print(root.kids.map { a.value })
         print(leaf)
         print(root)
         print([leaf])
@@ -463,18 +463,18 @@ test a_library_gives_and_takes_functions {
 
             adder F64 -> F64 -> F64 {
                 k = a
-                a + k
+                fn(input: F64) { input + k }
             }
 
             maker F64 {
                 k = a
-                g: F64 -> F64 = a * k
+                g: F64 -> F64 = fn(input: F64) { input * k }
                 g
             }
 
             scaled [F64] -> [F64] {
                 k = a.count * 1 + a.count * 2 + a.count * 3 + a.count * 4 + a.count * 5 + a.count * 6 + a.count * 7 + a.count * 8
-                a.map(a * F64(k))
+                a.map { item in item * F64(k) }
             }
             `
             `geo/export.hl`: `apply
@@ -490,9 +490,9 @@ test a_library_gives_and_takes_functions {
             geo = { path = "../geo" }
             `
             `app/main.hl`: `main {
-                print(apply(a + 1, 2))
+                print(apply({ a + 1 }, 2))
                 print(geo.apply(sqrt, 16))
-                print(folded(a * b, 2))
+                print(folded({ a * b }, 2))
                 add = adder(10)
                 print(add(5))
                 m = maker(3)

@@ -1,0 +1,144 @@
+test broadcast_delivers_to_each_receiver {
+    freed(`import std.thread
+
+    main {
+        updates: Broadcast<Text> = Broadcast.new
+        expect(updates.send("before"))
+        first = updates.subscribe()
+        second = updates.subscribe()
+        expect(updates.send("one"))
+        expect(updates.send("two"))
+        updates.close()
+        expect(not updates.send("after"))
+        late = updates.subscribe()
+        expect(late.receive.join == None)
+        for receiver in [first second] {
+            expect(receiver.try_receive! == "one")
+            expect(receiver.receive.join! == "two")
+            expect(receiver.receive.join == None)
+        }
+    }
+    `, "")
+}
+
+test broadcast_drop_releases_only_that_receivers_messages {
+    freed(`Message { releases: Atomic<I64> }
+    Message {
+        drop { releases.add(1) }
+    }
+
+    main {
+        updates: Broadcast<Message> = Broadcast.new
+        first = updates.subscribe()
+        alias = first.clone()
+        second = updates.subscribe()
+        releases = Atomic.new(0)
+        message = Message { releases: releases.clone() }
+        expect(updates.send(message))
+        first.drop()
+        expect(releases.load == 0)
+        alias.drop()
+        expect(releases.load == 1)
+        expect(updates.send(message))
+        expect(releases.load == 1)
+        second.drop()
+        expect(releases.load == 3)
+        expect(updates.send(message))
+        expect(releases.load == 3)
+    }
+    `, "")
+}
+
+test broadcast_receive_selects_with_a_timer_and_wakes_on_close {
+    freed_with_workers(`async read(receiver: BroadcastReceiver<I64>, ready: Channel<I64>) {
+        ready.send(1)
+        select {
+            item = receiver.receive { expect(item == None) }
+            elapsed = sleep(5.0) { expect(not elapsed) }
+        }
+    }
+
+    async main {
+        updates: Broadcast<I64> = Broadcast.new
+        first = updates.subscribe()
+        second = updates.subscribe()
+        select {
+            item = first.receive { expect(item! == -1) }
+            elapsed = sleep(0.0) { expect(elapsed) }
+        }
+        expect(updates.send(42))
+        select {
+            item = first.receive.await { expect(item! == 42) }
+            elapsed = sleep(5.0) { expect(not elapsed) }
+        }
+        expect(second.receive.await! == 42)
+        ready: Channel<I64> = Channel.new
+        one = spawn read(first, ready)
+        two = spawn read(second, ready)
+        ready.receive.await!
+        ready.receive.await!
+        updates.close()
+        one.await
+        two.await
+    }
+    `, "1", "")
+}
+
+test broadcast_senders_on_two_threads {
+    freed(`Sender { updates: Broadcast<I64> start: I64 ready: Channel<I64> go: Channel<I64> }
+
+    send(input: Sender) {
+        expect(input.ready.send(1))
+        input.go.receive.join!
+        for i = 0..100 {
+            expect(input.updates.send(input.start + i))
+        }
+    }
+
+    main {
+        updates: Broadcast<I64> = Broadcast.new
+        first = updates.subscribe()
+        second = updates.subscribe()
+        ready: Channel<I64> = Channel.new
+        go: Channel<I64> = Channel.new
+        one = Thread.spawn(Sender { updates: updates.clone() start: 0 ready: ready.clone() go: go.clone() }, send)
+        two = Thread.spawn(Sender { updates: updates.clone() start: 100 ready: ready.clone() go: go.clone() }, send)
+        ready.receive.join!
+        ready.receive.join!
+        expect(go.send(1))
+        expect(go.send(1))
+        one.join
+        two.join
+        updates.close()
+        seen = Set<I64>()
+        for i = 0..200 {
+            message = first.receive.join!
+            expect(message == second.receive.join!)
+            expect(seen.insert(message))
+        }
+        expect(first.receive.join == None)
+        expect(second.receive.join == None)
+    }
+    `, "")
+}
+
+test broadcast_rejects_unsafe_values_and_receiver_sends {
+    rejects_with(`main {
+        updates: Broadcast<Weak<I64>> = Broadcast.new
+    }
+    `, "cannot be copied between threads")
+    rejects_with(`main {
+        updates: Broadcast<I64> = Broadcast.new
+        receiver = updates.subscribe()
+        receiver.send(42)
+    }
+    `, "unknown broadcast receiver operation send")
+    rejects_with(`async main {
+        updates: Broadcast<I64> = Broadcast.new
+        select {
+            sent = updates.send(42) {}
+            elapsed = sleep(1.0) {}
+        }
+    }
+    `, "select cannot send to a broadcast")
+}

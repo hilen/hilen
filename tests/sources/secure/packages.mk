@@ -6,7 +6,8 @@ publish-secure-packages: crypto postgres package-tls
 	@set -eu; \
 	work=$$(mktemp -d "$(CURDIR)/target/secure-release.XXXXXXXX"); \
 	export HILEN_REGISTRY="$$work/registry" XDG_CACHE_HOME="$$work/cache"; \
-	for lib in crypto tls db; do "$(SECURE_COMPILER)" publish --binary-only libraries/$$lib; done; \
+	for lib in crypto tls; do "$(SECURE_COMPILER)" publish --binary-only libraries/$$lib; done; \
+	"$(SECURE_COMPILER)" publish --binary-only target/release-db; \
 	for lib in jwt otp web; do \
 		mkdir "$$work/$$lib"; cp libraries/$$lib/*.hl "$$work/$$lib/"; \
 		$(package_manifest) libraries/$$lib/hilen.toml > "$$work/$$lib/hilen.toml"; \
@@ -37,17 +38,17 @@ build-secure-packages:
 			echo "$$lib = \"$$version\"" >> "$$dir/hilen.toml"; \
 		done; \
 		if test "$$(uname -s)" = Darwin; then \
-			"$(SECURE_COMPILER)" -I$(abspath tests/sources/crypto) -I$(abspath tests/sources/secure) -Wl,-map,"$$dir/link.map" "$$dir"; \
+			"$(SECURE_COMPILER)" build -I$(abspath tests/sources/crypto) -I$(abspath tests/sources/secure) -Wl,-map,"$$dir/link.map" "$$dir"; \
 			otool -L "$$dir/target/$$app" > "$$dir/imports"; \
 		else \
-			"$(SECURE_COMPILER)" -I$(abspath tests/sources/crypto) -I$(abspath tests/sources/secure) -Wl,-Map,"$$dir/link.map" "$$dir"; \
+			"$(SECURE_COMPILER)" build -I$(abspath tests/sources/crypto) -I$(abspath tests/sources/secure) -Wl,-Map,"$$dir/link.map" "$$dir"; \
 			readelf -d "$$dir/target/$$app" > "$$dir/imports"; \
 		fi; \
 		if grep -E 'lib(crypto|ssl|pq|hilen_crypto|hilen_tls)\.' "$$dir/link.map" "$$dir/imports"; then exit 1; fi; \
 	done; \
 	mv "$$work/registry" "$$work/offline"; \
 	sed 's/vectors passed/offline passed/' tests/sources/crypto/vectors.hl > "$$work/vectors/main.hl"; \
-	"$(SECURE_COMPILER)" "$$work/vectors"; \
+	"$(SECURE_COMPILER)" build "$$work/vectors"; \
 	echo "$$work" > target/secure-apps
 test-secure-postgres:
 	@set -eu; \
@@ -70,7 +71,7 @@ test-secure-postgres:
 	PGSSLROOTCERT="$$work/other.pem" EXPECT_REJECTION='TLS negotiation' "$$probe"; \
 	PGPASSWORD=wrong EXPECT_REJECTION='password authentication failed' "$$probe"; \
 	for workers in 1 2 4 8; do \
-		HILEN_WORKERS=$$workers HILEN_LISTS=1 "$$apps/database/target/database" 2>"$$work/client" || { cat "$$work/client"; tail -20 "$$work/log"; exit 1; }; \
+		HILEN_WORKERS=$$workers HILEN_LISTS=1 "$$apps/database/target/database" "dbname=postgres" 2>"$$work/client" || { cat "$$work/client"; tail -20 "$$work/log"; exit 1; }; \
 		grep -Fx 'lists left: 0' "$$work/client"; \
 		"$$bin/psql" -X -v ON_ERROR_STOP=1 -d postgres -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public' >/dev/null; \
 	done; \

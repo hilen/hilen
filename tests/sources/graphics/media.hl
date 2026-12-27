@@ -80,7 +80,7 @@ controls(screen: window.Window) -> Result {
     session = ui.MediaSession {}
     queue: Channel<ui.MediaCommand> = Channel.new
     sender = queue.clone()
-    session.on_command.append(sender.send(a))
+    session.on_command { sender.send(a) }
     session.set_now_playing(Some(ui.NowPlaying { title: "Colors" artist: "Hilen" album: "" duration: 4 }))
     session.set_playback(true, 1)
     if not ui.hl_media_matches("Colors", 4, 1, true) {

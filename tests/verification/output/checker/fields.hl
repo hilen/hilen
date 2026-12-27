@@ -277,7 +277,7 @@ FieldProof {
 
 Tools {
     field_proof(input: Text) -> Result<FieldProof> {
-        lines = input.lines.filter(not a.starts_with("#line "))
+        lines = input.lines.filter { not a.starts_with("#line ") }
         source = "\n" + lines.join("\n") + "\n"
         fields = FieldProof { program: read_file("{ROOT}/fields.vf")?.replace("@array@", array_fields(directory)?) }
         widths = enum_widths(lines)?
@@ -550,7 +550,7 @@ Analysis {
         ty = param.ty
         arg = param.name
         shape = unit.records[ty]
-        code = unit.raw(id).lines.filter(not a.starts_with("#line "))
+        code = unit.raw(id).lines.filter { not a.starts_with("#line ") }
         if shape.texts.count != 1 or shape.members.keys.count != 1 or code.count != 6 or
             code[0] != "static Text {function}({ty} {arg}) \{" or code.last! != "}" {
             return Err("unsupported field return")
@@ -587,7 +587,7 @@ Analysis {
 
 Analysis {
     variant_list(id: I64, tools: Tools, name: Text) -> Result {
-        if not proof.records.any(a.function == "h_drop_{name}") or not unit.variants[name].helpers.contains("h_drop_{name}") {
+        if not proof.records.any({ a.function == "h_drop_{name}" }) or not unit.variants[name].helpers.contains("h_drop_{name}") {
             return Err("unverified variant release {name}")
         }
         code = read_file("{ROOT}/fields.vf")?.replace("@array@", array_fields(tools.directory)?)

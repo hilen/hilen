@@ -144,7 +144,7 @@ test shared_values {
         print(flag.swap(true))
         print(flag.load)
         box = Mutex.new(4)
-        box.update(a + 3)
+        box.update { a + 3 }
         print(box.load)
     }
     `, `2
@@ -185,7 +185,7 @@ test channel_closes_after_messages {
 test captures_and_nested_results {
     freed(`main {
         suffix = "!"
-        job = Thread.spawn("hello", [a + suffix])
+        job = Thread.spawn("hello") { [a + suffix] }
         print(job.join)
         print(job.join)
     }
@@ -198,7 +198,7 @@ test mutex_and_thread_local_state {
     freed(`fill Mutex<I64> -> Text {
         seed(23)
         for i in 0..500 {
-            a.update(a + 1)
+            a.update { a + 1 }
         }
         "draw {random}"
     }
@@ -213,7 +213,7 @@ test mutex_and_thread_local_state {
         print(right.join == expected)
         print(total.load)
         text = Mutex.new("one")
-        text.update(a + " two")
+        text.update { a + " two" }
         print(text.load)
     }
     `, `true
@@ -267,13 +267,13 @@ test shared_atomics_keep_their_type_and_lifetime {
     main {
         n = make(-3)
         copy = n.clone()
-        job = Thread.spawn(n, a.add(I16(2)))
+        job = Thread.spawn(n) { a.add(I16(2)) }
         print(job.join)
         print(copy.load)
         print(n.compare_exchange(I16(-1), I16(9)))
         print(copy.load)
         flag = Atomic.new(false)
-        worker = Thread.spawn(flag, a.swap(true))
+        worker = Thread.spawn(flag) { a.swap(true) }
         print(worker.join)
         print(flag.load)
     }
@@ -330,7 +330,7 @@ test wide_atomics_keep_the_high_bits {
         print(n.compare_exchange(big + 1, big + 2))
         print(n.load == big + 2)
         s = Atomic.new(I128(-5))
-        job = Thread.spawn(s, a.add(I128(8)))
+        job = Thread.spawn(s) { a.add(I128(8)) }
         print(job.join)
         print(s.load)
     }
@@ -359,7 +359,7 @@ test plain_aggregates_can_be_atomic {
         print(position.swap(Point { x: 5 y: 6 }).y)
         print(position.load.y)
         shared = Atomic.new(p)
-        job = Thread.spawn(shared, a.swap(Point { x: 7 y: 8 }))
+        job = Thread.spawn(shared) { a.swap(Point { x: 7 y: 8 }) }
         print(job.join.x)
         print(shared.load.y)
         signal = Atomic.new(Light.Red)
@@ -546,6 +546,7 @@ test tasks_cancel_a_waiting_child {
     async parent(started: Channel<I64>, empty: Channel<Text>) {
         job = spawn listen(started, empty)
         print(started.receive.await.value_or(0))
+        job.cancel()
     }
 
     async main {
@@ -596,7 +597,7 @@ test rejects_unsafe_values {
     `, `constructor`)
     rejects_with(`main {
         v: Weak<I64> = Weak.empty
-        job = Thread.spawn(1, if v.alive { a } else { 0 })
+        job = Thread.spawn(1) { if v.alive { a } else { 0 } }
     }
     `, `cannot be copied between threads`)
 }
@@ -740,6 +741,7 @@ test tasks_early_exit {
         job = spawn wait(q)
         print(q.receive.await.value_or(0))
         reason = failed.await?
+        job.cancel()
         Ok(reason)
     }
 
@@ -851,7 +853,7 @@ test a_closure_with_a_weak_stays_on_its_thread {
         w = h.weak
         inbox: Channel<I64 -> I64> = Channel.new
         jobs: Channel<Job> = Channel.new
-        read: I64 -> I64 = a + w.value
+        read: I64 -> I64 = { a + w.value }
     `
     refused = "the closure from line 18 holds a `Weak`, so it cannot go to another thread\n"
     reject(head + `
@@ -873,7 +875,8 @@ test a_closure_with_a_weak_stays_on_its_thread {
     `, "main.hl:20:24: {refused}")
     prints(head + `
         k = 3
-        _ = inbox.send(a * k)
+        _ = inbox.send({ a * k })
+        jobs.close()
         print(read(1))
         inbox.receive.join {
             Some(run) {

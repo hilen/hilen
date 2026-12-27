@@ -63,8 +63,8 @@ test each_line_of_the_explicit_code_joins_the_line_it_came_from {
         if source.contains("print(text)") {
             expect(lines[result.starts[7][1]].trim == "print(text)")
         } else {
-            expect(lines[result.starts[32][1]].contains("Some(held: File)"))
-            expect(lines[result.starts[33][1]].contains("None =>"))
+            expect(lines[result.starts[38][1]].contains("Some(held: File)"))
+            expect(lines[result.starts[39][1]].contains("None =>"))
         }
     }
 }

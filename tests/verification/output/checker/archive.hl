@@ -133,7 +133,7 @@ ArchiveProof {
             if line.contains("h_text(") and groups(line, `[^"]*h_text\("[^"\\]*"\)[^"]*`)?.is_empty {
                 return Err("unsupported archive literal")
             }
-            if not line.starts_with("return ") and line.contains(" = h_text(") and not ["HILENST2" "HILENST3" "HILENST4"].any(line.ends_with("h_text(\"{a}\");")) {
+            if not line.starts_with("return ") and line.contains(" = h_text(") and not ["HILENST2" "HILENST3" "HILENST4"].any({ line.ends_with("h_text(\"{a}\");") }) {
                 return Err("unexpected library magic")
             }
             if line.contains(" != h_byte(") {
@@ -260,7 +260,7 @@ ArchiveProof {
 Analysis {
     archive(id: I64, tools: Tools) -> Result {
         node = unit.nodes[id].clone()
-        lines = unit.raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        lines = unit.raw(id).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
         if node.children.count != 2 or lines.count < 30 or not unit.records.contains("LibraryFile_value") or
             not unit.records.contains("ObjectArchive_value") or not unit.records.contains("Requirement_value") {
             return Err("unsupported archive types")
@@ -275,7 +275,7 @@ Analysis {
         request = unit.records["Requirement_value"]
         if file.declaration_order.count != 2 or file.arrays.count != 1 or file.arrays[0] != file.declaration_order[0] or
             file.members[file.declaration_order[1]] != "int64_t" or record.declaration_order.count != 10 or
-            request.declaration_order.map(request.members[a].clone()).join(" ") != "bool Text Text Text" {
+            request.declaration_order.map({ request.members[a].clone() }).join(" ") != "bool Text Text Text" {
             return Err("incorrect archive field layout")
         }
         model = ArchiveProof { receiver: receiver.clone() data: file.arrays[0].clone() cursor: file.declaration_order[1].clone()
@@ -311,9 +311,9 @@ Analysis {
 Analysis {
     archive_save(id: I64, tools: Tools) -> Result {
         node = unit.nodes[id].clone()
-        lines = unit.raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        lines = unit.raw(id).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
         if node.children.count != 3 or lines.count != 53 or not unit.fields.contains("Result_2") or
-            not proof.records.any(a.function == "LibraryFile_value_native_2") {
+            not proof.records.any({ a.function == "LibraryFile_value_native_2" }) {
             return Err("unsupported archive save body")
         }
         owner = unit.nodes[node.children[0]].name.clone()
@@ -385,8 +385,8 @@ Analysis {
 Analysis {
     archive_encode(id: I64, tools: Tools) -> Result {
         node = unit.nodes[id].clone()
-        lines = unit.raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
-        if node.children.count != 2 or lines.count != 106 or not proof.records.any(a.function == "LibraryFile_value_native_2") {
+        lines = unit.raw(id).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
+        if node.children.count != 2 or lines.count != 106 or not proof.records.any({ a.function == "LibraryFile_value_native_2" }) {
             return Err("unsupported archive writer")
         }
         owner = unit.nodes[node.children[0]].name.clone()
@@ -397,7 +397,7 @@ Analysis {
         if lines[0] != "{head} \{" or lines.last! != "}" {
             return Err("unmatched archive writer signature")
         }
-        fields = record.declaration_order.map("{owner}.{a}")
+        fields = record.declaration_order.map { "{owner}.{a}" }
         inputs = ["table({fields[0]}, 2)" "sequence({fields[1]})" "sequence({fields[2]})" "bytes({fields[8]})" "table({fields[9]}, 3)"]
         for i in [0 1 9] {
             inputs.append("{fields[i]}->count |-> ?n{i} &*& 0 <= n{i} &*& n{i} <= INT64_MAX")
@@ -456,7 +456,7 @@ Analysis {
             lines[end] = "return_{role}({list}, {read[2]});\n}"
         }
         sorted = groups(lines[60], `Array \*([[:alnum:]_]+) = h_take_array\(Array_sorted\(([[:alnum:]_]+), (h_less[0-9]+), &\(hilen_type\)\{\.size = sizeof\(Text\), \.clone = (h_sort_copy[0-9]+)\}\)\);`)?
-        if sorted.is_empty or not proof.readers.any(a.function == sorted[3]) or not proof.readers.any(a.function == sorted[4]) {
+        if sorted.is_empty or not proof.readers.any({ a.function == sorted[3] }) or not proof.readers.any({ a.function == sorted[4] }) {
             return Err("unsupported archive sort")
         }
         lines[60] = "Array *{sorted[1]} = ordered_keys({sorted[2]});"

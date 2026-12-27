@@ -66,6 +66,7 @@ SyntaxKind {
     MatchValue
     Arm
     Pattern
+    PatternTest
     Bind
     Borrow
     FunctionHead
@@ -82,12 +83,17 @@ SyntaxKind {
     Intersection
     UnionGroup
     Select
+    SpacedParen
 }
 
 SyntaxNode {
     kind: SyntaxKind
     token: I64
     end: I64
+    first: I64 = -1
+    last: I64 = -1
+    paren: I64 = -1
+    trailing: Bool = false
     parts: [I64]
 }
 
@@ -162,7 +168,30 @@ SyntaxParser {
 
     need(wanted: LexKind) -> Result {
         if not take(wanted) {
-            return Err("unexpected token at {at}")
+            if peek == LexKind.Is and wanted != LexKind.Ident {
+                return Err(pattern_condition_message())
+            }
+            expected = wanted {
+                Ident "a name"
+                Whole "a whole number"
+                LeftParen "`(`"
+                RightParen "`)`"
+                LeftBrace "`\{`"
+                RightBrace "`}`"
+                LeftBracket "`[`"
+                RightBracket "`]`"
+                Colon "`:`"
+                Comma "`,`"
+                Dot "`.`"
+                DotDot "`..`"
+                Arrow "`->`"
+                Equals "`=`"
+                In "`in`"
+                TextMiddle "more text after the interpolation"
+                TextEnd "the end of the interpolated text"
+                _ "{wanted}"
+            }
+            return Err("expected {expected}")
         }
         Ok
     }

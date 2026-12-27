@@ -1,0 +1,21 @@
+[workspace]
+members = ["app", "worker", "utility"]
+
+[dependencies]
+local = { path = "local" }
+base = "1.0.0"
+extra = "1.0.0"
+
+[apple]
+bundle-id = "org.example.workspace"
+macos-version = "1.2.3"
+
+[mobile]
+orientation = "portrait"
+
+[app-store]
+project = "app"
+team = "ABCDE12345"
+version = "4.5.6"
+build = "7"
+icon = "icon.png"

@@ -385,7 +385,7 @@ Tools {
     }
 
     variant_proof(source: Text) -> Result<VariantProof> {
-        lines = source.lines.filter(not a.starts_with("#line "))
+        lines = source.lines.filter { not a.starts_with("#line ") }
         plain = "\n" + lines.join("\n") + "\n"
         result = VariantProof {}
         for i = 0..lines.count {

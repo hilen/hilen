@@ -58,6 +58,10 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
             if ["process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable" "script_path"].contains(key) {
                 needed.insert("system");
             }
+            if key == "from_env" {
+                needed.insert("system")
+                needed.insert("from_env");
+            }
             if key == "VolumeInfo" or key == "mounted_volumes" or key == "system_info" or key == "SystemInfo" or key == "BuildInfo" or key == "build_info" or key == "watch_shutdown" or key == "shutdown_signal" or key == "restore_signals" {
                 needed.insert("system");
             }
@@ -72,6 +76,9 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
             }
             if key == "file_info" or key == "now" or key == "Time" or key == "time" {
                 needed.insert("Time");
+            }
+            if key == "EmbeddedFile" or key == "embed_folder" and node.kind == compiler.SyntaxKind.Call {
+                needed.insert("EmbeddedFile");
             }
         }
         if (node.kind == compiler.SyntaxKind.MethodCall or node.kind == compiler.SyntaxKind.Member) and ["iso8601" "format_time" "local_time" "in_zone" "unix_seconds"].contains(tree.tokens[node.token].value) {
@@ -257,14 +264,31 @@ Project {
             child.exports = ["Child" "ProcessOptions" "start_process"]
             files.append(child)
         }
-        if needed.contains("process_defaults") {
-            files.append(reader_unit("std/system.hl", SYSTEM_SOURCE, ["run" "capture"], [])?)
+        if needed.contains("process_defaults") or needed.contains("from_env") {
+            exports: [Text] = []
+            if needed.contains("process_defaults") {
+                exports.append("run")
+                exports.append("capture")
+            }
+            declarations = exports.clone()
+            if needed.contains("from_env") {
+                exports.append("from_env")
+                declarations.append("from_env")
+                declarations.append("env_field")
+                declarations.append("env_value")
+            }
+            system = reader_unit("std/system.hl", SYSTEM_SOURCE, declarations, [])?
+            system.exports = exports
+            files.append(system)
         }
         if needed.contains("file") {
             stream = source_unit("std/stream.hl", STREAM_SOURCE)?
             stream.package = "std"
             stream.exports = ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info" "FileStream" "open_file" "temp_path" "set_permissions" "glob" "walk_folder" "copy_tree" "remove_tree" "application_data_folder"]
             files.append(stream)
+        }
+        if needed.contains("EmbeddedFile") {
+            files.append(reader_unit("std/file.hl", embed_text("../std/file.hl"), ["EmbeddedFile"], [])?)
         }
         if needed.contains("net") {
             socket = source_unit("std/socket.hl", SOCKET_SOURCE)?

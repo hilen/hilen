@@ -290,7 +290,7 @@ test configured_borrowed_cursor_and_mutation {
                 view = prefix(items)
                 cursor = view.iter
                 expect(cursor.next! == n)
-                items.iter_mut(a * 2)
+                items.iter_mut { a * 2 }
                 for item in items.get_mut(1) {
                     item += 1
                 }

@@ -1,0 +1,148 @@
+workspace_members(reader: TomlReader, index: I64) -> Result<[Text]> {
+    table = reader.nodes[index]
+    if table.kind != "table" and table.kind != "inline" {
+        return Err(reader.problem(table.start, "expected a workspace table"))
+    }
+    for key in table.children.keys.sorted {
+        if key != "members" {
+            return Err(reader.problem(manifest_key(reader, table.children[key]), "unknown workspace key {key}"))
+        }
+    }
+    if not table.children.contains("members") {
+        return Err(reader.problem(table.start, "missing workspace.members"))
+    }
+    list = reader.nodes[table.children["members"]]
+    if list.kind != "array" or list.items.is_empty {
+        return Err(reader.problem(list.start, "expected a nonempty array of workspace members"))
+    }
+    members: [Text] = []
+    for item in list.items {
+        node = reader.nodes[item]
+        path = node.scalar
+        if node.kind != "text" or path.contains("\\") or path.contains(":") or path.contains(letter(0)) {
+            return Err(reader.problem(node.start, "expected a relative workspace member folder"))
+        }
+        for part in path.split("/") {
+            if part.is_empty or part == "." or part == ".." {
+                return Err(reader.problem(node.start, "invalid workspace member folder {path}"))
+            }
+        }
+        if members.contains(path) {
+            return Err(reader.problem(node.start, "duplicate workspace member {path}"))
+        }
+        members.append(path.clone())
+    }
+    Ok(members)
+}
+
+workspace_at(folder: Text, errors: [compiler.BuildError]) -> Result<Manifest?> {
+    path = join_path(folder, "hilen.toml")
+    if not file_exists(path) {
+        return Ok(None)
+    }
+    text = read_file(path)?
+    reader = TomlReader { text: text at: 0 nodes: [] }
+    reader.document {
+        Err(_) {
+            return Ok(None)
+        }
+        Ok {}
+    }
+    if not reader.nodes[0].children.contains("workspace") {
+        return Ok(None)
+    }
+    root = read_manifest_report(folder.clone(), "", errors)?
+    root.workspace_root = resolve_path(folder)?
+    Ok(Some(root))
+}
+
+workspace_folders(root: Manifest) -> Result<[Text]> {
+    folders: [Text] = []
+    for member in root.members {
+        folder = join_path(root.workspace_root, member.clone())
+        if not file_exists(join_path(folder, "hilen.toml")) {
+            return Err("{folder}: workspace member needs hilen.toml")
+        }
+        if resolve_path(folder)? != folder or is_symlink(join_path(folder, "hilen.toml")) {
+            return Err("{folder}: workspace member cannot be a symbolic link")
+        }
+        folders.append(folder)
+    }
+    Ok(folders)
+}
+
+member_workspace(folder: Text, errors: [compiler.BuildError]) -> Result<Manifest?> {
+    member = resolve_path(folder)?
+    parent = parent_folder(member)
+    while parent != member {
+        root = workspace_at(parent.clone(), errors)?
+        if root != None {
+            workspace = root!
+            if workspace_folders(workspace.clone())?.contains(member) {
+                return Ok(Some(workspace))
+            }
+            return Ok(None)
+        }
+        next = parent_folder(parent)
+        if next == parent {
+            break
+        }
+        parent = next
+    }
+    Ok(None)
+}
+
+project_manifest(folder: Text, errors: [compiler.BuildError]) -> Result<Manifest> {
+    data = read_manifest_report(folder.clone(), "", errors)?
+    if not data.members.is_empty {
+        return Err("{folder}: choose a workspace member")
+    }
+    workspace = member_workspace(folder.clone(), errors)?
+    if workspace == None {
+        if not data.inherited.is_empty {
+            return Err("{folder}/hilen.toml: workspace dependency outside a workspace member")
+        }
+        return Ok(data)
+    }
+    root = workspace!
+    data.workspace_root = root.workspace_root.clone()
+    members = workspace_folders(root.clone())?
+    for key in data.paths.keys.sorted {
+        path = join_path(folder, data.paths[key].clone())
+        if data.binaries.contains(key) or not members.contains(resolve_path(path)?) {
+            return Err("{folder}/hilen.toml: declare {key} in the workspace dependencies")
+        }
+    }
+    for key in data.versions.keys.sorted {
+        return Err("{folder}/hilen.toml: declare {key} in the workspace dependencies")
+    }
+    for key in data.inherited {
+        if root.paths.contains(key) {
+            data.paths[key.clone()] = join_path(root.workspace_root, root.paths[key].clone())
+            if root.binaries.contains(key) {
+                data.binaries.insert(key.clone())
+            }
+        } else if root.versions.contains(key) and file_name(key) != data.name {
+            data.versions[key.clone()] = root.versions[key].clone()
+        } else {
+            return Err("{folder}/hilen.toml: {key} is missing from the workspace dependencies or uses its own package")
+        }
+    }
+    if root.has_apple {
+        data.apple = root.apple.clone()
+        if not data.apple.macos_icon.is_empty {
+            data.apple.macos_icon = join_path(root.workspace_root, data.apple.macos_icon)
+        }
+    } else {
+        if not root.apple.bundle_id.is_empty {
+            data.apple.bundle_id = root.apple.bundle_id.clone()
+        }
+        data.apple.team_id = root.apple.team_id.clone()
+        data.apple.ios_version = root.apple.ios_version.clone()
+        data.apple.build_number = root.apple.build_number.clone()
+    }
+    if not root.orientation.is_empty {
+        data.orientation = root.orientation.clone()
+    }
+    Ok(data)
+}

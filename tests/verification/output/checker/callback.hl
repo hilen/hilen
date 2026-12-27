@@ -93,7 +93,7 @@ Unit {
                 }
                 expanded = expanded.replace(original, code)
             }
-            lines = code.lines.filter(not a.starts_with("#line "))
+            lines = code.lines.filter { not a.starts_with("#line ") }
             if lines.count < 3 or not lines[0].ends_with(" \{") or lines.last! != "}" {
                 return Err("unsupported callback body")
             }
@@ -153,7 +153,7 @@ Analysis {
         left = unit.nodes[decl.children[0]].name.clone()
         right = unit.nodes[decl.children[1]].name.clone()
         text = shape.texts[0]
-        number = shape.declaration_order.clone().find(a != text)!
+        number = shape.declaration_order.clone().find { a != text }!
         if shape.members[number] != "int64_t" {
             return Err("unsupported sort field")
         }
@@ -184,7 +184,7 @@ Analysis {
         copy = groups(unit.line(id), `static inline HILEN_CALL void h_sort_copy[0-9]+\(void \*ptr, const hilen_type \*inner\) \{ \*\(([[:alnum:]_]+)\*\)ptr = h_copy_([[:alnum:]_]+)\(\*\(([[:alnum:]_]+)\*\)ptr\); \}`)?
         if not copy.is_empty and copy[1] == copy[2] and copy[1] == copy[3] and unit.records.contains(copy[1]) {
             ty = copy[1]
-            if not proof.copies.any(a.function == "clone_{ty}") {
+            if not proof.copies.any({ a.function == "clone_{ty}" }) {
                 return Err("missing sort copy proof for {ty}")
             }
             template = read_file("{ROOT}/sort-record.vf")?.replace("@type@", ty)

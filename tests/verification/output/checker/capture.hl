@@ -15,7 +15,7 @@ Unit {
 
     capture_source(id: I64, calls: [Text]) -> Result<Text> {
         func = nodes[id]
-        lines = raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        lines = raw(id).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
         parts = nodes[func.children.last!].children
         if lines.count != 40 or parts.count != 24 or lines[0] != "static Result_Text_2 {func.name}() \{" or
             not records.contains("Captured_value") {
@@ -24,7 +24,7 @@ Unit {
         capture = result_fields("Result_Captured_value", "Captured_value")?
         returned = result_fields("Result_Text_2", "Text")?
         row = records["Captured_value"]
-        if row.declaration_order.map(row.members[a].clone()).join(" ") != "uint8_t Text Text" {
+        if row.declaration_order.map({ row.members[a].clone() }).join(" ") != "uint8_t Text Text" {
             return Err("wrong capture record")
         }
         code = row.declaration_order[0]

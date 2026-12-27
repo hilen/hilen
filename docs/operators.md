@@ -1,5 +1,61 @@
 # Operators
 
+## Testing a case in a condition
+
+Use `is` to test an enum case in an `if` or `while` condition.
+Name the values the case holds to use them inside the body.
+The names are local to that body. For a case with [named fields](packages.md#enums-with-named-fields),
+choose which fields to bind by their declared names. Use the case name alone
+for a case without a payload or to leave out all of its named fields.
+An `else if` can test another case.
+
+```hilen
+if opened is Some(id) {
+    print(id)
+} else {
+    print("no open item")
+}
+
+while items.pop() is Some(item) {
+    print(item)
+}
+```
+
+Each condition evaluation reads its subject once. The loop ends when the
+case does not match. An `is` pattern must be the whole condition.
+It cannot be combined with `and`, `or` or `not`.
+`is` is a keyword. The reflection method still takes the form
+`case.is(value)`.
+
+## Hexadecimal whole numbers
+
+Start a hexadecimal literal with `0x`, as in `0xF2F2F6`. Use at least
+one digit. The digits are `0` through `9`, `a` through `f` and
+`A` through `F`. The literal follows the same type rules as a decimal
+whole number.
+
+## Returning an error with `?`
+
+`read()?` gives the value inside `Ok` or returns `Err` from the
+surrounding function. `Result<T>` uses `Text` as its error type.
+When both results have the same error type, `?` returns the error as it is.
+
+When the error types differ, `?` wraps the error if exactly one case of
+the function's error type owns a single value of the passed error type.
+For example, if `read` gives `Result<I64>`, this function returns
+`Err(AppError.Other(message))` on failure.
+
+```hilen
+AppError {
+    Other(Text)
+    SessionEnded
+}
+
+load -> Result<I64, AppError> = Ok(read()?)
+```
+
+If no case fits or more than one case fits, match the result by hand.
+
 ## Changing a value in place
 
 `x += y`, `x -= y`, `x *= y`, `x /= y`, `x %= y` and `x ^= y` give `x` the

@@ -1,0 +1,67 @@
+unread_assignments_case(driver: Driver) -> Result {
+    listed = driver.launch(["unread" "app/main.hl"])?
+    expect(listed.code == 1)
+    expect(listed.errors.is_empty)
+    expect(listed.output.contains("app/main.hl:8:5: count\n"))
+    expect(listed.output.contains("app/main.hl:10:5: id\n"))
+    expect(listed.output.contains("app/main.hl:11:5: resource [custom drop]\n"))
+    expect(listed.output.ends_with("3 unread assignments\n"))
+    folder = driver.launch(["unread" "app"])?
+    expect(folder.code == 1 and folder.output == listed.output and folder.errors.is_empty)
+    clean = driver.launch(["unread" "clean.hl"])?
+    expect(clean.code == 0 and clean.output == "0 unread assignments\n")
+    refused = driver.failure(["c" "app"])?
+    expect(refused.contains("count") and refused.contains("id") and refused.contains("resource"))
+    Ok
+}
+
+test unread_assignments_list_locations_in_legacy_code {
+    driver_case([
+            "app/hilen.toml": "[package]\nname = 'app'\n"
+            "app/main.hl": `Resource { label: Text }
+Resource {
+    drop { print("drop {label}") }
+}
+ignore(parameter: I64) {}
+maybe -> I64? = Some(2)
+main {
+    count = 1
+    count = 2
+    id = maybe() else { return }
+    resource = Resource { label: "later" }
+    kept = 9
+    print(kept)
+    ignore(kept)
+    for counter = 0..1 {}
+    maybe() {
+        Some(payload) {}
+        None {}
+    }
+    _ = Resource { label: "now" }
+    _ = 10
+    print("after")
+}
+`
+            "clean.hl": "main \{\n    used = 1\n    print(used)\n}\n"
+        ], unread_assignments_case)?
+}
+
+check_partial_unread(driver: Driver) -> Result {
+    scan = driver.launch(["unread" "partial.hl"])?
+    expect(scan.code == 1)
+    expect(scan.output == "partial.hl:7:5: unused\n1 unread assignments\n")
+    expect(scan.errors.contains("unknown name"))
+    Ok
+}
+
+test unread_reports_completed_bodies_when_another_body_fails {
+    driver_case(["partial.hl": `broken {
+    incomplete = 1
+    print(missing)
+}
+
+main {
+    unused = 2
+}
+`], check_partial_unread)?
+}

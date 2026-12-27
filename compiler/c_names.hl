@@ -120,7 +120,7 @@ CEmitter {
     collection_method(ty: I64, name: Text) -> I64 {
         for id = 0..program.functions.count {
             f = program.functions[id]
-            if f.receiver < 0 or program.locals[f.receiver].ty != ty or f.name != name {
+            if f.parent_declaration or f.receiver < 0 or program.locals[f.receiver].ty != ty or f.name != name {
                 continue
             }
             if f.params.count == 1 and name == "hash" and f.result == UNSIGNED_TYPE {

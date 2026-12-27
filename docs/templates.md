@@ -23,9 +23,12 @@ types. A package can export its own aliases and constraints.
 
 ## Behavior
 
-A block of method signatures without bodies describes a requirement.
+A block of method signatures under a new type name describes a requirement.
 `Self` names the type being checked. Matching methods and operators count
 automatically, including extension methods visible at the call.
+
+A method signature under the name of an existing struct declares a
+[parent method a child can fill in](ownership.md#parent-methods).
 
 ```hilen
 Addable {
@@ -40,7 +43,9 @@ twice<T: Measure>(x: T) -> Coordinate = x + x
 A requirement can have parameters. For example, `Drawable<Canvas>` can
 require a method that takes a canvas. Requirements inferred from the
 function body check the selected implementation. Only declared constraints
-participate in choosing an implementation.
+participate in choosing an implementation. When the argument count and
+the other arguments pick a template, its signature supplies the expected
+type for a callback.
 
 ## Defaults and inference
 
@@ -61,6 +66,13 @@ main {
 An explicit argument takes priority. A known result type can supply the
 argument next. A default takes priority over inference from remaining
 values. In this example the first point uses `F32` and the second uses `I32`.
+
+A type parameter may be absent from every field or enum case. For
+example, `Endpoint<In, Out> { path: Text }` keeps its input and output types
+without storing values of either type. Write `Endpoint<Ask, Friends>` in
+the literal or give the literal that expected type. A function taking
+`Endpoint<In, Out>` can infer both arguments from the endpoint it receives.
+If a value leaves a type argument unknown, give the value a type.
 
 An awaited call can infer its result from the enclosing return type or
 from a typed local. This also works with `.await?` when the enclosing

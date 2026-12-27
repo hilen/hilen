@@ -26,7 +26,7 @@ case "$1" in
         printf '[package]\nname = "postgres_fixture"\n[dependencies]\ndb = "%s"\npostgres = "%s"\n' \
             "$db" "$postgres" > "$work/hilen.toml"
         docker run --rm -v "$work:/work" -w /work -v "$HILEN_REGISTRY:/registry:ro" \
-            -e HILEN_REGISTRY=/registry "$image" hl .
+            -e HILEN_REGISTRY=/registry "$image" hl build .
         ;;
     *) exit 2 ;;
 esac

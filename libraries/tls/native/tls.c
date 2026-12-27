@@ -333,22 +333,46 @@ int32_t hl_tls_write_bytes(TlsClient client, const uint8_t *data, size_t count, 
     return send_buffer(s, (const char *)data, count, &sent, false) == 1 ? 0 : -1;
 }
 
-int64_t hl_tls_read_into(TlsClient client, uint8_t *data, size_t count, double seconds) {
-    TlsChannel *s = client;
-    if (!count || s->eof) return 0;
+static int tls_read_step(TlsChannel *s, uint8_t *data, size_t count) {
     if (s->held) {
         size_t n = count < s->held ? count : s->held;
         memcpy(data, s->partial, n);
         s->held -= n;
         memmove(s->partial, s->partial + n, s->held);
-        return (int64_t)n;
+        return (int)n;
     }
+    return mbedtls_ssl_read(&s->ssl, data, count);
+}
+
+int64_t hl_tls_read_into(TlsClient client, uint8_t *data, size_t count, double seconds) {
+    TlsChannel *s = client;
+    if (!count || s->eof) return 0;
+    if (s->held) return tls_read_step(s, data, count);
     if (hl_handshake(client, seconds)) return -1;
     for (;;) {
-        int n = mbedtls_ssl_read(&s->ssl, data, count);
+        int n = tls_read_step(s, data, count);
         if (n > 0) return n;
         if (!tls_retry(s, n, true)) return s->eof ? 0 : -1;
     }
+}
+
+int64_t hl_tls_try_read_into(TlsClient client, uint8_t *data, size_t count) {
+    TlsChannel *s = client;
+    if (!count || s->eof) return 0;
+    if (s->broken || !s->ready) {
+        tls_failed("TLS stream is not ready");
+        return -1;
+    }
+    int n = tls_read_step(s, data, count);
+    if (n > 0) return n;
+    if (n == MBEDTLS_ERR_SSL_WANT_READ) return -2;
+    if (n == MBEDTLS_ERR_SSL_WANT_WRITE) return -3;
+    tls_retry(s, n, true);
+    return s->eof ? 0 : -1;
+}
+
+int32_t hl_tls_descriptor(TlsClient client) {
+    return tcp_fd(((TlsChannel *)client)->socket);
 }
 
 static int complete(const unsigned char *data, int size) {

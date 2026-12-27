@@ -383,7 +383,7 @@ Analysis {
         if function.starts_with("h_find_") and function.size > 7 {
             return map_lookup(id, tools)
         }
-        if proof.records.any(a.function == function) {
+        if proof.records.any({ a.function == function }) {
             return field_helper(id)
         }
         if function.starts_with("clone_") or function.starts_with("h_copy_") {
@@ -531,7 +531,7 @@ Analysis {
             sig.inputs = ["numbers"]
             sig.borrow = true
         } else if func.ty == "void (Array *)" or regex.compile(`Result_2 \(Array \*(, int64_t)*\)`)?.matches(func.ty)? {
-            loops = unit.nodes[body].children.filter(unit.nodes[a].kind == "ForStmt")
+            loops = unit.nodes[body].children.filter { unit.nodes[a].kind == "ForStmt" }
             if loops.is_empty or unit.nodes[loops[0]].children.count != 5 {
                 return Err("expected array iteration")
             }
@@ -595,12 +595,12 @@ Analysis {
         params = if args.is_empty {
             "void"
         } else {
-            sig.inputs.map(spelling(a)).join(", ")
+            sig.inputs.map { spelling(a) }.join(", ")
         }
         if func.ty != "{result}{space}({params})" {
             return Err("incorrect function signature")
         }
-        header = "static {result}{space}{function}({args.map(unit.line(a)).join(", ")}) "
+        header = "static {result}{space}{function}({args.map { unit.line(a) }.join(", ")}) "
         control(id, body, header)?
         for param in args {
             scan.leaf(unit, param, "parameter", [])?

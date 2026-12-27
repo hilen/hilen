@@ -17,9 +17,7 @@ Resolver {
             }
             param = program.functions[target].params[0]
             require_type(index, program.locals[param].ty, inner)?
-            if program.functions[target].result < 0 {
-                resolve_function(target)?
-            }
+            require_function(target)?
         } else {
             target = thread_lambda(index, work, inner, args)?
         }
@@ -33,13 +31,31 @@ Resolver {
 
     thread_lambda(index: I64, work: I64, inner: I64, args: [I64]) -> Result<I64> {
         site = site_at(index)
+        callback = node_at(work)
+        binding = "a"
+        block = NO_INDEX
+        if callback.kind == SyntaxKind.Lambda and program.token(site_at(work)).kind == LexKind.LeftBrace {
+            params = node_at(callback.parts[1])
+            if params.parts.count != 1 {
+                return Err(error_at(work, "expected a worker with one input"))
+            }
+            param = node_at(params.parts[0])
+            binding = name_at(params.parts[0])
+            if param.parts[0] >= 0 {
+                written = type_at_node(param.parts[0])?
+                require_type(params.parts[0], inner, written)?
+            }
+            block = callback.parts[3]
+        } else if callback.kind == SyntaxKind.Block {
+            block = work
+        }
         outer = active.clone()
         active = [program.locals.count]
-        program.locals.append(ProgramLocal { name: "a" ty: inner site: site })
+        program.locals.append(ProgramLocal { name: binding.clone() ty: inner site: site })
         node = node_at(index)
         for id in outer {
             slot = program.locals[id].clone()
-            if slot.name == "a" {
+            if slot.name == binding {
                 continue
             }
             used = false
@@ -60,13 +76,36 @@ Resolver {
         program.functions.append(ProgramFunction { name: "worker" params: active.clone() result: -1 body: -2 site: site })
         previous = function_id
         function_id = target
-        expr = value(work)?
+        inline = single_closure_expression(block)
+        if block >= 0 and inline < 0 {
+            prior_result = result
+            prior_loops = loops
+            result = NO_INDEX
+            loops = 0
+            body_id = body(block, true)?
+            program.functions[target].body = body_id
+            program.functions[target].result = if result < 0 {
+                UNIT_TYPE
+            } else {
+                result
+            }
+            result = prior_result
+            loops = prior_loops
+        } else {
+            expression = if inline >= 0 {
+                inline
+            } else {
+                work
+            }
+            expr = value(expression)?
+            program.functions[target].result = program.expressions[expr].ty
+            program.functions[target].body = program.blocks.count
+            program.blocks.append(ProgramBlock { statements: [program.statements.count] })
+            program.statements.append(ProgramStmt { kind: Leave site: site local: -1 inclusive: false args: [expr] blocks: [] })
+        }
         function_id = previous
         active = outer
-        program.functions[target].result = program.expressions[expr].ty
-        program.functions[target].body = program.blocks.count
-        program.blocks.append(ProgramBlock { statements: [program.statements.count] })
-        program.statements.append(ProgramStmt { kind: Leave site: site local: -1 inclusive: false args: [expr] blocks: [] })
+        record_bare_closure(work)?
         Ok(target)
     }
 }

@@ -17,7 +17,7 @@ Unit {
     }
 
     scalar_source(id: I64) -> Result<Text> {
-        code = raw(id).lines.filter(not a.starts_with("#line "))
+        code = raw(id).lines.filter { not a.starts_with("#line ") }
         if code.count < 2 or not code[0].ends_with(" \{") or code.last! != "}" {
             return Err("unsupported scalar body")
         }
@@ -108,7 +108,7 @@ Analysis {
             }
         }
         scan.finish(unit)?
-        proof.loops = unit.nodes.filter(a.kind == "WhileStmt" or a.kind == "ForStmt").count
+        proof.loops = unit.nodes.filter { a.kind == "WhileStmt" or a.kind == "ForStmt" }.count
         proof.coverage = scan.inventory.clone()
         proof.scalars.append(tools.prove_function("hilen_main", "scalar", program)?)
         Ok(proof.clone())
@@ -150,7 +150,7 @@ Tools {
 Analysis {
     byte_fold(id: I64, tools: Tools) -> Result {
         node = unit.nodes[id].clone()
-        lines = unit.raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        lines = unit.raw(id).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
         if node.children.count != 2 or lines.count != 8 or lines[5] != "}" or lines[7] != "}" {
             return Err("unsupported numeric reduction")
         }

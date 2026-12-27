@@ -30,7 +30,7 @@ test lazy_cursor_short_circuit {
     }
     main {
         xs = [1 2 3 4]
-        it = xs.iter.map(twice).filter(a > 2)
+        it = xs.iter.map(twice).filter { a > 2 }
         print("ready")
         print(it.next)
         it.take(1)
@@ -65,7 +65,7 @@ test lazy_cursor_predicates {
         find = xs.iter
         print(find.find_map(odd))
         print(find.next)
-        mid = xs.iter.skip_while(a < 2).take_while(a < 4)
+        mid = xs.iter.skip_while { a < 2 }.take_while { a < 4 }
         print(mid.collect)
         print(mid.next)
     }
@@ -123,7 +123,7 @@ test lazy_cursor_join {
         print(zipped.next.is_none)
         both = xs.iter.chain(xs)
         print(both.collect)
-        groups = xs.iter.chain([3 2 2]).chunk_by(a == b)
+        groups = xs.iter.chain([3 2 2]).chunk_by { a == b }
         print(groups.collect)
     }
     `, `a
@@ -190,7 +190,7 @@ test lazy_cursor_materializes_independent_rows {
         print(rows)
         print(xs)
         data = [[4] [5]]
-        kept = data.iter.filter(a.count > 0)
+        kept = data.iter.filter { a.count > 0 }
         copy = kept.collect
         copy[0].append(6)
         print(copy)
@@ -281,7 +281,7 @@ test lazy_cursor_guards_and_escape {
     }`, "borrow")
     rejects_with(`escape {
         xs = ["a" "b"]
-        it = xs.iter.filter(a.size > 0)
+        it = xs.iter.filter { a.size > 0 }
         it.next
     }
     main {
@@ -317,7 +317,7 @@ test lazy_cursor_consumes_filtered_heap {
     freed(`Item { n: I64 }
     main {
         xs = [Heap.new(Item { n: 1 }) Heap.new(Item { n: 2 })]
-        it = xs.into_iter.filter(a.n > 1)
+        it = xs.into_iter.filter { a.n > 1 }
         print(it.peek!.n)
         item = it.next!
         print(item.take.n)
@@ -333,7 +333,7 @@ test lazy_cursor_callback_capture {
     freed(`main {
         xs = [1 2 3]
         delta = 3
-        it = xs.iter.map(a + delta)
+        it = xs.iter.map { a + delta }
         print(it.collect)
     }
     `, `[4 5 6]
@@ -348,7 +348,7 @@ test lazy_cursor_text_views {
         print(chars.next_back)
         print(chars.next)
         print(chars.next)
-        lengths = text.iter.map(a.size)
+        lengths = text.iter.map { a.size }
         print(lengths.collect)
     }
     `
@@ -364,7 +364,7 @@ test lazy_cursor_text_views {
 test lazy_cursor_four_adapters {
     freed(`main {
         xs = [1 2 3 4]
-        it = xs.iter.map(a * 2).filter(a > 2).skip_while(a < 6).take_while(a < 8)
+        it = xs.iter.map { a * 2 }.filter { a > 2 }.skip_while { a < 6 }.take_while { a < 8 }
         print(it.collect)
     }
     `, `[6]
@@ -384,8 +384,8 @@ test lazy_cursor_rolling_windows {
         print(windows.next)
         values = [5 6 7]
         it = values.iter.map(trace)
-        print(it.any(a == 5))
-        print(it.all(a < 6))
+        print(it.any { a == 5 })
+        print(it.all { a < 6 })
         print(it.next)
     }
     `, `ready
@@ -406,7 +406,7 @@ test lazy_cursor_rolling_windows {
 test lazy_cursor_peek_holds_mapped_result {
     rejects_with(`main {
         xs = [1 2]
-        it = xs.iter.map([a])
+        it = xs.iter.map { [a] }
         view = it.peek!
         item = it.next!
         item.append(3)
@@ -418,7 +418,7 @@ test lazy_cursor_borrowed_heap_callbacks {
     freed(`Item { n: I64 }
     main {
         xs = [Heap.new(Item { n: 1 }) Heap.new(Item { n: 2 })]
-        it = xs.iter.filter(a.n > 1).map(a.n)
+        it = xs.iter.filter { a.n > 1 }.map { a.n }
         print(it.collect)
         print(xs[0].n)
         print(xs[1].n)

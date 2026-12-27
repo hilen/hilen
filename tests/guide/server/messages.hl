@@ -1,0 +1,8 @@
+import api
+import db
+import web { Failure }
+
+read_message(connection: db.Database, id: I64) -> Result<MessageReply, Failure> {
+    row = connection.first<MessageReply>("SELECT message FROM messages WHERE id = $1", [db.bind(id)])?
+    row.ok_or(Failure.Public(404 "message not found"))
+}

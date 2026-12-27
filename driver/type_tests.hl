@@ -25,6 +25,7 @@ main {
     deep = typed.first.second
     whole = total(p)
     print(square(3))
+    print("{turned} {both} {scaled} {part} {back} {deep} {whole}")
 }
 `
 
@@ -56,7 +57,7 @@ main {
 
 INDEX_TEXTS = `main {
     name = "London"
-    label: Text = name
+    label: Text = name.clone()
     line = "{name} has {name.count} letters"
     both = name + line
     parts = line.split(" ")
@@ -64,6 +65,7 @@ INDEX_TEXTS = `main {
     notes = read_file("notes.txt")
     done = write_file("notes.txt", line)
     there = file_exists("notes.txt")
+    print("{label} {both} {parts} {found} {notes} {done} {there}")
 }
 `
 
@@ -153,6 +155,7 @@ test default_type_of_a_field {
     main {
         pair: Pair<Text> = Pair { first: "one" second: "two" }
         answer = pair.second
+        print(answer)
     }
     `, true, [])
     expect(ix.description("0.answer") == "answer: Text")
@@ -166,7 +169,7 @@ test a_test_is_read_like_a_function_that_no_call_reaches {
         home = env("HOME")
         all = read_input
         expect(double(2) == 4)
-        eprint(all)
+        eprint("{all} {line} {home}")
     }
     `, true, [])
     expect(ix.description("1.line") == "line: Text?")
@@ -196,7 +199,7 @@ test a_text_has_its_type_and_a_value_in_braces_its_names {
     expect(ix.description("0.done") == "done: Result")
     expect(ix.description("0.there") == "there: Bool")
     expect(ix.symbol("name}", 0) == "0.name")
-    expect(ix.marked(12).join("|") == `"London"|"{|} has {|} letters"|" "|"notes.txt"|"notes.txt"|"notes.txt"`)
+    expect(ix.marked(12).join("|") == `"London"|"{|} has {|} letters"|" "|"notes.txt"|"notes.txt"|"notes.txt"|"{|} {|} {|} {|} {|} {|} {|}"`)
     expect(ix.description("read_file") == "read_file(path: Text) -> Result<Text>")
     expect(ix.description("rename") == "rename(from: Text, to: Text) -> Result")
 }
@@ -253,6 +256,7 @@ test an_operator_gives_the_type_of_its_method {
         turned = -a
         mixed = -a + a * 2 * (dot + 1)
         print(sum.size)
+        print("{scaled} {left} {turned} {mixed}")
     }
     `, false, [])
     expect(ix.description("6.sum") == "sum: V")
@@ -262,7 +266,7 @@ test an_operator_gives_the_type_of_its_method {
     expect(ix.description("6.turned") == "turned: V")
     expect(ix.description("6.mixed") == "mixed: V")
     expect(ix.symbol("size)", 0) == "V.size")
-    expect(ix.marked(3).join("|") == "size|main|print|size")
+    expect(ix.marked(3).join("|") == "size|main|print|size|print")
 }
 
 test a_bare_call_in_a_method_is_the_function_when_only_its_count_fits {
@@ -312,7 +316,7 @@ test a_written_number_has_the_type_its_function_gives_it {
         print(takes(byte))
         reals = [1 2.5]
         half: F32 = 0.5
-        print(half)
+        print("{half} {reals}")
     }
     `, true, [])
     expect(ix.description("1.total") == "total: F64")
@@ -330,6 +334,7 @@ test a_value_behind_an_exclamation_has_the_type_its_some_or_its_ok_holds {
         whole = half(4)!
         home = env("HOME")!
         letters = env("HOME")!.count
+        print("{whole} {home} {letters}")
     }
     `, true, [])
     expect(ix.description("1.whole") == "whole: F64")
@@ -347,6 +352,7 @@ test cli_fields_expose_their_parsed_types {
         options: Args = cli()?
         target = options.host
         deep = options.recursive
+        print("{target} {deep}")
     }
     `, true, [])
     expect(ix.description("0.target") == "target: Text")

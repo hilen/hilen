@@ -15,6 +15,7 @@ bool pg_write(PgHandle link, const uint8_t *data, size_t count);
 void pg_error(PgHandle link, const char *message);
 void pg_ready(PgHandle link, uint8_t state);
 const char *pg_sql(PgHandle link);
+bool pg_script(PgHandle link);
 int64_t pg_count(PgHandle link);
 int32_t pg_kind(PgHandle link, int64_t index);
 int64_t pg_length(PgHandle link, int64_t index);

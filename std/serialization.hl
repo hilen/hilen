@@ -331,6 +331,12 @@ wire_named_position<R>(reader: R, members: [Text: I64], name: Text) -> I64 {
     members.get(name).value_or(members.get(key).value_or(-1))
 }
 
+WireCaseInput {
+    name: Text = ""
+    payload: I64 = -1
+    members: [Text: I64] = [:]
+}
+
 wire_decode<R, T>(reader: R, index: I64) -> Result<T> = T.type {
     Struct(info) {
         if info.wire_transparent {
@@ -348,34 +354,32 @@ wire_decode<R, T>(reader: R, index: I64) -> Result<T> = T.type {
         if info.wire_custom {
             return T.deserialize(reader.read(index)?)
         }
-        name = ""
-        payload = -1
-        members: [Text: I64] = [:]
+        input = WireCaseInput {}
         if info.wire_tag == "" {
             if reader.is_text(index) {
-                name = reader.read(index)?
+                input.name = reader.read(index)?
             } else {
                 entries = reader.members(index)?
                 if entries.keys.count != 1 {
                     return Err("expected one case of {info.name}")
                 }
-                name = entries.keys[0].clone()
-                payload = entries[name]
+                input.name = entries.keys[0].clone()
+                input.payload = entries[input.name]
             }
         } else {
             entries = reader.members(index)?
             if not entries.contains(info.wire_tag) {
                 return Err("missing tag {info.wire_tag}")
             }
-            name = reader.read(entries[info.wire_tag])?
+            input.name = reader.read(entries[info.wire_tag])?
             if info.wire_flat_payload {
                 entries.remove(info.wire_tag)
-                members = entries
+                input.members = entries
             } else {
-                payload = entries.get(info.wire_content).value_or(-1)
+                input.payload = entries.get(info.wire_content).value_or(-1)
             }
         }
-        selected = wire_variant<T>(name, payload)?
+        selected = wire_variant<T>(input.name, input.payload)?
         for case in info.cases {
             if case.index == selected {
                 draft = case.builder
@@ -383,13 +387,13 @@ wire_decode<R, T>(reader: R, index: I64) -> Result<T> = T.type {
                     return Ok(draft.build!)
                 } else if case.wire_named {
                     if not info.wire_flat_payload {
-                        if payload < 0 {
-                            return Err("missing payload for {name}")
+                        if input.payload < 0 {
+                            return Err("missing payload for {input.name}")
                         }
-                        members = reader.members(payload)?
+                        input.members = reader.members(input.payload)?
                     }
                     for field in case.fields {
-                        child = wire_named_position(reader, members, field.name)
+                        child = wire_named_position(reader, input.members, field.name)
                         if child >= 0 {
                             draft.set(field, reader.read(child)?)
                         } else {
@@ -400,17 +404,17 @@ wire_decode<R, T>(reader: R, index: I64) -> Result<T> = T.type {
                         }
                     }
                 } else if info.wire_flat_payload {
-                    draft.set(case.fields[0], reader.record(members)?)
+                    draft.set(case.fields[0], reader.record(input.members)?)
                 } else {
-                    if payload < 0 {
-                        return Err("missing payload for {name}")
+                    if input.payload < 0 {
+                        return Err("missing payload for {input.name}")
                     }
                     if case.fields.count == 1 {
-                        draft.set(case.fields[0], reader.read(payload)?)
+                        draft.set(case.fields[0], reader.read(input.payload)?)
                     } else {
-                        items = reader.sequence(payload)?
+                        items = reader.sequence(input.payload)?
                         if items.count != case.fields.count {
-                            return Err("wrong payload size for {name}")
+                            return Err("wrong payload size for {input.name}")
                         }
                         for field in case.fields {
                             draft.set(field, reader.read(items[field.index])?)
@@ -420,7 +424,7 @@ wire_decode<R, T>(reader: R, index: I64) -> Result<T> = T.type {
                 return Ok(draft.build!)
             }
         }
-        Err("unknown case {name} of {info.name}")
+        Err("unknown case {input.name} of {info.name}")
     }
     _ refuse("expected a struct or enum")
 }

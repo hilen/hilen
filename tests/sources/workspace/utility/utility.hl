@@ -1,0 +1,7 @@
+import std.system
+
+bundle -> Text = build_info.bundle_id
+
+test workspace_library_reads_shared_identity {
+    expect(bundle() == "org.example.workspace")
+}

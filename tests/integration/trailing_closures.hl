@@ -11,7 +11,7 @@ test trailing_closures_take_arguments_and_capture_outer_values {
             factor = x + offset
             apply(3) { factor * a }
         }.fold(0) { a + b })
-        print([[1 2] [3]].map { a.map { a * 2 } })
+        print([[1 2] [3]].map { row in row.map { a * 2 } })
     }
     `, `12
     -1
@@ -62,6 +62,19 @@ test trailing_closures_check_the_callback_signature {
     rejects_with(`main { print([1 2].filter { a + 1 }) }`, "Bool")
 }
 
+test a_broken_implicit_match_keeps_the_match_diagnostic {
+    reject(`main {
+        value: I64? = 3
+        value {
+            Some(x)
+                print(x)
+            _ {}
+        }
+    }
+    `, #`main.hl:4:9: an arm has its value on the line of its case, like `Some 4` or `Some { .. }`
+    `#)
+}
+
 test trailing_closures_read_known_fields_and_capture_in_predicates {
     freed(`Point { x: I64 y: I64 }
 
@@ -94,4 +107,137 @@ test trailing_closures_infer_template_and_zero_argument_callbacks {
     `, `6
     value 4
     `)
+}
+test braces_are_values_in_calls_records_defaults_and_arrays {
+    freed(`Action { apply: I64 -> I64 = { a + 1 } }
+
+    next(f: I64 -> I64 = { value in value + 2 }) = f(10)
+    between(x: I64, f: I64 -> I64, y: I64) = f(x) + y
+    after(x: I64, f: I64 -> I64) = f(x)
+
+    main {
+        step = 3
+        advance: I64 -> I64 = { a + step }
+        saved = Action { apply: { value in value + 4 } }
+        defaults = Action {}
+        first = saved.apply
+        second = defaults.apply
+        callbacks: [I64 -> I64] = [{ a * 2 } { value in value * 3 }]
+        run_first = callbacks[0]
+        run_second = callbacks[1]
+        print(advance(10))
+        print(first(10))
+        print(second(10))
+        print(next())
+        print(between(10, { a + 5 }, 1))
+        print(after(10) { a + 6 })
+        print(run_first(10))
+        print(run_second(10))
+        values = ["one": 1]
+        if values["one"] == 1 {
+            print([2].map({ a + 1 }))
+        }
+    }
+    `, "13\n14\n11\n12\n16\n16\n20\n30\n[3]\n")
+}
+
+test a_braced_value_checks_its_callback_signature {
+    rejects_with(`main {
+        apply: I64 -> I64 = { x, y in x + y }
+    }`, "wrong parameter count")
+}
+
+test braces_work_for_threads_and_known_array_callbacks {
+    freed(`Point { x: I64 }
+
+    main {
+        job = Thread.spawn(4) { a * 2 }
+        named = Thread.spawn(5) { value: I64 in
+            doubled = value * 2
+            doubled + 1
+        }
+        print(job.join)
+        print(named.join)
+        total = Mutex.new(4)
+        total.update { a + 1 }
+        total.update({ value in
+            doubled = value * 2
+            doubled + 1
+        })
+        print(total.load)
+        print([1 -2].map {
+            if a > 0 {
+                return a
+            } else {
+                return 0
+            }
+        })
+        Point.type {
+            Struct(info) print(info.fields.filter({ a.index < 0 }).map({ a.name }))
+            _ {}
+        }
+    }
+    `, "8\n11\n11\n[1 0]\n[]\n")
+}
+
+test braced_void_callbacks_keep_statement_branches_and_matches {
+    freed(`deliver(action: I64 -> Void) { action(3) }
+    option(n: I64) -> I64? = Some(n + 1)
+
+    main {
+        deliver {
+            if a > 0 {
+                print(a)
+            }
+        }
+        deliver {
+            option(a) {
+                Some(n) print(n)
+                None {}
+            }
+        }
+    }
+    `, "3\n4\n")
+}
+
+test a_trailing_closure_can_start_with_a_struct_literal {
+    freed(embed_text("../sources/struct_literal_closure.hl"), "Milk\n")
+}
+
+test a_struct_literal_can_start_a_closure_in_other_value_positions {
+    freed(`Row { title: Text }
+    Menu { row: I64 -> Row }
+
+    middle(n: I64, make: I64 -> Row, suffix: Text) = make(n).title + suffix
+
+    main {
+        print(middle(2, { Row { title: "Milk {a}" } }, "!"))
+        menu = Menu { row: { Row { title: "Bread {a}" } } }
+        from_menu = menu.row
+        print(from_menu(3).title)
+        make: I64 -> Row = { Row { title: "Tea {a}" } }
+        print(make(4).title)
+    }`, "Milk 2!\nBread 3\nTea 4\n")
+}
+
+test trailing_braces_keep_matches_with_positional_and_named_fields {
+    freed(`Row { title: Text }
+    Entry { Item(title: Text) Empty }
+    entry -> Entry = Entry.Item(title: "Milk")
+
+    main {
+        value: Row? = Some(Row { title: "Bread" })
+        print(value { Some(row) row.title None "empty" })
+        print(entry() {
+            Item(title) { title }
+            Empty { "empty" }
+        })
+    }`, "Bread\nMilk\n")
+}
+
+test a_struct_literal_in_a_trailing_closure_checks_its_fields {
+    rejects_with(`Row { title: Text }
+    main {
+        print([1].map { Row { name: "Milk" } })
+    }`, "`Row` has no field `name`")
 }

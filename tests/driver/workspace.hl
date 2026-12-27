@@ -1,0 +1,100 @@
+test workspace_builds_members_and_shares_a_lock {
+    driver_case([
+        "work/hilen.toml": embed_text("../sources/workspace/hilen.toml")
+        "work/app/hilen.toml": embed_text("../sources/workspace/app/hilen.toml")
+        "work/app/main.hl": embed_text("../sources/workspace/app/main.hl")
+        "work/worker/hilen.toml": embed_text("../sources/workspace/worker/hilen.toml")
+        "work/worker/main.hl": embed_text("../sources/workspace/worker/main.hl")
+        "work/utility/hilen.toml": embed_text("../sources/workspace/utility/hilen.toml")
+        "work/utility/export.hl": embed_text("../sources/workspace/utility/export.hl")
+        "work/utility/utility.hl": embed_text("../sources/workspace/utility/utility.hl")
+        "work/local/hilen.toml": embed_text("../sources/workspace/local/hilen.toml")
+        "work/local/export.hl": embed_text("../sources/workspace/local/export.hl")
+        "work/local/local.hl": embed_text("../sources/workspace/local/local.hl")
+        "base/hilen.toml": embed_text("../sources/workspace/packages/base/hilen.toml")
+        "base/export.hl": embed_text("../sources/workspace/packages/base/export.hl")
+        "base/base.hl": embed_text("../sources/workspace/packages/base/base.hl")
+        "extra/hilen.toml": embed_text("../sources/workspace/packages/extra/hilen.toml")
+        "extra/export.hl": embed_text("../sources/workspace/packages/extra/export.hl")
+        "extra/extra.hl": embed_text("../sources/workspace/packages/extra/extra.hl")
+    ], workspace_case)!
+}
+
+workspace_case(driver: Driver) -> Result {
+    package_success(driver, ["publish" "base"])?
+    package_success(driver, ["publish" "extra"])?
+    built = capture_with(driver.compiler, ["build" "."], driver.path("work"),
+        ["HILEN_REGISTRY": driver.path("registry") "XDG_CACHE_HOME": driver.path("cache")])?
+    if built.code != 0 {
+        return Err(built.errors)
+    }
+    expect(file_exists(driver.path("work/utility/utility.hllib")))
+    expect(file_exists(driver.path("work/worker/target/worker")))
+    lock = driver.path("work/hilen.lock")
+    pins = read_file(lock)?
+    expect(pins.contains("base/1.0.0 "))
+    expect(pins.contains("extra/1.0.0 "))
+
+    output = capture_with(driver.compiler, ["run" "."], driver.path("work/app"),
+        ["HILEN_REGISTRY": driver.path("registry") "XDG_CACHE_HOME": driver.path("cache")])?
+    if output.code != 0 {
+        return Err(output.errors)
+    }
+    expect(output.output == "42\norg.example.workspace ABCDE12345 7\n")
+    expect(read_file(lock)? == pins)
+    expect(not file_exists(driver.path("work/app/hilen.lock")))
+    expect(not file_exists(driver.path("work/worker/hilen.lock")))
+
+    tested = package_success(driver, ["test" "work"])?
+    expect(tested.contains("ok workspace_app_reads_shared_identity"))
+    expect(tested.contains("ok workspace_worker_reads_shared_identity"))
+    expect(tested.contains("ok workspace_library_reads_shared_identity"))
+
+    filtered = package_success(driver, ["test" "work" "--filter" "workspace_worker"])?
+    expect(filtered.contains("ok workspace_worker_reads_shared_identity"))
+    expect(not filtered.contains("workspace_app"))
+
+    if platform == "macos" {
+        plist = read_file(driver.path("work/app/target/app.app/Contents/Info.plist"))?
+        expect(plist.contains("<key>CFBundleIdentifier</key><string>org.example.workspace</string>"))
+        expect(plist.contains("<key>CFBundleShortVersionString</key><string>1.2.3</string>"))
+        expect(plist.contains("<key>CFBundleVersion</key><string>7</string>"))
+    }
+
+    driver.write("work/worker/main.hl", "import std.terminal\nmain \{ print(local.value()) }\n")?
+    hidden = package_run(driver, ["build" "work/worker"])?
+    expect(hidden.code != 0)
+    expect(hidden.errors.contains("local"))
+    Ok
+}
+
+test workspace_refuses_a_dependency_without_a_root_source {
+    driver_case([
+        "hilen.toml": "[workspace]\nmembers = ['app']\n"
+        "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nmissing = \{ workspace = true }\n"
+        "app/main.hl": "main \{}\n"
+    ], workspace_missing_dependency)!
+}
+
+workspace_missing_dependency(driver: Driver) -> Result {
+    result = package_run(driver, ["build" "app"])?
+    expect(result.code != 0)
+    expect(result.errors.contains("missing is missing from the workspace dependencies"))
+    Ok
+}
+
+test workspace_builds_every_target_after_the_flag_separator {
+    driver_case([
+        "work/hilen.toml": "[workspace]\nmembers = ['app']\n"
+        "work/app/hilen.toml": "[package]\nname = 'app'\n[targets]\none = 'one.hl'\ntwo = 'two.hl'\n"
+        "work/app/one.hl": "main \{ print(1) }\n"
+        "work/app/two.hl": "main \{ print(2) }\n"
+    ], workspace_targets_case)?
+}
+
+workspace_targets_case(driver: Driver) -> Result {
+    driver.success(["build" "--" "work"])?
+    expect(file_exists(driver.path("work/app/target/one")))
+    expect(file_exists(driver.path("work/app/target/two")))
+    Ok
+}

@@ -35,3 +35,228 @@ test heap_structs_inherit_storage {
     false
     `)
 }
+
+test closures_capture_heap_self_weakly {
+    freed(`Child in Heap { label: Text }
+    Counter in Heap { count: I64 = 0 child: Child }
+
+    Counter {
+        bump(amount: I64) {
+            count += amount
+        }
+
+        connect(step: I64) -> () -> Bool {
+            fn[step]() -> Bool {
+                bump(step)
+                self.count += 1
+                print(count)
+                count > 4
+            }
+        }
+
+        nested -> () -> Option<() -> I64> {
+            fn() {
+                read: () -> I64 = { count }
+                Some(read)
+            }
+        }
+
+        read_label -> () -> Text = { child.label.clone() }
+    }
+
+    main {
+        counter = Counter { child: Child { label: "kept" } }
+        run = counter.connect(2)
+        read_label = counter.read_label()
+        make_read = counter.nested()
+        read = make_read()!
+        print(run())
+        print(run())
+        print(read())
+        print(read_label())
+        counter.drop()
+        print(run())
+        print(read())
+        make_read() {
+            None print(true)
+            Some(_) print(false)
+        }
+    }
+    `, `3
+    false
+    6
+    true
+    6
+    kept
+    false
+    0
+    true
+    `)
+}
+
+test closures_return_defaults_when_heap_self_is_gone {
+    freed(`starting_title -> Text = "default"
+    Settings { title: Text = starting_title() retries: I64 = 3 }
+    Owner in Heap { label: Text }
+
+    Owner {
+        optional -> () -> I64? = { Some(self.label.size) }
+        text -> () -> Text = { self.label.clone() }
+        items -> () -> [Text] = { [self.label.clone()] }
+        settings -> () -> Settings = { Settings { title: self.label.clone() retries: 5 } }
+        status -> () -> Result<Text> = { Ok(self.label.clone()) }
+    }
+
+    show(optional: () -> I64?, text: () -> Text, items: () -> [Text], settings: () -> Settings, status: () -> Result<Text>) {
+        print(optional().value_or(-1))
+        print("text: '" + text() + "'")
+        print(items())
+        value = settings()
+        print(value.title)
+        print(value.retries)
+        status() {
+            Ok(label) print(label)
+            Err(message) print(message)
+        }
+    }
+
+    main {
+        owner = Owner { label: "live" }
+        optional = owner.optional()
+        text = owner.text()
+        items = owner.items()
+        settings = owner.settings()
+        status = owner.status()
+        show(optional, text, items, settings, status)
+        owner.drop()
+        show(optional, text, items, settings, status)
+    }
+    `, `4
+    text: 'live'
+    ["live"]
+    live
+    5
+    live
+    -1
+    text: ''
+    []
+    default
+    3
+    the owner of the closure is gone
+    `)
+}
+
+test closures_need_a_default_for_an_expired_heap_self {
+    rejects_with(`Ticket in Heap { number: I64 }
+    Owner in Heap { number: I64 }
+
+    Owner {
+        ticket -> () -> Ticket = Ticket { number: self.number }
+    }
+
+    main {
+        owner = Owner { number: 42 }
+        ticket = owner.ticket()
+        print(ticket().number)
+        owner.drop()
+        print(ticket().number)
+    }
+    `, #`this closure uses `self` and gives `Ticket`, which has no default`#)
+}
+
+test closures_cannot_change_a_heap_while_a_slice_is_live {
+    rejects_with(`Bag in Heap { items: [I64] }
+    Bag {
+        grow -> () -> Void {
+            fn() { items.append(3) }
+        }
+    }
+
+    main {
+        bag = Bag { items: [1 2] }
+        grow = bag.grow()
+        part = bag.items.slice(0, 1)
+        grow()
+        print(part)
+    }
+    `, #`while `part` is still a part of it`#)
+}
+
+test closures_forward_bound_method_arguments {
+    freed(`Form in Heap { name: Text = "" }
+    Dialog: Form {}
+
+    on_submit(callback: Text -> Void) -> Text -> Void = callback
+
+    Form {
+        save_name(text: Text) {
+            name = text
+        }
+
+        print_name(prefix: Text, suffix: Text) {
+            print(prefix + name + suffix)
+        }
+    }
+
+    Dialog {
+        submit -> Text -> Void {
+            callback = on_submit(save_name)
+            callback
+        }
+
+        report -> (Text, Text) -> Bool {
+            print_name
+        }
+    }
+
+    main {
+        form = Dialog {}
+        submit = form.submit()
+        report = form.report()
+        text = "Ada"
+        submit(text)
+        print(text)
+        print(report("<", ">"))
+        form.drop()
+        submit("gone")
+        print(report("<", ">"))
+    }
+    `, `Ada
+    <Ada>
+    true
+    false
+    `)
+    rejects_with(`Form in Heap { name: Text = "" }
+    Form {
+        save_name(text: Text) {
+            name = text
+        }
+        submit -> I64 -> Void {
+            save_name
+        }
+    }
+    main { form = Form {}
+        submit = form.submit()
+        submit(1)
+    }
+    `, "Text")
+}
+
+test closures_name_a_change_through_a_captured_weak_receiver {
+    rejects_with(`Counter in Heap { count: I64 = 0 }
+    Counter {
+        bump {
+            count++
+        }
+        connect -> () -> Void {
+            me = self.weak
+            fn() { me.bump() }
+        }
+    }
+    main {
+        counter = Counter {}
+        run = counter.connect()
+        run()
+    }
+    `, #``bump` changes its receiver, and `me` is lent to this function value`#)
+}

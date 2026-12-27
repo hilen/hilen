@@ -153,8 +153,8 @@ test the_pieces_of_a_struct_get_their_roles {
     expect(ix.marked(7).join(" ").ends_with("from x to y"))
     expect(ix.marked(6).join("|") == "line|p|line|p|p|p")
     expect(ix.marked(4).join("|") == "a|a")
-    expect(ix.marked(2).filter(a == "Point").count == 8)
-    expect(ix.marked(2).filter(a == "Line").count == 2)
+    expect(ix.marked(2).filter { a == "Point" }.count == 8)
+    expect(ix.marked(2).filter { a == "Line" }.count == 2)
     expect(ix.marked(3).join("|") == "sum|grow|sum|with_x|corner|main|corner|sum|grow|print|corner|with_x")
 }
 
@@ -206,8 +206,8 @@ test a_dot_offers_the_fields_and_the_methods {
     expect(ix.behind("p.su", 0).labels == "x y sum grow with_x")
     expect(ix.behind("corner.to.", 0).labels == "x y sum grow with_x")
     expect(ix.behind("line.", 0).labels == "from to")
-    expect(ix.behind("p.", 0).items.map(a.detail).join("|") == "x: F64|y: F64|sum -> F64|grow F64|with_x F64 -> Point")
-    expect(ix.behind("line.", 0).items.map(a.detail).join("|") == "from: Point|to: Point")
+    expect(ix.behind("p.", 0).items.map { a.detail }.join("|") == "x: F64|y: F64|sum -> F64|grow F64|with_x F64 -> Point")
+    expect(ix.behind("line.", 0).items.map { a.detail }.join("|") == "from: Point|to: Point")
     ix1 = index_source(`main {
         print(1.5)
     }

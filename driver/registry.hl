@@ -331,6 +331,7 @@ source_release(entries: [Text: Text]) -> Bool {
 }
 
 Resolution {
+    read_only: Bool = false
     push_notifications: Bool = false
     source_packages: Set<Text> = Set<Text>()
     identity: Text
@@ -404,7 +405,22 @@ Resolution {
             return Err("{key}: invalid release manifest")
         }
         for child in data.versions.keys.sorted { resolve_package(child.clone(), data.versions[child].clone())? }
-        if source_release(entries) and data.portable_c.is_empty and (not data.native.is_empty or entries.keys.any(interface_header(a))) {
+        if read_only and entries.contains("export.hl") {
+            directory = join_path(folder, "scan-source")
+            headers = join_path(directory, "native")
+            make_folder(headers)?
+            for item in entries.keys.sorted {
+                if item.ends_with(".hl") or item == "hilen.toml" {
+                    fetch_release(root, directory, item.clone(), entries[item].clone())?
+                } else if interface_header(item) {
+                    fetch_release(root, headers, item.clone(), entries[item].clone())?
+                }
+            }
+            _ = source_packages.insert(name.clone())
+            paths[name.clone()] = directory
+            return Ok
+        }
+        if source_release(entries) and data.portable_c.is_empty and (not data.native.is_empty or entries.keys.any { interface_header(a) }) {
             directory = join_path(folder, "source")
             headers = join_path(directory, "native")
             make_folder(headers)?
@@ -511,7 +527,7 @@ Resolution {
     }
 }
 
-resolve_versions(folder: Text, data: Manifest) -> Result {
+resolve_versions(folder: Text, data: Manifest, workspace: Text, read_only: Bool) -> Result {
     if not data.native.is_empty {
         flags = ios_native_flags(ios_target(data.identity.clone()), data.native.clone()) {
             Ok(value) value
@@ -522,14 +538,29 @@ resolve_versions(folder: Text, data: Manifest) -> Result {
         data.profiles.debug.flags += flags.clone()
         data.profiles.release.flags += flags
     }
-    if data.versions.keys.is_empty {
-        return Ok
+    if workspace.is_empty {
+        if data.versions.keys.is_empty {
+            return Ok
+        }
+        return resolve_locked_versions(join_path(folder, "hilen.lock"), data, false, read_only)
     }
-    lock = join_path(folder, "hilen.lock")
-    if data.identity.is_empty {
+    if read_only {
+        return resolve_locked_versions(join_path(workspace, "hilen.lock"), data, true, true)
+    }
+    directory = join_path(workspace, "target/.workspace")
+    descriptor = lock_build_directory(directory.clone())?
+    result = resolve_locked_versions(join_path(workspace, "hilen.lock"), data, true, false)
+    if close(descriptor) != 0 {
+        return Err("{directory}: cannot close lock directory")
+    }
+    result
+}
+
+resolve_locked_versions(lock: Text, data: Manifest, shared: Bool, read_only: Bool) -> Result {
+    if not data.versions.keys.is_empty and data.identity.is_empty {
         data.identity = object_identity?
     }
-    graph = Resolution { identity: data.identity.clone() }
+    graph = Resolution { identity: data.identity.clone() read_only: read_only }
     if file_exists(lock) {
         for line in read_file(lock)?.lines {
             if line.is_empty {
@@ -550,8 +581,18 @@ resolve_versions(folder: Text, data: Manifest) -> Result {
         data.profiles.debug.flags.append(flag.clone())
         data.profiles.release.flags.append(flag.clone())
     }
+    entries = if shared {
+        graph.pinned.clone()
+    } else {
+        [:]
+    }
+    for key in graph.resolved.keys.sorted {
+        entries[key.clone()] = graph.resolved[key].clone()
+    }
     text = ""
-    for key in graph.resolved.keys.sorted { text += "{key} {graph.resolved[key]}\n" }
+    for key in entries.keys.sorted {
+        text += "{key} {entries[key]}\n"
+    }
     for key in graph.paths.keys.sorted {
         if data.paths.contains(key) or key == data.name {
             return Err("conflicting package {key}")
@@ -564,7 +605,7 @@ resolve_versions(folder: Text, data: Manifest) -> Result {
             data.binaries.insert(key.clone());
         }
     }
-    if not file_exists(lock) or read_file(lock)? != text {
+    if not read_only and (not file_exists(lock) or read_file(lock)? != text) {
         temporary = "{lock}-{now.stamp}-{I64(random * 1000000000)}"
         write_file(temporary, text)?
         rename(temporary, lock)?
@@ -655,13 +696,18 @@ edit_dependency(words: [Text]) -> Result<U8> {
     }
     text = lines.join("\n") + "\n"
     updated = parse_manifest(text.clone(), manifest.name.clone())?
-    resolve_versions(folder, updated)?
+    workspace = if updated.members.is_empty {
+        ""
+    } else {
+        folder.clone()
+    }
+    resolve_versions(folder, updated, workspace, false)?
     path = join_path(folder, "hilen.toml")
     temp = "{path}-{now.stamp}-{I64(random * 1000000000)}"
     write_file(temp, text)?
     rename(temp, path)?
     lock = join_path(folder, "hilen.lock")
-    if updated.versions.keys.is_empty and file_exists(lock) {
+    if workspace.is_empty and updated.versions.keys.is_empty and file_exists(lock) {
         write_file(lock, "")?
     }
     Ok(0)

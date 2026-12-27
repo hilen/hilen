@@ -403,15 +403,25 @@ typedef struct Queue {
     bool closed;
 } Queue;
 
+static Message *copy_message(const hilen_type *type, const void *value) {
+    Message *message = allocate(sizeof(Message) + (size_t)type->size);
+    copy(type, message->value, value);
+    return message;
+}
+
+static void drop_message(const hilen_type *type, Message *message) {
+    if (type->release) {
+        type->release(message->value, type->inner);
+    }
+    dispose(message);
+}
+
 static void destroy_queue(void *ptr) {
     Queue *queue = ptr;
     while (queue->first) {
         Message *message = queue->first;
         queue->first = message->next;
-        if (queue->type->release) {
-            queue->type->release(message->value, queue->type->inner);
-        }
-        dispose(message);
+        drop_message(queue->type, message);
     }
     destroy_waiters(&queue->waiters);
 }
@@ -423,19 +433,7 @@ HILEN_CALL int64_t hilen_channel(const hilen_type *type) {
     return (intptr_t)queue;
 }
 
-HILEN_CALL bool hilen_send(int64_t id, const void *value) {
-    Queue *queue = (Queue *)(intptr_t)id;
-    Message *message = allocate(sizeof(Message) + (size_t)queue->type->size);
-    copy(queue->type, message->value, value);
-    check(pthread_mutex_lock(&queue->waiters.lock));
-    if (queue->closed) {
-        check(pthread_mutex_unlock(&queue->waiters.lock));
-        if (queue->type->release) {
-            queue->type->release(message->value, queue->type->inner);
-        }
-        dispose(message);
-        return false;
-    }
+static void enqueue(Queue *queue, Message *message) {
     if (queue->last) {
         queue->last->next = message;
     } else {
@@ -444,6 +442,18 @@ HILEN_CALL bool hilen_send(int64_t id, const void *value) {
     queue->last = message;
     hilen_notify_selectors();
     wake(&queue->waiters, false);
+}
+
+HILEN_CALL bool hilen_send(int64_t id, const void *value) {
+    Queue *queue = (Queue *)(intptr_t)id;
+    Message *message = copy_message(queue->type, value);
+    check(pthread_mutex_lock(&queue->waiters.lock));
+    if (queue->closed) {
+        check(pthread_mutex_unlock(&queue->waiters.lock));
+        drop_message(queue->type, message);
+        return false;
+    }
+    enqueue(queue, message);
     check(pthread_mutex_unlock(&queue->waiters.lock));
     return true;
 }
@@ -497,6 +507,131 @@ HILEN_CALL void hilen_close(int64_t id) {
     hilen_notify_selectors();
     wake(&queue->waiters, true);
     check(pthread_mutex_unlock(&queue->waiters.lock));
+}
+
+typedef struct BroadcastReceiver {
+    Queue queue;
+    struct Broadcast *broadcast;
+    struct BroadcastReceiver *next;
+    struct BroadcastReceiver **link;
+    uint64_t generation;
+} BroadcastReceiver;
+
+typedef struct Broadcast {
+    Shared shared;
+    pthread_mutex_t lock;
+    const hilen_type *type;
+    BroadcastReceiver *first;
+    size_t count;
+    uint64_t generation;
+    bool closed;
+} Broadcast;
+
+static void destroy_broadcast(void *ptr) {
+    Broadcast *broadcast = ptr;
+    check(pthread_mutex_destroy(&broadcast->lock));
+}
+
+HILEN_CALL int64_t hilen_broadcast(const hilen_type *type) {
+    Broadcast *broadcast = create(sizeof(Broadcast), destroy_broadcast);
+    check(pthread_mutex_init(&broadcast->lock, nullptr));
+    broadcast->type = type;
+    return (intptr_t)broadcast;
+}
+
+static void destroy_broadcast_receiver(void *ptr) {
+    BroadcastReceiver *receiver = ptr;
+    Broadcast *broadcast = receiver->broadcast;
+    check(pthread_mutex_lock(&broadcast->lock));
+    *receiver->link = receiver->next;
+    if (receiver->next) {
+        receiver->next->link = receiver->link;
+    }
+    broadcast->count--;
+    check(pthread_mutex_unlock(&broadcast->lock));
+    destroy_queue(&receiver->queue);
+    hilen_shared_drop((intptr_t)broadcast);
+}
+
+HILEN_CALL int64_t hilen_subscribe(int64_t id) {
+    Broadcast *broadcast = (Broadcast *)(intptr_t)id;
+    check(pthread_mutex_lock(&broadcast->lock));
+    if (broadcast->closed) {
+        check(pthread_mutex_unlock(&broadcast->lock));
+        int64_t channel = hilen_channel(broadcast->type);
+        hilen_close(channel);
+        return channel;
+    }
+    BroadcastReceiver *receiver = create(sizeof(BroadcastReceiver), destroy_broadcast_receiver);
+    init_waiters(&receiver->queue.waiters);
+    receiver->queue.type = broadcast->type;
+    receiver->broadcast = broadcast;
+    receiver->generation = ++broadcast->generation;
+    receiver->next = broadcast->first;
+    receiver->link = &broadcast->first;
+    if (receiver->next) {
+        receiver->next->link = &receiver->next;
+    }
+    broadcast->first = receiver;
+    broadcast->count++;
+    hilen_shared_clone(id);
+    check(pthread_mutex_unlock(&broadcast->lock));
+    return (intptr_t)receiver;
+}
+
+HILEN_CALL bool hilen_broadcast_send(int64_t id, const void *value) {
+    Broadcast *broadcast = (Broadcast *)(intptr_t)id;
+    check(pthread_mutex_lock(&broadcast->lock));
+    if (broadcast->closed) {
+        check(pthread_mutex_unlock(&broadcast->lock));
+        return false;
+    }
+    uint64_t generation = broadcast->generation;
+    size_t count = broadcast->count;
+    check(pthread_mutex_unlock(&broadcast->lock));
+
+    // A value's clone or drop can call back into the broadcast.
+    Message *messages = nullptr;
+    for (size_t i = 0; i < count; i++) {
+        Message *message = copy_message(broadcast->type, value);
+        message->next = messages;
+        messages = message;
+    }
+
+    check(pthread_mutex_lock(&broadcast->lock));
+    bool sent = !broadcast->closed;
+    if (sent) {
+        for (BroadcastReceiver *receiver = broadcast->first; receiver; receiver = receiver->next) {
+            if (receiver->generation > generation) {
+                continue;
+            }
+            Message *message = messages;
+            messages = message->next;
+            message->next = nullptr;
+            Queue *queue = &receiver->queue;
+            check(pthread_mutex_lock(&queue->waiters.lock));
+            enqueue(queue, message);
+            check(pthread_mutex_unlock(&queue->waiters.lock));
+        }
+    }
+    check(pthread_mutex_unlock(&broadcast->lock));
+
+    while (messages) {
+        Message *message = messages;
+        messages = message->next;
+        drop_message(broadcast->type, message);
+    }
+    return sent;
+}
+
+HILEN_CALL void hilen_broadcast_close(int64_t id) {
+    Broadcast *broadcast = (Broadcast *)(intptr_t)id;
+    check(pthread_mutex_lock(&broadcast->lock));
+    broadcast->closed = true;
+    for (BroadcastReceiver *receiver = broadcast->first; receiver; receiver = receiver->next) {
+        hilen_close((intptr_t)&receiver->queue);
+    }
+    check(pthread_mutex_unlock(&broadcast->lock));
 }
 
 typedef struct AtomicOwner {

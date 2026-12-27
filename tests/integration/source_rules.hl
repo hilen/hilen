@@ -1,0 +1,62 @@
+test closures_require_braces_in_callback_arguments_and_values {
+    rejects_with(`main {
+        print([1].map(a + 1))
+    }`, "write the closure in braces, like `\{ a + 1 }`")
+    rejects_with(`main {
+        step: I64 -> I64 = a + 1
+        print(step(2))
+    }`, "write the closure in braces")
+}
+
+test braces_and_named_functions_and_methods_are_callable {
+    freed(`Value in Heap { n: I64 }
+    Value {
+        show(add: I64) { print(n + add) }
+        report -> I64 -> Void = show
+    }
+
+    increment I64 = a + 1
+    apply(value: I64, work: I64 -> I64) = work(value)
+
+    main {
+        value = Value { n: 2 }
+        print(apply(1, increment))
+        report = value.report()
+        report(2)
+        print(apply(3) { a * 2 })
+    }
+    `, "2\n4\n6\n")
+}
+
+test unread_assignments_are_refused_after_reassignment {
+    rejects_with(`main {
+        extra = 1
+        extra = 2
+    }`, "`extra` is assigned but never read. Use `_ = value` to discard the result, or end its lifetime explicitly with a method like `extra.close()`")
+    rejects_with(`main {
+        source: I64? = 2
+        held = source else { return }
+    }`, "`held` is assigned but never read")
+}
+
+test explicit_discard_and_cleanup_accept_unused_parameters_and_patterns {
+    freed(`Resource { label: Text }
+    Resource {
+        drop { print(label) }
+        close { self.drop() }
+    }
+
+    ignore(value: I64) {}
+
+    main {
+        ignore(1)
+        for counter = 0..1 {}
+        maybe: I64? = 1
+        maybe { Some(payload) {} None {} }
+        resource = Resource { label: "close" }
+        _ = Resource { label: "discard" }
+        print("between")
+        resource.close()
+    }
+    `, "discard\nbetween\nclose\n")
+}

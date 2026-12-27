@@ -221,6 +221,9 @@ LibraryView {
             }
             prefix = comments(file, first, indent)
             text = "{prefix}{indent}{head}"
+            if node.parts[5] < 0 {
+                return Ok(text)
+            }
             if node.parts[3] < 0 and result != "Void" {
                 text += " -> {result}"
             }
@@ -301,9 +304,10 @@ LibraryView {
                     declarations.append(function(file, id, "", false)?)
                 } else {
                     source = sources[program.files[file].path]
-                    first = tree.tokens[node.token].start.offset
+                    start = tree.properties.get("{id}:declaration_start").value_or([node.token])[0]
+                    first = tree.tokens[start].start.offset
                     last = tree.tokens[node.end - 1].end
-                    declarations.append(comments(file, node.token, "") + source.part(first, last - 1))
+                    declarations.append(comments(file, start, "") + source.part(first, last - 1))
                 }
             }
         }
@@ -368,7 +372,8 @@ LibraryView {
                     }
                 } else if not exports.contains(name) and (node.kind == compiler.SyntaxKind.Structure or node.kind == compiler.SyntaxKind.Enumeration) {
                     source = sources[program.files[file].path]
-                    layouts[name.clone()] = source.part(tree.tokens[token].start.offset, tree.tokens[node.end - 1].end - 1).clone()
+                    start = tree.properties.get("{index}:declaration_start").value_or([token])[0]
+                    layouts[name.clone()] = source.part(tree.tokens[start].start.offset, tree.tokens[node.end - 1].end - 1).clone()
                 }
             }
         }

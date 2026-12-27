@@ -230,7 +230,9 @@ Logger {
             }
             None {
                 held = gate.lock.join
-                sink.emit(entry, observer.clone())
+                emitted = sink.emit(entry, observer.clone())
+                held.unlock()
+                emitted
             }
         }
     }

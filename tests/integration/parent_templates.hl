@@ -1,0 +1,168 @@
+test parent_templates_accept_explicit_and_implicit_receivers {
+    prints(`Base { prefix: Text = "base" }
+
+    Base {
+        describe<T>(value: T) = "{prefix}: {value}"
+    }
+
+    Child: Base { extra: I64 }
+    Grandchild: Child { more: Bool }
+
+    Child {
+        show {
+            print(describe(1))
+            print(self.describe("two"))
+        }
+    }
+
+    Grandchild {
+        display {
+            print(describe(3))
+            print(self.describe("four"))
+        }
+    }
+
+    main {
+        print(Base {}.describe(0))
+        child = Child {}
+        child.show()
+        print(child.describe<I64>(5))
+        grandchild = Grandchild {}
+        grandchild.display()
+        print(grandchild.describe("six"))
+    }
+    `, `base: 0
+    base: 1
+    base: two
+    base: 5
+    base: 3
+    base: four
+    base: six
+    `)
+}
+
+test parent_templates_keep_an_existing_child_method {
+    prints(`Base { number: I64 }
+
+    Base {
+        describe<T>(value: T) = "base: {value}"
+    }
+
+    Child: Base { extra: I64 }
+    Grandchild: Child { more: Bool }
+
+    Child {
+        describe(value: Text) = "child: {value}"
+        show = describe("one")
+    }
+
+    Grandchild {
+        display = describe("two")
+    }
+
+    main {
+        child = Child {}
+        print(child.show)
+        print(Grandchild {}.display)
+        print(child.describe("three"))
+    }
+    `, `child: one
+    child: two
+    child: three
+    `)
+}
+
+test parent_templates_infer_a_future_and_child_callback {
+    prints(`Base in Heap { prefix: Text = "answer" }
+
+    Base {
+        deliver<T>(work: Future<T>, action: T -> Void) {
+            action(work.join)
+        }
+    }
+
+    Child: Base { offset: I64 = 1 }
+
+    Child {
+        start {
+            deliver(answer(), show_answer)
+        }
+
+        show_answer(value: I64) {
+            print("{prefix}: {value + offset}")
+        }
+    }
+
+    async answer -> I64 { 41 }
+
+    main {
+        child = Child {}
+        child.start()
+    }
+    `, "answer: 42\n")
+}
+
+test parent_templates_call_the_method_the_child_fills_in {
+    prints(`Base { prefix: Text = "base" }
+
+    Base {
+        label -> Text
+
+        describe<T>(value: T) = "{self.label}: {value}"
+    }
+
+    Child: Base { word: Text = "child" }
+    Grandchild: Child { extra: I64 }
+    Sibling: Base { word: Text = "sibling" }
+
+    Child {
+        label = word.clone()
+    }
+
+    Sibling {
+        label = word.clone()
+    }
+
+    main {
+        print(Child {}.describe(1))
+        print(Grandchild {}.describe(2))
+        print(Sibling {}.describe(3))
+    }
+    `, `child: 1
+    child: 2
+    sibling: 3
+    `)
+}
+
+test parent_templates_name_the_method_when_an_argument_has_the_wrong_type {
+    rejects_with(`Base { number: I64 }
+
+    Base {
+        keep<T>(value: T) -> T = value
+    }
+
+    Child: Base { extra: I64 }
+
+    main {
+        word = "wrong"
+        Child {}.keep<I64>(word);
+    }
+    `, #``T` is an `I64` in this call to `keep`, but this is a `Text``#)
+
+    rejects_with(`Base { number: I64 }
+
+    Base {
+        deliver<T>(work: Future<T>, action: T -> Void) {
+            action(work.join)
+        }
+    }
+
+    Child: Base { extra: I64 }
+
+    show(value: Text) { print(value) }
+
+    main {
+        Child {}.deliver<Text>("wrong", show)
+    }
+    `, #``deliver` needs a `Future<Text>` for this argument, but this is a `Text``#)
+}

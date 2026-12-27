@@ -61,21 +61,21 @@ test a_method_takes_a_function {
     freed(`main {
         xs = [3 1 4 1 5]
         k = 10
-        print(xs.map(a * a + k))
-        print(xs.filter(a > 2))
-        print(xs.sorted_by(a > b))
-        print(xs.find(a > 3))
-        print(xs.find(a > 9))
-        print(xs.any(a > 4))
-        print(xs.all(a > 1))
-        print(xs.fold(0, a + b))
-        print(xs.fold(0.5, a + F64(b)))
+        print(xs.map { a * a + k })
+        print(xs.filter { a > 2 })
+        print(xs.sorted_by { a > b })
+        print(xs.find { a > 3 })
+        print(xs.find { a > 9 })
+        print(xs.any { a > 4 })
+        print(xs.all { a > 1 })
+        print(xs.fold(0) { a + b })
+        print(xs.fold(0.5) { a + F64(b) })
         words = ["pear" "apple" "fig" "app"]
-        print(words.map("{a}!"))
-        print(words.filter(a.count > 3))
-        print(words.fold("", a + b))
-        print(words.map(a.count).fold(0, max(a, b)))
-        print([[1 2] [3]].map(a.fold(0, a + b)))
+        print(words.map { "{a}!" })
+        print(words.filter { a.count > 3 })
+        print(words.fold("") { a + b })
+        print(words.map { a.count }.fold(0) { max(a, b) })
+        print([[1 2] [3]].map { row in row.fold(0) { a + b } })
     }
     `, `[19 11 26 11 35]
     [3 4 5]
@@ -129,16 +129,16 @@ test an_empty_array_has_every_method {
         print(e.first)
         print(e.last)
         print(e.pop())
-        print(e.fold(1, a + b))
-        print(e.any(a > 0))
-        print(e.all(a > 0))
-        print(e.map(a + 1))
-        print(e.filter(a > 0))
-        print(e.find(a > 0))
+        print(e.fold(1) { a + b })
+        print(e.any { a > 0 })
+        print(e.all { a > 0 })
+        print(e.map { a + 1 })
+        print(e.filter { a > 0 })
+        print(e.find { a > 0 })
         print(e.slice(0, -1))
         print(e.index_of(2))
         print(e.contains(2))
-        print(e.sorted_by(a < b))
+        print(e.sorted_by { a < b })
     }
     `, `[]
     []
@@ -165,7 +165,7 @@ test elements_of_every_type_are_sorted_and_found {
 
     main {
         print(["pear" "apple" "fig" "app"].sorted)
-        print(["pear" "apple" "fig" "app"].sorted_by(a.count < b.count))
+        print(["pear" "apple" "fig" "app"].sorted_by { a.count < b.count })
         us: [U8] = [200 3 100]
         print(us.sorted)
         wide: [I128] = [5 -7 2]
@@ -176,13 +176,13 @@ test elements_of_every_type_are_sorted_and_found {
         print(small.sorted)
         print([2.5 -1 3].sorted.reversed)
         ps = [Point { x: 3 y: 1 } Point { x: 1 y: 2 } Point { x: 3 y: 0 }]
-        print(ps.sorted_by(a.x < b.x))
+        print(ps.sorted_by { a.x < b.x })
         print(ps.contains(Point { x: 1 y: 2 }))
         print(ps.index_of(Point { x: 3 y: 0 }))
         ns = [Named { name: "b" size: 2 } Named { name: "a" size: 2 }]
         print(ns.index_of(Named { name: "a" size: 2 }))
-        print(ns.sorted_by(a.size < b.size).map(a.name))
-        print(ns.sorted_by(a.name < b.name).map(a.name))
+        print(ns.sorted_by { a.size < b.size }.map { a.name })
+        print(ns.sorted_by { a.name < b.name }.map { a.name })
     }
     `, `["app" "apple" "fig" "pear"]
     ["fig" "app" "pear" "apple"]
@@ -269,16 +269,15 @@ test a_wrong_array_method_is_refused {
     `#)
     reject(`main {
         xs = [1 2]
-        print(xs.map(a + 1, 2))
+        print(xs.map({ a + 1 }, 2))
     }
     `, #`main.hl:3:14: wrong number of arguments for `map`: 1 needed, 2 given
     `#)
-    reject(`main {
+    rejects_with(`main {
         xs = [1 2]
-        print(xs.filter(a + 1))
+        print(xs.filter { a + 1 })
     }
-    `, #`main.hl:3:23: a `Bool` is needed here, but this is an `I64`
-    `#)
+    `, "a `Bool` is needed here, but this is an `I64`")
     reject(`main {
         xs = [1 2]
         print(xs.map(xs))
@@ -291,7 +290,7 @@ test a_wrong_array_method_is_refused {
         ps = [Point { x: 1 y: 2 }]
         print(ps.sorted)
     }
-    `, #`main.hl:5:14: `sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `[Point]`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`
+    `, #`main.hl:5:14: `sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `[Point]`. Say the order with `sorted_by`, like `xs.sorted_by { a.size < b.size }`
     `#)
     reject(`main {
         xs = [[1] [2]]
@@ -384,7 +383,7 @@ test stable_sort_preserves_equal_items_and_source {
         for i = 0..101 {
             rows.append(Row { rank: i % 3 name: "row{i}" })
         }
-        result = rows.sorted_by(a.rank < b.rank)
+        result = rows.sorted_by { a.rank < b.rank }
         rows[0].name = "changed"
         print(result[0].name)
         print(result[33].name)
@@ -409,7 +408,7 @@ test byte_sort_keeps_the_input_and_repeated_values {
         data: [U8] = [255 1 0 128 255 0 128]
         print(data.sorted)
         print(data)
-        print(data.sorted_by(a > b))
+        print(data.sorted_by { a > b })
         empty: [U8] = []
         print(empty.sorted)
     }

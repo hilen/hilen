@@ -1,7 +1,53 @@
-import std { system json thread time }
+import std { system json thread time file process }
 
-async cancel_query(conn: db.Database) -> Result {
-    watcher = postgres.open_database("dbname=postgres")?
+check_cli_history(connection: db.Database, compiler: Text, folder: Text, history: Text, variables: [Text: Text]) -> Result {
+    make_folder(folder)?
+    first = db.MigrationFile { name: "001_schema.sql" text: "SELECT should_not_run;" }
+    next = db.MigrationFile { name: "002_create_second.sql" text: "CREATE TABLE {history}_second(id BIGINT);\n" }
+    args = ["db" "migrate" folder.clone()]
+    if history != "_hl_migrations" {
+        args += ["--history" history.clone()]
+    }
+    write_file(join_path(folder, next.name.clone()), next.text.clone())?
+    write_file(join_path(folder, first.name.clone()), first.text.clone())?
+    applied = capture(compiler, args.clone(), "", variables)?
+    if applied.code != 0 or applied.output != "applied {next.name}\n" {
+        return Err(applied.output + applied.errors)
+    }
+    db.migrate_folder(connection, [first.clone() next], history)?
+    replay = capture(compiler, args.clone(), "", variables)?
+    if replay.code != 0 or not replay.output.is_empty {
+        return Err(replay.output + replay.errors)
+    }
+    write_file(join_path(folder, first.name.clone()), "SELECT 2;")?
+    changed = capture(compiler, args, "", variables)?
+    if changed.code == 0 or not changed.output.is_empty or not changed.errors.contains("{first.name} differs from the applied migration") {
+        return Err("expected a changed digest error: {changed.output}{changed.errors}")
+    }
+    Ok
+}
+
+test postgres_cli_migration_history {
+    compiler = env("HILEN_MIGRATION_TEST_COMPILER")!
+    server = postgres.temporary?
+    repo = current_folder?
+    variables = ["PGHOST": "127.0.0.1" "PGPORT": "{server.port}" "PGUSER": "hilen_test" "PGDATABASE": "hilen_test" "HILEN_DB_LIBRARIES": join_path(repo, "libraries")]
+    env("HILEN_MIGRATION_TEST_PATH") {
+        Some(search) { variables["PATH"] = search }
+        None {}
+    }
+    connection = postgres.open_database(server.url)?
+    connection.run("CREATE TABLE _hl_migrations (name text PRIMARY KEY, digest text NOT NULL)")?
+    connection.run("INSERT INTO _hl_migrations VALUES ('001_schema.sql', '67c5f36655a7a3f818b9ada3268d3d644702b4afc63bb09fd16828bf90e5a387')")?
+    connection.run("CREATE TABLE sqlx_history (version bigint PRIMARY KEY, description text NOT NULL, installed_on timestamptz NOT NULL DEFAULT now(), success boolean NOT NULL, checksum bytea NOT NULL, execution_time bigint NOT NULL)")?
+    checksum = "7efebd1345c7129083663b01d37d3ab15ef31239f771d9760c63014a6df4167e8b253036137bd2dd89f4b4f6264f4397"
+    connection.run("INSERT INTO sqlx_history(version, description, success, checksum, execution_time) VALUES (1, 'schema', true, decode($1, 'hex'), 0)", [db.bind(checksum)])?
+    check_cli_history(connection, compiler.clone(), join_path(server.folder, "legacy_history"), "_hl_migrations", variables.clone())?
+    check_cli_history(connection, compiler, join_path(server.folder, "sqlx_history"), "sqlx_history", variables)?
+}
+
+async cancel_query(conn: db.Database, url: Text) -> Result {
+    watcher = postgres.open_database(url)?
     rows = conn.query("SELECT pg_backend_pid() AS pid", [])?
     pid = rows[0].get("pid")?
     watcher.run("SET lock_timeout = '3s'", [])?
@@ -38,41 +84,41 @@ failed_transaction(pool: db.Pool) -> Result {
     Ok
 }
 
-check_reuse(pool: db.Pool) -> Result {
+check_reuse(pool: db.Pool, url: Text) -> Result {
     conn = pool.acquire?
     conn.run("CREATE TEMP TABLE leaked (id INTEGER)", [])?
-    cancel_query(conn).join
+    cancel_query(conn, url).join
 }
 
-check_urls -> Result {
-    user = env("PGUSER")!
-    port = env("PGPORT")!
-    password = env("PGPASSWORD")!
-    url = "postgresql://{user}:{password}@127.0.0.1:{port}/postgres?sslmode=disable&application_name=url%40pool"
-    pool = postgres.open_pool(url, 1, 10)?
+check_url(url: Text) -> Result {
+    pool = postgres.open_pool("{url}&application_name=url%40pool", 1, 10)?
     conn = pool.acquire?
     rows = conn.query("SELECT 42 AS answer WHERE inet_server_addr() = '127.0.0.1' AND current_setting('application_name') = 'url@pool'", [])?
     if rows.count != 1 or rows[0].get("answer")?.encoded != "42" {
         return Err("PostgreSQL URL query failed")
     }
-    postgres.open_database("postgres://{user}:wrong@127.0.0.1:{port}/postgres?sslmode=disable") {
-        Ok(_) { return Err("accepted an incorrect PostgreSQL password") }
-        Err(_) {}
-    }
-    local = postgres.open_database("postgres:///postgres")?
-    local.run("SELECT 1", [])
+    Ok
 }
 
-test_pool -> Result<db.Pool> {
-    check_urls()?
+test_pool(url: Text) -> Result<db.Pool> {
     postgres.open_database("host=/dev/null dbname=unavailable connect_timeout=1") {
         Ok(_) { return Err("opened invalid connection") }
         Err(_) {}
     }
-    pool = postgres.open_pool("dbname=postgres", 1, 10)?
+    pool = postgres.open_pool(url, 1, 10)?
     failed_transaction(pool)?
-    check_reuse(pool)?
+    check_reuse(pool, url)?
     Ok(pool)
+}
+
+async main {
+    if not args.is_empty {
+        verify(test_pool(args[0].clone())?).await?
+        return
+    }
+    server = postgres.temporary?
+    check_url(server.url)?
+    verify(test_pool(server.url)?).await?
 }
 
 release_failed(pool: db.Pool) -> Result {

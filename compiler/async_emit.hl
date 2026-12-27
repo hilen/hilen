@@ -103,6 +103,8 @@ CEmitter {
         inner = program.types[expr.ty].shared
         if family == "Channel" {
             source += "    int64_t t{id} = hilen_channel(&h_desc{inner});\n"
+        } else if family == "Broadcast" {
+            source += "    int64_t t{id} = hilen_broadcast(&h_desc{inner});\n"
         } else if family == "Mutex" {
             source += "    int64_t t{id} = hilen_mutex(&h_desc{inner}, &t{expr.args[0]});\n"
         } else {
@@ -150,7 +152,7 @@ CEmitter {
                 arg = expr.args[at]
                 at += 1
                 input = program.expressions[arg].ty
-                channel = program.types[input].family == "Channel"
+                channel = program.types[input].family == "Channel" or program.types[input].family == "BroadcastReceiver"
                 source += "    {type_name(binding)} h_choice{local} = \{0};\n"
                 if input == REAL_TYPE {
                     choices.append("\{.kind = H_TIMER, .seconds = t{arg}}")
@@ -181,7 +183,7 @@ CEmitter {
             source += "    hilen_seed({base});\n"
         } else if name == "clone" {
             source += "    {ty} t{id} = {base};\n    {helper("retain", owner)}(t{id});\n"
-        } else if name == "drop" {
+        } else if name == "drop" or name == "unlock" {
             return Ok
         } else if name == "await" or name == "join" {
             output = "NULL"
@@ -215,10 +217,22 @@ CEmitter {
             source += "    bool t{id} = {method}({base});\n"
         } else if family == "Atomic" {
             atomic_op(id, expr, name, base)
+        } else if name == "subscribe" {
+            source += "    int64_t t{id} = hilen_subscribe({base});\n"
         } else if name == "send" {
-            source += "    bool t{id} = hilen_send({base}, &t{expr.args[1]});\n"
+            method = if family == "Broadcast" {
+                "hilen_broadcast_send"
+            } else {
+                "hilen_send"
+            }
+            source += "    bool t{id} = {method}({base}, &t{expr.args[1]});\n"
         } else if name == "close" {
-            source += "    hilen_close({base});\n"
+            method = if family == "Broadcast" {
+                "hilen_broadcast_close"
+            } else {
+                "hilen_close"
+            }
+            source += "    {method}({base});\n"
         } else if name == "try_receive" {
             source += "    {ty} t{id} = \{0};\n"
             receive(expr.ty, "t{id}", base, false)

@@ -127,8 +127,8 @@ driver: $(HL_BUILD)/seed/hl
 	test -n "$(work)"
 	mkdir "$(work)/home-a" "$(work)/home-b" "$(work)/home-c"
 	env -i HOME="$(work)/home-a" PATH="$(CURDIR)/$(HL_TOOLS)" "$(HL_BUILD)/seed/hl" driver "$(work)/a"
-	env -i HOME="$(work)/home-b" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/a/program" driver "$(work)/b"
-	env -i HOME="$(work)/home-c" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/b/program" driver "$(work)/c"
+	env -i HOME="$(work)/home-b" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/a/program" build driver "$(work)/b"
+	env -i HOME="$(work)/home-c" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/b/program" build driver "$(work)/c"
 	cd "$(work)/b" && find . \( -name '*.c' -o -name '*.h' \) -type f | LC_ALL=C sort > ../first
 	cd "$(work)/c" && find . \( -name '*.c' -o -name '*.h' \) -type f | LC_ALL=C sort > ../second
 	cmp "$(work)/first" "$(work)/second"
@@ -152,7 +152,7 @@ $(HL_BUILD)/seed/hl: $(wildcard bootstrap/compiler/*.[ch] bootstrap/compiler/std
 
 test-driver: driver tls crypto sqlite
 	+@supported=$$("$(HL_BUILD)/hl" supports tools/wayland) && \
-		if [ "$$supported" = true ]; then $(MAKE) wayland-bindings WAYLAND_HL="$(CURDIR)/$(HL_BUILD)/hl"; fi
+		if [ "$$supported" = true ]; then $(MAKE) wayland-bindings WAYLAND_BUILD='"$(CURDIR)/$(HL_BUILD)/hl" build'; fi
 	export HILEN_TEST_COMPILER="$(CURDIR)/$(HL_BUILD)/hl"; unset HILEN_COMPARE_RUNTIME; \
 	for package in $(HL_PACKAGES); do "$$HILEN_TEST_COMPILER" test "$$package" || exit 1; done
 
@@ -164,8 +164,7 @@ package_manifest = sed -e 's|^tls = .*|tls = "$(shell awk -F'"' '/^version =/ {p
 
 .PHONY: package-libraries package-inputs
 package-inputs: archive crypto sqlite postgres package-scripts
-	mkdir -p target/package-crypto target/package-tls target/package-db target/package-sqlite target/package-postgres
-	cp $(DB_DIR)/hilen_db.h target/package-db/
+	mkdir -p target/package-crypto target/package-tls target/package-sqlite target/package-postgres
 	@set -eu; for name in web jwt otp; do \
 		dest=target/release-$$name; mkdir -p "$$dest"; \
 		cp libraries/$$name/*.hl "$$dest/"; \
@@ -174,7 +173,14 @@ package-inputs: archive crypto sqlite postgres package-scripts
 
 package-libraries: package-tls package-inputs
 
-.PHONY: sqlite postgres
+.PHONY: db sqlite postgres
+db: crypto
+	mkdir -p target/release-db/native target/package-db
+	cp libraries/db/*.hl target/release-db/
+	cp $(DB_DIR)/database.c $(DB_DIR)/hilen_db.h target/release-db/native/
+	cp $(DB_DIR)/hilen_db.h target/package-db/
+	$(package_manifest) libraries/db/hilen.toml > target/release-db/hilen.toml
+
 SQLITE_SRC = libraries/sqlite/native
 SQLITE_VERSION = 3510200
 SQLITE_ZIP = target/sqlite-input/sqlite-amalgamation-$(SQLITE_VERSION).zip
@@ -194,17 +200,16 @@ $(SQLITE_SRC)/engine.c: $(SQLITE_SRC)/config.h $(SQLITE_SRC)/vfs.c $(SQLITE_SRC)
 	cat $< target/sqlite-input/core.c $(SQLITE_SRC)/vfs.c $(SQLITE_SRC)/driver.c > target/sqlite-input/engine.c
 	mv target/sqlite-input/engine.c $@
 
-sqlite: $(SQLITE_SRC)/engine.c
-	mkdir -p target/release-sqlite/native target/package-sqlite target/package-db
+sqlite: $(SQLITE_SRC)/engine.c db
+	mkdir -p target/release-sqlite/native target/package-sqlite
 	rm -f $(addprefix target/package-sqlite/,libhilen_sqlite.a libsqlite3.a sqlite3.h driver.c driver.h database.c default.c hilen_sync.h abi.h LICENSE.txt)
-	cp $(DB_DIR)/hilen_db.h target/package-db/
 	cp libraries/sqlite/*.hl target/release-sqlite/
 	rm -f target/release-sqlite/native/driver.c target/release-sqlite/native/sqlite3.h
 	cp $< target/release-sqlite/native/
 	version=$$(awk -F'"' '/^version =/ {print $$2}' libraries/db/hilen.toml); \
 		sed "s|^db = .*|db = \"$$version\"|" libraries/sqlite/hilen.toml > target/release-sqlite/hilen.toml
 
-postgres: tls crypto
+postgres: tls db
 	mkdir -p target/release-postgres/native
 	cp libraries/postgres/*.hl target/release-postgres/
 	cp libraries/postgres/native/* target/release-postgres/native/
@@ -216,15 +221,6 @@ postgres: tls crypto
 DB_COMPILER ?= $(HL_BUILD)/hl
 DB_TEST = tests/sources/database
 
-start_postgres = bin="$(abspath $(PG_PREFIX))/bin"; \
-	umask 077; \
-	export PGPORT=$$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'); \
-	od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > "$$work/password"; \
-	export PGPASSWORD=$$(cat "$$work/password"); \
-	"$$bin/initdb" -D "$$work/data" --no-locale -E UTF8 -A scram-sha-256 --pwfile="$$work/password" > "$$work/init.log"; \
-	"$$bin/pg_ctl" -D "$$work/data" -o "-h 127.0.0.1 -p $$PGPORT -k $$work" -l "$$work/log" -w start; \
-	trap '"$$bin/pg_ctl" -D "$$work/data" -m fast -w stop && rm -rf "$$work"' EXIT
-
 .PHONY: test-postgres test-database-packages
 test-database-packages: sqlite postgres
 	@set -eu; \
@@ -233,9 +229,9 @@ test-database-packages: sqlite postgres
 	hl="$(abspath $(DB_COMPILER))"; \
 	export HILEN_REGISTRY="$$work/registry" XDG_CACHE_HOME="$$work/publisher"; \
 	version=$$(awk -F'"' '/^version =/ {print $$2}' libraries/db/hilen.toml); \
-	"$$hl" publish --binary-only libraries/db; \
 	"$$hl" publish --binary-only libraries/tls; \
 	"$$hl" publish --binary-only libraries/crypto; \
+	"$$hl" publish --binary-only target/release-db; \
 	"$$hl" publish --binary-only target/release-sqlite; \
 	"$$hl" publish --binary-only target/release-postgres; \
 	test -z "$$(find "$$work/registry" -type f ! -name index ! -name hilen.toml ! -name hilen.lock ! -name universal.hllib -print)"; \
@@ -256,10 +252,10 @@ test-database-packages: sqlite postgres
 			echo "$$driver = '$$release'" >> "$$dir/hilen.toml"; \
 		done; \
 		if test "$$(uname -s)" = Darwin; then \
-			"$$hl" -Wl,-map,"$$dir/link.map" "$$dir"; \
+			"$$hl" build -Wl,-map,"$$dir/link.map" "$$dir"; \
 			otool -L "$$dir/target/consumer" > "$$dir/imports"; \
 		else \
-			"$$hl" -Wl,-Map,"$$dir/link.map" "$$dir"; \
+			"$$hl" build -Wl,-Map,"$$dir/link.map" "$$dir"; \
 			readelf -d "$$dir/target/consumer" > "$$dir/imports"; \
 		fi; \
 		if grep -E 'lib(sqlite3|pq|hilen_sqlite|hilen_postgres)\.' "$$dir/link.map" "$$dir/imports"; then exit 1; fi; \
@@ -277,8 +273,7 @@ test-database-packages: sqlite postgres
 	test $$status -eq 73; test -s fruit.db-journal; \
 	./read/target/consumer; test ! -s fruit.db-journal; \
 	chmod 444 fruit.db; ./readonly/target/consumer; chmod 600 fruit.db; \
-	$(start_postgres); \
-	export PGHOST="$$work" PGUSER=$$(id -un); \
+	export PATH="$(abspath $(PG_PREFIX))/bin:$$PATH"; \
 	for app in postgres both; do \
 		./$$app/target/consumer 2> $$app/log || { cat $$app/log; exit 1; }; \
 		grep -Fx 'lists left: 0' $$app/log || { cat $$app/log; exit 1; }; \
@@ -292,10 +287,12 @@ test-postgres: postgres
 	@set -eu; \
 	work=$$(mktemp -d /tmp/hilen-pg.XXXXXXXX); \
 	trap 'rm -rf "$$work"' EXIT; \
-	$(start_postgres); \
 	sed -e 's|../../../../libraries|$(CURDIR)/libraries|g' $(DB_TEST)/postgres/hilen.toml > "$$work/hilen.toml"; \
-	cp $(DB_TEST)/main.hl $(DB_TEST)/builder.hl $(DB_TEST)/postgres/postgres.hl "$$work/"; \
-	PGHOST="$$work" PGUSER=$$(id -un) "$(DB_COMPILER)" run -I"$(CURDIR)/$(DB_DIR)" -I"$(CURDIR)/$(TLS_DIR)" -I"$(CURDIR)/$(CRYPTO_DIR)" -I"$(CURDIR)/libraries/postgres/native" "$$work"
+	cp $(DB_TEST)/main.hl $(DB_TEST)/builder.hl $(DB_TEST)/postgres/postgres.hl $(DB_TEST)/postgres/temporary_tests.hl "$$work/"; \
+	export PATH="$(abspath $(PG_PREFIX))/bin:$$PATH"; \
+	export HILEN_MIGRATION_TEST_COMPILER="$(abspath $(DB_COMPILER))"; \
+	"$$HILEN_MIGRATION_TEST_COMPILER" run "$$work"; \
+	"$$HILEN_MIGRATION_TEST_COMPILER" test "$$work"
 
 WEB_HL ?= $(HL_BUILD)/hl
 WEB_CC = $(WASI_SDK)/bin/clang --target=wasm32-wasip1-threads
@@ -322,7 +319,7 @@ test-web:
 	$(WEB_PAGE) target/web/page.js
 	cmp target/web/page.js std/web/page.js
 	node tests/web/host.ts target/web/tasks.wasm
-	WASI_SDK="$(abspath $(WASI_SDK))" "$(WEB_HL)" --target web tests/web/page
+	WASI_SDK="$(abspath $(WASI_SDK))" "$(WEB_HL)" build --target web tests/web/page
 	node tests/web/host.ts tests/web/page/target/web/page.wasm | diff tests/web/page/expected.txt -
 
 # Run make install-formats first, it installs the browser.
@@ -361,12 +358,13 @@ include libraries/xml/native/inputs.mk libraries/regex/native/inputs.mk
 
 WAYLAND_XML ?= $(shell pkg-config --variable=pkgdatadir wayland-scanner)/wayland.xml
 WAYLAND_HL ?= hl
+WAYLAND_BUILD ?= "$(WAYLAND_HL)"
 
 .PHONY: wayland-bindings test-wayland
 wayland-bindings: xml
 	$(CC) -std=c23 -Istd -include libraries/xml/native/hilen_xml.h -c libraries/xml/native/engine.c -o target/wayland_xml.o
 	$(AR) rcs target/libwayland_xml.a target/wayland_xml.o
-	"$(WAYLAND_HL)" tools/wayland
+	$(WAYLAND_BUILD) tools/wayland
 
 test-wayland: wayland-bindings
 	hl test tools/wayland

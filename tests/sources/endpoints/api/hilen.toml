@@ -1,0 +1,6 @@
+[package]
+name = "api"
+
+[dependencies]
+web = { path = "../../../../libraries/web" }
+db = { path = "../../../../libraries/db" }

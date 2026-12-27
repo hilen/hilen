@@ -618,11 +618,11 @@ test native_bindings_callbacks_and_buffers {
             main {
                 step: I32 = 3
                 device = new_device
-                listen_to(device, a + step)
+                listen_to(device) { a + step }
                 set_samples(device, [5.0])
                 print(fire(device))
-                print(twice(a + step))
-                ticket = subscribe(device, a + step)
+                print(twice { a + step })
+                ticket = subscribe(device) { a + step }
                 print(active(device))
                 ticket.cancel()
                 ticket.cancel()
@@ -881,7 +881,7 @@ test native_bindings_threaded_callback {
             }
             main {
                 step: I32 = 12
-                print(on_thread(a + step))
+                print(on_thread { a + step })
             }`
         ], [["run" "app"]])?
     if runs[0].code != 0 {

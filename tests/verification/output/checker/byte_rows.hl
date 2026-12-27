@@ -154,7 +154,7 @@ Unit {
         if names.keys.count != func.children.count + index + 1 {
             return Err("ambiguous byte algorithm bindings")
         }
-        code = raw(id).lines.filter(not a.starts_with("#line ")).join("\n")
+        code = raw(id).lines.filter { not a.starts_with("#line ") }.join("\n")
         rename_algorithm(code, names)
     }
 }
@@ -247,7 +247,7 @@ Analysis {
             "h_drop_texts"
         } else if inner == "I64_list" or inner == "U8_list" {
             "h_drop_list"
-        } else if proof.records.any(a.function == "h_drop_{inner}") {
+        } else if proof.records.any({ a.function == "h_drop_{inner}" }) {
             "h_drop_{inner}"
         } else {
             return Err("unsupported row type {inner}")

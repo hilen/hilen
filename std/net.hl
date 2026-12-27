@@ -111,16 +111,24 @@ TcpStream {
 
     read_into(data: [U8]) -> Result<I64> = read_for(data, 10.0)
 
+    try_read_into(data: [U8]) -> Result<I64?> {
+        count = tcp_read_buffer(descriptor, data)
+        if count >= 0 {
+            return Ok(Some(count))
+        }
+        why = tcp_error
+        if why.is_empty {
+            return Ok(None)
+        }
+        Err(why)
+    }
+
     read_for(data: [U8], seconds: F64) -> Result<I64> {
         end = clock + seconds
         while clock < end {
-            n = tcp_read_buffer(descriptor, data)
-            if n >= 0 {
-                return Ok(n)
-            }
-            why = tcp_error
-            if not why.is_empty {
-                return Err(why)
+            try_read_into(data)? {
+                Some(count) { return Ok(count) }
+                None {}
             }
             if net_wait(descriptor, false, end - clock).join < 0 {
                 return Err("read cancelled")

@@ -3,7 +3,7 @@ import std.file
 Trial {
     verify_equal_bytes -> Result {
         source = tools.generate("tests/verification/output/equal_bytes.hl")?
-        heads = source.lines.filter(a.starts_with("static bool h_equal_") and a.ends_with(" \{"))
+        heads = source.lines.filter { a.starts_with("static bool h_equal_") and a.ends_with(" \{") }
         if heads.count != 1 {
             return Err("expected one array comparison")
         }

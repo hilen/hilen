@@ -43,4 +43,6 @@ Permit {
     clone { hl_slot_clone(handle) }
 
     drop { hl_slot_drop(handle) }
+
+    release { self.drop() }
 }

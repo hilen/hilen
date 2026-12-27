@@ -1,0 +1,33 @@
+test discard_assignment_evaluates_once_and_drops_before_the_next_statement {
+    prints(`Resource { label: Text }
+
+    Resource {
+        drop { print("drop {label}") }
+    }
+
+    acquire Text -> Resource {
+        print("acquire {a}")
+        Resource { label: a }
+    }
+
+    main {
+        _ = acquire("first")
+        print("between")
+        _ = acquire("second")
+        print("after")
+    }
+    `, `acquire first
+    drop first
+    between
+    acquire second
+    drop second
+    after
+    `)
+}
+
+test discard_assignment_requires_a_value {
+    rejects_with(`main {
+        _ = print("hello")
+    }
+    `, "this call gives no value, but a value is needed here")
+}

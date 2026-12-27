@@ -75,7 +75,7 @@ test abs_min_and_max_work_for_each_number_type {
         print(max(2.5, 1.5))
         u: U8 = 200
         print(max(u, 7))
-        print([4 5 3].fold(0, max(a, b)))
+        print([4 5 3].fold(0) { max(a, b) })
     }
     `, `3
     2.5

@@ -1,13 +1,169 @@
+case_argument_position(positions: [I64], i: I64) -> I64 {
+    if positions.is_empty {
+        return i
+    }
+    positions[i]
+}
+
 Resolver {
-    case_owner(index: I64, expected: I64, inputs: [I64], args: [I64]) -> Result<I64> {
+    case_value(index: I64, expected: I64) -> Result<I64> {
+        node = node_at(index)
+        site = site_at(index)
+        name = name_at(index)
+        if node.parts[0] < 0 and node.parts[1] >= 0 {
+            symbol = imported(index, 2, NO_INDEX)?
+            if symbol >= 0 and constant_functions.contains(symbol) {
+                function = constant_functions[symbol]
+                output = program.functions[function].result
+                if program.types[output].family == "Function" {
+                    callable = program.expressions.count
+                    program.expressions.append(ProgramExpr { kind: Call site: site ty: output target: function args: [] fields: [] })
+                    return dynamic_call(index, callable, node.parts[1])
+                }
+            }
+        }
+        if node.parts[0] < 0 and node.parts[1] >= 0 {
+            number = names.find(0, name.clone())
+            if alias_id(index)? >= 0 {
+                number = alias_type(index)?
+            }
+            binding = bound_type(name)
+            if binding >= 0 {
+                number = binding
+            }
+            if binding >= 0 and not operand(number).numeric {
+                message = "`{name}(..)` gives a number, but `{name}` is a `{program.types[number].name}` here"
+                return Err(template_error(index, message))
+            }
+            if integer_type(number) or real_type(number) {
+                parts = node_at(node.parts[1])
+                if parts.parts.is_empty {
+                    return Err(empty_case_call(index))
+                }
+                if parts.parts.count != 1 {
+                    return Err(error_at(index, "expected one numeric value"))
+                }
+                arg = value(case_argument_value(index, parts.parts[0], false)?)?
+                if not operand(program.expressions[arg].ty).numeric {
+                    return Err(error_at(parts.parts[0], "`{name}(..)` gives a number as {describe_number(number)}, but this is {describe_number(program.expressions[arg].ty)}"))
+                }
+                program.expressions.append(ProgramExpr { kind: Call site: site ty: number target: -14 args: [arg] fields: [] })
+                return Ok(program.expressions.count - 1)
+            }
+        }
+        parts: [I64] = []
+        if node.parts[1] >= 0 {
+            parts = node_at(node.parts[1]).parts
+        }
+        saved: [I64: I64] = [:]
+        empty_call = node.parts[1] >= 0 and parts.is_empty
+        ty = case_owner(index, expected, parts, saved, empty_call)?
+        target = variant_at(index, ty)?
+        fields = holds(ty, target)
+        positions: [I64] = []
+        if named_payload(fields) {
+            positions = named_case_arguments(index, parts, payload_names(fields))?
+        } else if empty_call {
+            return Err(empty_case_call(index))
+        } else if parts.count != fields.count {
+            if parts.is_empty and fields.count == 1 {
+                return Err(error_at(index, "`{name}` holds 1 value, write it in `()` behind it, like `{name}(..)`"))
+            }
+            given = if parts.count == 1 {
+                "1 is"
+            } else {
+                "{parts.count} are"
+            }
+            return Err(error_at(index, "`{name}` holds {fields.count} values, but {given} given"))
+        }
+        args: [I64] = []
+        for i = 0..parts.count {
+            field = fields[case_argument_position(positions, i)]
+            part = case_argument_value(index, parts[i], not positions.is_empty)?
+            want = program.locals[field].ty
+            arg = if saved.contains(i) {
+                saved[i]
+            } else {
+                expected_value(part, want)?
+            }
+            require_type(part, want, program.expressions[arg].ty)?
+            args.append(arg)
+        }
+        program.expressions.append(ProgramExpr { kind: CaseValue site: site ty: ty target: target args: args fields: positions })
+        Ok(program.expressions.count - 1)
+    }
+
+    bare_case_value(index: I64, ty: I64, tag: I64) -> Result<I64> {
+        fields = holds(ty, tag)
+        if named_payload(fields) {
+            named_case_arguments(index, [], payload_names(fields))?
+        }
+        if not fields.is_empty {
+            return Err(error_at(index, "missing case argument"))
+        }
+        program.expressions.append(ProgramExpr { kind: CaseValue site: site_at(index) ty: ty target: tag args: [] fields: [] })
+        Ok(program.expressions.count - 1)
+    }
+
+    named_case_arguments(index: I64, inputs: [I64], fields: [Text]) -> Result<[I64]> {
+        name = name_at(index)
+        supplied: [Text] = []
+        for input in inputs {
+            if node_at(input).kind != SyntaxKind.Init {
+                example: [Text] = []
+                for field in fields {
+                    example.append("{field}: value")
+                }
+                return Err(error_at(input, "`{name}` needs named fields, like `{name}({example.join(" ")})`"))
+            }
+            supplied.append(name_at(input))
+        }
+        plan = literal_plan(fields, supplied)
+        if plan.fields.count < inputs.count {
+            key = supplied[plan.fields.count]
+            if plan.duplicate {
+                return Err(error_at(inputs[plan.fields.count], "field `{key}` of `{name}` is given twice"))
+            }
+            return Err(error_at(inputs[plan.fields.count], "`{name}` has no field `{key}`"))
+        }
+        for i = 0..fields.count {
+            if not plan.fields.contains(i) {
+                return Err(error_at(index, "missing field `{fields[i]}` of `{name}`"))
+            }
+        }
+        Ok(plan.fields)
+    }
+
+    case_argument_value(index: I64, input: I64, named: Bool) -> Result<I64> {
+        part = node_at(input)
+        if named {
+            return Ok(part.parts[0])
+        }
+        if part.kind == SyntaxKind.Init {
+            return Err(error_at(input, "`{name_at(index)}` takes its values by position and has no field `{name_at(input)}`"))
+        }
+        Ok(input)
+    }
+
+    empty_case_call(index: I64) -> Text {
+        place = site_at(index)
+        node = node_at(index)
+        place.pos = program.files[file].tree.tokens[node.token + 1].start
+        program.problem(place, "`{name_at(index)}` holds no value here, so it has no `()`")
+    }
+
+    case_owner(index: I64, expected: I64, inputs: [I64], saved: [I64: I64], empty_call: Bool) -> Result<I64> {
         node = node_at(index)
         owner = node.parts[0]
         if owner < 0 {
+            if expected < 0 and empty_call {
+                return Err(empty_case_call(index))
+            }
             if expected < 0 and inputs.count == 1 and program.tests.contains(function_id) and program.functions[function_id].inferred {
                 tag = name_at(index)
                 if tag == "Err" or tag == "Ok" {
-                    arg = value(inputs[0])?
-                    args.append(arg)
+                    arg = value(case_argument_value(index, inputs[0], false)?)?
+                    saved[0] = arg
                     ty = program.expressions[arg].ty
                     if tag == "Err" {
                         return Ok(wrapped(index, "Result", UNIT_TYPE, ty))
@@ -28,8 +184,8 @@ Resolver {
                 return Ok(expected)
             }
             if inputs.count == 1 {
-                arg = value(inputs[0])?
-                args.append(arg)
+                arg = value(case_argument_value(index, inputs[0], false)?)?
+                saved[0] = arg
                 inner = program.expressions[arg].ty
                 failure = if name == "Result" {
                     TEXT_TYPE
@@ -54,15 +210,25 @@ Resolver {
             if program.files[head.site.file].tree.tokens[variant.token].value != tag {
                 continue
             }
-            if inputs.count != variant.parts.count {
+            fields: [Text] = []
+            for field in variant.parts {
+                part = program.files[head.site.file].tree.nodes[field]
+                if part.kind == SyntaxKind.Field {
+                    fields.append(program.files[head.site.file].tree.tokens[part.token].value.clone())
+                }
+            }
+            positions: [I64] = []
+            if not fields.is_empty {
+                positions = named_case_arguments(index, inputs, fields)?
+            } else if empty_call {
+                return Err(empty_case_call(index))
+            } else if inputs.count != variant.parts.count {
                 return Err(error_at(index, "wrong case argument count"))
             }
             for j = 0..inputs.count {
                 if not chosen.contains(NO_INDEX) {
                     break
                 }
-                arg = value(inputs[j])?
-                args.append(arg)
                 field = variant.parts[j]
                 part = program.files[head.site.file].tree.nodes[field]
                 pattern = if part.kind == SyntaxKind.Field {
@@ -70,6 +236,22 @@ Resolver {
                 } else {
                     field
                 }
+                at = j
+                if not fields.is_empty {
+                    needed = false
+                    for k = 0..chosen.count {
+                        if chosen[k] < 0 and template_slot_at(head.site.file, pattern, head.parameters[k]) {
+                            needed = true
+                            break
+                        }
+                    }
+                    if not needed {
+                        continue
+                    }
+                    at = positions.index_of(j)!
+                }
+                arg = value(case_argument_value(index, inputs[at], not fields.is_empty)?)?
+                saved[at] = arg
                 infer_pattern(head.site.file, pattern, program.expressions[arg].ty, head.parameters, chosen)
             }
             record_defaults(record, chosen)?

@@ -13,6 +13,7 @@ LexKind {
     And
     Or
     Not
+    Is
     Xor
     Shl
     Shr
@@ -156,6 +157,9 @@ lex_word Text -> LexKind {
     }
     if a == "not" {
         return Not
+    }
+    if a == "is" {
+        return Is
     }
     if a == "xor" {
         return Xor
@@ -310,6 +314,43 @@ Lexer {
         while lex_digit(peek) {
             bump()
         }
+    }
+
+    hex_number(start: LexPoint) {
+        bump()
+        bump()
+        first = at
+        size: U128 = 0
+        biggest = not U128(0)
+        while lex_digit(peek) or lex_letter(peek) {
+            byte = peek
+            digit: U128 = 0
+            if lex_digit(byte) {
+                digit = U128(byte - '0')
+            } else if byte >= 'a' and byte <= 'f' {
+                digit = U128(byte - 'a') + 10
+            } else if byte >= 'A' and byte <= 'F' {
+                digit = U128(byte - 'A') + 10
+            } else {
+                bad = point
+                bump()
+                letter = source.part(bad.offset, at - 1).clone()
+                problem(bad, "`{letter}` is not a hexadecimal digit")
+                return
+            }
+            bump()
+            if size > (biggest - digit) / 16 {
+                problem(start, "hexadecimal literal exceeds 128 bits")
+                return
+            }
+            size = size * 16 + digit
+        }
+        if at == first {
+            problem(start, "expected a hexadecimal digit after `0x`")
+            return
+        }
+        emit(start, Whole, "")
+        output[output.count - 1].whole = size
     }
 
     number(start: LexPoint) {
@@ -666,7 +707,9 @@ Lexer {
                 break
             }
             byte = peek
-            if lex_digit(byte) {
+            if byte == '0' and ahead(1) == 'x' {
+                hex_number(start)
+            } else if lex_digit(byte) {
                 number(start)
             } else if byte == '"' {
                 quoted(start, false)

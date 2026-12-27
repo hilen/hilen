@@ -30,6 +30,7 @@ and permission prompts separate from automated browser tests.
 ## Other roadmap items
 
 - [Verbatim Rust ports](verbatim.md) covers the porting rules, proposed language and library support, and verification impact.
+- [Full stack apps](full-stack.md) Language, library and tool changes for an app with a client, a shared API and a server.
 
 - [Project C files](c-build.md) Compile C sources and search project library folders.
 - [Native graphics](graphics.md#desktop-and-device-work-still-open) Verify physical displays, Wayland and device services.

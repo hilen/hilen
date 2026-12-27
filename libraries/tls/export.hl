@@ -1,5 +1,6 @@
 TlsConfig
 TlsStream
+TlsRead
 load_certificate
 SettingsHandle
 ClientHandle

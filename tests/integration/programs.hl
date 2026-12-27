@@ -1,7 +1,7 @@
 test last_handle_waits_for_the_worker {
     source = `main {
         n = Atomic.new(0)
-        job = Thread.spawn(n, a.add(1))
+        job = Thread.spawn(n) { a.add(1) }
         other = job.clone()
         job.drop()
         other.drop()

@@ -542,6 +542,10 @@ test a_match_has_explicit_patterns_and_arrows {
                 drop {
                     print("close {name}")
                 }
+
+                close {
+                    self.drop()
+                }
             }
 
             area Shape -> F64 = a {
@@ -554,6 +558,7 @@ test a_match_has_explicit_patterns_and_arrows {
             twice F64 -> Result<F64> {
                 f = File { name: "kept" }
                 h = half(a)?
+                f.close()
                 Ok(h * 4)
             }
 
@@ -588,6 +593,10 @@ test a_match_has_explicit_patterns_and_arrows {
         fn drop(self: File) -> Void {
             print("close {self.name}")
         }
+
+        fn close(self: File) -> Void {
+            self.drop()
+        }
     }
 
     fn area(a: Shape) -> F64 {
@@ -614,7 +623,7 @@ test a_match_has_explicit_patterns_and_arrows {
                 return Result<F64>.Err(why)
             }
         }
-        f.drop()
+        f.close()
         return Result<F64>.Ok(h * 4.0)
     }
 
@@ -699,6 +708,7 @@ test typed_errors_keep_their_type_when_a_question_mark_expands {
             `main.hl`: `File { name: Text }
             File {
                 drop { print(name) }
+                close { self.drop() }
             }
 
             parse I64 -> Result<I64, I64> = Err(a)
@@ -706,6 +716,7 @@ test typed_errors_keep_their_type_when_a_question_mark_expands {
             read I64 -> Result<Void, I64> {
                 f = File { name: "closed" }
                 parse(a)?
+                f.close()
                 Ok
             }
 
@@ -736,6 +747,12 @@ test drops_are_written_where_they_run {
 
     struct Folder {
         file: File
+    }
+
+    impl Folder {
+        fn close(self: Folder) -> Void {
+            self.drop()
+        }
     }
 
     fn make(a: Text) -> File {
@@ -773,7 +790,7 @@ test drops_are_written_where_they_run {
             }
         }
         print("end of main")
-        folder.drop()
+        folder.close()
     }
     `)
 }

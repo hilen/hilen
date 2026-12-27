@@ -1,5 +1,9 @@
 Manifest {
     apple: AppleBundle = AppleBundle {}
+    has_apple: Bool = false
+    members: [Text] = []
+    inherited: [Text] = []
+    workspace_root: Text = ""
     orientation: Text = ""
     display_name: Text = ""
     platforms: [Text] = []
@@ -104,7 +108,7 @@ manifest_field(reader: TomlReader, index: I64, table: Text, field: Text) -> Resu
         return Err(reader.problem(node.start, "missing key {field}"))
     }
     child = node.children[field]
-    if reader.nodes[child].kind != "text" {
+    if field != "workspace" and reader.nodes[child].kind != "text" {
         return Err(reader.problem(reader.nodes[child].start, "expected text for {field}"))
     }
     Ok(child)
@@ -115,32 +119,43 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
     reader.document?
     entries = reader.nodes[0].children
     for key in entries.keys.sorted {
-        if not ["package" "dependencies" "profile" "native" "targets" "features" "app-store" "apple" "mobile"].contains(key.clone()) {
+        if not ["package" "dependencies" "profile" "native" "targets" "features" "app-store" "apple" "mobile" "workspace"].contains(key.clone()) {
             start = manifest_key(reader, entries[key])
             return Err(reader.problem(start, "unsupported project key {key}"))
         }
     }
-    if not entries.contains("package") {
+    members: [Text] = []
+    if entries.contains("workspace") {
+        members = workspace_members(reader, entries["workspace"])?
+    }
+    name = ""
+    if entries.contains("package") {
+        index = manifest_field(reader, entries["package"], "package", "name")?
+        package = reader.nodes[index]
+        if not project_name(package.scalar.clone()) {
+            return Err(reader.problem(package.start, "`{package.scalar}` is no name for a project, a name is written in small letters, digits and `_` behind a letter"))
+        }
+        if not expected.is_empty and expected != package.scalar {
+            return Err(reader.problem(package.start, "expected library {expected}, found {package.scalar}"))
+        }
+        name = package.scalar.clone()
+    } else if members.is_empty or not expected.is_empty {
         return Err("1:1: missing package")
-    }
-    index = manifest_field(reader, entries["package"], "package", "name")?
-    package = reader.nodes[index]
-    if not project_name(package.scalar.clone()) {
-        return Err(reader.problem(package.start, "`{package.scalar}` is no name for a project, a name is written in small letters, digits and `_` behind a letter"))
-    }
-    if not expected.is_empty and expected != package.scalar {
-        return Err(reader.problem(package.start, "expected library {expected}, found {package.scalar}"))
     }
     profiles = Profiles {}
     if entries.contains("profile") {
         profiles.configure(reader, entries["profile"])?
     }
-    manifest = Manifest { name: package.scalar.clone() paths: [:] profiles: profiles source: reader.text.clone() }
+    manifest = Manifest { name: name members: members paths: [:] profiles: profiles source: reader.text.clone() }
     if entries.contains("apple") {
         manifest.apple = apple_config(reader, entries["apple"])?
+        manifest.has_apple = true
     }
     if entries.contains("mobile") {
         manifest.orientation = mobile_orientation(reader, entries["mobile"])?
+    }
+    if not manifest.members.is_empty and entries.contains("app-store") {
+        apply_workspace_identity(reader, entries["app-store"], manifest.apple)?
     }
     if entries.contains("features") {
         manifest.configure_features(reader, entries["features"])?
@@ -207,7 +222,11 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
             }
         }
     }
-    fields = reader.nodes[entries["package"]].children
+    fields = if entries.contains("package") {
+        reader.nodes[entries["package"]].children.clone()
+    } else {
+        [:]
+    }
     if fields.contains("display-name") {
         manifest.display_name = reader.nodes[fields["display-name"]].scalar.clone()
     }
@@ -261,7 +280,7 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
             manifest.versions[name.clone()] = version
             continue
         }
-        if not reader.nodes[at].children.contains("version") and not project_name(name.clone()) {
+        if not reader.nodes[at].children.contains("version") and not reader.nodes[at].children.contains("workspace") and not project_name(name.clone()) {
             return Err(reader.problem(start, "invalid library name {name}"))
         }
         if reader.nodes[at].children.is_empty {
@@ -278,7 +297,19 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
             }
         }
         if not filters.is_empty {
+            if not manifest.members.is_empty {
+                return Err(reader.problem(start, "put dependency conditions for {name} in the member manifest"))
+            }
             manifest.conditions[name.clone()] = filters
+        }
+        if reader.nodes[at].children.contains("workspace") {
+            child = manifest_field(reader, at, "dependency", "workspace")?
+            value = reader.nodes[child]
+            if not manifest.members.is_empty or value.kind != "bool" or value.scalar != "true" or package_id(name.clone())? != name {
+                return Err(reader.problem(value.start, "expected workspace = true in a workspace member dependency"))
+            }
+            manifest.inherited.append(name.clone())
+            continue
         }
         if reader.nodes[at].children.contains("version") {
             child = manifest_field(reader, at, "dependency", "version")?
@@ -308,11 +339,26 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
 }
 
 read_manifest(folder: Text, expected: Text) -> Result<Manifest> {
+    errors: [compiler.BuildError] = []
+    read_manifest_report(folder, expected, errors)
+}
+
+read_manifest_report(folder: Text, expected: Text, errors: [compiler.BuildError]) -> Result<Manifest> {
     path = join_path(folder, "hilen.toml")
     text = read_file(path)?
     parse_manifest(text, expected) {
         Ok(data) Ok(data)
-        Err(why) Err("{path}:{why}")
+        Err(why) {
+            // The TOML reader returns a position without a file path.
+            parts = why.split(":")
+            if parts.count >= 3 and parts[0].number.value_or(0) > 0 and parts[1].number.value_or(0) > 0 {
+                message = parts.slice(2, parts.count - 1).join(":").trim
+                errors.append(compiler.BuildError { file: path.clone() line: I64(parts[0].number!) column: I64(parts[1].number!) message: message })
+            } else {
+                errors.append(compiler.BuildError { file: path.clone() message: why.clone() })
+            }
+            Err("{path}:{why}")
+        }
     }
 }
 

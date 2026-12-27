@@ -67,7 +67,7 @@ test a_library_needs_its_export_file {
             ProjectStep.Invoke([`run` `app`])
             ProjectStep.Remove(`geo/export.hl`)
             ProjectStep.Invoke([`run` `app`])
-            ProjectStep.Invoke([`geo`])
+            ProjectStep.Invoke(["build" `geo`])
     ])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `6
@@ -236,7 +236,7 @@ test library_methods_keep_their_receiver_type_arguments {
             `
         ], [
             ProjectStep.Invoke(["run" "app"])
-            ProjectStep.Invoke(["kit"])
+            ProjectStep.Invoke(["build" "kit"])
             ProjectStep.Remove("kit/box.hl")
             ProjectStep.Write("app/hilen.toml" `[package]
             name = "app"

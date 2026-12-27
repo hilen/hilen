@@ -620,7 +620,6 @@ TomlReader {
     decode(index: I64) -> Result<T> {
         kind = nodes[index].kind.clone()
         start = nodes[index].start
-        table_value = kind == "table" or kind == "inline"
         T.type {
             Option(_) {
                 return Ok(Some(decode(index)?))
@@ -655,7 +654,7 @@ TomlReader {
             }
             Dict(key_type _) key_type {
                 Text {
-                    if table_value {
+                    if kind == "table" or kind == "inline" {
                         entries: T = [:]
                         for name in nodes[index].children.keys {
                             child = nodes[index].children[name]

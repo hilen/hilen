@@ -1,9 +1,11 @@
 # Hilen scripts
 
 Start a script with `#!/usr/bin/env hl`, leave a blank line and write a
-`main` block. The file can have any name. Run it with `hl path/to/script`
-or make it executable and run it directly. Both forms pass every argument
-after the filename to the script and keep the caller's working folder.
+`main` block. Give the script a `.hl` suffix. Run it with
+`hl path/to/script.hl` or make it executable and run it directly. Both
+forms pass every argument after the filename to the script and keep the
+caller's working folder. For a script with another suffix or no suffix,
+use `hl run path/to/script -- arguments`.
 The compiler prints no timing line in script mode.
 
 Import `std.system` and read `script_path` to locate files next to the script.

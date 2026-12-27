@@ -12,6 +12,12 @@ Folder {
     file: File
 }
 
+Folder {
+    close {
+        self.drop()
+    }
+}
+
 make Text -> File = File { name: a }
 
 open Bool {
@@ -34,4 +40,5 @@ main {
         None print("none")
     }
     print("end of main")
+    folder.close()
 }

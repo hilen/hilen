@@ -88,7 +88,7 @@ test a_function_declares_its_type_names {
 
     swap<First, Second> Both<First, Second> -> Both<Second, First> = Both { first: a.second second: a.first }
 
-    apply<From, To>(xs: [From], f: From -> To) -> [To] = xs.map(f(a))
+    apply<From, To>(xs: [From], f: From -> To) -> [To] = xs.map { f(a) }
 
     convert<From, To> From -> To? = To.type {
         Text Some("{a}")
@@ -101,8 +101,8 @@ test a_function_declares_its_type_names {
         p = pair(1, "a")
         print(p)
         print(swap(p.clone()))
-        print(apply([1 2], a * 10))
-        print(apply([1 2], "<{a}>"))
+        print(apply([1 2]) { a * 10 })
+        print(apply([1 2]) { "<{a}>" })
         print(convert<I64, Text>(5))
         print(convert<_, Text>(true))
         t: Text? = convert(2.5)
@@ -189,9 +189,64 @@ test a_wrong_use_of_type_names_is_refused {
     reject(`f<>(x: F64, y: F64) = 1
     `, #`main.hl:1:2: a `< >` behind a name holds the names of its types, like `<Key, Value>`
     `#)
-    reject(`Box<Item, Other> { item: Item }
-    `, #`main.hl:1:11: the type name `Other` stands in no field and no case of `Box`, so no value could tell its type
-    `#)
+}
+
+test a_type_parameter_can_be_absent_from_fields_and_cases {
+    prints(`Endpoint<In, Out> { path: Text }
+    Ask { name: Text }
+    Friends { names: [Text] }
+    Signal<Source> { Ready Failed(Text) }
+
+    ASK = Endpoint<Ask, Friends> { path: "/x" }
+
+    call<In, Out>(endpoint: Endpoint<In, Out>, body: In) -> Result<Out> = Err(endpoint.path)
+
+    show_friends(result: Result<Friends>) {
+        result {
+            Ok(friends) { print(friends.names) }
+            Err(message) { print(message) }
+        }
+    }
+
+    main {
+        answer = call(ASK, Ask { name: "Ada" })
+        show_friends(answer)
+        next: Endpoint<Ask, Friends> = Endpoint { path: "/next" }
+        show_friends(call(next, Ask { name: "Ada" }))
+        written = Signal<Ask>.Failed("offline")
+        expected: Signal<Friends> = Signal.Ready
+        written {
+            Ready { print("ready") }
+            Failed(message) { print(message) }
+        }
+        expected {
+            Ready { print("ready") }
+            Failed(message) { print(message) }
+        }
+    }
+    `, `/x
+    /next
+    offline
+    ready
+    `)
+}
+
+test a_type_parameter_without_a_value_needs_a_type {
+    rejects_with(`Box<Item, Other> { item: Item }
+    main {
+        box = Box { item: 1 }
+    }
+    `, "cannot infer type arguments for `Box`. Write the type with its arguments in `< >`")
+    rejects_with(`Check<Item, Other> { item: Item accept: Item -> Bool }
+    main {
+        check = Check { item: 1 accept: a > 0 }
+    }
+    `, "cannot infer type arguments for `Check`. Write the type with its arguments in `< >`")
+    rejects_with(`Signal<Source> { Ready Failed(Text) }
+    main {
+        signal = Signal.Ready
+    }
+    `, "cannot infer type arguments for `Signal`. Write the type with its arguments in `< >`")
 }
 
 test a_template_struct_needs_its_types_outside_a_head {

@@ -26,6 +26,7 @@ TYPED = `main {
     found {
 
     }
+    print(size)
 }
 `
 
@@ -49,6 +50,7 @@ FILLED = `main {
         Some(_) {}
         None {}
     }
+    print(size)
 }
 `
 

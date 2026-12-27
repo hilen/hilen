@@ -42,10 +42,11 @@ runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> 
         if not root.is_empty and folder_exists("{root}/{target}") {
             root = "{root}/{target}"
         } else {
-            archives = libraries.filter(graphics_library(a))
+            archives = libraries.filter { graphics_library(a) }
             root = ""
             for archive in archives {
-                if not folders.any(file_exists("{a}/lib{archive}.a")) {
+                packaged = folders.any { file_exists("{a}/lib{archive}.a") }
+                if not packaged {
                     root = join_path(ios_graphics_runtime(target.clone(), archives.clone())?, target.clone())
                     break
                 }

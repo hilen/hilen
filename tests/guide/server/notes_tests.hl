@@ -1,0 +1,28 @@
+import api
+import web { Failure }
+
+test notes_can_be_added_listed_and_deleted {
+    connection = open_notes(":memory:")?
+    initial = list_notes(connection)!
+    expect(initial.notes.count == 1)
+    expect(initial.notes[0].body == "Buy bread")
+
+    add_note(connection, NewNote { body: " " }) {
+        Err(failure) { expect(failure.response.status == 400) }
+        Ok(_) { expect(false) }
+    }
+
+    note = add_note(connection, NewNote { body: "Call Lee" })!
+    saved = list_notes(connection)!
+    expect(saved.notes.count == 2)
+    expect(saved.notes[1].id == note.id)
+    expect(saved.notes[1].body == "Call Lee")
+
+    _ = delete_note(connection, note.id)!
+    remaining = list_notes(connection)!
+    expect(remaining.notes.count == 1)
+    delete_note(connection, note.id) {
+        Err(failure) { expect(failure.response.status == 404) }
+        Ok(_) { expect(false) }
+    }
+}

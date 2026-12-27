@@ -22,6 +22,35 @@ test the_cache_tracks_exports_dependencies_manifests_and_embedded_files {
         ], cache_case)!
 }
 
+test the_cache_tracks_unused_embedded_folders {
+    driver_case([
+            "app/hilen.toml": "[package]\nname = 'app'\n"
+            "app/main.hl": `FILES = embed_folder("migrations")
+            main { print("ready") }`
+            "app/migrations/nested/ignored": ""
+        ], folder_cache_case)!
+}
+
+folder_cache_case(driver: Driver) -> Result {
+    first = run_link(driver, "ready\n")?
+    driver.write("app/migrations/one", "one")?
+    added = run_link(driver, "ready\n")?
+    if first == added {
+        return Err("adding an embedded file kept the cached build")
+    }
+    driver.write("app/migrations/one", "two")?
+    changed = run_link(driver, "ready\n")?
+    if added == changed {
+        return Err("changing an embedded file kept the cached build")
+    }
+    remove_file(driver.path("app/migrations/one"))?
+    removed = run_link(driver, "ready\n")?
+    if changed == removed {
+        return Err("removing an embedded file kept the cached build")
+    }
+    Ok
+}
+
 test two_prebuilt_libraries_keep_their_own_symbols_and_layouts {
     driver_case([
             `a/hilen.toml`: `[package]
@@ -143,7 +172,7 @@ cache_case(driver: Driver) -> Result {
 
 two_libraries(driver: Driver) -> Result {
     for name in ["a" "b"] {
-        driver.success([name.clone()])?
+        driver.success(["build" name.clone()])?
         for file in ["hilen.toml" "export.hl" "library.hl"] {
             remove_file(driver.path("{name}/{file}"))?
         }

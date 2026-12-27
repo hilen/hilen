@@ -3,6 +3,9 @@ import C <hilen_machine.h> {
     hl_shutdown_signal -> I32
     hl_restore_signals
     hl_build_version -> CText
+    hl_build_bundle_id -> CText
+    hl_build_team_id -> CText
+    hl_build_number -> CText
     hl_build_time -> CText
     hl_build_compiler -> CText
     SampleHandle = MachineSample *
@@ -25,12 +28,16 @@ import C <hilen_machine.h> {
 
 BuildInfo {
     version: Text
+    bundle_id: Text = ""
+    team_id: Text = ""
+    build_number: Text = ""
     compiled: Text
     compiler: Text
 }
 
 build_info -> BuildInfo {
-    BuildInfo { version: hl_build_version compiled: hl_build_time compiler: hl_build_compiler }
+    BuildInfo { version: hl_build_version bundle_id: hl_build_bundle_id team_id: hl_build_team_id build_number: hl_build_number
+        compiled: hl_build_time compiler: hl_build_compiler }
 }
 
 watch_shutdown -> Result {

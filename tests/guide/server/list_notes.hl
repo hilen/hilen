@@ -1,0 +1,8 @@
+import api
+import db
+import web { Failure }
+
+list_notes(connection: db.Database) -> Result<NoteList, Failure> {
+    notes = connection.mapped<Note>("SELECT id, body FROM notes ORDER BY id", [])?
+    Ok(NoteList { notes: notes })
+}

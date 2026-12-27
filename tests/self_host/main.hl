@@ -4,12 +4,22 @@ copy_inputs(root: Text, folder: Text) -> Result<I64> {
     count = 0
     for name in read_folder(folder)? {
         ext = extension(name)
-        if ["hl" "toml" "c" "h" "js" "m" "java" "plist" "xml"].contains(ext) {
+        if ["hl" "toml" "c" "h" "js" "m" "java" "plist" "xml" "pbxproj" "entitlements" "cmake"].contains(ext) {
             copy_file(join_path(folder, name.clone()), join_path(destination, name.clone()))?
             count++
         }
     }
     Ok(count)
+}
+
+copy_driver_inputs(root: Text) -> Result {
+    copy_inputs(root, "tests/driver")?
+    copy_inputs(root, "tests/sources/database")?
+    workspace = "tests/sources/workspace"
+    for folder in ["" "/app" "/worker" "/utility" "/local" "/packages/base" "/packages/extra"] {
+        copy_inputs(root, workspace + folder)?
+    }
+    Ok
 }
 
 generated_files(root: Text, relative: Text) -> Result<[Text]> {
@@ -76,10 +86,13 @@ link_tools(folder: Text, names: [Text]) -> Result {
 }
 
 build_generations(root: Text, compiler: Text) -> Result {
-    for folder in ["driver" "driver/apple" "driver/mobile" "compiler" "std" "std/web" "std/windows"] {
+    for folder in ["driver" "driver/apple" "driver/commands" "driver/mobile" "compiler" "std" "std/web" "std/windows"] {
         count = copy_inputs(root, folder.clone())?
         print("{folder}: {count} inputs")
     }
+    bootstrap = join_path(root, "bootstrap")
+    make_folder(bootstrap)?
+    copy_file("bootstrap/graphics.mk", join_path(bootstrap, "graphics.mk"))?
     tools = join_path(root, "tools")
     make_folder(tools)?
     link_tools(tools.clone(), ["cc" "as" "ld" "cat"])?
@@ -89,20 +102,19 @@ build_generations(root: Text, compiler: Text) -> Result {
     if mode != 0 {
         return Err("cannot mark compiler executable")
     }
-    isolated(root, first, "cache-b", ["driver" join_path(root, "b")])?
-    isolated(root, join_path(root, "b/program"), "cache-c", ["driver" join_path(root, "c")])?
+    isolated(root, first, "cache-b", ["build" "driver" join_path(root, "b")])?
+    isolated(root, join_path(root, "b/program"), "cache-c", ["build" "driver" join_path(root, "c")])?
     compare_files(root)?
     final_compiler = join_path(root, "c/program")
     reference = env("HILEN_COMPARE_RUNTIME").value_or(compiler)
     compare_programs(root, reference, final_compiler.clone())?
-    for folder in ["libraries/tls" "libraries/tls/native" "libraries/db" "libraries/db/native" "target/release-sqlite" "target/release-sqlite/native"] {
+    for folder in ["libraries/tls" "libraries/tls/native" "libraries/crypto" "libraries/crypto/native" "libraries/db" "libraries/db/native" "libraries/postgres" "libraries/postgres/native" "target/release-db" "target/release-db/native" "target/release-sqlite" "target/release-sqlite/native"] {
         copy_inputs(root, folder.clone())?
     }
-    copy_inputs(root, "tests/driver")?
-    copy_inputs(root, "tests/sources/database")?
+    copy_driver_inputs(root)?
     more = ["git" "mktemp" "rm" "ar" "chmod" "cmp" "stat" "nm" "mkfifo" "sleep" "uname"]
     if platform == "macos" {
-        more.append("clang")
+        more += ["clang" "xcrun" "plutil" "codesign"]
     }
     if platform == "linux" {
         more.append("sha256sum")
@@ -125,14 +137,32 @@ build_generations(root: Text, compiler: Text) -> Result {
     isolated(root, final_compiler, "cache-tests", ["test" "tests/driver"])
 }
 
-test self_compilation {
-    selected = env("HILEN_TEST_COMPILER")!
-    compiler = resolve_path(selected)!
+self_host_case(check: (Text, Text) -> Result) {
+    compiler = resolve_path(env("HILEN_TEST_COMPILER")!)!
     created = capture("mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])!
     expect(created.code == 0)
     root = created.output.trim
-    result = build_generations(root.clone(), compiler)
+    result = check(root.clone(), compiler)
     removed = capture("rm", ["-rf" root.clone()])!
     expect(removed.code == 0)
     result!
+}
+
+test self_compilation {
+    self_host_case(build_generations)
+}
+
+run_copied_workspace_tests(root: Text, compiler: Text) -> Result {
+    copy_driver_inputs(root)?
+    result = capture_with(compiler, ["test" "tests/driver" "--filter" "workspace_"], root,
+        ["HILEN_TEST_COMPILER": compiler.clone() "XDG_CACHE_HOME": join_path(root, "cache")])?
+    if result.code != 0 {
+        return Err(result.output + result.errors)
+    }
+    expect(result.output.contains("ok workspace_builds_members_and_shares_a_lock"))
+    Ok
+}
+
+test self_host_workspace_inputs_are_complete {
+    self_host_case(run_copied_workspace_tests)
 }

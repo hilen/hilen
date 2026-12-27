@@ -378,7 +378,7 @@ test stored_borrow_owned_clone_return {
 }
 
 test stored_borrow_derived_values {
-    for expression in ["table.keys" "values.find(a == word)" "values.filter(a == word)" "values.map(a)" "values.set" "values.first.value_or(\"none\")"] {
+    for expression in ["table.keys" "values.find \{ a == word }" "values.filter \{ a == word }" "values.map \{ a }" "values.set" "values.first.value_or(\"none\")"] {
         rejects_with(`main {
             word = "abc"
             table: [Borrow<Text>: I64] = [word: 3]

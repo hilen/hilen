@@ -12,7 +12,7 @@ constant_type(kind: FoldKind) -> I64 {
 }
 
 Resolver {
-    embedded_data(index: I64) -> Result<[U8]> {
+    embedded_path(index: I64) -> Result<Text> {
         name = name_at(index)
         node = node_at(index)
         input = node_at(node.parts[1])
@@ -25,15 +25,65 @@ Resolver {
             return Err(error_at(index, "{name} expects a string literal"))
         }
         folder = parent_folder(program.files[file].path.clone())
-        path = join_path(folder, token.value)
+        Ok(join_path(folder, token.value))
+    }
+
+    read_embedded_file(index: I64, path: Text) -> Result<[U8]> {
         read_bytes(path) {
             Ok(bytes) Ok(bytes)
             Err(why) Err(error_at(index, "cannot embed {path}: {why}"))
         }
     }
 
+    embedded_bytes(index: I64, bytes: [U8]) -> I64 {
+        ty = array_type(BYTE_TYPE)
+        id = program.expressions.count
+        program.embedded_files[id] = bytes
+        program.expressions.append(ProgramExpr { kind: ArrayValue site: site_at(index) ty: ty target: NO_INDEX args: [] fields: [] })
+        id
+    }
+
+    embedded_folder(index: I64) -> Result<I64> {
+        ty = names.find(0, "std.EmbeddedFile")
+        if ty < 0 {
+            return Err(error_at(index, "missing std.EmbeddedFile"))
+        }
+        folder = embedded_path(index)?
+        entries = read_folder(folder) {
+            Ok(entries) entries
+            Err(why) { return Err(error_at(index, "cannot embed folder {folder}: {why}")) }
+        }
+        site = site_at(index)
+        files: [I64] = []
+        for name in entries {
+            path = join_path(folder, name.clone())
+            if is_symlink(path) {
+                continue
+            }
+            info = file_info(path) {
+                Ok(info) info
+                Err(why) { return Err(error_at(index, "cannot embed {path}: {why}")) }
+            }
+            if not info.is_file {
+                continue
+            }
+            bytes = read_embedded_file(index, path.clone())?
+            program.embedded_inputs[path] = bytes.clone()
+            label = constant_expr(index, fold_string(name.clone()))
+            data = embedded_bytes(index, bytes)
+            id = program.expressions.count
+            fields = program.types[ty].fields.clone()
+            program.expressions.append(ProgramExpr { kind: Literal site: site ty: ty target: NO_INDEX args: [label data] fields: fields })
+            files.append(id)
+        }
+        list = array_type(ty)
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: ArrayValue site: site ty: list target: NO_INDEX args: files fields: [] })
+        Ok(id)
+    }
+
     embedded(index: I64) -> Result<FoldValue> {
-        bytes = embedded_data(index)?
+        bytes = read_embedded_file(index, embedded_path(index)?)?
         Text.from_bytes(bytes) {
             Ok(text) Ok(fold_string(text))
             Err(why) Err(error_at(index, "cannot embed invalid UTF-8: {why}"))

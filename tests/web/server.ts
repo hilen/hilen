@@ -61,7 +61,7 @@ async function ownServer() {
 }
 
 async function otherServer() {
-  const built = spawnSync(hl, ["--target", "web", "tests/web/page"], { stdio: "inherit" });
+  const built = spawnSync(hl, ["build", "--target", "web", "tests/web/page"], { stdio: "inherit" });
   assert.equal(built.status, 0);
   const kinds: Record<string, string> = { html: "text/html", js: "text/javascript", wasm: "application/wasm" };
   for (const missing of ["neither", "opener", "embedder", "both"]) {

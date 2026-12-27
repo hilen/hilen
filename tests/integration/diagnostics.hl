@@ -1,0 +1,109 @@
+test diagnostics_report_each_failed_function_once {
+    trial = compile_only(#`before = indirect()
+    indirect = broken()
+    broken {
+        if true {
+            print(missing)
+        }
+    }
+    unrelated -> Bool = 42
+    after = broken()
+    typed -> Text = missing_again
+    typed_caller -> Bool = typed()
+    main { print(after()) }
+    `#)!
+    expect(trial.build.code == 1)
+    expect(trial.build.errors.split(trial.root).join("<project>") == #`<project>/main.hl:5:15: unknown name `missing`
+    <project>/main.hl:8:21: `unrelated` must give a `Bool`, but this is an `I64`
+    <project>/main.hl:10:17: unknown name `missing_again`
+    `#)
+}
+
+test diagnostics_allow_valid_calls_and_recursive_bodies {
+    trial = attempt(`answer = twice(21)
+
+    twice I64 -> I64 = a + a
+
+    countdown I64 -> I64 {
+        if a == 0 { return answer() }
+        countdown(a - 1)
+    }
+
+    main { print(countdown(2)) }
+    `, [:], false)!
+    expect(successful(trial).output == "42\n")
+}
+
+test diagnostics_name_the_unexpected_token_and_what_belongs_there {
+    reject(`main {
+        if opened is false {}
+    }
+    `, #`main.hl:2:18: expected a name, found `false`
+    `#)
+}
+
+test diagnostics_skip_other_wrappers_for_a_failed_default {
+    trial = compile_only(`take(first: I64 = 1, second: I64 = missing) -> I64 = first + second
+    main {}
+    `)!
+    expect(trial.build.code == 1)
+    expect(trial.build.errors.lines.count == 1)
+    expect(trial.build.errors.contains(#`unknown name `missing``#))
+}
+
+test diagnostics_resume_after_a_failed_closure {
+    trial = compile_only(`broken {
+        work: I64 -> I64 = fn(n: I64) -> I64 { return missing }
+        print(work(2))
+    }
+    main { print(other) }
+    `)!
+    expect(trial.build.code == 1)
+    expect(trial.build.errors.lines.count == 2)
+    expect(trial.build.errors.contains(#`unknown name `missing``#))
+    expect(trial.build.errors.contains(#`unknown name `other``#))
+}
+
+test diagnostics_keep_only_the_error_that_leaves_a_function {
+    runs = project_steps([
+        "first/hilen.toml": `[package]
+        name = "first"
+        `
+        "first/point.hl": `Point { x: I64 }`
+        "first/export.hl": "Point"
+        "second/hilen.toml": `[package]
+        name = "second"
+        `
+        "second/point.hl": `Point { y: I64 }`
+        "second/export.hl": "Point"
+        "app/hilen.toml": `[package]
+        name = "app"
+
+        [dependencies]
+        first = { path = "../first" }
+        second = { path = "../second" }
+        `
+        "app/main.hl": `show T {
+            if Point<I64>.type == "Point<I64>" {
+                print(a)
+            }
+        }
+        main { show(42) }
+        `
+    ], [
+        ProjectStep.Invoke(["run" "app"])
+        ProjectStep.Write("app/main.hl" `show T {
+            if Point<I64>.type == "Point<I64>" {
+                print(missing)
+            }
+        }
+        main { show(42) }
+        `)
+        ProjectStep.Invoke(["run" "app"])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "42\n")
+    expect(runs[1].code == 1)
+    expect(runs[1].errors == #`app/main.hl:3:15: unknown name `missing`
+    `#)
+}

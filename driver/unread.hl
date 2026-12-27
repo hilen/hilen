@@ -1,0 +1,144 @@
+import compiler
+
+UnreadScan {
+    rows: [Text: Bool] = [:]
+    read: Set<Text> = Set<Text>()
+    covered: Set<Text> = Set<Text>()
+    problems: Set<Text> = Set<Text>()
+    only: Text = ""
+}
+
+UnreadScan {
+    collect(project: Project, testing: Bool) -> Result {
+        result = compiler.scan_assignments(project.files.clone(), testing)
+        for item in result.assignments {
+            unit = project.files[item.site.file]
+            if not unit.package.is_empty or not only.is_empty and resolve_path(unit.path.clone())? != only {
+                continue
+            }
+            row = "{unit.path}:{item.site.pos.line}:{item.site.pos.column}: {item.name}"
+            if item.read {
+                read.insert(row);
+            } else {
+                rows[row] = rows.get(row).value_or(false) or item.custom_drop
+            }
+        }
+        if not result.error.is_empty {
+            return Err(result.error)
+        }
+        Ok
+    }
+
+    check(input: Text, binary: Text, testing: Bool) -> Result {
+        errors: [compiler.BuildError] = []
+        project = read_project_configured(input, [:], "", "", binary, "", testing, true, errors, true)?
+        project.add_readers?
+        collect(project, testing)
+    }
+
+    problem(path: Text, why: Text) {
+        message = "{path}: unread scan incomplete\n{why}"
+        if problems.insert(message.clone()) {
+            eprint(message)
+        }
+    }
+
+    inspect(input: Text, binary: Text) {
+        for testing in [false true] {
+            check(input.clone(), binary.clone(), testing) {
+                Ok {}
+                Err(why) problem(input.clone(), why)
+            }
+        }
+    }
+
+    package(folder: Text) -> Result {
+        errors: [compiler.BuildError] = []
+        if workspace_at(folder.clone(), errors)? != None {
+            return Ok
+        }
+        manifest = project_manifest(folder.clone(), errors)?
+        paths = source_paths(folder, true)?
+        if paths.is_empty and manifest.targets.keys.is_empty {
+            return Ok
+        }
+        for target in manifest.targets.keys {
+            paths.append(join_path(folder, manifest.targets[target].clone()))
+        }
+        for path in paths {
+            if not script_source(read_file(path)?) {
+                covered.insert(path.clone());
+            }
+        }
+        if manifest.targets.keys.is_empty {
+            inspect(folder, "")
+            return Ok
+        }
+        for target in manifest.targets.keys.sorted {
+            inspect(folder.clone(), target)
+        }
+        Ok
+    }
+
+    folder(path: Text) -> Result {
+        if file_exists(join_path(path, "hilen.toml")) {
+            _ = covered.insert(join_path(path, "export.hl"))
+            package(path.clone()) {
+                Ok {}
+                Err(why) problem(path.clone(), why)
+            }
+        }
+        for name in read_folder(path)?.sorted {
+            child = join_path(path, name.clone())
+            if name.starts_with(".") or is_symlink(child) {
+                continue
+            }
+            if folder_exists(child) {
+                if name != "target" and name != "node_modules" {
+                    folder(child.clone()) {
+                        Ok {}
+                        Err(why) problem(child, why)
+                    }
+                }
+            } else if extension(name) == "hl" and not covered.contains(child) {
+                inspect(child, "")
+            }
+        }
+        Ok
+    }
+}
+
+unread_command(words: [Text]) -> Result<U8> {
+    if words.count != 2 {
+        return Err("usage: hl unread <file or folder>")
+    }
+    input = words[1].clone()
+    scan = UnreadScan {}
+    if folder_exists(input) {
+        scan.folder(input)?
+    } else {
+        scan.only = resolve_path(input)?
+        scan.inspect(input, "")
+    }
+    count = 0
+    for row in scan.rows.keys.sorted {
+        if scan.read.contains(row) {
+            continue
+        }
+        mark = if scan.rows[row] {
+            " [custom drop]"
+        } else {
+            ""
+        }
+        print(row + mark)
+        count++
+    }
+    print("{count} unread assignments")
+    if count > 0 {
+        return Ok(1)
+    }
+    if not scan.problems.is_empty {
+        return Ok(2)
+    }
+    Ok(0)
+}

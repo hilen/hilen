@@ -1,0 +1,18 @@
+import std { system terminal }
+
+main {
+    info = build_info
+    print("{base.value() + local.value()}")
+    print("{utility.bundle()} {info.team_id} {info.build_number}")
+}
+
+test workspace_app_reads_shared_identity {
+    info = build_info
+    expect(info.bundle_id == "org.example.workspace")
+    expect(info.team_id == "ABCDE12345")
+    expect(info.build_number == "7")
+    if platform == "macos" {
+        expect(info.version == "1.2.3")
+    }
+    expect(base.value() + local.value() == 42)
+}

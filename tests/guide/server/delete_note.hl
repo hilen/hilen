@@ -1,0 +1,12 @@
+import db
+import web { Empty Failure }
+
+delete_note(connection: db.Database, id: I64) -> Result<Empty, Failure> {
+    row = connection.first<NoteId>("DELETE FROM notes WHERE id = $1 RETURNING id", [db.bind(id)])?
+    row {
+        Some(_) Ok(Empty {})
+        None Err(Failure.Public(404 "note not found"))
+    }
+}
+
+NoteId { id: I64 }

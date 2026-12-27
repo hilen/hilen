@@ -45,6 +45,7 @@ main {
         None 0
     }
     print(number(V6))
+    print("{ip} {area} {value}")
 }
 `
 
@@ -80,17 +81,18 @@ apply(f: F64 -> F64, x: F64) = f(x)
 
 pick(test: (F64, I64) -> Bool) -> F64 -> F64 {
     step = 1
-    a + step
+    { a + step }
 }
 
 main {
-    half: F64 -> F64 = a / 2
+    half: F64 -> F64 = { a / 2 }
     y = half(5)
     xs = [3 1 4]
-    big = xs.filter(a > 2)
+    big = xs.filter { a > 2 }
     top = xs.first
-    sum = xs.fold(0.5, a + b)
+    sum = xs.fold(0.5) { a + b }
     chance = random
+    print("{y} {big} {top} {sum} {chance}")
 }
 `
 
@@ -116,7 +118,9 @@ main {
     w.parent
     made = Heap.new(Node { value: 2 parent: Weak.empty })
     tree = Heap.new(Tree { kids: [] })
-    first = tree.kids[0]
+    first = tree.kids[0].weak
+    print(made.value)
+    print(first.alive)
     for kid in tree.kids {
         kid.value
     }
@@ -138,15 +142,16 @@ main {
     found = bits.get(1)
     n = xs.count
     ys = [xs xs]
+    print("{first} {found} {n} {ys}")
 }
 `
 
 test a_case_has_its_own_color_where_it_is_defined_and_used {
     ix = index_source(INDEX_ENUMS, false, [])
     expect(ix.marked(11).join("|") == "V4|V6|V4|V6|V4|V6|V6|V4|Circle|Rect|Some|None|V4|V6|V4|Rect|Circle|Rect|Some|Some|None|V6")
-    expect(ix.marked(2).filter(a == "Ip").count == 4)
-    expect(ix.marked(2).filter(a == "Shape").count == 2)
-    expect(ix.marked(6).join("|") == "ip|s|area|s|r|r|w|w|some|value|some|v|v")
+    expect(ix.marked(2).filter { a == "Ip" }.count == 4)
+    expect(ix.marked(2).filter { a == "Shape" }.count == 2)
+    expect(ix.marked(6).join("|") == "ip|s|area|s|r|r|w|w|some|value|some|v|v|ip|area|value")
     expect(ix.marked(1).join("|") == "32|128|4|6|3|4|2|0")
 }
 
@@ -187,10 +192,10 @@ test a_match_gives_the_type_of_its_arms {
 test an_enum_offers_its_cases {
     ix = index_source(INDEX_ENUMS, false, [])
     expect(ix.behind("Ip.", 0).labels == "V4 V6")
-    expect(ix.behind("Ip.", 0).items.all(a.kind == 20))
-    expect(ix.behind("Shape.", 0).items.map(a.detail).join("|") == "Circle(F64)|Rect(F64 F64)")
+    expect(ix.behind("Ip.", 0).items.all { a.kind == 20 })
+    expect(ix.behind("Shape.", 0).items.map { a.detail }.join("|") == "Circle(F64)|Rect(F64 F64)")
     expect(ix.offers(ix.position("V4 32", 0), false).known.contains("V6"))
-    expect(ix.offers(ix.position("print", 0), false).items.any(a.label == "Ip" and a.kind == 13 and a.detail == "enum Ip"))
+    expect(ix.offers(ix.position("print", 0), false).items.any { a.label == "Ip" and a.kind == 13 and a.detail == "enum Ip" })
 }
 
 test a_case_of_an_enum_of_a_library_leads_to_its_export {
@@ -245,13 +250,14 @@ test explicit_match_arms_have_their_colors {
             Shape.Circle(r: F64) => { r }
             Shape.Rect(w: F64 _) => { w }
         }
+        print(area)
     }
     `, false, [])
     expect(ix.marked(13).join("|") == "match")
     expect(ix.marked(11).join("|") == "Circle|Rect|Rect|Circle|Rect")
-    expect(ix.marked(2).filter(a == "Shape").count == 4)
-    expect(ix.marked(2).filter(a == "F64").count == 5)
-    expect(ix.marked(6).join("|") == "s|area|s|r|r|w|w")
+    expect(ix.marked(2).filter { a == "Shape" }.count == 4)
+    expect(ix.marked(2).filter { a == "F64" }.count == 5)
+    expect(ix.marked(6).join("|") == "s|area|s|r|r|w|w|area")
     expect(ix.description("0.r") == "r: F64")
     expect(ix.description("0.w") == "w: F64")
     expect(ix.description("0.area") == "area: F64")
@@ -357,6 +363,7 @@ test the_functions_of_time_have_heads_and_types {
         sleep(0.5).join
         today = now
         christmas = time(2026, 12, 24, 18, 0, 0)
+        print("{start} {today} {christmas}")
     }
     `, true, [])
     expect(ix.description("clock") == "clock -> F64")
@@ -399,6 +406,7 @@ test a_static_function_gives_its_type {
         p = Point.origin
         p.x
         made = Heap.new(Point { x: 1 y: 2 })
+        print(made.x)
     }
     `, false, [])
     expect(ix.description("2.p") == "p: Point")
@@ -416,6 +424,7 @@ test the_functions_of_a_heap_lead_to_std_heap_hilen {
         w = h.weak
         print(w.get)
         e: Weak<Node> = Weak.empty
+        print(e)
     }
     `, true, [])
     expect(ix.entries[ix.symbol("new", 0)].home == "hilen:std/heap.hl")
@@ -453,6 +462,7 @@ test a_list_with_its_long_names_has_its_type {
         ys = Array.new(1.5, 2.5)
         ages = Dictionary.new("ann": 30.5)
         age = ages["ann"]
+        print("{first} {ys} {age}")
     }
     `, false, [])
     expect(ix.description("0.xs") == "xs: [F64]")
@@ -460,8 +470,8 @@ test a_list_with_its_long_names_has_its_type {
     expect(ix.description("0.ys") == "ys: [F64]")
     expect(ix.description("0.ages") == "ages: [Text: F64]")
     expect(ix.description("0.age") == "age: F64")
-    expect(ix.marked(2).filter(a == "Array" or a == "Dictionary").count == 4)
-    expect(ix.marked(3).filter(a == "new" or a == "empty").count == 3)
+    expect(ix.marked(2).filter { a == "Array" or a == "Dictionary" }.count == 4)
+    expect(ix.marked(3).filter { a == "new" or a == "empty" }.count == 3)
 }
 
 test collection_phase_loop_types {

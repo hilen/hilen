@@ -23,6 +23,13 @@ Resolver {
         Ok
     }
 
+    check_implicit_parameter(index: I64, name: Text) -> Result {
+        if lookup(name, active) >= 0 or implicit_field(name) >= 0 or not known_name(name).shape.is_empty or imported_name(index, 2, NO_INDEX, name)? >= 0 {
+            return Err(error_at(index, "`{name}` already names something here, so it cannot name a value this function takes. Give the value a name, like `\{ item in ... }`"))
+        }
+        Ok
+    }
+
     check_inline(index: I64) -> Result {
         node = node_at(index)
         if node.kind != SyntaxKind.Branch {
@@ -88,7 +95,7 @@ Resolver {
         Ok(ty)
     }
 
-    check_captures(index: I64, outer: [I64], captures: [I64: I64]) -> Result {
+    check_captures(index: I64, outer: [I64], captures: [I64: I64], automatic: I64) -> Result {
         node = node_at(index)
         if node.kind != SyntaxKind.Lambda or node.parts[0] < 0 {
             return Ok
@@ -110,7 +117,7 @@ Resolver {
             }
         }
         for slot in outer {
-            if captures.contains(slot) and not listed.contains(slot) {
+            if slot != automatic and captures.contains(slot) and not listed.contains(slot) {
                 name = program.locals[slot].name
                 return Err(error_at(index, "the function uses `{name}` of the code around it, so `{name}` stands in its `[ ]`"))
             }
@@ -124,40 +131,99 @@ Resolver {
             require_type(index, signature, program.expressions[named].ty)?
             return Ok(named)
         }
+        inputs = program.types[signature].inputs.clone()
         output = program.types[signature].output
-        if receiver >= 0 and node_at(index).kind == SyntaxKind.Variable and (output == UNIT_TYPE or output == BOOL_TYPE) {
+        if receiver >= 0 and node_at(index).kind == SyntaxKind.Variable {
             owner = program.locals[receiver].ty
             name = name_at(index)
             if program.types[owner].container >= 0 and lookup(name, active) < 0 and implicit_field(name) < 0 {
                 method = method_id(index, owner, name, false)?
-                if method >= 0 and program.functions[method].params.count == 1 {
+                if method >= 0 and (program.functions[method].params.count == 1 or program.functions[method].params.count == inputs.count + 1) {
                     resolve_use(index, method)?
-                    if program.functions[method].result == UNIT_TYPE and not program.functions[method].asynchronous {
-                        return Ok(bound_method(index, signature, method))
+                    returned = program.functions[method].result
+                    exact = returned == output and program.functions[method].params.count == inputs.count + 1
+                    ignored = returned == UNIT_TYPE and (output == UNIT_TYPE or output == BOOL_TYPE)
+                    if not program.functions[method].asynchronous and (exact or ignored) {
+                        for i = 0..program.functions[method].params.count - 1 {
+                            param = program.functions[method].params[i + 1]
+                            require_type(index, program.locals[param].ty, inputs[i])?
+                        }
+                        return bound_method(index, signature, method)
                     }
                 }
             }
         }
-        inputs = program.types[signature].inputs.clone()
         closure_body(inputs, output, index)
     }
 
-    bound_method(index: I64, signature: I64, method: I64) -> I64 {
+    bound_method(index: I64, signature: I64, method: I64) -> Result<I64> {
         site = site_at(index)
         owner = program.locals[receiver].ty
-        weak = heap_type("Weak", owner)
-        slot = program.locals.count
-        program.locals.append(ProgramLocal { name: "self" ty: weak site: site captured: true })
         base = self_value(site)
-        link = heap_node(site, HEAP_WEAK, weak, base)
+        link = weak_receiver(site, owner, base)
+        slot = program.locals.count
+        program.locals.append(ProgramLocal { name: "self" ty: program.expressions[link].ty site: site captured: true })
+        fallback = expired_closure_result(index, program.types[signature].output)?
         id = program.expressions.count
-        program.expressions.append(ProgramExpr { kind: Lambda site: site ty: signature target: method args: [link] fields: [slot] bound: true })
-        id
+        program.expressions.append(ProgramExpr { kind: Lambda site: site ty: signature target: method args: [link] fields: [slot] bound: true expired_result: fallback })
+        Ok(id)
+    }
+
+    weak_receiver(site: SourceSite, owner: I64, base: I64) -> I64 {
+        weak = heap_type("Weak", owner)
+        heap_node(site, HEAP_WEAK, weak, base)
+    }
+
+    expired_closure_result(index: I64, output: I64) -> Result<I64> {
+        if output == UNIT_TYPE {
+            return Ok(NO_INDEX)
+        }
+        site = site_at(index)
+        target = program.functions.count
+        program.functions.append(ProgramFunction { lambda: true name: "expired_closure_result" params: [] result: output body: -2 site: site })
+        prior_function = function_id
+        prior_result = result
+        prior_loops = loops
+        function_id = target
+        result = output
+        loops = 0
+        item = program.types[output].clone()
+        fallback = if item.family == "Result" and not item.payloads[1].is_empty and program.locals[item.payloads[1][0]].ty == TEXT_TYPE {
+            message = program.expressions.count
+            program.expressions.append(ProgramExpr { kind: Constant site: site ty: TEXT_TYPE target: program.constants.count args: [] fields: [] })
+            program.constants.append(fold_string("the owner of the closure is gone"))
+            value = program.expressions.count
+            program.expressions.append(ProgramExpr { kind: CaseValue site: site ty: output target: 1 args: [message] fields: [] })
+            value
+        } else {
+            implicit_default(site, output, [])?
+        }
+        function_id = prior_function
+        result = prior_result
+        loops = prior_loops
+        if fallback < 0 {
+            name = program.types[storage_record(output)].name
+            return Err(error_at(index, "this closure uses `self` and gives `{name}`, which has no default"))
+        }
+        program.functions[target].body = program.blocks.count
+        program.blocks.append(ProgramBlock { statements: [program.statements.count] })
+        program.statements.append(ProgramStmt { kind: Leave site: site local: NO_INDEX inclusive: false args: [fallback] blocks: [] })
+        Ok(target)
     }
 
     closure_body(inputs: [I64], output: I64, index: I64) -> Result<I64> {
         node = node_at(index)
         site = site_at(index)
+        inline = single_closure_expression(index)
+        if inline >= 0 and output == UNIT_TYPE {
+            form = node_at(inline).kind
+            if form == SyntaxKind.Branch or form == SyntaxKind.MatchValue {
+                inline = NO_INDEX
+            }
+        }
+        if inline >= 0 {
+            site.pos = site_at(inline).pos
+        }
         count = inputs.count
         if node.kind != SyntaxKind.Lambda and count > 2 {
             return Err(error_at(index, "a function written in place takes 1 or 2 values, `a` and `b`, but one of {count} values is needed here. Write a named function and pass its name"))
@@ -192,6 +258,8 @@ Resolver {
                     written = type_at_node(parameter.parts[0])?
                     require_type(explicit[i], ty, written)?
                 }
+            } else {
+                check_implicit_parameter(index, name)?
             }
             params.append(program.locals.count)
             program.locals.append(ProgramLocal { name: name ty: ty site: location })
@@ -207,7 +275,7 @@ Resolver {
         program.functions.append(ProgramFunction { lambda: true name: "closure" params: params result: output body: -2 site: site })
         first = program.expressions.count
         first_stmt = program.statements.count
-        if node.kind == SyntaxKind.Lambda or node.kind == SyntaxKind.Block {
+        if node.kind == SyntaxKind.Lambda or node.kind == SyntaxKind.Block and inline < 0 {
             body_index = if node.kind == SyntaxKind.Block {
                 index
             } else {
@@ -223,12 +291,19 @@ Resolver {
             }
             program.functions[function_id].body = block
         } else {
-            check_inline(index)?
-            value_id = expected_value(index, output)?
+            expression = if inline >= 0 {
+                inline
+            } else {
+                index
+            }
+            if inline < 0 {
+                check_inline(index)?
+            }
+            value_id = expected_value(expression, output)?
             if output < 0 {
                 output = program.expressions[value_id].ty
             }
-            require_type(index, output, program.expressions[value_id].ty)?
+            require_type(expression, output, program.expressions[value_id].ty)?
             program.functions[function_id].body = program.blocks.count
             program.blocks.append(ProgramBlock { statements: [program.statements.count] })
             tag: SyntaxKind = if output == UNIT_TYPE {
@@ -236,16 +311,19 @@ Resolver {
             } else {
                 Leave
             }
-            program.statements.append(ProgramStmt { kind: tag site: site local: NO_INDEX inclusive: false args: [value_id] blocks: [] })
+            program.statements.append(ProgramStmt { kind: tag site: site_at(expression) local: NO_INDEX inclusive: false args: [value_id] blocks: [] })
         }
+        heap_self = receiver >= 0 and program.types[program.locals[receiver].ty].container >= 0
         for i = first_stmt..program.statements.count {
-            if outer.contains(program.statements[i].local) {
+            slot = program.statements[i].local
+            if outer.contains(slot) and (not heap_self or slot != receiver) {
                 return Err(error_at(index, "a captured variable cannot change"))
             }
         }
         captures: [I64: I64] = [:]
         fields: [I64] = []
         args: [I64] = []
+        bound = false
         limit = program.expressions.count
         for i = first..limit {
             if program.expressions[i].kind != SyntaxKind.Variable {
@@ -256,29 +334,52 @@ Resolver {
                 continue
             }
             if not captures.contains(from) {
-                ty = capture_type(index, from)?
-                slot = program.locals.count
                 item = program.locals[from].clone()
-                item.ty = ty
-                item.captured = true
                 item.site = site
-                program.locals.append(item)
-                program.functions[function_id].params.append(slot)
-                fields.append(slot)
-                captures[from] = slot
-                arg = program.expressions.count
+                base = program.expressions.count
                 original = program.expressions[i].clone()
                 program.expressions.append(original)
-                if ty != program.locals[from].ty {
-                    arg = heap_node(site, HEAP_WEAK, ty, arg)
+                slot = program.locals.count
+                if heap_self and from == receiver {
+                    bound = true
+                    program.locals.append(item)
+                    program.functions[function_id].receiver = slot
+                    program.functions[function_id].params.insert(0, slot)
+                    link = weak_receiver(site, program.locals[from].ty, base)
+                    fields.insert(0, program.locals.count)
+                    program.locals.append(ProgramLocal { name: "self" ty: program.expressions[link].ty site: site captured: true })
+                    args.insert(0, link)
+                } else {
+                    ty = capture_type(index, from)?
+                    item.ty = ty
+                    item.captured = true
+                    program.locals.append(item)
+                    program.functions[function_id].params.append(slot)
+                    fields.append(slot)
+                    arg = if ty != program.locals[from].ty {
+                        heap_node(site, HEAP_WEAK, ty, base)
+                    } else {
+                        base
+                    }
+                    args.append(arg)
                 }
-                args.append(arg)
+                captures[from] = slot
             }
             slot = captures[from]
             program.expressions[i].target = slot
             program.expressions[i].ty = program.locals[slot].ty
         }
-        check_captures(index, outer, captures)?
+        automatic = if bound {
+            for i = first_stmt..program.statements.count {
+                if program.statements[i].local == receiver {
+                    program.statements[i].local = captures[receiver]
+                }
+            }
+            receiver
+        } else {
+            NO_INDEX
+        }
+        check_captures(index, outer, captures, automatic)?
         program.functions[function_id].result = output
         signature = function_type(inputs, output)
         function = function_id
@@ -286,8 +387,41 @@ Resolver {
         function_id = prior_function
         result = prior_result
         loops = prior_loops
+        fallback = if bound {
+            expired_closure_result(index, output)?
+        } else {
+            NO_INDEX
+        }
         id = program.expressions.count
-        program.expressions.append(ProgramExpr { kind: Lambda site: site ty: signature target: function args: args fields: fields })
+        program.expressions.append(ProgramExpr { kind: Lambda site: site ty: signature target: function args: args fields: fields bound: bound expired_result: fallback })
+        record_bare_closure(index)?
         Ok(id)
+    }
+
+    single_closure_expression(index: I64) -> I64 {
+        if index < 0 {
+            return NO_INDEX
+        }
+        node = node_at(index)
+        if node.kind == SyntaxKind.Block and node.parts.count == 1 {
+            tail = node_at(node.parts[0])
+            if tail.kind == SyntaxKind.Tail {
+                code = tail.parts[0]
+                inner = node_at(code)
+                if inner.kind == SyntaxKind.Branch and inner.parts[2] < 0 {
+                    return NO_INDEX
+                }
+                if inner.kind == SyntaxKind.Branch or inner.kind == SyntaxKind.MatchValue {
+                    tree = program.files[file].tree
+                    for token = inner.token..inner.end {
+                        if tree.tokens[token].kind == LexKind.Return {
+                            return NO_INDEX
+                        }
+                    }
+                }
+                return code
+            }
+        }
+        NO_INDEX
     }
 }

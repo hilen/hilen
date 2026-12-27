@@ -1,0 +1,9 @@
+import web { Endpoint Method }
+
+NewNote { body: Text }
+Note { id: I64 body: Text }
+
+ADD_NOTE = Endpoint<NewNote, Note> {
+    method: Method.Post
+    path: "/api/notes"
+}

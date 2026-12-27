@@ -89,7 +89,7 @@ ExplicitWriter {
 
     function(id: I64) {
         item = program.functions[id].clone()
-        if item.site.file != file or item.foreign or item.template >= 0 {
+        if item.site.file != file or item.foreign or item.template >= 0 or item.parent_declaration or item.parent_default {
             return
         }
         syntax = node(item.site.node)
@@ -165,6 +165,9 @@ ExplicitWriter {
             local_name(step.local)
         } else if step.kind == SyntaxKind.Leave or step.kind == SyntaxKind.BreakLoop or step.kind == SyntaxKind.ContinueLoop {
             part = node(step.site.node)
+            if step.kind == SyntaxKind.BreakLoop and part.kind == SyntaxKind.WhileLoop {
+                return
+            }
             first = part.token
             if part.kind == SyntaxKind.Tail {
                 first = start(part.parts[0])
@@ -244,7 +247,7 @@ ExplicitWriter {
             }
         } else if expr.kind == SyntaxKind.Unary and token(pos).kind == LexKind.Question {
             question(id, expr)
-        } else if expr.kind == SyntaxKind.MatchValue {
+        } else if expr.kind == SyntaxKind.MatchValue and part.kind == SyntaxKind.MatchValue {
             match_arms(expr.site.node, program.expressions[expr.args[0]].ty, expr.bindings, [], NO_INDEX)
         } else if part.kind == SyntaxKind.Member and token(pos).value == "count" {
             after[pos] = "()"

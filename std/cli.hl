@@ -307,9 +307,11 @@ cli_parse(command: Text, words: [Text]) -> Result<T> = T.type {
         parser = CliParser { command: command.clone() fields: fields }
         values = parser.parse(words)?
         draft = info.explicit_builder
-        for field in info.fields {
-            if field.default.is_empty or not values[field.index].is_empty {
-                draft.set(field, cli_value(values[field.index], field.name)?)
+        if not values.is_empty {
+            for field in info.fields {
+                if field.default.is_empty or not values[field.index].is_empty {
+                    draft.set(field, cli_value(values[field.index], field.name)?)
+                }
             }
         }
         draft.build {
@@ -354,10 +356,12 @@ cli_parse(command: Text, words: [Text]) -> Result<T> = T.type {
                 if fields.count == case.fields.count {
                     parser = CliParser { command: subcommand.clone() fields: fields }
                     values = parser.parse(rest)?
-                    for field in case.fields {
-                        field.type {
-                            Struct(_) {}
-                            _ draft.set(field, cli_value(values[field.index], field.name)?)
+                    if not values.is_empty {
+                        for field in case.fields {
+                            field.type {
+                                Struct(_) {}
+                                _ draft.set(field, cli_value(values[field.index], field.name)?)
+                            }
                         }
                     }
                 }

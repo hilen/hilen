@@ -190,10 +190,10 @@ Trial {
     check_coverage -> Result {
         tree = tools.inspect(inputs["direct"].clone())?
         top = tree.nodes[tree.root].children
-        entry = top.find(tree.nodes[a].name == "hilen_main")!
+        entry = top.find { tree.nodes[a].name == "hilen_main" }!
         block = tree.nodes[entry].children.last!
         statements = tree.nodes[block].children
-        at = statements.find(tree.line(a).starts_with("h_print_Text_list("))!
+        at = statements.find { tree.line(a).starts_with("h_print_Text_list(") }!
         pos = statements.index_of(at)!
         omitted = tree.clone()
         omitted.nodes[block].children.remove(pos)
@@ -235,7 +235,7 @@ Trial {
         wrong_result = tree.clone()
         wrong_result.nodes[at].ty = "Text"
         reject_tree(wrong_result, "incorrect call type")?
-        release = statements.find(tree.line(a).starts_with("h_drop_texts("))!
+        release = statements.find { tree.line(a).starts_with("h_drop_texts(") }!
         refs = Operands {}
         tree.collect(release, refs)?
         operand = refs.refs[0]
@@ -247,7 +247,7 @@ Trial {
         wrong_kind.nodes[operand].reference_kind = "ParmVarDecl"
         reject_tree(wrong_kind, "wrong variable binding")?
         header = tree.nodes[tree.nodes[release].children[0]].children[0]
-        other = statements.find(tree.line(a).starts_with("h_retain_list("))!
+        other = statements.find { tree.line(a).starts_with("h_retain_list(") }!
         other_target = tree.nodes[tree.nodes[other].children[0]].children[0]
         forged = tree.clone()
         forged.nodes[header].reference_id = tree.nodes[other_target].reference_id.clone()
@@ -315,9 +315,9 @@ Trial {
         misplaced.nodes[operand].begin.offset = 0
         misplaced.nodes[operand].end.offset = 0
         reject_tree(misplaced, "child outside source range")?
-        saved = statements.find(tree.line(a).starts_with("Array *kept_2 = "))!
+        saved = statements.find { tree.line(a).starts_with("Array *kept_2 = ") }!
         kept = tree.nodes[tree.nodes[saved].children[0]].clone()
-        item = statements.find(tree.line(a).contains("h_item("))!
+        item = statements.find { tree.line(a).contains("h_item(") }!
         member = tree.descend(item, ["DeclStmt" "VarDecl" "ImplicitCastExpr LValueToRValue"])?
         shifted = tree.clone()
         shifted.nodes[member].reference_id = tree.declarations.members["Child_value." + tree.fields["Child_value"]].identity.clone()
@@ -342,7 +342,7 @@ Trial {
         wrong_owner.nodes[operand].reference_id = kept.identity.clone()
         wrong_owner.nodes[operand].reference = kept.name.clone()
         reject_tree(wrong_owner, "wrong reference spelling")?
-        retain = statements.find(tree.line(a).starts_with("h_retain_Base_value("))!
+        retain = statements.find { tree.line(a).starts_with("h_retain_Base_value(") }!
         projected = tree.nodes[tree.nodes[retain].children[1]].children[0]
         wrong_parent = tree.clone()
         wrong_parent.nodes[projected].name = "extra"
@@ -371,9 +371,9 @@ Trial {
         if not checked_list {
             return Err("missing array literal in consume.hl")
         }
-        loop_id = loops.nodes[loops.root].children.find(loops.nodes[a].name == "walk")!
+        loop_id = loops.nodes[loops.root].children.find { loops.nodes[a].name == "walk" }!
         body = loops.nodes[loop_id].children.last!
-        first = loops.nodes[body].children.find(loops.nodes[a].kind == "ForStmt")!
+        first = loops.nodes[body].children.find { loops.nodes[a].kind == "ForStmt" }!
         empty = loops.nodes[first].children[1]
         update = loops.nodes[first].children[3]
         backward = loops.clone()
@@ -398,7 +398,7 @@ Trial {
         wrong_access.nodes[bound].arrow = false
         reject_tree(wrong_access, "wrong member binding for Array.count")?
         branches = loops.nodes[loops.nodes[first].children[4]].children
-        failure = branches.find(loops.nodes[a].kind == "IfStmt" and loops.line(a).contains(".tag == RESULT_ERR"))!
+        failure = branches.find { loops.nodes[a].kind == "IfStmt" and loops.line(a).contains(".tag == RESULT_ERR") }!
         comparison = loops.nodes[failure].children[0]
         tag = loops.descend(loops.nodes[comparison].children[1], ["ImplicitCastExpr IntegralCast"])?
         success = loops.clone()
@@ -431,7 +431,7 @@ Trial {
         reject_tree(loops, "unlocated child of ForStmt")?
         items = tools.inspect(inputs["items"].clone())?
         prototype = items.prototypes["Item_drop"]
-        drop = items.nodes[items.root].children.find(items.nodes[a].name == "Item_drop" and a != prototype)!
+        drop = items.nodes[items.root].children.find { items.nodes[a].name == "Item_drop" and a != prototype }!
         detached = items.clone()
         detached.nodes[drop].previous = items.nodes[drop].identity.clone()
         reject_tree(detached, "detached function definition Item_drop")?
@@ -464,7 +464,7 @@ Trial {
         direct = accept("direct", "")?
         method = "examples/basics/text/methods"
         getter = accept(method, "Hello\nHello\nHellokokoko\n")?
-        if getter.records.count != 3 or getter.coverage.effects.filter(a.action == "m").count != 1 {
+        if getter.records.count != 3 or getter.coverage.effects.filter({ a.action == "m" }).count != 1 {
             return Err("unproved record return or mutation")
         }
         reject_proof("field-return", getter.records[2], "self.text = empty_text;", "(void)empty_text;", "reference")?
@@ -520,7 +520,7 @@ Trial {
         reject("output/lists", ".counts = t8", ".counts = t7", "wrong collection release")?
         reject("output/lists", "drop_Parcel(&parcel);", "drop_Parcel(&parcel); h_drop_list(t8);", "unbalanced t8")?
         rows = accept("output/rows", "a\nb\n")?
-        if rows.records.map(a.function.clone()).sorted.join(" ") != "drop_Line h_drop_Line h_drop_Line_list" {
+        if rows.records.map({ a.function.clone() }).sorted.join(" ") != "drop_Line h_drop_Line h_drop_Line_list" {
             return Err("unproved record array")
         }
         reject("output/rows", "h_drop_text(self->note);", "", "Verifying function 'drop_Line'")?
@@ -546,26 +546,26 @@ Trial {
         reject("output/transfer", "h_drop_texts(v2);", "", "unbalanced v2")?
         reject("output/transfer", "drain(t10);", "drain(t10); h_drop_texts(t10);", "unbalanced t10")?
         partial = accept("output/partial", "3\n1\n1\n1\nErr(\"stop\")\n2\nOk\n")?
-        exits = partial.paths.filter(a.function == "visit").map(a.exit.clone())
+        exits = partial.paths.filter { a.function == "visit" }.map { a.exit.clone() }
         if exits.join(",") != "condition false,return,else join,continue,then join,back edge,return" {
             return Err("wrong paths at partial branch exits")
         }
         reject("output/partial", "h_drop_texts(v5);", "", "return: unbalanced v5")?
         reject("output/partial", "hilen_print_int64_line(skip);", "h_drop_text(word);", "changes outer owner word")?
         moved_join = accept("output/move_join", "3\n3\n3\n2\n3\nOk\n")?
-        if moved_join.paths.filter(a.exit == "then join" or a.exit == "else join").count != 2 {
+        if moved_join.paths.filter({ a.exit == "then join" or a.exit == "else join" }).count != 2 {
             return Err("unaccounted ownership transfer")
         }
         reject("output/move_join", "word = (Text)\{0};", "", "changes outer owner word")?
         reject("output/move_join", "h_drop_text(copy);", "", "unbalanced copy")?
         reject("output/move_join", "h_drop_text(other);", "h_drop_text(other); h_drop_text(other);", "unbalanced other")?
         joined = accept("output/rejoin", "3\n3\n3\n1\nOk\n")?
-        if joined.paths.filter(a.function == "scan").map(a.exit.clone()).join(",") != "condition false,then join,else join,back edge,return" {
+        if joined.paths.filter({ a.function == "scan" }).map({ a.exit.clone() }).join(",") != "condition false,then join,else join,back edge,return" {
             return Err("missing rejoined paths")
         }
         branch = accept("output/branch", "3\nErr(\"stop\")\nOk\n")?
-        visits = branch.paths.filter(a.function == "visit")
-        if visits.map(a.exit.clone()).join(",") != "condition false,return,break,return" {
+        visits = branch.paths.filter { a.function == "visit" }
+        if visits.map({ a.exit.clone() }).join(",") != "condition false,return,break,return" {
             return Err("missing branch exit or extra loop step")
         }
         accept("examples/basics/containers/array", "7\nfalse\n[1 2 3 4 5 6 7]\n")?
@@ -585,10 +585,10 @@ Trial {
         cloned.records.pop!
         stale(inputs["examples/memory/clone_drop"].clone(), cloned)?
         owned = accept("owned", "[[97] [98]]\n[[97] [98]]\n")?
-        if owned.copies.count != 1 or owned.coverage.effects.filter(a.slot.starts_with("row@")).map(a.action.clone()).join("") != "otot" {
+        if owned.copies.count != 1 or owned.coverage.effects.filter({ a.slot.starts_with("row@") }).map({ a.action.clone() }).join("") != "otot" {
             return Err("missing nested byte copy or row transfer")
         }
-        releases = owned.records.filter(a.function == "h_drop_U8_list_list")
+        releases = owned.records.filter { a.function == "h_drop_U8_list_list" }
         if releases.count != 1 or releases[0].layouts.count != 3 {
             return Err("missing nested row release proof")
         }
@@ -604,29 +604,29 @@ Trial {
         Some(99)
         [99 97 98 99 97 98]
         `)?
-        if operations.algorithms.count != 6 or operations.algorithms.any(a.layouts.join(" ") != "ILP32 Linux64 LLP64") {
+        if operations.algorithms.count != 6 or operations.algorithms.any({ a.layouts.join(" ") != "ILP32 Linux64 LLP64" }) {
             return Err("missing byte algorithm proofs")
         }
         operations.algorithms.pop!
         stale(inputs["operations"].clone(), operations)?
         duplicate = accept("output/repeated", "true\nfalse\n")?
-        if duplicate.algorithms.map(a.function.clone()).sorted.join(" ") != "has_byte present" or
+        if duplicate.algorithms.map({ a.function.clone() }).sorted.join(" ") != "has_byte present" or
             duplicate.algorithms[0].digest != duplicate.algorithms[1].digest {
             return Err("expected one shared proof for both byte searches")
         }
         reject("output/repeated", "h_i = 0; h_i < buffer->count", "h_i = 1; h_i < buffer->count", "different implementations for includes")?
         selection = accept("output/selection", "[97 98 99]\ntrue\n")?
         search = accept("output/search", "Some(1)\nSome(99)\n")?
-        if selection.algorithms.map(a.function.clone()).sorted.join(" ") != "arrange has_byte" or
-            search.algorithms.map(a.function.clone()).sorted.join(" ") != "find_index first_greater" {
+        if selection.algorithms.map({ a.function.clone() }).sorted.join(" ") != "arrange has_byte" or
+            search.algorithms.map({ a.function.clone() }).sorted.join(" ") != "find_index first_greater" {
             return Err("wrong byte algorithm subset")
         }
         consume = accept("consume", "3\n1\n2\nOk\n3\n3\n3\n3\nOk\n")?
         if consume.consumers.count != 1 {
             return Err("missing consuming caller proof")
         }
-        if consume.loads.map(a.function.clone()).sorted.join(" ") != "borrow_words clone_words_2 walk walk_rows" or
-            consume.loads.any(a.reads != 1) {
+        if consume.loads.map({ a.function.clone() }).sorted.join(" ") != "borrow_words clone_words_2 walk walk_rows" or
+            consume.loads.any({ a.reads != 1 }) {
             return Err("incomplete text load comparison")
         }
         missing_load = consume.clone()
@@ -645,11 +645,11 @@ Trial {
         stale(inputs["consume"].clone(), missing_caller)?
         check_readers(consume)?
         items = accept("items", "3\n3\nOk\n")?
-        if not items.paths.any(a.function == "Item_drop" and a.slots.count == 1 and a.slots[0][1] == "bu") {
+        if not items.paths.any({ a.function == "Item_drop" and a.slots.count == 1 and a.slots[0][1] == "bu" }) {
             return Err("missing item destructor read")
         }
-        temporary = items.coverage.effects.filter(a.slot.starts_with("item@"))
-        if temporary.map(a.action.clone()).join("") != "otot" {
+        temporary = items.coverage.effects.filter { a.slot.starts_with("item@") }
+        if temporary.map({ a.action.clone() }).join("") != "otot" {
             return Err("missing ownership transfer for constructed items")
         }
         callback = accept("callback", "one\n3\ntwo\n3\nfalse\n")?
@@ -695,15 +695,15 @@ Trial {
             return Err("different functions shared a proof")
         }
         for reason in ["break" "continue" "return" "error" "back edge" "condition false"] {
-            if not consume.paths.any(a.function == "walk" and a.exit == reason) {
+            if not consume.paths.any({ a.function == "walk" and a.exit == reason }) {
                 return Err("missing walk exit {reason}")
             }
-            if not items.paths.any(a.function == "walk_items" and a.exit == reason) {
+            if not items.paths.any({ a.function == "walk_items" and a.exit == reason }) {
                 return Err("missing item exit {reason}")
             }
         }
         for reason in ["continue" "back edge" "loop exit"] {
-            if not consume.coverage.effects.any(a.path == reason and a.action == "u") {
+            if not consume.coverage.effects.any({ a.path == reason and a.action == "u" }) {
                 return Err("missing loop read on {reason}")
             }
         }
@@ -1145,16 +1145,16 @@ Trial {
         write_file("{folder}/consumer.c", inputs["consume"].clone())?
         write_file("{folder}/program.c", read_file("{ROOT}/resize.c")?)?
         for level in ["-O0" "-O3"] {
-            flags = native_arguments.map(if a == "-O0" {
+            flags = native_arguments.map { if a == "-O0" {
                     level.clone()
                 } else {
                     a.clone()
-            })
-            flags = flags.map(if a == "std/libhilen.a" {
+            } }
+            flags = flags.map { if a == "std/libhilen.a" {
                     "{tools.directory}/std/libhilen.a"
                 } else {
                     a.clone()
-            })
+            } }
             flags += ["-I" tools.directory.clone()]
             built = capture_with("cc", flags, folder, [:])?
             if built.code != 0 {
@@ -1214,11 +1214,11 @@ Trial {
         include = `#include "std/process.h"`
         program = inputs["direct"].replace(include, "{include}\n{tagged}")
         cert = tools.validate(program.clone())?
-        if not cert.records.any(a.function == "drop_Notice") or not cert.releases.contains("drop_Notice variant Notice_MESSAGE f2 h_drop_text") {
+        if not cert.records.any({ a.function == "drop_Notice" }) or not cert.releases.contains("drop_Notice variant Notice_MESSAGE f2 h_drop_text") {
             return Err("missing union release evidence")
         }
-        keep = cert.records.clone().find(a.function == "h_retain_Notice")!
-        copied = cert.records.find(a.function == "clone_Notice")!
+        keep = cert.records.clone().find { a.function == "h_retain_Notice" }!
+        copied = cert.records.find { a.function == "clone_Notice" }!
         reject_proof("variants", keep, "h_retain_text(self->payload.arm0.f2);", "(void)self;", "error:")?
         reject_proof("variants", copied, "self->payload.arm0.f2 = fresh;", "(void)fresh;", "error:")?
         reject_source(program.clone(), "value.tag == Notice_MESSAGE", "value.tag == Notice_EXIT", "wrong active fields")?
@@ -1307,9 +1307,9 @@ Trial {
     check_scalars -> Result {
         early = "examples/basics/conditions/early_return"
         returned = accept(early, "Ok(13)\nErr(\"Age cannot be negative\")\n")?
-        steps = returned.records.filter(a.function == "next_birthday")
+        steps = returned.records.filter { a.function == "next_birthday" }
         if steps.count != 1 or steps[0].layouts.join(" ") != "ILP32 Linux64 LLP64" or
-            not returned.records.any(a.function == "check_age") {
+            not returned.records.any({ a.function == "check_age" }) {
             return Err("missing result propagation proof")
         }
         reject_proof("integer-result", steps[0], "int64_add(years, 1)", "int64_add(years, 2)", "Cannot prove")?
@@ -1467,9 +1467,9 @@ Trial {
     check_map_iteration -> Result {
         example = "examples/basics/containers/iteration"
         cert = accept(example, "pear\nplum\npear 2\nplum 3\n")?
-        keys = cert.records.filter(a.function == "h_keys_Text_I64_map")
-        drops = cert.records.filter(a.function == "h_drop_Text_I64_map")
-        copies = cert.readers.filter(a.function.starts_with("h_sort_copy"))
+        keys = cert.records.filter { a.function == "h_keys_Text_I64_map" }
+        drops = cert.records.filter { a.function == "h_drop_Text_I64_map" }
+        copies = cert.readers.filter { a.function.starts_with("h_sort_copy") }
         if keys.count != 1 or drops.count != 1 or copies.count != 1 or cert.loops != 2 {
             return Err("missing dictionary iteration proofs")
         }
@@ -1495,7 +1495,7 @@ Trial {
         reject(example, "hilen_print_int64_line(scores->count);", "hilen_print_int64_line(pair7->value);", "wrong or missing value pair7")?
         guard = "examples/basics/conditions/guard"
         optional = accept(guard, "0\n")?
-        reads = optional.records.filter(a.function == "map_value")
+        reads = optional.records.filter { a.function == "map_value" }
         if reads.count != 1 or reads[0].layouts.count != 3 {
             return Err("missing dictionary fallback proof")
         }
@@ -1561,7 +1561,7 @@ Trial {
                 return Err("uncovered helper source {name}")
             }
             if ordinary {
-                if not analysis.proof.paths.any(a.function == name) {
+                if not analysis.proof.paths.any({ a.function == name }) {
                     return Err("unverified function exit {name}")
                 }
                 continue
@@ -1599,9 +1599,9 @@ Trial {
         reject_proof("map-keys", helpers["h_keys_I64_I64_map"], "i < map->count", "i <= map->count", "error:")?
         archive = helpers["LibraryFile_value_native_2"].clone()
         original = read_file("{OUTPUT}/archive-{archive.digest}.c")?
-        push = original.lines.find(a.starts_with("put_object("))!
-        share = original.lines.find(a.contains(" = share_lines("))!
-        published = original.lines.find(a.starts_with("return publish_archive("))!
+        push = original.lines.find { a.starts_with("put_object(") }!
+        share = original.lines.find { a.contains(" = share_lines(") }!
+        published = original.lines.find { a.starts_with("return publish_archive(") }!
         slots = published.split(", ")
         reject_proof("archive", archive.clone(), share.clone(), share + " h_drop_text(identity_2);", "error:")?
         reject_proof("archive", archive.clone(), published.clone(), published.replace(", {slots[4]},", ", {slots[3]},"), "error:")?
@@ -1618,11 +1618,11 @@ Trial {
         reject_proof("store-bytes", bytes, "i < bytes_2->count", "i <= bytes_2->count", "error:")?
         capture = helpers["object_identity_2"].clone()
         captured = read_file("{OUTPUT}/capture-{capture.digest}.c")?
-        retain = captured.lines.find(a.starts_with("h_retain_text("))!
-        clear = captured.lines.find(a.ends_with(" = 0;") and a.contains("."))!
+        retain = captured.lines.find { a.starts_with("h_retain_text(") }!
+        clear = captured.lines.find { a.ends_with(" = 0;") and a.contains(".") }!
         reject_proof("capture", capture.clone(), retain, "", "error:")?
         reject_proof("capture", capture.clone(), clear, "", "error:")?
-        args = captured.lines.find(a.starts_with("h_drop_texts("))!
+        args = captured.lines.find { a.starts_with("h_drop_texts(") }!
         reject_proof("capture", capture, args, "", "error:")?
         stamp = helpers["object_stamp_2"].clone()
         reject_proof("byte-fold", stamp.clone(), "int64_mul(hash_2, 257)", "int64_mul(hash_2, 256)", "error:")?
@@ -1632,7 +1632,7 @@ Trial {
         reject_proof("collection-copy", lists, "i < value->count", "i <= value->count", "error:")?
         clone = helpers["clone_Requirement_value"].clone()
         body = read_file("{OUTPUT}/record-copy-{clone.digest}.c")?
-        assignment = body.lines.find(a.starts_with("    self->") and a.contains(" = copy_"))!
+        assignment = body.lines.find { a.starts_with("    self->") and a.contains(" = copy_") }!
         reject_proof("record-copy", clone, assignment, "", "error:")?
         tested = Set<Text>()
         for name in helpers.keys.sorted {
@@ -1657,7 +1657,7 @@ Trial {
             if program.contains("args[1]") and tested.insert("invoke") {
                 reject_proof(kind, entry, "args[1]", "args[0]", "error:")?
             } else if kind == "task-result" and tested.insert("duplicate result") {
-                line = program.lines.find(a.ends_with("*)slot = fresh;"))!
+                line = program.lines.find { a.ends_with("*)slot = fresh;") }!
                 reject_proof(kind, entry, line, "", "error:")?
             } else if program.contains("j->depth--;") and tested.insert("depth") {
                 reject_proof(kind, entry, "j->depth--;", "(void)j;", "error:")?
@@ -1668,7 +1668,7 @@ Trial {
             } else if program.contains("if (value) hilen_task_drop(value);") and tested.insert("handle") {
                 reject_proof(kind, entry, "if (value) hilen_task_drop(value);", "if (!value) hilen_task_drop(value);", "error:")?
             } else if program.contains("discard(out->") and tested.insert("duplicate") {
-                line = program.lines.find(a.contains("discard(out->"))!
+                line = program.lines.find { a.contains("discard(out->") }!
                 reject_proof(kind, entry, line, "", "error:")?
             }
         }

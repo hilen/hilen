@@ -6,7 +6,7 @@ test executable_script_runs_from_the_callers_folder {
             `
             "tools/shared.hl": `show { print(args) }
             `
-            "tools/bin/my tool.sh": `#!/usr/bin/env hl
+            "tools/bin/my tool.hl": `#!/usr/bin/env hl
             main {
                 show()
                 print(file_exists("marker"))
@@ -14,10 +14,10 @@ test executable_script_runs_from_the_callers_folder {
             }
             `
         ], [
-            ProjectStep.Tool("chmod" ["755" "tools/bin/my tool.sh"])
-            ProjectStep.Link("tools/bin/my tool.sh" "short")
+            ProjectStep.Tool("chmod" ["755" "tools/bin/my tool.hl"])
+            ProjectStep.Link("tools/bin/my tool.hl" "short.hl")
             ProjectStep.Link("" "bin/hl")
-            ProjectStep.WithPath("short" ["two words" "--release" "--"])
+            ProjectStep.WithPath("short.hl" ["two words" "--release" "--"])
     ])!
     expect(runs[1].code == 7)
     expect(runs[1].output == `["two words" "--release" "--"]
@@ -33,17 +33,17 @@ test standalone_script_reuses_its_program_until_the_source_changes {
         `stat -c "%.Y %n" .cache/hilen/scripts/*/target/script`
     }
     stamp = ProjectStep.Tool("/bin/sh" ["-c" command])
-    runs = project_steps(["hello": `#!/usr/bin/env hl
+    runs = project_steps(["hello.hl": `#!/usr/bin/env hl
     main { print(1) }
     `], [
-            ProjectStep.Invoke(["hello"])
+            ProjectStep.Invoke(["hello.hl"])
             stamp.clone()
-            ProjectStep.Invoke(["hello"])
+            ProjectStep.Invoke(["hello.hl"])
             stamp
-            ProjectStep.Write("hello" `#!/usr/bin/env hl
+            ProjectStep.Write("hello.hl" `#!/usr/bin/env hl
             main { print(2) }
             `)
-            ProjectStep.Invoke(["hello"])
+            ProjectStep.Invoke(["hello.hl"])
             ProjectStep.Missing("target")
     ])!
     for i in [0 2 4] {
@@ -79,16 +79,16 @@ test scripts_share_a_manifest_and_rebuild_when_a_library_changes {
             "app/broken.hl": `#!/usr/bin/env hl
             invalid
             `
-            "app/bin/empty": "#!/usr/bin/env hl\n"
+            "app/bin/empty.hl": "#!/usr/bin/env hl\n"
         ], [
             ProjectStep.Invoke(["app/one.hl"])
             ProjectStep.Invoke(["app/two.hl"])
             ProjectStep.Write("words/shout.hl" "shout \{ print(3) }\n")
             ProjectStep.Invoke(["app/one.hl"])
-            ProjectStep.Invoke(["app/bin/empty"])
+            ProjectStep.Invoke(["app/bin/empty.hl"])
             ProjectStep.Missing("app/target")
             ProjectStep.Missing("words/target")
-            ProjectStep.Invoke(["words"])
+            ProjectStep.Invoke(["build" "words"])
             ProjectStep.Write("app/hilen.toml" `[package]
             name = "tools"
             [dependencies]
@@ -127,7 +127,7 @@ test nested_script_views_show_the_requested_file {
 }
 
 check_script_status(body: Text, status: U8) {
-    runs = project_runs(["command": "#!/usr/bin/env hl\n\n{body}\n"], [["command"]])!
+    runs = project_runs(["command.hl": "#!/usr/bin/env hl\n\n{body}\n"], [["command.hl"]])!
     expect(runs[0].code == status)
     expect(runs[0].errors.is_empty)
     expect(runs[0].output.is_empty)

@@ -73,7 +73,7 @@ UIEvent {
         expect(owner.alive)
         unsubscribe(owner)
         link = owner.clone()
-        current.listeners.append(UIListener { key: owner.owner_key live: link.alive action: action })
+        current.listeners.append(UIListener { key: owner.owner_key live: { link.alive } action: action })
     }
 
     sub<U>(owner: Weak<U>, action: () -> Void) {

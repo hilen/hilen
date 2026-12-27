@@ -91,7 +91,7 @@ test select_lazy_future_and_timeout {
 
 test select_ready_under_contention {
     freed_with_workers(`async race(a: Channel<I64>, b: Channel<I64>, start: Channel<I64>) -> I64 {
-        gate = start.receive.await
+        _ = start.receive.await
         wins = 0
         for i = 0..2000 {
             select {
@@ -182,6 +182,7 @@ test select_stops_pending_futures_on_parent_cancel {
         ready: Channel<I64> = Channel.new
         job = spawn waiting(box, ready)
         print(ready.receive.join!)
+        job.cancel()
     }
     main {
         box = Mutex.new(0)
@@ -246,7 +247,7 @@ test select_lazy_error_and_unpolled_arm {
 
 test select_void_tasks_and_cancelled_results {
     freed_with_workers(`async wait(input: Channel<I64>) {
-        value = input.receive.await
+        _ = input.receive.await
     }
     async main {
         input: Channel<I64> = Channel.new
@@ -285,8 +286,8 @@ test select_simultaneous_lazy_receives_keep_other_message {
         }
     }
     async send_both(a: Channel<Text>, b: Channel<Text>, ready: Channel<I64>) {
-        first = ready.receive.await
-        second = ready.receive.await
+        _ = ready.receive.await
+        _ = ready.receive.await
         a.send("first")
         b.send("second")
     }

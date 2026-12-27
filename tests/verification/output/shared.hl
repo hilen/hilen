@@ -4,7 +4,7 @@ Counter {
 
 main {
     owner = Shared.new(Counter { value: 1 })
-    link = owner.weak
+    _ = owner.weak
     other = owner.clone()
     owner.drop()
     print(other.value)

@@ -42,7 +42,15 @@ HILEN_CALL void hl_restore_signals();
 #define HILEN_APP_VERSION ""
 #define HILEN_COMPILER_VERSION "hl-1"
 #endif
+#ifndef HILEN_APP_BUNDLE_ID
+#define HILEN_APP_BUNDLE_ID ""
+#define HILEN_APP_TEAM_ID ""
+#define HILEN_APP_BUILD_NUMBER ""
+#endif
 #define hl_build_version() HILEN_APP_VERSION
+#define hl_build_bundle_id() HILEN_APP_BUNDLE_ID
+#define hl_build_team_id() HILEN_APP_TEAM_ID
+#define hl_build_number() HILEN_APP_BUILD_NUMBER
 #define hl_build_time() __DATE__ " " __TIME__
 #define hl_build_compiler() HILEN_COMPILER_VERSION
 

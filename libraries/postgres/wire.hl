@@ -9,6 +9,7 @@ import C <hilen_pg.h> {
     pg_error(link: PgHandle, message: Text)
     pg_ready(link: PgHandle, state: U8)
     pg_sql PgHandle -> CText
+    pg_script PgHandle -> Bool
     pg_count PgHandle -> I64
     pg_kind(link: PgHandle, index: I64) -> I32
     pg_length(link: PgHandle, index: I64) -> I64
@@ -224,15 +225,19 @@ read_row(link: PgHandle, types: [I64], body: Packet) -> Result {
     Ok
 }
 
-responses(link: PgHandle) -> Result {
+responses(link: PgHandle, script: Bool) -> Result {
     types: [I64] = []
     error = ""
     while true {
         body = receive(link)?
         if body.tag == 'T' {
-            types = describe(link, body)?
+            if not script {
+                types = describe(link, body)?
+            }
         } else if body.tag == 'D' {
-            read_row(link, types, body)?
+            if not script {
+                read_row(link, types, body)?
+            }
         } else if body.tag == 'E' {
             error = body.problem?
         } else if body.tag == 'Z' {
@@ -252,14 +257,20 @@ responses(link: PgHandle) -> Result {
 }
 
 exchange(link: PgHandle) -> Bool {
-    request(link) {
+    script = pg_script(link)
+    sent = if script {
+        simple_query(link, pg_sql(link))
+    } else {
+        request(link)
+    }
+    sent {
         Err(reason) {
             pg_error(link, reason)
             return false
         }
         Ok {}
     }
-    responses(link) {
+    responses(link, script) {
         Err(reason) {
             pg_error(link, reason)
             false
@@ -268,17 +279,21 @@ exchange(link: PgHandle) -> Bool {
     }
 }
 
-maintenance(link: PgHandle, action: I32) -> Bool {
-    queries = ["SELECT 1" "ROLLBACK" "DISCARD ALL"]
+simple_query(link: PgHandle, sql: Text) -> Result {
     body = Packet {}
-    body.string(queries[I64(action)].clone())
+    body.string(sql)
     out = Packet {}
     out.add('Q', body)
-    out.send(link) {
+    out.send(link)
+}
+
+maintenance(link: PgHandle, action: I32) -> Bool {
+    queries = ["SELECT 1" "ROLLBACK" "DISCARD ALL"]
+    simple_query(link, queries[I64(action)].clone()) {
         Err(_) { return false }
         Ok {}
     }
-    responses(link) {
+    responses(link, true) {
         Ok true
         Err(_) false
     }

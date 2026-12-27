@@ -54,7 +54,7 @@ verify_background(path: Text) -> Result {
     release: Channel<I64> = Channel.new
     started = ready.clone()
     finish = release.clone()
-    writer.observe(slow(a, started, finish))
+    writer.observe { slow(a, started, finish) }
     writer.write(Info, "current", [:])?
     line = ready.receive.join.value_or(-1)
     writer.write(Warn, "overflow", [:]) {

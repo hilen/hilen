@@ -6,6 +6,93 @@ clear_failure_handler { import C }
 
 env(name: Text) -> Text? { import C }
 
+from_env<T> -> Result<T> = T.type {
+    Struct(info) {
+        draft = info.empty_builder
+        errors: [Text] = []
+        needs_defaults = false
+        for field in info.fields {
+            name = field.name.uppercase
+            if field.properties.has("rename") {
+                name = field.properties.rename
+            }
+            written = env(name)
+            missing = written {
+                None true
+                Some(_) false
+            }
+            if missing and not field.default.is_empty {
+                needs_defaults = true
+            } else {
+                env_field(written, name, draft.get(field).clone()) {
+                    Ok(value) value {
+                        Some(parsed) draft.set(field, parsed)
+                        None {}
+                    }
+                    Err(error) errors.append(error)
+                }
+            }
+        }
+        if not errors.is_empty {
+            return Err(errors.join("\n"))
+        }
+        if needs_defaults {
+            filled = info.explicit_builder
+            for field in info.fields {
+                draft.get(field) {
+                    Some(value) filled.set(field, value)
+                    None {}
+                }
+            }
+            draft = filled
+        }
+        draft.build {
+            Some(value) Ok(value)
+            None Err("environment is incomplete")
+        }
+    }
+    _ refuse("from_env needs a struct")
+}
+
+env_field(written: Text?, name: Text, slot: T?) -> Result<T?> = written {
+    Some(text) {
+        parsed: T = env_value(text, name)?
+        Ok(Some(parsed))
+    }
+    None T.type {
+        Option(_) Ok(slot)
+        _ Err("{name} is missing")
+    }
+}
+
+env_value(text: Text, name: Text) -> Result<T> = T.type {
+    Text Ok(text.clone())
+    Bool {
+        if text == "true" {
+            return Ok(true)
+        }
+        if text == "false" {
+            return Ok(false)
+        }
+        Err("{name} must be true or false")
+    }
+    Number(_) {
+        parsed: T? = text.number
+        parsed {
+            Some(value) Ok(value)
+            None Err("{name} must be {T.type}")
+        }
+    }
+    Option(inner) {
+        inner {
+            Option(_) refuse("from_env cannot read an option inside an option")
+            _ {}
+        }
+        Ok(Some(env_value(text, name)?))
+    }
+    _ refuse("from_env cannot read {T.type}")
+}
+
 read_line -> Text? { import C }
 
 read_input -> Text { import C }

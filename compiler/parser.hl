@@ -26,11 +26,12 @@ SyntaxParser {
         if async_head(index) or operator(index) or kind(index) == LexKind.Static {
             return true
         }
-        if kind(index) != LexKind.Ident {
+        if kind(index) != LexKind.Ident and kind(index) != LexKind.Is {
             return false
         }
         next = after_angles(index + 1)
-        kind(next) == LexKind.LeftParen or body_at(next) or body_at(after_type(next))
+        signature_end = kind(next) == LexKind.RightBrace or next < tokens.count and kind(next) != LexKind.Colon and tokens[index].last_line < tokens[next].start.line
+        kind(next) == LexKind.LeftParen or body_at(next) or body_at(after_type(next)) or not capital(index) and signature_end
     }
 
     constant -> Result<I64> {
@@ -222,7 +223,7 @@ SyntaxParser {
             } else {
                 at++
             }
-        } else {
+        } else if not method or not take(Is) {
             if capital(at) {
                 return Err("expected function name")
             }
@@ -251,7 +252,7 @@ SyntaxParser {
         }
         head = at
         if peek != LexKind.Equals and peek != LexKind.LeftBrace {
-            if method and ended and at > after_name {
+            if method and ended {
                 return Ok(node(Function, id, [asynchronous generics params result head -1 after_name]))
             }
             if ended and not method and at > after_name and nodes[params].parts.count == 1 and nodes[nodes[params].parts[0]].kind == SyntaxKind.Anonymous {
@@ -330,16 +331,13 @@ SyntaxParser {
             }
             parts.append(function(not is_static, is_static)?)
         }
-        if parts.count > 2 {
-            requirement = nodes[parts[2]].parts[5] < 0
-            for i = 3..parts.count {
-                if (nodes[parts[i]].parts[5] < 0) != requirement {
-                    return Err("a constraint contains only method signatures")
+        if library < 0 and parts.count > 2 {
+            for i = 2..parts.count {
+                if nodes[parts[i]].parts[5] >= 0 {
+                    return Ok(node(Methods, id, parts))
                 }
             }
-            if requirement {
-                return Ok(node(Requirement, id, parts))
-            }
+            return Ok(node(Requirement, id, parts))
         }
         Ok(node(Methods, id, parts))
     }
@@ -680,12 +678,19 @@ parse_source(source: Text) -> Result<SyntaxTree> = parse_document(source, false)
 parse_document(source: Text, empty_matches: Bool) -> Result<SyntaxTree> = parse_configured(source, empty_matches, ["test:false" "os:{platform}"])
 
 parse_configured(source: Text, empty_matches: Bool, conditions: [Text]) -> Result<SyntaxTree> {
+    parse_file("", source, empty_matches, conditions) {
+        Ok(tree) Ok(tree)
+        Err(issue) Err(issue.display)
+    }
+}
+
+parse_file(path: Text, source: Text, empty_matches: Bool, conditions: [Text]) -> Result<SyntaxTree, BuildError> {
     tokens: [Lexeme] = []
     comments: [Lexeme] = []
     for token in scan(source.clone()) {
         token.kind {
             Problem {
-                return Err("{token.start.line}:{token.start.column}: {token.value}")
+                return Err(BuildError { file: path line: token.start.line column: token.start.column message: token.value.clone() })
             }
             Comment comments.append(token)
             _ tokens.append(token)
@@ -697,25 +702,28 @@ parse_configured(source: Text, empty_matches: Bool, conditions: [Text]) -> Resul
     parser.program {
         Ok {}
         Err(why) {
-            pos = parser.tokens[parser.at].start
-            if parser.tokens[parser.at].kind == LexKind.Semicolon {
-                return Err("{pos.line}:{pos.column}: a `;` stands only behind the last value of a block, which the block then does not give")
+            token = parser.tokens[parser.at]
+            bad = if token.kind == LexKind.End {
+                "end of file"
+            } else {
+                "`{spelling(source, token)}`"
             }
-            if (why.starts_with("expected `") or why == "expected the end of the line" or why.starts_with("expected a struct,") or why.starts_with("expected a field name")) and parser.tokens[parser.at].kind != LexKind.End {
-                bad = spelling(source, parser.tokens[parser.at])
-                return Err("{pos.line}:{pos.column}: {why}, found `{bad}`")
+            message = if token.kind == LexKind.Semicolon {
+                "a `;` stands only behind the last value of a block, which the block then does not give"
+            } else if why == "expected a value" and token.kind != LexKind.End {
+                "expected a number, a name or `(`, found {bad}"
+            } else if why.starts_with("expected ") {
+                "{why}, found {bad}"
+            } else {
+                why
             }
-            if why == "expected a value" and parser.tokens[parser.at].kind != LexKind.End {
-                bad = spelling(source, parser.tokens[parser.at])
-                return Err("{pos.line}:{pos.column}: expected a number, a name or `(`, found `{bad}`")
-            }
-            return Err("{pos.line}:{pos.column}: {why}")
+            return Err(BuildError { file: path line: token.start.line column: token.start.column message: message })
         }
     }
     for id in parser.nodes[parser.nodes.count - 1].parts {
         node = parser.nodes[id]
         if node.kind == SyntaxKind.ImportBlock {
-            validate_import(source, parser.tokens, parser.nodes, node)?
+            validate_import(path.clone(), source, parser.tokens, parser.nodes, node)?
         }
     }
     Ok(SyntaxTree { source: source tokens: parser.tokens comments: comments nodes: parser.nodes space: parser.space opened: parser.opened aliases: parser.aliases selections: parser.selections modules: parser.modules import_groups: parser.import_groups properties: parser.properties })
@@ -736,11 +744,11 @@ import_name(text: Text, header: Bool) -> Bool {
     true
 }
 
-validate_import(source: Text, tokens: [Lexeme], nodes: [SyntaxNode], block: SyntaxNode) -> Result {
+validate_import(file: Text, source: Text, tokens: [Lexeme], nodes: [SyntaxNode], block: SyntaxNode) -> Result<Void, BuildError> {
     if block.parts[0] >= 0 {
         library = tokens[block.parts[0]]
         if not import_name(library.value, false) {
-            return Err("{library.start.line}:{library.start.column}: `{library.value}` is no name of a C library, a library is named like `sqlite3`, with no `lib` and no path")
+            return Err(BuildError { file: file line: library.start.line column: library.start.column message: "`{library.value}` is no name of a C library, a library is named like `sqlite3`, with no `lib` and no path" })
         }
     }
     for i = 1..block.parts.count {
@@ -751,7 +759,7 @@ validate_import(source: Text, tokens: [Lexeme], nodes: [SyntaxNode], block: Synt
         open = tokens[part.token]
         path = source.part(open.end, tokens[part.end - 1].start.offset - 1)
         if not import_name(path, true) {
-            return Err("{open.start.line}:{open.start.column}: `{path}` is no name of a C header, a header is named like `string.h` or `sys/stat.h`")
+            return Err(BuildError { file: file line: open.start.line column: open.start.column message: "`{path}` is no name of a C header, a header is named like `string.h` or `sys/stat.h`" })
         }
     }
     Ok

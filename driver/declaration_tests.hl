@@ -48,7 +48,7 @@ test a_block_of_methods_is_known_by_what_it_holds {
     `, false, [])
     expect(ix1.names(2).count == 1)
     expect(ix1.names(3).join(" ") == "+ twice main")
-    expect(ix1.scopes.map(a.owner).join("|") == "V|V|")
+    expect(ix1.scopes.map { a.owner }.join("|") == "V|V|")
     ix2 = index_source(`V { x: F64 }
 
     V {
@@ -57,7 +57,7 @@ test a_block_of_methods_is_known_by_what_it_holds {
     main {
     }
     `, false, [])
-    expect(ix2.tree.nodes.filter(a.kind == compiler.SyntaxKind.Structure).count == 2)
+    expect(ix2.tree.nodes.filter { a.kind == compiler.SyntaxKind.Structure }.count == 2)
     expect(ix2.names(3).join(" ") == "main")
     expect(ix2.scopes[0].owner.is_empty)
 }
@@ -82,7 +82,7 @@ test a_body_behind_an_equals_sign_ends_with_its_line {
         print(double(1))
     }
     `, false, [])
-    expect(ix.scopes.map(a.owner).join("|") == "V|V|V|V|V||")
+    expect(ix.scopes.map { a.owner }.join("|") == "V|V|V|V|V||")
     expect(ix.names(3).join(" ") == "+ - - size twice double main")
     results: [Text] = []
     for scope in ix.scopes { results.append(ix.type_of(scope.key)) }
@@ -214,7 +214,7 @@ test a_name_outside_a_function_is_a_constant {
     expect(ix.description("HALF") == "HALF = 0.5")
     expect(ix.uses("HALF") == 3)
     expect(ix.description("START") == "START: F64 = HALF * 2")
-    expect(ix.offers(ix.position("HALF + START", 0), false).items.any(a.label == "HALF" and a.kind == 21 and a.detail == "HALF = 0.5"))
+    expect(ix.offers(ix.position("HALF + START", 0), false).items.any { a.label == "HALF" and a.kind == 21 and a.detail == "HALF = 0.5" })
     ix1 = index_source(`A = 1
     B = 2
     `, false, [])
@@ -230,6 +230,6 @@ test an_if_is_read_for_its_names {
     `, false, [])
     expect(ix.marked(13).join("|") == "if|else|if|else")
     expect(ix.marked(4).join("|") == "a|b|a|b|a|b|a|b|b|a")
-    expect(ix.marked(2).filter(a == "Point").count == 4)
+    expect(ix.marked(2).filter { a == "Point" }.count == 4)
     expect(ix.description("pick") == "pick(a: F64, b: F64) -> Point")
 }

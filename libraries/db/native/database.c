@@ -190,6 +190,12 @@ DbQuery hl_query(DbSession session, const char *sql, int64_t count) {
     return q;
 }
 
+DbQuery hl_query_script(DbSession session, const char *sql) {
+    DbCoreQuery *q = hl_query(session, sql, 0);
+    if (q) q->request.script = true;
+    return q;
+}
+
 bool hl_bind(DbQuery query, int32_t type, const uint8_t *bytes, size_t length) {
     DbCoreQuery *q = query;
     if (q->request.bound >= q->request.count || type < DB_NIL || type > DB_PG_UUIDS) return false;

@@ -12,6 +12,7 @@ import C <hilen_db.h> {
     hl_release SessionHandle
     hl_db_error -> CText
     hl_query(session: SessionHandle, sql: Text, count: I64) -> QueryHandle?
+    hl_query_script(session: SessionHandle, sql: Text) -> QueryHandle?
     hl_query_drop QueryHandle
     hl_bind(query: QueryHandle, kind: I32, data: [U8]) -> Bool
     hl_execute(query: QueryHandle, background: Bool) -> Bool
@@ -334,7 +335,7 @@ transaction<T>(connection: Database, work: Database -> Result<T>) -> Result<T> {
 }
 
 transaction_unit(connection: Database, work: Database -> Result) -> Result {
-    transaction<Bool>(connection, run_transaction_work(a, work))?
+    transaction<Bool>(connection) { run_transaction_work(a, work) }?
     Ok
 }
 
@@ -349,6 +350,11 @@ decode_rows<T>(rows: [Row]) -> Result<[T]> {
     Ok(result)
 }
 
+decode_first<T>(rows: [Row]) -> Result<T?> = rows.get(0) {
+    Some(row) Ok(Some(row.decode<T>()?))
+    None Ok(None)
+}
+
 Database {
     mapped<T>(sql_literal: Text, values: [Value]) -> Result<[T]> {
         decode_rows<T>(query(sql_literal, values)?)
@@ -356,6 +362,14 @@ Database {
 
     async mapped_async<T>(sql_literal: Text, values: [Value]) -> Result<[T]> {
         decode_rows<T>(query_async(sql_literal, values).await?)
+    }
+
+    first<T>(sql_literal: Text, values: [Value]) -> Result<T?> {
+        decode_first<T>(query(sql_literal, values)?)
+    }
+
+    async first_async<T>(sql_literal: Text, values: [Value]) -> Result<T?> {
+        decode_first<T>(query_async(sql_literal, values).await?)
     }
 
     inserted<T>(sql_literal: Text, values: [Value]) -> Result<T> {

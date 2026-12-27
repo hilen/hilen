@@ -3,7 +3,7 @@ test failure_handler_receives_unhandled_errors {
     failed -> Result { Err("broken") }
     main {
         prefix = "caught"
-        on_failure(print("{prefix} {a}"))
+        on_failure { print("{prefix} {a}") }
         failed?
     }
     `, [:], false)!

@@ -70,6 +70,7 @@ Resolver {
         target = program.functions.count
         helper = f
         helper.default_target = id
+        helper.parent_declaration = false
         helper.required = NO_INDEX
         helper.default_calls = [:]
         helper.result = call_result(id)

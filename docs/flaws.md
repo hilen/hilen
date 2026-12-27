@@ -7,7 +7,7 @@ Apple M1 Pro under Linux.
 ## The methods of built-in types live in the checker
 
 The methods of arrays, sets, dictionaries, `Text` and `Option` are matched
-by name in [`values.hl`](../compiler/values.hl#L1035) and
+by name in [`values.hl`](../compiler/values.hl#L1083) and
 [`array_calls.hl`](../compiler/array_calls.hl#L5). Each one gets a negative
 code like `ARRAY_MAP = -61`. 37 more places in `compiler/` test a bare
 number, like `target == -17`. The checker,
@@ -50,44 +50,12 @@ main {
 The compiler reads and checks `std/time.hl` for this program. The C has no
 trace of it, because code that nothing uses is left out.
 
-## A build reports only 1 error
+## Errors outside function body checking can stop the build
 
-[`check_unit`](../compiler/bodies.hl#L645) returns at the first error in the
-whole project. This file has 3 errors:
-
-```hilen
-first -> I64 {
-    "text"
-}
-
-second -> Bool {
-    42
-}
-
-main {
-    print(first)
-    print(second)
-    print(missing_name)
-}
-```
-
-```text
-main.hl:2:5: `first` must give a `I64`, but this is a `Text`
-```
-
-Each fix needs a new build to show the next error. In the editor, 1 error in
-any file hides the errors of all other files.
-
-## Errors are plain text
-
-An error is a `Text` like `path:line:column: message`. The language server
-gets the place back by splitting that text on `:` in
-[`editor_problem`](../driver/editor.hl#L100).
-[`notify`](../driver/workspace.hl#L181) also needs the path to start
-with `/`. A Windows path like `C:\app\main.hl` has 1 more `:` and no leading
-`/`. So the server would put the error on line 1 of the file open in the
-editor, not at the place the error names. This part comes from reading the
-code. It was not run on Windows.
+The body checker reports the error that stops each failed function and
+continues with the remaining bodies. An error in parsing or declaration
+collection can still stop the build before body checking begins. The
+ownership pass can also stop at its first error after the bodies pass.
 
 ## The language server checks the whole project on every request
 

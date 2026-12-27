@@ -38,6 +38,69 @@ Resolver {
         Ok("${args.count}")
     }
 
+    sql_comparison_step(step: I64, name: Text, parts: [I64], tables: [I64], joins: Text, values: [I64], filters: [Text]) -> Result {
+        join = name == "join"
+        if parts.count != (if join {
+                2
+            } else {
+                1
+        }) {
+            return Err(error_at(step, "expected a comparison"))
+        }
+        if join {
+            if node_at(parts[0]).kind != SyntaxKind.Variable {
+                return Err(error_at(step, "expected a joined table"))
+            }
+            other = imported(parts[0], 0, NO_INDEX)?
+            if other <= LAST_BUILTIN or tables.contains(other) {
+                return Err(error_at(step, "invalid joined table"))
+            }
+            tables.append(other)
+            joins += " JOIN \"{name_at(parts[0])}\" ON "
+        }
+        test = node_at(parts[parts.count - 1])
+        if test.kind != SyntaxKind.Comparison or test.parts.count != 3 {
+            return Err(error_at(step, "expected a field comparison"))
+        }
+        left = sql_field(test.parts[0], tables)?
+        op = c_operator(program.files[file].tree.tokens[test.parts[1]].kind)
+        if op == "==" {
+            op = "="
+        }
+        right = test.parts[2]
+        if join {
+            field = sql_field(right, tables)?
+            require_type(right, left.ty, field.ty)?
+            joins += "{left.qualified} {op} {field.qualified}"
+        } else {
+            param = sql_parameter(right, left.ty, values)?
+            filters.append("{left.qualified} {op} {param}")
+        }
+        Ok
+    }
+
+    sql_insert_step(step: I64, parts: [I64], model: I64, columns: [Text], changes: [Text], values: [I64]) -> Result {
+        literal = node_at(parts[0])
+        if literal.kind != SyntaxKind.Literal or imported(parts[0], 0, NO_INDEX)? != model {
+            return Err(error_at(step, "expected a table struct literal"))
+        }
+        for i = 2..literal.parts.count {
+            init = literal.parts[i]
+            key = name_at(init)
+            field = lookup(key.clone(), program.types[model].fields)
+            if field < 0 {
+                return Err(error_at(init, "unknown insert field {key}"))
+            }
+            column = "\"{key}\""
+            if columns.contains(column) {
+                return Err(error_at(init, "duplicate insert field {key}"))
+            }
+            columns.append(column)
+            changes.append(sql_parameter(node_at(init).parts[0], program.locals[field].ty, values)?)
+        }
+        Ok
+    }
+
     sql_builder(index: I64) -> Result<I64> {
         chain: [I64] = []
         cursor = index
@@ -96,43 +159,7 @@ Resolver {
                 continue
             }
             if name == "where" or name == "join" {
-                join = name == "join"
-                if parts.count != (if join {
-                        2
-                    } else {
-                        1
-                }) {
-                    return Err(error_at(step, "expected a comparison"))
-                }
-                if join {
-                    if node_at(parts[0]).kind != SyntaxKind.Variable {
-                        return Err(error_at(step, "expected a joined table"))
-                    }
-                    other = imported(parts[0], 0, NO_INDEX)?
-                    if other <= LAST_BUILTIN or tables.contains(other) {
-                        return Err(error_at(step, "invalid joined table"))
-                    }
-                    tables.append(other)
-                    joins += " JOIN \"{name_at(parts[0])}\" ON "
-                }
-                test = node_at(parts[parts.count - 1])
-                if test.kind != SyntaxKind.Comparison or test.parts.count != 3 {
-                    return Err(error_at(step, "expected a field comparison"))
-                }
-                left = sql_field(test.parts[0], tables)?
-                op = c_operator(program.files[file].tree.tokens[test.parts[1]].kind)
-                if op == "==" {
-                    op = "="
-                }
-                right = test.parts[2]
-                if join {
-                    field = sql_field(right, tables)?
-                    require_type(right, left.ty, field.ty)?
-                    joins += "{left.qualified} {op} {field.qualified}"
-                } else {
-                    param = sql_parameter(right, left.ty, values)?
-                    filters.append("{left.qualified} {op} {param}")
-                }
+                sql_comparison_step(step, name, parts, tables, joins, values, filters)?
             } else if name == "set" and parts.count == 2 {
                 field = sql_field(parts[0], [model])?
                 param = sql_parameter(parts[1], field.ty, values)?
@@ -146,24 +173,7 @@ Resolver {
             } else if name == "select" and not parts.is_empty {
                 for part in parts { columns.append(sql_field(part, tables)?.qualified) }
             } else if name == "insert" and parts.count == 1 and chain.count == 1 {
-                literal = node_at(parts[0])
-                if literal.kind != SyntaxKind.Literal or imported(parts[0], 0, NO_INDEX)? != model {
-                    return Err(error_at(step, "expected a table struct literal"))
-                }
-                for i = 2..literal.parts.count {
-                    init = literal.parts[i]
-                    key = name_at(init)
-                    field = lookup(key.clone(), program.types[model].fields)
-                    if field < 0 {
-                        return Err(error_at(init, "unknown insert field {key}"))
-                    }
-                    column = "\"{key}\""
-                    if columns.contains(column) {
-                        return Err(error_at(init, "duplicate insert field {key}"))
-                    }
-                    columns.append(column)
-                    changes.append(sql_parameter(node_at(init).parts[0], program.locals[field].ty, values)?)
-                }
+                sql_insert_step(step, parts, model, columns, changes, values)?
             } else {
                 return Err(error_at(step, "invalid query step {name}"))
             }

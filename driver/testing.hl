@@ -1,3 +1,5 @@
+NO_WORKSPACE_TEST_MATCH = U8(2)
+
 has_test(project: Project, name: Text) -> Result<Bool> {
     active = project.conditions.clone()
     active[2] = "test:true"
@@ -30,9 +32,12 @@ TestSelection {
     interactive: Bool = false
 }
 
-run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U8> {
+run_tests(project: Project, selection: TestSelection, flags: [Text], workspace: Bool) -> Result<U8> {
     program = compiler.check_tests(project.files.clone())?
     if program.tests.is_empty {
+        if workspace {
+            return Ok(NO_WORKSPACE_TEST_MATCH)
+        }
         return Err("no tests")
     }
     indices: [I64] = []
@@ -59,6 +64,9 @@ run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U
         indices.append(i)
     }
     if indices.is_empty {
+        if workspace {
+            return Ok(NO_WORKSPACE_TEST_MATCH)
+        }
         return Err("no tests match {selection.exact}{selection.filter}")
     }
     if selection.list {
@@ -77,7 +85,7 @@ run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U
     }
     project.prepare_links(program)?
     generated = compiler.generate_c(program)?
-    build_metadata(generated, project.build_version)?
+    build_metadata(generated, project)?
     project.add_portable_c(generated, "")?
     generated.objects = project.objects
     if generated.external_headers {
@@ -178,9 +186,45 @@ test_command(words: [Text]) -> Result<U8> {
     if selection.build_only and (selection.list or selection.exact.is_empty) {
         return Err("--build-only needs --test-name and cannot list tests")
     }
+    if folder_exists(input) {
+        errors: [compiler.BuildError] = []
+        workspace = workspace_at(input.clone(), errors)?
+        if workspace != None {
+            if not binary.is_empty or selection.build_only {
+                return Err("{input}: choose a workspace member to use --bin or --build-only")
+            }
+            matched = false
+            status: U8 = 0
+            for folder in workspace_folders(workspace!)? {
+                data = project_manifest(folder.clone(), errors)?
+                targets = data.targets.keys.sorted
+                if targets.is_empty {
+                    targets.append("")
+                }
+                for target in targets {
+                    result = test_member(folder.clone(), target.clone(), features.clone(), selection, true)?
+                    if result != NO_WORKSPACE_TEST_MATCH {
+                        matched = true
+                        status = max(status, result)
+                    }
+                }
+            }
+            if not matched {
+                if selection.filter.is_empty and selection.exact.is_empty {
+                    return Err("no tests")
+                }
+                return Err("no tests match {selection.exact}{selection.filter}")
+            }
+            return Ok(status)
+        }
+    }
+    test_member(input, binary, features, selection, false)
+}
+
+test_member(input: Text, binary: Text, features: Text, selection: TestSelection, workspace: Bool) -> Result<U8> {
     project = project_with_sources(input, [:], "", "", binary, features, true)?
     project.add_readers?
     project.profiles.debug.resolve_flags?
     flags = project.profiles.debug.arguments.clone()
-    run_tests(project, selection, flags)
+    run_tests(project, selection, flags, workspace)
 }

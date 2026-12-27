@@ -14,7 +14,45 @@ Use `hl add anna/geo` to install the latest available version.
 See [templates and constraints](templates.md) for aliases, type groups and
 specialized method blocks in a package interface.
 
+## Start a project
+
+Follow the [notes app guide](guide.md) to build on the workspace that
+`hl new <name> --app` creates.
+
+Use `hl new <name>` to create a folder with a manifest, a program that
+prints a greeting and one test. The name follows the package naming
+rules. Start with a lowercase ASCII letter and use lowercase letters,
+digits or underscores. The command refuses reserved names and existing
+paths. Run `hl run <name>` and `hl test <name>` from the parent folder.
+
+Use `hl new <name> --app` for a [workspace](#workspaces) with three
+members. The `api` library exports `GET /api/messages/:id` with a typed
+path and response. The `server` applies an embedded SQL migration to SQLite,
+registers a path-only handler with `PublicRouter.on_empty` and starts it with
+`web.serve_router`. The `app` opens a window with a button that loads the
+first message by passing its path to `client.call`.
+
+Run `hl build <name>` to build all three members. Start the server with
+`hl run <name>/server` and open the window with `hl run <name>/app`.
+The server listens on `127.0.0.1:8080` and uses `messages.db` in its
+working directory. Both programs read `PORT` with `from_env`. Set `PORT`
+for both programs to change the port. Set `DATABASE_PATH` for the server
+to change the database path. The root
+manifest supplies the example bundle ID and version.
+
+The registry needs `web` 1.4.5, `db` 1.2.0, `sqlite` 1.1.2 and
+`ui` 0.2.2. The SQLite release must use `db` 1.2.0 and the UI release
+must include `gm` 0.2.2 as a dependency. Run `hl test tests/new_app` from
+the Hilen checkout with `HILEN_TEST_COMPILER` set to the driver under test
+and a registry containing those releases. The test builds all three members
+and checks that the server reads the seed message and returns 404 for a
+missing one.
+
 ## Use a package
+
+Run `hl build .` in the package folder, or pass its path to `hl build`.
+Put flags before the path, as in `hl build --release app`.
+Run a program package with `hl run app`.
 
 Rebuild compiled libraries from source with the same compiler as the
 application. Rebuild dependencies first. The binary interface is unstable.
@@ -82,8 +120,74 @@ target-specific builds. When no matching binary is listed, Hilen needs
 the package source to build a local copy.
 Projects share the cache under `$XDG_CACHE_HOME/hilen` or `.cache/hilen`
 in your home directory. A cached project can build offline.
+Adding, changing or deleting a regular file read by
+[`embed_folder`](runtime.md#files-and-volumes) invalidates the cached build.
 Templates specialize at compile time. Builds without external headers or
 concurrency can reuse a separate object for package specializations.
+
+## Workspaces
+
+Put a `hilen.toml` in the workspace root and list each package folder in
+`[workspace].members`. A member has its own `hilen.toml` with a
+`[package]` table. Use paths relative to the workspace root in `members`.
+
+```toml
+[workspace]
+members = ["app", "api"]
+
+[dependencies]
+geo = "1.0.0"
+ui = { path = "../ui" }
+```
+
+Declare each library source in the root. Paths in the root dependency
+table are relative to the root. Each member lists the libraries it uses.
+A member can point directly at another listed member with `path` and can
+put dependency conditions such as `test` or `os` on its own entries.
+
+```toml
+[package]
+name = "app"
+display-name = "Example"
+
+[dependencies]
+geo = { workspace = true }
+ui = { workspace = true }
+api = { path = "../api" }
+```
+
+From the root, `hl build .` builds every member and `hl test .` runs their tests.
+In a member folder the same commands work on that member. Build artifacts
+stay with the member. Keep one `hilen.lock` at the root. It holds registry
+pins used by the members. Run dependency commands that change a shared
+version from the root.
+
+For an app workspace, put its Apple identity and release settings in the
+root manifest. The workspace shares the root `[apple]` table and the
+orientation in `[mobile]` across members. The macOS and App Store icon
+paths are relative to the root.
+
+```toml
+[apple]
+bundle-id = "org.example.app"
+macos-version = "1.2.3"
+
+[mobile]
+orientation = "portrait"
+
+[app-store]
+project = "app"
+team = "ABCDE12345"
+version = "4.5.6"
+build = "7"
+icon = "assets/ios-icon.png"
+```
+
+The example gives the macOS and iPhone bundles different versions and the
+same bundle id and build number. `hl fly` uses `app-store.project` to
+choose the member to archive or upload. Member code can read `bundle_id`,
+`team_id`, `build_number` and the target's `version` from `build_info`
+in `std.system`.
 
 ## Windows, graphics and views
 
@@ -142,25 +246,49 @@ requires an explicit value.
 When decoding JSON, a missing required field is an error. A missing optional
 field becomes `None`. This also applies if the field has a struct initializer.
 
-Enum labels use `snake_case`. Cases can declare named fields directly. When
-each case with data has named fields or carries one ordinary struct, Hilen puts
-the case label and its fields in one JSON object. The enum name gives the tag
-key. Use `tag` to choose another key and `content` with a tag to put the data
-under a separate key.
+## Enums with named fields
+
+A case can give names to the values it holds. Supply every field as
+`name: value` when you build a named case. You can write the fields in any
+order. A case declared with types alone still takes its values by position.
 
 ```hilen
 Op {
     CreateList(id: Text name: Text)
     DeleteList(id: Text)
 }
+
+main {
+    op = Op.CreateList(name: "Home" id: "list-1")
+    if op is CreateList(id) {
+        print(id)
+    }
+    op {
+        CreateList(name) { print(name) }
+        DeleteList { print("deleted") }
+    }
+}
 ```
 
-`CreateList` encodes as `{"op":"create_list","id":"list-1","name":"Home"}`.
+In a match or an `is` condition, write the field names you want to use.
+Write them in any order and leave out any you do not need. The case name
+alone matches without binding any fields. Each selected field is available
+in the body under its declared name. Named fields cannot be renamed or
+matched against a nested case or a fixed value.
+
+Enum labels in JSON use `snake_case`. When each case with data has named
+fields or carries one ordinary struct, Hilen puts the label and fields in one
+JSON object. The enum name gives the tag key. Use `tag` to choose another key
+and `content` with a tag to put the data under a separate key.
+
+`Op.CreateList(name: "Home" id: "list-1")` encodes as
+`{"op":"create_list","id":"list-1","name":"Home"}`.
 
 ## Application libraries
 
 The [web client](../libraries/web) supports plain HTTP through `web.http`
-and encrypted connections through `web.https`. Use `web.client_from_origin`
+and encrypted connections through `web.https`. Use `web.http_at(host, port)`
+for a custom HTTP port. `web.http(host)` uses port 80. Use `web.client_from_origin`
 for an origin that includes its scheme and optional port. Pass query values
 as the optional second argument to `get`. Use `send_bytes` for binary data and `post_form` for multipart
 uploads. Check `web.is_timeout` when handling a failed request.
@@ -189,9 +317,19 @@ own slots, leaving the HTTP workers available. The first frame can arrive
 with the upgrade request.
 For servers that manage their own streams, use `web.accept_websocket(stream,
 head)?` after reading the request headers.
-`socket.poll(seconds)?` returns a `web.WsMessage`. Handle idle and closed
-connections separately. The [WebSocket tests](../tests/sources/websocket/main.hl)
-cover text, binary frames, fragmented characters and secure connections.
+`socket.poll(seconds)?` blocks and can return `Idle` when its wait expires.
+Use `socket.next.await?` to wait asynchronously for the next `WsMessage`.
+Use `result = socket.next` as a `select` arm alongside a channel receive
+or a timer. In the socket arm, `result!?` unwraps the selected result.
+If another arm wins, the next read resumes from the bytes
+already received, including partial frames and fragmented messages.
+Handle `Closed` when the peer sends a close frame.
+The [WebSocket tests](../tests/sources/websocket/main.hl) cover plain
+and secure connections.
+
+After the TLS handshake, `TlsStream.try_read_into` reads without waiting.
+It checks bytes already read by TLS before asking the caller to wait on
+the socket descriptor.
 
 The [log library](../libraries/log) has separate console and file formats.
 Use `daily` to rotate files at midnight in UTC and `background` to queue
@@ -199,6 +337,114 @@ writes. Check the result of `flush` or `shutdown` for delivery errors.
 The compiler supplies the source filename and line to `write`.
 
 See the [runtime guide](runtime.md) for shutdown, tasks, text and child processes.
+
+## Typed HTTP endpoints
+
+Declare each endpoint in a package that the client and server both import.
+`Endpoint<In, Out>` holds an HTTP method and a path. Its type arguments
+describe the JSON request and response bodies.
+
+```hilen
+import web { Endpoint Method }
+
+FriendRequest { email: Text }
+Friends { names: [Text] }
+
+ASK_FRIEND = Endpoint<FriendRequest, Friends> {
+    method: Method.Post
+    path: "/api/friends/request"
+}
+```
+
+Export the endpoint and its body types from the shared package.
+`client.call(ASK_FRIEND, FriendRequest { email: email }).await?` sends JSON
+and gives a `Friends` value. The call uses the client's `json_error`
+handler for unsuccessful HTTP responses. Use `web.Empty` as either type
+argument when there is no body. For an endpoint with no input, use
+`client.call(ENDPOINT).await?` or pass the typed path as the second argument.
+Calls with an explicit `web.Empty {}` also work. A successful endpoint with
+no output answers with an empty 204 response. Set `empty_status: 200` on
+the endpoint to send an empty 200 response. A successful endpoint with
+output answers with JSON and status 200.
+
+Use `web.PublicRouter {}` for a service without caller lookup.
+`router.on(ASK_FRIEND, ask_friend)?` registers a handler that takes a
+`FriendRequest` and returns `Result<Friends, web.Failure>`.
+
+For caller lookup, create a router with `web.Router<Caller> { caller: identify }`.
+`identify` takes a `web.Request` and returns
+`Result<Caller, web.Failure>`. Register a typed handler with
+`router.on(ASK_FRIEND, ask_friend)?`. The compiler checks that
+`ask_friend` takes a `Caller` and a `FriendRequest` and returns
+`Result<Friends, web.Failure>`. The router matches the path pattern and
+method, then calls `identify` once. If caller lookup succeeds, the router
+checks the content type for a JSON input, decodes path values, and
+decodes the JSON body in that order. Then it calls the handler.
+
+Use the third type argument of `Endpoint` for named path segments.
+It is a struct with one field for each name in the path.
+
+```hilen
+ListPath { id: I64 }
+
+LIST_MEMBERS = Endpoint<web.Empty, Friends, ListPath> {
+    method: Method.Get
+    path: "/api/lists/:id/members"
+}
+```
+
+Export `ListPath` with the endpoint. Call
+`client.call(LIST_MEMBERS, ListPath { id: 42 }).await?`.
+Register it with `router.on_empty(LIST_MEMBERS, list_members)?`. With
+`PublicRouter`, the handler takes just a `ListPath`. For an endpoint with
+no input and no named segments, the handler takes no arguments.
+`on` passes the input followed by the path value when present.
+With `Router<Caller>`, both registration methods pass the caller first.
+The compiler checks the path type at the call and at handler registration,
+along with the body types.
+
+A path field can be `Text`, a whole number, or a type with
+`serialize -> Text` and `static deserialize(value: Text) -> Result<Self>`
+methods. For example, `db.Uuid` has these methods. The client
+percent-encodes each nonempty field value as one segment. The server
+decodes the segment before converting it to the field type. After caller
+lookup, an invalid segment answers with a 404 `web.Problem`. Set
+`invalid_path: web.Failure.Public(400 "invalid list")` on the endpoint to
+change the response when a decoded value cannot convert to the field type.
+
+Names in the path text are checked at router registration and on the
+client's first use of that path and field layout. Registration and calls
+return a text error for missing, unknown or repeated fields. Field order
+in the struct can differ from segment order in the path.
+An endpoint without named segments omits the third type argument.
+
+Return `Err(web.Failure.Public(403 "forbidden"))` to send a status and a
+message in a `web.Problem`. A `?` on a text error wraps it in
+`web.Failure.Inner`. The router writes that text to standard error and sends
+a 500 problem with the message `internal error`.
+
+Use `router.plain(method, path, handler)` for a function from
+`web.Request` to `Result<web.Response>`. Plain routes skip caller lookup.
+Use `router.plain_params(method, "/invite/:code", handler)` to also pass
+a map of decoded values. The handler takes the request and a
+`[Text: Text]` with the value at `params["code"]`.
+Use `router.plain_prefix("/auth/", handler)` to pass every request
+whose path starts with `/auth/` to a request-only handler. A prefix
+matches any method. The first matching registration handles the request.
+An unknown path gives 404. A matching path with no matching method gives
+405.
+
+An endpoint with a JSON input gives 415 when the content type differs
+from `application/json` and 422 when the body cannot decode to its
+input type. The default 422 message is `invalid JSON body`. Set
+`invalid_body: "invalid operations"` on the endpoint to send that text
+as the `error` field of the 422 response.
+
+Use `web.serve_router(listener, router).await?` to serve either router over
+plain HTTP with one worker. Pass `web.ServeOptions { workers: 4 }` as the
+third argument to change the worker count. Set `tls: Some(config)` for TLS
+and `websocket: Some(route)` for a WebSocket route on the same listener.
+Use `web.serve_routes` when you supply the HTTP handler as a callback.
 
 ## Serve a page
 
@@ -280,6 +526,13 @@ dependency order and which manifests require versioned copies. Use a
 fresh local `HILEN_REGISTRY` for verification. A binary-only upload takes
 the project folder without a separate native folder. Source releases
 also need their declared portable C file.
+
+Run `make db` to prepare `target/release-db` with an exact `crypto` version
+in its manifest. Publish `crypto` before publishing `target/release-db`.
+Use `libraries/db` for source builds with the local `crypto` checkout.
+Publish the release folders for SQLite and PostgreSQL after their dependencies.
+Publish the `db` and `postgres` versions pinned in `driver/db_command.hl`
+before releasing a compiler that uses them for `hl db migrate`.
 
 Check dependency versions and licenses before publishing. The
 [distribution checklist](roadmap/portable-libraries.md#distribution)

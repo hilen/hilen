@@ -14,7 +14,7 @@ FormatNotes {
     brackets: Set<I64> = Set<I64>()
     negatives: Set<I64> = Set<I64>()
     operators: Set<I64> = Set<I64>()
-    arms: Set<I64> = Set<I64>()
+    spaced_parens: Set<I64> = Set<I64>()
 }
 
 format_open(k: LexKind) -> Bool = k == LexKind.LeftBrace or k == LexKind.LeftParen or k == LexKind.LeftBracket
@@ -74,7 +74,8 @@ FormatNotes {
                 HeaderToken { tight.insert(node.token); }
                 Negation { negatives.insert(node.token); }
                 OperatorName { operators.insert(node.token); }
-                ArmParen { arms.insert(node.token); }
+                ArmParen { spaced_parens.insert(node.token); }
+                SpacedParen { spaced_parens.insert(node.token); }
                 Branch {
                     expand_block(node.parts[1])
                     expand_block(node.parts[2])
@@ -127,7 +128,7 @@ FormatNotes {
             return false
         }
         if b == LexKind.LeftParen {
-            return a != LexKind.Ident or arms.contains(i)
+            return (a != LexKind.Ident and a != LexKind.Is) or spaced_parens.contains(i)
         }
         true
     }

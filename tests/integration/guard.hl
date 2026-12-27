@@ -2,7 +2,7 @@ test a_guard_unwraps_or_runs_its_else {
     freed(`half F64 -> Result<F64> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
 
     first_big(xs: [I64], limit: I64) -> I64 {
-        found = xs.find(a > limit) else { return -1 }
+        found = xs.find { a > limit } else { return -1 }
         found * 10
     }
 
@@ -93,4 +93,195 @@ test a_guard_on_a_local_or_a_field_reads_it_with_no_copy {
     3
     7
     `)
+}
+
+test a_heap_guard_borrows_a_field_through_its_last_read {
+    freed(`Shell in Heap { opened: Text? other: I64 = 0 }
+
+    Shell {
+        length -> I64 {
+            id = opened else { return 0 }
+            other = 1
+            size = id.size
+            opened = None
+            size
+        }
+    }
+
+    main {
+        shell = Shell { opened: "abc" }
+        print(shell.length)
+        print(shell.length)
+        id = shell.opened else { "fallback" }
+        print(id)
+        shell.opened = "again"
+        next = shell.opened else { "unused" }
+        print(next)
+        print(shell.opened!)
+        shell.opened = None
+    }
+    `, `3
+    0
+    fallback
+    again
+    again
+    `)
+}
+
+test a_heap_guard_rejects_changes_before_its_last_read {
+    issue = rejection(`Shell in Heap { opened: Text? }
+
+    Shell {
+        change { opened = None }
+
+        length -> I64 {
+            id = opened else { return 0 }
+            change()
+            id.size
+        }
+    }
+
+    main {
+        shell = Shell { opened: "abc" }
+        print(shell.length)
+    }
+    `)
+    expect(issue.starts_with("main.hl:8:"))
+    expect(issue.contains("while `id` is still a part of it, use `.clone()` in line 7"))
+}
+
+test a_heap_guard_leaves_cleanup_with_the_field_owner {
+    freed(`Opened { name: Text }
+
+    Opened {
+        drop { print("drop {name}") }
+    }
+
+    Shell in Heap { opened: Opened? }
+
+    main {
+        shell = Shell { opened: Opened { name: "field" } }
+        id = shell.opened else { Opened { name: "unused" } }
+        print(id.name)
+        shell.opened = None
+        print("after")
+        fallback = shell.opened else { Opened { name: "fallback" } }
+        print(fallback.name)
+    }
+    `, `field
+    drop field
+    after
+    fallback
+    drop fallback
+    `)
+}
+
+test a_heap_guard_rejects_moving_an_owner_before_its_last_read {
+    issue = rejection(`Shell in Heap { opened: Text? }
+
+    main {
+        shell = Shell { opened: "abc" }
+        id = shell.opened else { return }
+        moved = shell
+        print(id)
+    }
+    `)
+    expect(issue.starts_with("main.hl:6:"))
+    expect(issue.contains("`shell` is borrowed by `id`, use `.clone()` in line 5"))
+}
+
+test a_heap_guard_keeps_a_weak_fields_payload_alive {
+    freed(`Shell in Heap { opened: Text? }
+
+    main {
+        shell = Shell { opened: "abc".repeat(3) }
+        link = shell.weak
+        id = link.opened else { return }
+        if true {
+            _ = shell
+        }
+        print(link.alive)
+        print(id)
+    }
+    `, "false\nabcabcabc\n")
+}
+
+test a_heap_guard_reports_a_move_at_the_field {
+    reject(`Shell in Heap { opened: Text? }
+
+    Shell {
+        take_opened -> Text {
+            id = opened else { return "" }
+            id
+        }
+    }
+
+    main {
+        shell = Shell { opened: "abc" }
+        print(shell.take_opened)
+    }
+    `, #`main.hl:5:14: `self.opened` cannot move out of a heap, which keeps its value. A `.clone()` behind it gives a copy
+    `#)
+}
+
+test a_heap_guard_can_take_an_explicit_clone {
+    freed(`Shell in Heap { opened: Text? }
+
+    Shell {
+        copy_opened -> Text {
+            id = opened.clone() else { return "" }
+            opened = None
+            id
+        }
+    }
+
+    main {
+        shell = Shell { opened: "abc" }
+        print(shell.copy_opened)
+        print(shell.copy_opened)
+    }
+    `, "abc\n\n")
+}
+
+test a_heap_guard_reads_a_field_of_a_wrapped_struct {
+    freed(`Shell { opened: Text? }
+
+    Shell {
+        length -> I64 {
+            id = opened else { return 0 }
+            id.size
+        }
+
+        take_opened -> Text {
+            id = opened else { return "" }
+            id
+        }
+    }
+
+    main {
+        shell = Heap.new(Shell { opened: "abc" })
+        print(shell.length)
+        print(shell.length)
+        plain = Shell { opened: "moved" }
+        print(plain.take_opened)
+    }
+    `, "3\n3\nmoved\n")
+}
+
+test a_heap_guard_reports_a_wrapped_structs_move_at_the_field {
+    reject(`Shell { opened: Text? }
+
+    Shell {
+        take_opened -> Text {
+            id = opened else { return "" }
+            id
+        }
+    }
+
+    main {
+        shell = Heap.new(Shell { opened: "abc" })
+        print(shell.take_opened)
+    }
+    `, #`main.hl:5:14: `self.opened` cannot move out of a heap, which keeps its value. A `.clone()` behind it gives a copy
+    `#)
 }

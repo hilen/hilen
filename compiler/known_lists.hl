@@ -26,6 +26,12 @@ Resolver {
             return Err(error_at(index, "expected a predicate"))
         }
         code = inputs.parts[0]
+        if node_at(code).kind != SyntaxKind.Lambda {
+            check_implicit_parameter(code, "a")?
+            if operation == "sorted_by" {
+                check_implicit_parameter(code, "b")?
+            }
+        }
         output: [Known] = []
         for candidate in list.entries {
             item = candidate.clone()
@@ -53,6 +59,7 @@ Resolver {
             }
             known.pop!;
         }
+        record_bare_closure(code)?
         Ok(KnownItems { valid: true entries: output })
     }
 
@@ -116,6 +123,13 @@ Resolver {
             return Err(error_at(index, "wrong list argument count"))
         }
         code = inputs.parts[count - 1]
+        if node_at(code).kind != SyntaxKind.Lambda {
+            check_implicit_parameter(code, "a")?
+            if op == "fold" {
+                check_implicit_parameter(code, "b")?
+            }
+        }
+        record_bare_closure(code)?
         args: [I64] = []
         ty = NO_INDEX
         accumulator = NO_INDEX
@@ -163,9 +177,13 @@ Resolver {
             return Ok(constant_expr(index, fold_boolean(op == "all")))
         }
         if ty < 0 {
-            if name_at(code) == "name" {
+            expression = single_closure_expression(code)
+            if expression < 0 {
+                expression = code
+            }
+            if name_at(expression) == "name" {
                 ty = TEXT_TYPE
-            } else if name_at(code) == "index" {
+            } else if name_at(expression) == "index" {
                 ty = INT_TYPE
             }
         }

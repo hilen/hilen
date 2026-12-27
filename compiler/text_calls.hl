@@ -32,14 +32,22 @@ Resolver {
 }
 
 Resolver {
-    text_builtin(index: I64, base: I64, name: Text) -> Result<I64> {
+    text_builtin(index: I64, base: I64, name: Text, expected: I64) -> Result<I64> {
         node = node_at(index)
         site = site_at(index)
         args = [base]
         inputs: [I64] = []
+        number = REAL_TYPE
+        if name == "number" and expected > UNIT_TYPE and program.types[expected].family == "Option" {
+            number = program.locals[holds(expected, 0)[0]].ty
+        }
         if node.kind == SyntaxKind.MethodCall {
-            if not node_at(node.parts[1]).parts.is_empty {
-                return Err(error_at(index, "unsupported type arguments"))
+            types = node_at(node.parts[1]).parts
+            if not types.is_empty {
+                if name != "number" or types.count != 1 {
+                    return Err(error_at(index, "unsupported type arguments"))
+                }
+                number = type_at_node(types[0])?
             }
             inputs = node_at(node.parts[2]).parts
         }
@@ -130,7 +138,10 @@ Resolver {
             ty = array_type(TEXT_TYPE)
         }
         if name == "number" {
-            ty = wrapped(index, "Option", REAL_TYPE, UNIT_TYPE)
+            if not integer_type(number) and not real_type(number) {
+                return Err(error_at(index, "Text.number needs a number type"))
+            }
+            ty = wrapped(index, "Option", number, UNIT_TYPE)
         }
         id = program.expressions.count
         program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: SYSTEM_CALL args: args fields: [] text_default_size: size_default })

@@ -381,17 +381,17 @@ test a_variable_can_have_any_name_beside_a_loop_of_the_compiler {
         next = 3
         numbers = [3 1 2]
         print(numbers.sorted)
-        print(numbers.map(a + next))
-        print(numbers.find(a == next))
-        print(numbers.filter(a < next))
-        print(numbers.fold(next, a + b))
+        print(numbers.map { a + next })
+        print(numbers.find { a == next })
+        print(numbers.filter { a < next })
+        print(numbers.fold(next) { a + b })
         j = 2
         input = 10
         result = 1
         print(numbers.map(fn(x: I64) -> I64 { return x * input + j + result }))
         items = [5 4]
         print(items.sorted)
-        print(items.sorted_by(a < b))
+        print(items.sorted_by { a < b })
         data = [7 8]
         print(data.reversed)
         print(data + items)
@@ -429,7 +429,7 @@ test a_variable_can_have_any_name_beside_a_loop_of_the_compiler {
         i = 1
         for row in [[1 2] [3 4]] {
             for j in row {
-                print(row.map(a * i + j))
+                print(row.map { a * i + j })
             }
         }
         written = Point { x: 4 }

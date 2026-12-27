@@ -119,9 +119,7 @@ Resolver {
             if target < 0 {
                 return Ok(NO_INDEX)
             }
-            if program.functions[target].result < 0 {
-                resolve_function(target)?
-            }
+            require_function(target)?
             return Ok(program.functions[target].result)
         }
         if node.kind != SyntaxKind.Member and node.kind != SyntaxKind.Index and node.kind != SyntaxKind.MethodCall {
@@ -198,9 +196,7 @@ Resolver {
                 }
                 inputs.append(program.locals[param].ty)
             }
-            if program.functions[target].result < 0 {
-                resolve_function(target)?
-            }
+            require_function(target)?
             output = program.functions[target].result
             if program.functions[target].asynchronous or program.functions[target].foreign {
                 return Err(error_at(index, "unsupported function value `{name}`"))
@@ -212,7 +208,7 @@ Resolver {
                 inputs.append(REAL_TYPE)
             }
         } else if imported(index, -4, NO_INDEX)? >= 0 {
-            return Err(error_at(index, "`{name}` is a template, so its name alone is no value. Write the call, like `{name}(a)`"))
+            return Err(error_at(index, "`{name}` is a template, so its name alone is no value. Write the call, like `\{ {name}(a) }`"))
         } else {
             return Ok(NO_INDEX)
         }

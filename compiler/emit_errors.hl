@@ -52,7 +52,18 @@ CEmitter {
             source += "    return ({ty})\{{empty_option(result)}"
             if not fields.is_empty {
                 dest = program.types[result].payloads[1][0]
-                source += ", .f{dest} = t{arg}.f{fields[0]}"
+                passed = "t{arg}.f{fields[0]}"
+                if expr.error_case >= 0 {
+                    wanted = program.locals[dest].ty
+                    payload = program.types[wanted].payloads[expr.error_case][0]
+                    tag = if heap_option(wanted) {
+                        ""
+                    } else {
+                        ".tag = {case_name(wanted, expr.error_case)}, "
+                    }
+                    passed = "({type_name(wanted)})\{{tag}.f{payload} = {passed}}"
+                }
+                source += ", .f{dest} = {passed}"
             }
             source += "};\n"
         }

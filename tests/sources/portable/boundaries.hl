@@ -18,14 +18,14 @@ boundaries -> Result {
     }
     offset = 11
     sample = measure.Sample { origin: point scale: 4.0 label: "direct" values: [2 3 5] }
-    report = measure.evaluate(sample, a + offset)?
+    report = measure.evaluate(sample) { a + offset }?
     if report.input.values[1] != 3 or report.input.origin.x != 8.5 or report.total != 43 or report.labels.join(",") != "direct/13,direct/14,direct/16" {
         return Err("wrong nested result")
     }
-    if service.dispatch("chain", [2 3 5], a + offset)? != "chain:43:chain/16" {
+    if service.dispatch("chain", [2 3 5], { a + offset })? != "chain:43:chain/16" {
         return Err("wrong callback result")
     }
-    service.dispatch("chain", [], a + offset) {
+    service.dispatch("chain", []) { a + offset } {
         Ok(_) {
             return Err("empty input accepted")
         }

@@ -61,7 +61,7 @@ Analysis {
             "text"
         } else if ty == "int64_t" {
             "I64"
-        } else if unit.records.contains(ty) and proof.records.any(a.function == "h_hash_{ty}") and proof.records.any(a.function == "h_same_{ty}") {
+        } else if unit.records.contains(ty) and proof.records.any({ a.function == "h_hash_{ty}" }) and proof.records.any({ a.function == "h_same_{ty}" }) {
             ty.clone()
         } else {
             return Err("unsupported lookup key {ty}")

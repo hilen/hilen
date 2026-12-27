@@ -220,18 +220,32 @@ native_package_case(driver: Driver) -> Result {
 
 database_package_case(driver: Driver) -> Result {
     repository = current_folder?
-    package_success(driver, ["publish" "--binary-only" "{repository}/libraries/db"])?
+    package_success(driver, ["publish" "--binary-only" "{repository}/libraries/crypto"])?
+    package_success(driver, ["publish" "--binary-only" "{repository}/target/release-db"])?
     package_success(driver, ["publish" "--binary-only" "{repository}/target/release-sqlite"])?
     output = package_success(driver, ["run" "app"])?
     if output != "database passed\n" {
         return Err(output)
     }
+    pins = read_file(driver.path("app/hilen.lock"))?
+    expect(pins.contains("crypto/"))
+    Ok
+}
+
+test database_source_with_a_path_dependency_cannot_be_published {
+    driver_case([:], database_source_publish_case)!
+}
+
+database_source_publish_case(driver: Driver) -> Result {
+    repository = current_folder?
+    result = package_run(driver, ["publish" "--binary-only" "{repository}/libraries/db"])?
+    expect(result.code != 0 and result.errors.contains("publish needs versioned dependencies"))
     Ok
 }
 
 test published_sqlite_runs_database_migrations_and_queries {
     driver_case([
-            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb = '1.1.0'\nsqlite = '1.1.0'\n"
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb = '1.2.0'\nsqlite = '1.1.0'\n"
             "app/main.hl": embed_text("../sources/database/main.hl")
             "app/builder.hl": embed_text("../sources/database/builder.hl")
             "app/sqlite.hl": embed_text("../sources/database/sqlite.hl")

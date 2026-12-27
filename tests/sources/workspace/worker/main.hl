@@ -1,0 +1,10 @@
+import std { system terminal }
+
+main {
+    print(extra.value())
+}
+
+test workspace_worker_reads_shared_identity {
+    expect(build_info.bundle_id == "org.example.workspace")
+    expect(extra.value() == 3)
+}

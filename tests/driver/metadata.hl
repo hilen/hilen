@@ -43,3 +43,24 @@ check_release_version(driver: Driver) -> Result {
     }
     Ok
 }
+
+APPLE_TEST_MANIFEST = `[package]
+    name = "metadata"
+
+    [apple]
+    bundle-id = "org.example.app-2"
+    macos-minimum-version = "15.0.1"
+`
+
+test apple_manifest_accepts_valid_bundle_id_and_minimum_version {
+    driver_case(["hilen.toml": APPLE_TEST_MANIFEST "main.hl": "main \{ print(42) }"], check_apple_manifest)?
+}
+
+check_apple_manifest(driver: Driver) -> Result {
+    expect(driver.success(["run" "."])? == "42\n")
+    driver.write("hilen.toml", APPLE_TEST_MANIFEST.split("example").join(""))?
+    expect(driver.failure(["c" "."])?.contains("invalid apple.bundle-id"))
+    driver.write("hilen.toml", APPLE_TEST_MANIFEST.split("15.0.1").join("15.0.x"))?
+    expect(driver.failure(["c" "."])?.contains("expected a minimum macOS version"))
+    Ok
+}

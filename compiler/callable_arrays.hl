@@ -36,6 +36,9 @@ Resolver {
         } else {
             ARRAY_APPLY
         }
+        if op != ARRAY_ORDER and single_closure_expression(code) >= 0 {
+            return Ok(NO_INDEX)
+        }
         callable = named_callback(code)?
         node = node_at(code)
         if op == ARRAY_APPLY and (node.kind == SyntaxKind.Block or node.kind == SyntaxKind.Lambda and node.parts[2] < 0) {
@@ -137,7 +140,7 @@ CEmitter {
             }
             output = type_name(program.types[program.expressions[callback].ty].output)
             source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"
-            source += "        {item} h_input = (({item}*){base}->data)[h_i];\n        {output} h_result;\n"
+            source += "        {item} h_input = (({item}*){base}->data)[h_i];\n        {output} h_result = \{0};\n"
             source += "        {f}.invoke({f}.state, (void*[])\{&h_input}, &h_result);\n"
             if find {
                 source += "        if (h_result) \{\n"

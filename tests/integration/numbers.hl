@@ -1,3 +1,24 @@
+test hexadecimal_literals_are_whole_numbers {
+    prints(`main {
+        color = 0xF2f2F6
+        low: I8 = -0x80
+        high: U128 = 0xffffFFFFffffFFFFffffFFFFffffFFFF
+        print(color / 2)
+        print(low)
+        print(high)
+    }
+    `, `7960955
+    -128
+    340282366920938463463374607431768211455
+    `)
+}
+
+test invalid_hexadecimal_literals_are_refused {
+    rejects_with(`main { print(0x) }`, "expected a hexadecimal digit after `0x`")
+    rejects_with(`main { print(0x1G) }`, "`G` is not a hexadecimal digit")
+    rejects_with(`main { print(0x100000000000000000000000000000000) }`, "hexadecimal literal exceeds 128 bits")
+}
+
 test a_whole_number_has_the_type_its_place_names {
     prints(`main {
         a1: U8 = 200

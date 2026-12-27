@@ -28,20 +28,28 @@ Resolver {
         ty = program.types[program.expressions[base].ty].element
         site = site_at(index)
         tag = node_at(inputs[0]).kind
-        callable = if tag == SyntaxKind.Block or tag == SyntaxKind.Lambda {
+        inline = single_closure_expression(inputs[0])
+        callable = if tag == SyntaxKind.Block and inline < 0 or tag == SyntaxKind.Lambda {
             closure_body([ty], BOOL_TYPE, inputs[0])?
+        } else if inline >= 0 {
+            NO_INDEX
         } else {
             named_callback(inputs[0])?
+        }
+        if callable < 0 {
+            check_implicit_parameter(inputs[0], "a")?
         }
         local_id = program.locals.count
         program.locals.append(ProgramLocal { name: "a" ty: ty site: site })
         active.append(local_id)
         expression_id = if callable >= 0 {
             called_element(inputs[0], callable, local_id)?
+        } else if inline >= 0 {
+            value(inline)?
         } else {
             value(inputs[0])?
         }
-        if program.expressions[expression_id].kind == SyntaxKind.Variable and program.expressions[expression_id].target != local_id {
+        if inline < 0 and program.expressions[expression_id].kind == SyntaxKind.Variable and program.expressions[expression_id].target != local_id {
             actual = program.expressions[expression_id].ty
             return Err(error_at(inputs[0], "a function that takes {describe_number(ty)} is needed here, but this is {describe_number(actual)}"))
         }
@@ -73,6 +81,9 @@ Resolver {
         }
         id = program.expressions.count
         program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: output target: op args: [base expression_id] fields: [local_id] })
+        if callable < 0 and inline < 0 {
+            record_bare_closure(inputs[0])?
+        }
         Ok(id)
     }
 }

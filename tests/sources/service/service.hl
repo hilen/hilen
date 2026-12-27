@@ -90,7 +90,7 @@ route(socket: TcpStream, path: Text) -> Result {
         } else if request.line == "POST /sum HTTP/1.1" {
             query: Query = from_json(request.body)?
             offset = query.offset
-            dispatch(query.name, query.values, a + offset) {
+            dispatch(query.name, query.values, { a + offset }) {
                 Ok(value) {
                     send_message(socket, "HTTP/1.1 200 OK", json(value))?
                 }

@@ -156,7 +156,7 @@ EditorIndex {
         if name == "weak" and base == "Heap" {
             return "Weak<{index_inner(owner)}>"
         }
-        if name == "receive" and base == "Channel" {
+        if name == "receive" and (base == "Channel" or base == "BroadcastReceiver") {
             return "Future<{index_inner(owner)}?>"
         }
         if name == "lock" and base == "Mutex" {
@@ -366,6 +366,11 @@ EditorIndex {
                     return no
                 }
                 return yes
+            }
+            PatternTest {
+                ty = infer(scope, parts[0])
+                pattern_names(scope, parts[1], ty)
+                return "Bool"
             }
             MatchValue {
                 ty = infer(scope, parts[0])

@@ -1,0 +1,60 @@
+import api
+import ui
+import web
+
+DeleteDialog: ModalLayer {
+    question: Label
+    cancel_button: Button
+    delete_button: Button
+}
+
+NotesScreen {
+    pick_note {
+        if busy {
+            return
+        }
+        index = table.index_at(interaction.pointer_position)
+        note = notes.get(index) else {
+            return
+        }
+        ask_delete(note)
+    }
+
+    ask_delete(note: Note) {
+        delete_id = note.id
+        dialog.card.set_theme_fill(PAGE_FILL)
+        dialog.question.set_theme_ink(PAGE_INK)
+        dialog.question.set_text("Delete this note?")
+        dialog.question.place.lr(12).t(12).h(32)
+        dialog.cancel_button.set_text("Cancel")
+        dialog.cancel_button.place.l(12).b(12).w(108).h(36)
+        dialog.delete_button.set_text("Delete")
+        dialog.delete_button.place.r(12).b(12).w(108).h(36)
+        dialog.present(260, 110, 0.35, true)
+    }
+
+    close_dialog { dialog.dismiss() }
+
+    remove_note {
+        dialog.dismiss()
+        busy = true
+        _ = loader.load(erase_note(delete_id), show_removed)
+    }
+
+    show_removed(reply: Result<I64>) {
+        busy = false
+        reply {
+            Ok(id) {
+                notes.retain { a.id != id }
+                render_notes()
+            }
+            Err(reason) { status.set_text(reason) }
+        }
+    }
+}
+
+async erase_note(id: I64) -> Result<I64> {
+    client = notes_client?
+    client.call(DELETE_NOTE, web.Empty {}, NotePath { id: id }).await?
+    Ok(id)
+}

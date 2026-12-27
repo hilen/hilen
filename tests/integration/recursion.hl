@@ -55,7 +55,7 @@ test too_deep_recursion_of_a_stored_function_or_a_drop_is_an_error {
     too_deep(`Box { run: I64 -> I64 }
 
     main {
-        b = Heap.new(Box { run: a })
+        b = Heap.new(Box { run: { a } })
         w = b.weak
         b.run = fn(n: I64) -> I64 { return w.run(n + 1) + 1 }
         print("start")

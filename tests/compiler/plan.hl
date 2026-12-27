@@ -93,66 +93,37 @@ test literal_plans_match_for_reordered_missing_and_duplicate_fields {
     for i = 0..names.count { expect(compiler.field_index(names, names[i]) == i) }
     expect(compiler.field_index(names, "absent") == -1)
     choices = ["left" "right" "value" "absent"]
-    for mask = 0..8 {
-        defaults: [I64] = []
-        for i = 0..3 { defaults.append(if bit(mask, i) {
-                    i
-                } else {
-                    -1
-        }) }
-        for generic in [true false] {
-            for a in choices {
-                for b in choices {
-                    given: [Text] = []
-                    for count = 0..4 {
-                        if count == 1 {
-                            given.append(a.clone())
-                        }
-                        if count == 2 {
-                            given.append(b.clone())
-                        }
-                        if count == 3 {
-                            given.append("left")
-                        }
-                        plan = compiler.literal_plan(names, defaults, given, generic)
-                        accepted: [I64] = []
-                        duplicate = false
-                        for name in given {
-                            index = names.index_of(name) else { break }
-                            if accepted.contains(index) {
-                                duplicate = true break
-                            }
-                            accepted.append(index)
-                        }
-                        expect(plan.duplicate == duplicate)
-                        expect(json(plan.fields) == json(accepted))
-                        missing = -1
-                        fill: [I64] = []
-                        if accepted.count == count {
-                            for i = 0..3 {
-                                if accepted.contains(i) {
-                                    continue
-                                }
-                                if defaults[i] >= 0 {
-                                    fill.append(i)
-                                }
-                                else if missing < 0 {
-                                    missing = i
-                                }
-                                if missing >= 0 and not generic {
-                                    break
-                                }
-                            }
-                        }
-                        expect(plan.missing == missing)
-                        expect(json(plan.defaults) == json(fill))
-                    }
+    for a in choices {
+        for b in choices {
+            given: [Text] = []
+            for count = 0..4 {
+                if count == 1 {
+                    given.append(a.clone())
                 }
+                if count == 2 {
+                    given.append(b.clone())
+                }
+                if count == 3 {
+                    given.append("left")
+                }
+                plan = compiler.literal_plan(names, given)
+                accepted: [I64] = []
+                duplicate = false
+                for name in given {
+                    index = names.index_of(name) else { break }
+                    if accepted.contains(index) {
+                        duplicate = true
+                        break
+                    }
+                    accepted.append(index)
+                }
+                expect(plan.duplicate == duplicate)
+                expect(json(plan.fields) == json(accepted))
             }
         }
     }
-    empty = compiler.literal_plan([], [], [], false)
-    expect(empty.fields.is_empty and empty.defaults.is_empty and empty.missing == -1 and not empty.duplicate)
+    empty = compiler.literal_plan([], [])
+    expect(empty.fields.is_empty and not empty.duplicate)
 }
 
 test three_declarations_with_every_set_of_dependencies {

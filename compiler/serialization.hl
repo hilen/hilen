@@ -185,7 +185,7 @@ Resolver {
             return not property(owner, "tag").text.is_empty
         }
         for fields in item.payloads {
-            if fields.is_empty or wire_named_payload(fields) {
+            if fields.is_empty or named_payload(fields) {
                 continue
             }
             ty = program.locals[fields[0]].ty
@@ -199,10 +199,6 @@ Resolver {
     wire_record_payload(ty: I64) -> Bool {
         payload = Known { shape: "Type" owner: ty }
         describe_type(ty) == "Struct" and property(payload, "transparent").number == 0 and property(payload, "custom").number == 0
-    }
-
-    wire_named_payload(fields: [I64]) -> Bool {
-        not fields.is_empty and not program.locals[fields[0]].name.is_empty
     }
 
     wire_tag(owner: Known) -> Text {
@@ -258,7 +254,7 @@ Resolver {
             return fold_boolean(wire_flat_payload(owner))
         }
         if name == "wire_named" and item.shape == "Case" {
-            return fold_boolean(wire_named_payload(holds(item.owner, item.variant)))
+            return fold_boolean(named_payload(holds(item.owner, item.variant)))
         }
         for key in ["skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown" "transparent" "custom"] {
             if name == "wire_{key}" {
@@ -279,7 +275,7 @@ Resolver {
                 if property(field, "flatten").number != 0 and describe_type(ty) == "Enum" {
                     for i = 0..program.types[ty].payloads.count {
                         payload = program.types[ty].payloads[i]
-                        if wire_named_payload(payload) {
+                        if named_payload(payload) {
                             fields += reflected_items(Known { shape: "fields" owner: ty variant: i })
                         } else if payload.count == 1 {
                             fields += wire_members(program.locals[payload[0]].ty)
@@ -345,7 +341,7 @@ Resolver {
             slot = program.locals[fields[0]]
             used = Set<Text>()
             used.insert(tag.clone())
-            if wire_named_payload(fields) {
+            if named_payload(fields) {
                 for field in fields {
                     part = program.locals[field]
                     if not used.insert(part.name.clone()) {
@@ -422,8 +418,13 @@ Resolver {
                 type_sites[ty]
             }
             tree = program.files[site.file].tree
-            if tree.properties.contains("{site.node}:@wire") or wire_flat_payload(Known { shape: "Type" owner: ty }) or item.payloads.any(wire_named_payload(a)) {
+            if tree.properties.contains("{site.node}:@wire") or wire_flat_payload(Known { shape: "Type" owner: ty }) {
                 return true
+            }
+            for payload in item.payloads {
+                if named_payload(payload) {
+                    return true
+                }
             }
         }
         false

@@ -172,6 +172,18 @@ Resolver {
         program.types[owner].payloads[tag].clone()
     }
 
+    named_payload(fields: [I64]) -> Bool {
+        not fields.is_empty and not program.locals[fields[0]].name.is_empty
+    }
+
+    payload_names(fields: [I64]) -> [Text] {
+        names: [Text] = []
+        for field in fields {
+            names.append(program.locals[field].name.clone())
+        }
+        names
+    }
+
     bind_pattern(index: I64, owner: I64, tag: I64, steps: [PatternStep]) -> Result<[I64]> {
         slots: [I64] = []
         bind_fields(index, owner, tag, [], steps, slots)?
@@ -180,14 +192,17 @@ Resolver {
 
     bind_fields(index: I64, owner: I64, tag: I64, path: [I64], steps: [PatternStep], slots: [I64]) -> Result {
         pattern = node_at(index)
-        fields = holds(owner, tag)
+        payload = holds(owner, tag)
+        named = named_payload(payload)
+        fields = pattern_fields(index, payload)?
         for i = 0..fields.count {
             part = pattern.parts[i + 1]
             binding = node_at(part)
-            ty = program.locals[fields[i]].ty
+            field = fields[i]
+            ty = program.locals[field].ty
             inner = path.clone()
-            inner.append(fields[i])
-            if binding.kind == SyntaxKind.Pattern {
+            inner.append(field)
+            if not named and binding.kind == SyntaxKind.Pattern {
                 nested = variant_at(part, ty)?
                 bind_fields(part, ty, nested, inner, steps, slots)?
                 continue
@@ -197,7 +212,7 @@ Resolver {
                 require_type(part, ty, written)?
             }
             name = name_at(part)
-            if name == "_" {
+            if not named and name == "_" {
                 slots.append(NO_INDEX)
                 continue
             }
@@ -216,17 +231,48 @@ Resolver {
         Ok
     }
 
-    propagated(index: I64, owner: I64) -> Result<I64> {
+    propagation_case(index: I64, passed: I64, wanted: I64) -> Result<I64> {
+        selected = NO_INDEX
+        ambiguous = false
+        for tag = 0..program.types[wanted].payloads.count {
+            fields = program.types[wanted].payloads[tag]
+            if fields.count != 1 or program.locals[fields[0]].ty != passed or program.locals[fields[0]].borrow_node >= 0 {
+                continue
+            }
+            if selected >= 0 {
+                ambiguous = true
+                break
+            }
+            selected = tag
+        }
+        if selected >= 0 and not ambiguous {
+            return Ok(selected)
+        }
+        actual = describe_number(passed)
+        want = program.types[wanted].name
+        reason = if ambiguous {
+            "more than one case holds that error by itself"
+        } else {
+            "no case holds that error by itself"
+        }
+        Err(error_at(index, "this `?` passes {actual} error, but this function gives a `{want}` error and {reason}. Match the result by hand"))
+    }
+
+    propagated(index: I64, arg: I64) -> Result<I64> {
+        owner = program.expressions[arg].ty
+        site = site_at(index)
+        question = program.token(site).kind == LexKind.Question
+        error_case = NO_INDEX
         family = program.types[owner].family.clone()
         if family != "Result" and family != "Option" {
-            op = if program.token(site_at(index)).kind == LexKind.Question {
+            op = if question {
                 "?"
             } else {
                 "!"
             }
             return Err(error_at(index, "a `{op}` stands behind a `Result` or an optional value, but this is {describe_number(owner)}"))
         }
-        if function_id != program.entry and (not program.tests.contains(function_id) or result != UNIT_TYPE) and program.functions[function_id].name != "main" and program.token(site_at(index)).kind == LexKind.Question {
+        if question and function_id != program.entry and (not program.tests.contains(function_id) or result != UNIT_TYPE) and program.functions[function_id].name != "main" {
             if result < 0 and family == "Result" and program.tests.contains(function_id) {
                 check_test_error(index, owner)?
             } else if result <= UNIT_TYPE or program.types[result].family != family {
@@ -243,19 +289,20 @@ Resolver {
                 from = holds(owner, 1)
                 to = holds(result, 1)
                 if from.count != to.count {
-                    return Err(error_at(index, "incompatible error type"))
+                    return Err(error_at(index, "incompatible error type. Match the result by hand"))
                 }
                 if not from.is_empty and program.locals[from[0]].ty != program.locals[to[0]].ty {
-                    actual = describe_number(program.locals[from[0]].ty)
-                    want = program.types[program.locals[to[0]].ty].name
-                    return Err(error_at(index, "this `?` passes {actual} error, but this function gives a `{want}` error"))
+                    error_case = propagation_case(index, program.locals[from[0]].ty, program.locals[to[0]].ty)?
                 }
             }
         }
         fields = holds(owner, 0)
-        if fields.is_empty {
-            return Ok(UNIT_TYPE)
+        ty = if fields.is_empty {
+            UNIT_TYPE
+        } else {
+            program.locals[fields[0]].ty
         }
-        Ok(program.locals[fields[0]].ty)
+        program.expressions.append(ProgramExpr { kind: Unary site: site ty: ty target: function_id args: [arg] fields: [] error_case: error_case })
+        Ok(program.expressions.count - 1)
     }
 }

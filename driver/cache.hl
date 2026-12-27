@@ -23,6 +23,17 @@ BuildStamp {
         text += "{value.size}:"
         text += value
     }
+
+    record_bytes(bytes: [U8]) {
+        digits = "0123456789abcdef".bytes
+        encoded: [U8] = []
+        encoded.reserve(bytes.count * 2)
+        for byte in bytes {
+            encoded.append(digits[I64(byte) / 16])
+            encoded.append(digits[I64(byte) % 16])
+        }
+        record(Text.from_bytes_lossy(encoded))
+    }
 }
 
 build_stamp(sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text], tools: Toolchain) -> Text {
@@ -41,6 +52,11 @@ build_stamp(sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text]
     for path in sources.keys.sorted {
         stamp.record(path)
         stamp.record(sources[path])
+    }
+    stamp.record("{generated.embedded_inputs.count}")
+    for path in generated.embedded_inputs.keys.sorted {
+        stamp.record(path)
+        stamp.record_bytes(generated.embedded_inputs[path])
     }
     stamp.record(generated.header)
     stamp.record(generated.source)
@@ -191,8 +207,7 @@ publish_program(root: Text, name: Text, program: Text, image: Text) -> Result {
     rename(current, program)
 }
 
-cached_program(root: Text, name: Text, sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text], execute: Bool, tools: Toolchain) -> Result<Cached> {
-    directory = join_path(root, ".c/{name}")
+lock_build_directory(directory: Text) -> Result<I32> {
     make_folder(directory)?
     lock = directory.clone()
     if platform == "windows" {
@@ -211,6 +226,12 @@ cached_program(root: Text, name: Text, sources: [Text: Text], generated: compile
         }
         return Err("{directory}: cannot lock build directory")
     }
+    Ok(descriptor)
+}
+
+cached_program(root: Text, name: Text, sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text], execute: Bool, tools: Toolchain) -> Result<Cached> {
+    directory = join_path(root, ".c/{name}")
+    descriptor = lock_build_directory(directory.clone())?
     result = build_locked(root, name, sources, generated, flags, execute, tools)
     if close(descriptor) != 0 {
         return Err("{directory}: cannot close build directory")

@@ -1,3 +1,47 @@
+BuildError {
+    file: Text = ""
+    line: I64 = 0
+    column: I64 = 0
+    message: Text
+}
+
+BuildError {
+    display -> Text {
+        if line > 0 and not file.is_empty {
+            return "{file}:{line}:{column}: {message}"
+        }
+        if line > 0 {
+            return "{line}:{column}: {message}"
+        }
+        if not file.is_empty {
+            return "{file}: {message}"
+        }
+        message.clone()
+    }
+}
+
+BuildDiagnostics {
+    pending: [BuildError] = []
+    errors: [BuildError] = []
+    folded_reads: Set<I64> = Set<I64>()
+    bare: Bool = false
+    allow_bare: Bool = false
+    closures: [Text: BareClosure] = [:]
+}
+
+BuildDiagnostics {
+    take_error(first: I64, why: Text) -> BuildError? {
+        issue: BuildError? = None
+        while pending.count > first {
+            candidate = pending.pop!
+            if issue.is_none and candidate.display == why {
+                issue = Some(candidate)
+            }
+        }
+        issue
+    }
+}
+
 NativeDeclaration {
     kind: Text
     spelling: Text
@@ -72,6 +116,10 @@ ProgramLocal {
 }
 
 ProgramFunction {
+    failed: Bool = false
+    parent_declaration: Bool = false
+    parent_default: Bool = false
+    parent_implementation: Bool = false
     default_target: I64 = -1
     required: I64 = -1
     default_calls: [I64: I64] = [:]
@@ -99,8 +147,10 @@ ProgramFunction {
 }
 
 ProgramExpr {
+    error_case: I64 = -1
     text_default_size: Bool = false
     bound: Bool = false
+    expired_result: I64 = -1
     tags: [I64] = []
     patterns: [[PatternStep]] = []
     bindings: [[I64]] = []
@@ -113,6 +163,7 @@ ProgramExpr {
 }
 
 ProgramStmt {
+    discard: Bool = false
     guard_new: Bool = false
     iterator: I64 = -1
     patterns: [[PatternStep]] = []
@@ -133,8 +184,11 @@ ProgramBlock {
 }
 
 TypedProgram {
+    // Recording a diagnostic preserves live borrows of the program.
+    diagnostics: Mutex<BuildDiagnostics>
     defaults: [I64: I64] = [:]
     embedded_files: [I64: [U8]] = [:]
+    embedded_inputs: [Text: [U8]] = [:]
     module: Text = ""
     tests: [I64] = []
     headers: [Text] = []
@@ -160,13 +214,38 @@ TypedProgram {
         tree.tokens[tree.nodes[site.node].token].clone()
     }
 
-    problem(site: SourceSite, reason: Text) -> Text {
+    located_error(site: SourceSite, reason: Text) -> BuildError {
         unit = files[site.file]
         label = if unit.prebuilt and not unit.package.is_empty {
             "the export of `{unit.package}`"
         } else {
             unit.path.clone()
         }
-        "{label}:{site.pos.line}:{site.pos.column}: {reason}"
+        // Keep the reason borrowed so callers can report errors without copying the resolver.
+        BuildError { file: label line: site.pos.line column: site.pos.column message: reason.clone() }
+    }
+
+    problem(site: SourceSite, reason: Text) -> Text = record_error(located_error(site, reason))
+
+    record_error(issue: BuildError) -> Text {
+        why = issue.display
+        guard = diagnostics.try_lock!
+        recorded = guard.load
+        recorded.pending.append(issue)
+        guard.store(recorded)
+        why
+    }
+
+    finish_function_errors(first: I64, site: SourceSite, why: Text) {
+        guard = diagnostics.try_lock!
+        recorded = guard.load
+        issue = recorded.take_error(first, why.clone())
+        if not why.is_empty {
+            issue {
+                Some(found) { recorded.errors.append(found) }
+                None { recorded.errors.append(located_error(site, why)) }
+            }
+        }
+        guard.store(recorded)
     }
 }

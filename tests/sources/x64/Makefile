@@ -13,7 +13,7 @@ $(seed)/hl.exe: $(seed)/program.c $(seed)/program.h $(sources) $(windows) $(wild
 	clang -std=gnu23 -O1 -DHILEN_NATIVE_DRIVER -iquote std -Istd/windows -ffunction-sections -fdata-sections -Wl,--gc-sections,--stack,67108864 $< $(sources) $(windows) -static -lws2_32 -liphlpapi -lshlwapi -lwinpthread -lm -o $@
 
 windows: $(seed)/hl.exe
-	$(seed)/hl.exe tests/sources/portable
+	$(seed)/hl.exe build tests/sources/portable
 	$(seed)/hl.exe run tests/sources/x64
 	$(seed)/hl.exe run --release tests/sources/portable
 	$(seed)/hl.exe --target windows-arm64 --release tests/sources/portable

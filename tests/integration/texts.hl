@@ -80,6 +80,60 @@ test a_text_has_methods_that_take_it_apart {
     `)
 }
 
+test text_number_parses_each_integer_width {
+    prints(`bounds<T: Integer>(low: Text, high: Text, below: Text, above: Text) {
+        first: T? = low.number
+        last: T? = high.number
+        under: T? = below.number
+        over: T? = above.number
+        print("{first!}" == low and "{last!}" == high and under.is_none and over.is_none)
+    }
+
+    main {
+        bounds<I8>("-128", "127", "-129", "128")
+        bounds<I16>("-32768", "32767", "-32769", "32768")
+        bounds<I32>("-2147483648", "2147483647", "-2147483649", "2147483648")
+        bounds<I64>("-9223372036854775808", "9223372036854775807", "-9223372036854775809", "9223372036854775808")
+        bounds<I128>("-170141183460469231731687303715884105728", "170141183460469231731687303715884105727",
+                     "-170141183460469231731687303715884105729", "170141183460469231731687303715884105728")
+        bounds<U8>("0", "255", "-1", "256")
+        bounds<U16>("0", "65535", "-1", "65536")
+        bounds<U32>("0", "4294967295", "-1", "4294967296")
+        bounds<U64>("0", "18446744073709551615", "-1", "18446744073709551616")
+        bounds<U128>("0", "340282366920938463463374607431768211455", "-1", "340282366920938463463374607431768211456")
+        print("+00042".number<I64>())
+        print("9007199254740993".number<I64>())
+        print("12x".part(0, 1).number<U8>())
+        for text in ["" "+" "-" " 1" "1 " "1.0" "1e2" "0x10" "1_0" "1" + letter(0) + "0"] {
+            print(text.number<I64>().is_none)
+        }
+    }
+    `, "true\n".repeat(10) + "Some(42)\nSome(9007199254740993)\nSome(12)\n" + "true\n".repeat(10))
+}
+
+test text_number_preserves_default_and_supports_f32 {
+    prints(`main {
+        inferred = "1.25e2".number
+        as_f64: F64? = inferred
+        as_f32: F32? = "1.25e2".number
+        print(as_f64)
+        print(as_f32)
+        print("3.5e38".number<F32>().is_none)
+    }
+    `, "Some(125)\nSome(125)\ntrue\n")
+}
+
+test text_number_refuses_a_non_number_type {
+    rejects_with(`main {
+        value: Bool? = "true".number
+    }
+    `, "Text.number needs a number type")
+    rejects_with(`main {
+        print("true".number<Text>())
+    }
+    `, "Text.number needs a number type")
+}
+
 test a_text_gives_its_bytes_by_their_places {
     freed(`main {
         text = "aé\{"
@@ -528,7 +582,7 @@ test texts_use_length_for_equality_and_bytes_for_order {
 }
 
 test texts_have_an_order {
-    expect(values([`"apple" < "pear"` `"pear" < "apple"` `"app" < "apple"` `"b" >= "b"` `"b" > "a" > ""` `"a" <= "b" < "c"` `min("pear", "apple")` `max("pear", "apple")` `["b" "a" "c"].sorted_by(a > b)`]) == `true
+    expect(values([`"apple" < "pear"` `"pear" < "apple"` `"app" < "apple"` `"b" >= "b"` `"b" > "a" > ""` `"a" <= "b" < "c"` `min("pear", "apple")` `max("pear", "apple")` `["b" "a" "c"].sorted_by { a > b }`]) == `true
     false
     true
     true

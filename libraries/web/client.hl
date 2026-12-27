@@ -1,4 +1,4 @@
-import std { net json time }
+import std { net json thread time }
 
 HttpsClient {
     certificate_name: Text = ""
@@ -10,6 +10,7 @@ HttpsClient {
     port: I64
     trust: Text
     headers: [Text: Text] = [:]
+    endpoint_paths: Mutex<[Text: Result<EndpointPath>]> = Mutex.new([:])
     json_error: (Response) -> Text = json_response_error
     limits: HttpLimits = HttpLimits {}
     connect_timeout: F64 = 10.0
@@ -174,11 +175,8 @@ HttpsClient {
     }
 
     async send(method: Method, path: Text, body: Text = "") -> Result<Response> {
-        if method != Method.Get and method != Method.Post and method != Method.Put {
-            return Err("unsupported method")
-        }
         validate?
-        if method == Method.Put or not secure or not certificate_name.is_empty or ip_version != 0 or not proxy_host.is_empty {
+        if (method != Method.Get and method != Method.Post) or not secure or not certificate_name.is_empty or ip_version != 0 or not proxy_host.is_empty {
             if method == Method.Get and not body.is_empty {
                 return Err("unexpected GET body")
             }

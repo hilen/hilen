@@ -1,3 +1,137 @@
+AssignmentUse {
+    site: SourceSite
+    name: Text
+    read: Bool
+    custom_drop: Bool
+}
+
+AssignmentScan {
+    assignments: [AssignmentUse]
+    error: Text
+}
+
+scan_assignments(files: [SourceUnit], testing: Bool) -> AssignmentScan {
+    diagnostics = Mutex.new(BuildDiagnostics { allow_bare: true })
+    resolver = new_resolver(new_program(files, diagnostics.clone()), "", testing)
+    failure = resolver.resolve {
+        Ok ""
+        Err(why) why
+    }
+    error = scan_errors(diagnostics.load, failure)
+    if error.is_empty {
+        return AssignmentScan { assignments: assignment_uses(resolver.program) error: "" }
+    }
+    steps = checked_assignment_steps(resolver.program)
+    AssignmentScan { assignments: assignment_uses_in(resolver.program, Some(steps)) error: error }
+}
+
+checked_assignment_steps(program: TypedProgram) -> Set<I64> {
+    blocks: [I64] = []
+    for function in program.functions {
+        if not function.failed and function.body >= 0 {
+            blocks.append(function.body)
+        }
+    }
+    expressions: [I64] = []
+    for field in program.defaults.keys {
+        expressions.append(program.defaults[field])
+    }
+    steps = Set<I64>()
+    seen_blocks = Set<I64>()
+    seen_values = Set<I64>()
+    while not blocks.is_empty or not expressions.is_empty {
+        if not blocks.is_empty {
+            block = blocks.pop!
+            if block >= 0 and seen_blocks.insert(block) {
+                for id in program.blocks[block].statements {
+                    if not steps.insert(id) {
+                        continue
+                    }
+                    step = program.statements[id]
+                    blocks += step.blocks
+                    expressions += step.args
+                    if step.destination >= 0 {
+                        expressions.append(step.destination)
+                    }
+                }
+            }
+        } else {
+            id = expressions.pop!
+            if id >= 0 and seen_values.insert(id) {
+                expr = program.expressions[id]
+                expressions += expr.args
+                if expr.kind == SyntaxKind.Block {
+                    blocks.append(expr.target)
+                }
+            }
+        }
+    }
+    steps
+}
+
+assignment_key(site: SourceSite) -> Text = "{site.file}:{site.node}"
+
+check_unread(program: TypedProgram) -> Result {
+    items = assignment_uses(program)
+    read = Set<Text>()
+    for item in items {
+        if item.read {
+            read.insert(assignment_key(item.site));
+        }
+    }
+    reported = Set<Text>()
+    issues: [BuildError] = []
+    for item in items {
+        key = assignment_key(item.site)
+        if not read.contains(key) and reported.insert(key) {
+            issues.append(program.located_error(item.site, "`{item.name}` is assigned but never read. Use `_ = value` to discard the result, or end its lifetime explicitly with a method like `{item.name}.close()`"))
+        }
+    }
+    if not issues.is_empty {
+        guard = program.diagnostics.try_lock!
+        recorded = guard.load
+        recorded.errors += issues
+        guard.store(recorded)
+        return Err("")
+    }
+    Ok
+}
+
+assignment_uses(program: TypedProgram) -> [AssignmentUse] = assignment_uses_in(program, None)
+
+assignment_uses_in(program: TypedProgram, checked: Set<I64>?) -> [AssignmentUse] {
+    read = program.diagnostics.load.folded_reads.clone()
+    for expr in program.expressions {
+        if expr.kind == SyntaxKind.Variable {
+            read.insert(expr.target);
+        }
+    }
+    for step in program.statements {
+        if step.kind == SyntaxKind.Update and step.local >= 0 {
+            read.insert(step.local);
+        }
+    }
+    found: [AssignmentUse] = []
+    for id = 0..program.statements.count {
+        if checked.is_some and not checked!.contains(id) {
+            continue
+        }
+        step = program.statements[id]
+        if program.files[step.site.file].prebuilt or step.kind != SyntaxKind.Declare and not (step.kind == SyntaxKind.Guard and step.guard_new) {
+            continue
+        }
+        local = program.locals[step.local]
+        origin = program.files[step.site.file].tree.nodes[step.site.node].kind
+        if origin != SyntaxKind.Declare and origin != SyntaxKind.Assign and origin != SyntaxKind.Guard or local.name == "_" {
+            continue
+        }
+        ty = program.types[local.ty]
+        own_drop = ty.destructor >= 0 or ty.c_options.contains("drop") or ty.shared >= 0
+        found.append(AssignmentUse { site: local.site name: local.name.clone() read: read.contains(step.local) custom_drop: own_drop })
+    }
+    found
+}
+
 // A type, a function or a head at the top level of a C file.
 CPart {
     text: Text
@@ -397,7 +531,13 @@ CEmitter {
                     kept.insert(part.names[0].clone())
                 }
             }
-            ownership_rows = ownership_rows.filter(kept.contains(a.split(" ")[0])).sorted
+            rows: [Text] = []
+            for row in ownership_rows {
+                if kept.contains(row.split(" ")[0]) {
+                    rows.append(row.clone())
+                }
+            }
+            ownership_rows = rows.sorted
         }
         if whole {
             header = ""

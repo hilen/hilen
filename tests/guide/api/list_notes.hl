@@ -1,0 +1,8 @@
+import web { Empty Endpoint Method }
+
+NoteList { notes: [Note] }
+
+LIST_NOTES = Endpoint<Empty, NoteList> {
+    method: Method.Get
+    path: "/api/notes"
+}

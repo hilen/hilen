@@ -1,0 +1,71 @@
+test named_case_uses_field_names_in_constructors_and_patterns {
+    freed(`Op {
+        PutItem(id: Text list_id: Text name: Text quantity: Text note: Text purchased: Bool)
+        Done
+    }
+
+    recorded(label: Text) -> Text {
+        print(label)
+        label
+    }
+
+    main {
+        op = Op.PutItem(name: recorded("Milk") purchased: false note: "cold" id: recorded("item-1") quantity: "2" list_id: "list-1")
+        if op is PutItem(name id) {
+            print("{id}: {name}")
+        }
+        op {
+            PutItem(name id) { print("{name}: {id}") }
+            Done {}
+        }
+        quiet: Op = PutItem(purchased: false note: "" quantity: "" name: "" list_id: "" id: "")
+        if quiet is PutItem {
+            print("quiet")
+        }
+    }`, "Milk\nitem-1\nitem-1: Milk\nMilk: item-1\nquiet\n")
+}
+
+test named_case_requires_known_fields_and_named_arguments {
+    declaration = "Op \{ PutItem(id: Text name: Text) Done }\n"
+    rejects_with(declaration + `main { print(Op.PutItem("id" "name")) }`, "`PutItem` needs named fields, like `PutItem(id: value name: value)`")
+    rejects_with(declaration + `main { print(Op.PutItem(id: "id")) }`, "missing field `name` of `PutItem`")
+    rejects_with(declaration + `main { print(Op.PutItem()) }`, "missing field `id` of `PutItem`")
+    rejects_with(declaration + `main { print(Op.PutItem(id: "id" title: "name")) }`, "`PutItem` has no field `title`")
+    rejects_with(declaration + `main { print(Op.PutItem(id: "id" id: "name")) }`, "field `id` of `PutItem` is given twice")
+    rejects_with(declaration + `main {
+        op: Op = PutItem
+        print(op)
+    }`, "missing field `id` of `PutItem`")
+    rejects_with(`Op { PutItem(Text) }
+    main { print(Op.PutItem(id: "id")) }`, "`PutItem` takes its values by position")
+}
+
+test named_case_patterns_require_field_names {
+    declaration = `Op { PutItem(id: Text name: Text?) Done }
+    main {
+        op = Op.PutItem(id: "item-1" name: None)
+    `
+    rejects_with(declaration + `op {
+        PutItem(title) {}
+        Done {}
+    } }`, "`PutItem` has no field `title`")
+    rejects_with(declaration + `if op is PutItem(title) {} }`, "`PutItem` has no field `title`")
+    rejects_with(declaration + `if op is PutItem(id id) {} }`, "field `id` of `PutItem` is named twice")
+    rejects_with(declaration + `if op is PutItem(Some(name)) {} }`, "a `PutItem` pattern takes field names only")
+    rejects_with(declaration + `if op is PutItem("item-1") {} }`, "fixed values are unsupported")
+    rejects_with(declaration + `if op is PutItem(id: Text) {} }`, "a `PutItem` pattern takes field names only")
+}
+
+test explicit_named_case_patterns_keep_the_field_names {
+    runs = project_runs(["main.hl": `Op { Item(id: I64 name: Text) }
+    main {
+        op = Op.Item(name: "Milk" id: 7)
+        op {
+            Item(name id) { print("{id}: {name}") }
+        }
+    }`], [["explicit" "main.hl"]])!
+    expect(runs[0].code == 0)
+    rewritten = runs[0].output
+    expect(rewritten.contains("Op.Item(name id) =>"))
+    freed(rewritten, "7: Milk\n")
+}

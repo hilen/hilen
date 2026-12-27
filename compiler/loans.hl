@@ -218,7 +218,7 @@ LifetimePlan {
                     if expr.kind == SyntaxKind.Literal {
                         field = expr.fields[i]
                     } else if expr.kind == SyntaxKind.CaseValue {
-                        field = p.types[expr.ty].payloads[expr.target][i]
+                        field = p.types[expr.ty].payloads[expr.target][case_argument_position(expr.fields, i)]
                     }
                     if field >= 0 and p.locals[field].read_only_borrow {
                         slot = p.locals[field]
@@ -719,10 +719,20 @@ written_loan(p: TypedProgram, site: SourceSite) -> Bool {
 }
 
 LifetimeCheck {
+    heap_field_move(p: TypedProgram, id: I64) -> Text {
+        name = plan.place_name(p, id)
+        p.problem(p.expressions[id].site, "`{name}` cannot move out of a heap, which keeps its value. A `.clone()` behind it gives a copy")
+    }
+
     transferable(p: TypedProgram, id: I64) -> Result {
         expr = p.expressions[id]
         ty = p.types[expr.ty].name
-        if plan.places[id].through_heap {
+        if plan.heap_field(p, id) {
+            for step in plan.places[id].path {
+                if step.field >= 0 {
+                    return Err(heap_field_move(p, id))
+                }
+            }
             return Err(p.problem(expr.site, "a `{ty}` cannot move out of a heap, which keeps its value"))
         }
         base = id
@@ -834,6 +844,12 @@ LifetimeCheck {
     argument(p: TypedProgram, call: ProgramExpr, arg: I64) -> Result {
         expr = p.expressions[arg]
         mode = plan.uses[arg]
+        if mode == AccessMode.Take and plan.places[arg].through_heap and call.kind == SyntaxKind.Call and call.target >= 0 and arg == call.args[0] {
+            receiver = p.functions[call.target].receiver
+            if plan.guard_moves.contains(receiver) {
+                return Err(heap_field_move(p, plan.guard_moves[receiver]))
+            }
+        }
         if mode == AccessMode.Change and plan.receivers.contains(arg) {
             place = plan.places[arg]
             if place.local < 0 {
@@ -845,7 +861,12 @@ LifetimeCheck {
             }
             name = p.token(call.site).value
             if plan.roles[place.local] == LocalRole.Borrowed {
-                return Err(p.problem(call.site, "`{name}` changes an array, and `{p.locals[place.local].name}` is lent to this function value, which cannot change"))
+                target = if p.types[expr.ty].element >= 0 {
+                    "an array"
+                } else {
+                    "its receiver"
+                }
+                return Err(p.problem(call.site, "`{name}` changes {target}, and `{p.locals[place.local].name}` is lent to this function value, which cannot change"))
             }
             if not place.through_heap and p.types[expr.ty].element >= 0 {
                 for prior in walked {

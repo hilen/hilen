@@ -1,4 +1,4 @@
-import std { math time }
+import std { math net thread time }
 
 WsMessage {
     Message(Text)
@@ -12,10 +12,22 @@ WsMessage {
 WebSocket {
     stream: HttpStream
     client: Bool
-    sent_close: Bool = false
-    ended: Bool = false
+    close_sent: Atomic<Bool> = Atomic.new(false)
+    connection_ended: Atomic<Bool> = Atomic.new(false)
+    reader: Mutex<WsReader> = Mutex.new(WsReader {})
+}
+
+WsReader {
+    buffer: [U8] = []
+    offset: I64 = 0
+    available: I64 = 0
+    header: [U8] = []
+    size: I64 = -1
+    read: I64 = 0
     fragment: I64 = 0
     pending: [U8] = []
+    control: [U8] = []
+    delivery: WsMessage? = None
 }
 
 ws_accept(key: Text) -> Result<Text> {
@@ -109,6 +121,10 @@ ws_close_body(data: [U8]) -> Result {
 }
 
 WebSocket {
+    ended = connection_ended.load
+
+    sent_close = close_sent.load
+
     send_text(value: Text) -> Result = frame(1, value.bytes)
 
     send_binary(data: [U8]) -> Result = frame(2, data)
@@ -179,12 +195,12 @@ WebSocket {
         }
         stream.transport.send_bytes(bytes, stream.limits.timeout) {
             Err(why) {
-                ended = true
+                connection_ended.store(true)
                 return Err(why)
             }
             Ok {
                 if op == 8 {
-                    sent_close = true
+                    close_sent.store(true)
                 }
             }
         }
@@ -199,125 +215,289 @@ WebSocket {
     }
 
     poll(seconds: F64) -> Result<WsMessage> {
-        if ended or seconds <= 0.0 {
+        if seconds <= 0.0 {
             return Err("WebSocket closed or invalid timeout")
         }
-        stream.deadline = clock + seconds
-        read_message {
-            Ok(message) {
-                stream.deadline = 0.0
-                Ok(message)
-            }
-            Err(why) {
-                ended = true
-                Err(why)
-            }
+        guard = reader.try_lock {
+            Some(held) held
+            None { return Err("WebSocket read already in progress") }
         }
+        input = guard.load
+        input.take_delivery {
+            Some(message) {
+                guard.store(input)
+                return Ok(message)
+            }
+            None {}
+        }
+        if ended {
+            return Err("WebSocket closed or invalid timeout")
+        }
+        input.start(stream)
+        result = poll_message(input, seconds)
+        guard.store(input)
+        finish_read(result)
     }
 
-    read_message -> Result<WsMessage> {
+    async next -> Result<WsMessage> {
+        guard = reader.lock.await
+        input = guard.load
+        input.take_delivery {
+            Some(message) {
+                guard.store(input)
+                return Ok(message)
+            }
+            None {}
+        }
+        if ended {
+            return Err("WebSocket closed")
+        }
+        input.start(stream)
         while true {
-            stream.refill {
+            input.message(client, stream.limits.body) {
+                Err(why) { return finish_read(Err(why)) }
+                Ok(Some(message)) {
+                    reply = message { Ping(_) true Closed(_) true _ false }
+                    if reply {
+                        // The automatic reply can also wait on the socket.
+                        input.delivery = Some(message.clone())
+                        guard.store(input.clone())
+                        result = reply_control(message).await
+                        input.delivery = None
+                        guard.store(input)
+                        return result
+                    }
+                    guard.store(input)
+                    return Ok(message)
+                }
+                Ok(None) {}
+            }
+            if input.offset < input.available {
+                continue
+            }
+            attempt = stream.transport.try_read_into(input.buffer)
+            attempt {
+                Err(why) { return finish_read(Err(why)) }
+                Ok(Read(count)) {
+                    if count == 0 {
+                        return finish_read(Err("unexpected end of stream"))
+                    }
+                    input.offset = 0
+                    input.available = count
+                }
+                Ok(wait) {
+                    // A losing select arm is cancelled at the socket wait.
+                    guard.store(input.clone())
+                    if net_wait(stream.transport.descriptor, wait == WaitWrite, 3600.0).await < 0 {
+                        return finish_read(Err("read cancelled"))
+                    }
+                }
+            }
+        }
+        Err("no WebSocket message")
+    }
+
+    poll_message(input: WsReader, seconds: F64) -> Result<WsMessage> {
+        until = clock + seconds
+        frame_end = 0.0
+        while true {
+            partial = not input.header.is_empty
+            input.message(client, stream.limits.body)? {
+                Some(message) { return Ok(message) }
+                None {}
+            }
+            if input.header.is_empty {
+                frame_end = 0.0
+            } else if not partial or frame_end == 0.0 {
+                frame_end = clock + stream.limits.timeout
+            }
+            if input.offset < input.available {
+                continue
+            }
+            end = if frame_end > 0.0 {
+                frame_end
+            } else {
+                until
+            }
+            delay = min(end - clock, stream.limits.timeout)
+            if delay <= 0.0 {
+                if frame_end == 0.0 {
+                    return Ok(Idle)
+                }
+                return Err("read timed out")
+            }
+            stream.transport.receive(input.buffer, delay) {
                 Err(why) {
-                    if is_timeout(why) {
+                    if frame_end == 0.0 and is_timeout(why) {
                         return Ok(Idle)
                     }
                     return Err(why)
                 }
-                Ok {}
+                Ok(count) {
+                    if count == 0 {
+                        return Err("unexpected end of stream")
+                    }
+                    input.offset = 0
+                    input.available = count
+                }
             }
-            until = stream.deadline
-            stream.deadline = clock + stream.limits.timeout
-            first = I64(stream.wire_byte?)
-            second = I64(stream.wire_byte?)
-            final = first >= 128
-            op = first % 128
+        }
+        Err("no WebSocket message")
+    }
+
+    async reply_control(message: WsMessage) -> Result<WsMessage> = finish_read(Ok(message))
+
+    finish_read(result: Result<WsMessage>) -> Result<WsMessage> {
+        result {
+            Err(why) {
+                connection_ended.store(true)
+                Err(why)
+            }
+            Ok(Ping(data)) {
+                frame(10, data.clone())?
+                Ok(Ping(data))
+            }
+            Ok(Closed(data)) {
+                if not sent_close {
+                    frame(8, data.clone())?
+                }
+                connection_ended.store(true)
+                Ok(Closed(data))
+            }
+            Ok(message) Ok(message)
+        }
+    }
+}
+
+WsReader {
+    take_delivery -> WsMessage? {
+        message = delivery.clone()
+        delivery = None
+        message
+    }
+
+    start(stream: HttpStream) {
+        if buffer.is_empty {
+            buffer = stream.buffer.clone()
+            offset = stream.offset
+            available = stream.available
+        }
+    }
+
+    take_header(count: I64) -> Bool {
+        while header.count < count and offset < available {
+            header.append(buffer[offset])
+            offset++
+        }
+        header.count >= count
+    }
+
+    frame_size(width: I64) -> Result<I64> {
+        length = I64(header[1]) % 128
+        if width == 0 {
+            return Ok(length)
+        }
+        length = 0
+        for i = 0..width {
+            length = length * 256 + I64(header[2 + i])
+        }
+        if length < 126 or width == 8 and length < 65536 {
+            return Err("noncanonical WebSocket length")
+        }
+        Ok(length)
+    }
+
+    message(client: Bool, limit: I64) -> Result<WsMessage?> {
+        if header.count < 2 and not take_header(2) {
+            return Ok(None)
+        }
+        first = I64(header[0])
+        second = I64(header[1])
+        final = first >= 128
+        op = first % 128
+        short_size = second % 128
+        width = if short_size == 126 {
+            2
+        } else if short_size == 127 {
+            8
+        } else {
+            0
+        }
+        if size < 0 {
             if op > 10 or op > 2 and op < 8 or (second >= 128) == client {
                 return Err("invalid WebSocket frame {first} {second}")
             }
-            size = second % 128
-            if op >= 8 and (not final or size > 125) {
+            if op >= 8 and (not final or width > 0) {
                 return Err("invalid WebSocket control frame")
             }
             if op < 8 and (op == 0) == (fragment == 0) {
                 return Err("invalid WebSocket continuation")
             }
-            if size > 125 {
-                width = if size == 126 {
-                    2
-                } else {
-                    8
+            if width == 8 {
+                if not take_header(3) {
+                    return Ok(None)
                 }
-                size = 0
-                for i = 0..width {
-                    byte = I64(stream.wire_byte?)
-                    if width == 8 and i == 0 and byte >= 128 {
-                        return Err("invalid WebSocket length")
-                    }
-                    size = size * 256 + byte
-                }
-                if size < 126 or width == 8 and size < 65536 {
-                    return Err("noncanonical WebSocket length")
+                if header[2] >= 128 {
+                    return Err("invalid WebSocket length")
                 }
             }
-            if op < 8 and size > stream.limits.body - pending.count {
+            if not take_header(2 + width) {
+                return Ok(None)
+            }
+            length = frame_size(width)?
+            if op < 8 and length > limit - pending.count {
                 return Err("WebSocket message too large")
             }
-            key: [U8] = []
+            size = length
+        }
+        if not client and header.count < 6 + width and not take_header(6 + width) {
+            return Ok(None)
+        }
+        count = min(available - offset, size - read)
+        for i = 0..count {
+            byte = buffer[offset + i]
             if not client {
-                for i = 0..4 {
-                    key.append(stream.wire_byte?)
-                }
+                byte = byte xor header[2 + width + (read + i) % 4]
             }
-            control: [U8] = []
-            read = 0
-            while read < size {
-                stream.refill?
-                count = min(stream.available - stream.offset, size - read)
-                for i = 0..count {
-                    byte = stream.buffer[stream.offset + i]
-                    if not client {
-                        byte = byte xor key[(read + i) % 4]
-                    }
-                    if op >= 8 {
-                        control.append(byte)
-                    } else {
-                        pending.append(byte)
-                    }
-                }
-                stream.offset += count
-                read += count
+            if op >= 8 {
+                control.append(byte)
+            } else {
+                pending.append(byte)
             }
+        }
+        offset += count
+        read += count
+        if read < size {
+            return Ok(None)
+        }
+        header = []
+        size = -1
+        read = 0
+        if op >= 8 {
+            data = control.clone()
+            control = []
             if op == 8 {
-                ws_close_body(control.clone())?
-                if not sent_close {
-                    frame(8, control.clone())?
-                }
-                ended = true
-                return Ok(Closed(control))
+                ws_close_body(data)?
+                return Ok(Some(Closed(data)))
             }
             if op == 9 {
-                frame(10, control.clone())?
-                return Ok(Ping(control))
+                return Ok(Some(Ping(data)))
             }
-            if op == 10 {
-                return Ok(Pong(control))
-            }
-            if op != 0 {
-                fragment = op
-            }
-            if final {
-                kind = fragment
-                fragment = 0
-                data = pending.clone()
-                pending = []
-                if kind == 1 {
-                    return Ok(Message(Text.from_bytes(data)?))
-                }
-                return Ok(Binary(data))
-            }
-            stream.deadline = until
+            return Ok(Some(Pong(data)))
         }
-        Err("no WebSocket message")
+        if op != 0 {
+            fragment = op
+        }
+        if final {
+            kind = fragment
+            fragment = 0
+            data = pending.clone()
+            pending = []
+            if kind == 1 {
+                return Ok(Some(Message(Text.from_bytes(data)?)))
+            }
+            return Ok(Some(Binary(data)))
+        }
+        Ok(None)
     }
 }

@@ -1,0 +1,5 @@
+[package]
+name = "worker"
+
+[dependencies]
+extra = { workspace = true }

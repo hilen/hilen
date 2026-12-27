@@ -119,7 +119,7 @@ test a_constant_stands_in_capitals_and_a_local_in_small_letters {
             Ok(_) expect(upper)
             Err(why) expect(not upper and why.contains("written in capitals"))
         }
-        checked_source("main \{ {name}: I64 = 1 }") {
+        checked_source("main \{ {name}: I64 = 1\n print({name}) }") {
             Ok(_) expect(lower)
             Err(why) expect(not lower and why.contains("written in small letters"))
         }

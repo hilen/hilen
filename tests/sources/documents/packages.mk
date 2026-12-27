@@ -39,14 +39,14 @@ build-document-packages:
 			version=$$(awk -F'"' '/^version =/ {print $$2}' "$$registry/$$lib"/*/hilen.toml); \
 			echo "$$lib = \"$$version\"" >> "$$dir/hilen.toml"; \
 		done; \
-		"$(DOCUMENT_COMPILER)" "$$dir"; \
+		"$(DOCUMENT_COMPILER)" build "$$dir"; \
 		if test "$$(uname -s)" = Darwin; then otool -L "$$dir/target/$$app" > "$$dir/imports"; \
 		else readelf -d "$$dir/target/$$app" > "$$dir/imports"; fi; \
 		if grep -E 'lib(expat|icu|regex|zip|hilen_xml|hilen_regex)' "$$dir/imports"; then exit 1; fi; \
 	done; \
 	mv "$$work/registry" "$$work/offline"; \
 	echo ' ' >> "$$work/files/main.hl"; \
-	"$(DOCUMENT_COMPILER)" "$$work/files"; \
+	"$(DOCUMENT_COMPILER)" build "$$work/files"; \
 	echo "$$work" > target/document-apps
 
 test-document-packages:

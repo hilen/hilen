@@ -229,7 +229,7 @@ test an_element_read_and_a_function_value_go_into_the_line {
     use(f: F64 -> F64, points: [Point]) -> F64 = f(points[0].x)
     main {
         step = 3.0
-        print(use(a + step, [Point { x: 7 }]))
+        print(use({ a + step }, [Point { x: 7 }]))
     }`, "10\n")
 }
 

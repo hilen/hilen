@@ -6,6 +6,11 @@ append_file(path: Text, text: Text) -> Result { import C }
 
 read_bytes(path: Text) -> Result<[U8]> { import C }
 
+EmbeddedFile {
+    name: Text
+    data: [U8]
+}
+
 write_bytes(path: Text, bytes: [U8]) -> Result { import C }
 
 append_bytes(path: Text, bytes: [U8]) -> Result { import C }

@@ -421,7 +421,7 @@ test typed_errors_reach_main_and_unwrap {
     }`).errors.contains(`Err(Problem { message: "invalid -1" line: 7 })`))
 }
 
-test typed_errors_need_the_same_error_type {
+test typed_errors_need_a_matching_type_or_case {
     reason = rejection(`Problem {
         message: Text
         line: I64
@@ -445,4 +445,64 @@ test typed_errors_need_the_same_error_type {
     main {}`)
     expect(reason.contains(#`passes a `Problem` error`#))
     expect(reason.contains(#``Text``#))
+    expect(reason.contains("Match the result by hand"))
+}
+
+test question_mark_wraps_errors_in_the_only_matching_case {
+    freed(`AppError {
+        SessionEnded
+        Other(Text)
+        Detail(Text I64)
+    }
+
+    BatchError { Invalid(messages: [Text]) }
+
+    read I64 -> Result<I64> {
+        if a < 0 {
+            return Err("invalid {a}")
+        }
+        Ok(a)
+    }
+
+    adjusted I64 -> Result<I64, AppError> = Ok(read(a)? + 1)
+
+    failures I64 -> Result<Void, [Text]> = Err(["invalid {a}"])
+
+    batch I64 -> Result<Void, BatchError> {
+        kept = ["before"]
+        failures(a)?
+        print(kept)
+        Ok
+    }
+
+    async read_later I64 -> Result<I64> = read(a)
+
+    async adjusted_later I64 -> Result<I64, AppError> = Ok(read_later(a).await? + 1)
+
+    async main {
+        print(adjusted(5))
+        print(adjusted(-5))
+        print(batch(7))
+        print(adjusted_later(6).await)
+        print(adjusted_later(-6).await)
+    }
+    `, `Ok(6)
+    Err(Other("invalid -5"))
+    Err(Invalid(["invalid 7"]))
+    Ok(7)
+    Err(Other("invalid -6"))
+    `)
+}
+
+test question_mark_requires_one_case_with_only_the_error {
+    source = `AppError { CASES }
+
+    fail -> Result<I64> = Err("invalid")
+
+    check -> Result<I64, AppError> = Ok(fail()?)
+
+    main {}
+    `
+    rejects_with(source.replace("CASES", "SessionEnded Detail(Text I64)"), "no case holds that error by itself. Match the result by hand")
+    rejects_with(source.replace("CASES", "Other(Text) Invalid(Text)"), "more than one case holds that error by itself. Match the result by hand")
 }

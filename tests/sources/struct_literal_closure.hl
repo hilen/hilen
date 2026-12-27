@@ -1,0 +1,7 @@
+Row { title: Text }
+
+show(rows: [Row]) { print(rows[0].title) }
+
+main {
+    show([1].map { Row { title: "Milk" } })
+}

@@ -1,5 +1,9 @@
 import std { system file net thread time }
 
+import C <hilen_net.h> {
+    tcp_send_buffer(fd: I32, data: [U8], offset: I64) -> I64
+}
+
 async echo(listener: TcpListener, config: tls.TlsConfig?) -> Result {
     peer = listener.accept_async.await?
     limits = web.HttpLimits { timeout: 2.0 }
@@ -13,7 +17,7 @@ async echo(listener: TcpListener, config: tls.TlsConfig?) -> Result {
     }
     socket = web.accept_websocket(stream, head)?
     for i = 0..9 {
-        socket.receive? {
+        socket.next.await? {
             Message(text) {
                 socket.send_text(text)?
             }
@@ -95,7 +99,7 @@ async round_trip(options: web.HttpsClient, config: tls.TlsConfig?) -> Result {
         }
     }
     socket.close(1000, "done")?
-    socket.receive? {
+    socket.next.await? {
         Closed(payload) {
             if payload.count != 6 {
                 return Err("wrong close reason")
@@ -105,6 +109,7 @@ async round_trip(options: web.HttpsClient, config: tls.TlsConfig?) -> Result {
             return Err("missing close")
         }
     }
+    expect(socket.ended and socket.sent_close)
     job.await?
     Ok
 }
@@ -144,6 +149,131 @@ secure_peer -> Result<SecurePeer> {
 test websocket_secure_round_trip {
     peer = secure_peer?
     round_trip(peer.client, Some(peer.config)).join?
+}
+
+async send_fragments(listener: TcpListener, config: tls.TlsConfig?, sent: Channel<I64>, resume: Channel<I64>) -> Result {
+    peer = listener.accept_async.await?
+    limits = web.HttpLimits { timeout: 2.0 }
+    stream = config {
+        Some(settings) web.secure_stream(settings.accept(peer)?, limits)
+        None web.plain_stream(peer, limits)
+    }
+    head = stream.read_head?
+    wire = stream.transport.clone()
+    _ = web.accept_websocket(stream, head)?
+    resume.receive.await
+    wire.send_bytes([1 1 226 128], 2.0)?
+    sent.send(1)
+    resume.receive.await
+    wire.send_bytes([2 130], 2.0)?
+    sent.send(2)
+    resume.receive.await
+    wire.send_bytes([172 129 1 65], 2.0)?
+    Ok
+}
+
+async select_fragments(options: web.HttpsClient, config: tls.TlsConfig?) -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = options
+    client.port = listener.port?
+    client.limits.timeout = 2.0
+    sent: Channel<I64> = Channel.new
+    resume: Channel<I64> = Channel.new
+    server = spawn send_fragments(listener, config, sent, resume)
+    socket = client.websocket("/chat").await?
+    // A short read leaves part of the TLS record inside the secure stream.
+    socket.stream.buffer = [0 0]
+    ready: Channel<I64> = Channel.new
+    resume.send(1)
+    expect(sent.receive.await! == 1)
+    select {
+        result = socket.next { return Err("message before continuation") }
+        event = ready.receive { return Err("unexpected event") }
+        elapsed = sleep(0.02) {}
+    }
+    resume.send(2)
+    expect(sent.receive.await! == 2)
+    sender = spawn signal_later(ready)
+    select {
+        result = socket.next { return Err("message before last byte") }
+        event = ready.receive { expect(event! == 3) }
+        elapsed = sleep(2.0) { return Err("missing event") }
+    }
+    sender.await
+    resume.send(3)
+    select {
+        result = socket.next {
+            result!? {
+                Message(value) { expect(value == letter(8364)) }
+                _ { return Err("expected fragmented text") }
+            }
+        }
+        event = ready.receive { return Err("unexpected event") }
+        elapsed = sleep(2.0) { return Err("missing continuation") }
+    }
+    socket.next.await? {
+        Message(value) { expect(value == "A") }
+        _ { return Err("expected buffered text") }
+    }
+    server.await?
+    Ok
+}
+
+async signal_later(ready: Channel<I64>) {
+    sleep(0.02).await
+    ready.send(3)
+}
+
+test websocket_select_preserves_fragments {
+    select_fragments(web.http("127.0.0.1"), None).join?
+}
+
+test websocket_secure_select_preserves_fragments {
+    peer = secure_peer?
+    select_fragments(peer.client, Some(peer.config)).join?
+}
+
+async select_ping(path: Text) -> Result {
+    listener = unix_listen(path)?
+    client = unix_connect(path)?
+    peer = listener.accept_for(2.0).await?
+    fd = client.descriptor
+    socket = web.WebSocket { stream: web.plain_stream(client, web.HttpLimits {}) client: true }
+    data: [U8] = []
+    for i = 0..65536 {
+        data.append(0)
+    }
+    filled = false
+    for i = 0..4096 {
+        if tcp_send_buffer(fd, data, 0) < 0 {
+            filled = true
+            break
+        }
+    }
+    expect(filled)
+    peer.write_bytes([137 1 65])?
+    select {
+        result = socket.next { return Err("pong write did not wait") }
+        elapsed = sleep(0.02) {}
+    }
+    select {
+        result = socket.next {
+            result!? {
+                Ping(data) { expect(data == [U8(65)]) }
+                _ { return Err("expected the pending ping") }
+            }
+        }
+        elapsed = sleep(2.0) { return Err("pending ping was lost") }
+    }
+    Ok
+}
+
+test websocket_select_preserves_ping_when_reply_waits {
+    path = temp_path(false)?
+    remove_file(path)?
+    result = select_ping(path).join
+    remove_file(path)?
+    result?
 }
 
 upgrade_request(path: Text, version: Text) -> [U8] {
@@ -406,4 +536,5 @@ test websocket_rejects_wrong_version {
             expect(why == "invalid WebSocket request")
         }
     }
+    client.cancel()
 }

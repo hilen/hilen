@@ -1,0 +1,17 @@
+[workspace]
+members = ["api", "server", "app"]
+
+[dependencies]
+db = "1.2.0"
+sqlite = "1.1.2"
+ui = "0.2.2"
+web = "1.4.5"
+
+[apple]
+bundle-id = "org.example.notes"
+macos-version = "0.1.0"
+
+[app-store]
+project = "app"
+version = "0.1.0"
+build = "1"

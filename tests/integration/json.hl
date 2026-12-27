@@ -339,16 +339,16 @@ test an_error_of_from_json_names_the_path_the_line_and_the_column {
 
 test json_refuses_a_type_it_cannot_write_while_the_program_is_built {
     reject(`main {
-        half: F64 -> F64 = a / 2
+        half: F64 -> F64 = { a / 2 }
         print(json(half))
     }
-    `, #`main.hl:3:11: json cannot write F64 -> F64, in line 209 of `value` with `T` as `F64 -> F64`
+    `, #`main.hl:3:11: json cannot write F64 -> F64, in line 211 of `value` with `T` as `F64 -> F64`
     `#)
     reject(`main {
         x: Option<Text?> = None
         print(json(x))
     }
-    `, #`main.hl:3:11: json cannot write an option inside an option, Text??, in line 128 of `value` with `T` as `Text??`
+    `, #`main.hl:3:11: json cannot write an option inside an option, Text??, in line 130 of `value` with `T` as `Text??`
     `#)
     reject(`Shape {
         Circle(F64)
@@ -357,7 +357,7 @@ test json_refuses_a_type_it_cannot_write_while_the_program_is_built {
     main {
         print(json([Shape.Circle(1): 1]))
     }
-    `, #`main.hl:6:11: json writes a key of an enum only when no case holds a value, and a case of Shape holds one, in line 103 of `value` with `T` as `[Shape: I64]`
+    `, #`main.hl:6:11: json writes a key of an enum only when no case holds a value, and a case of Shape holds one, in line 104 of `value` with `T` as `[Shape: I64]`
     `#)
 }
 

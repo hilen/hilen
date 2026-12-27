@@ -582,7 +582,7 @@ test a_template_struct_holds_an_array_of_itself {
         small = Node { value: "x" kids: [] }
         top = Node { value: "y" kids: [small.clone() small] }
         print(top)
-        print(top.kids.map(a.value))
+        print(top.kids.map { a.value })
         print(Pair { first: [1 2] second: [] })
     }
     `, `Node { value: "y" kids: [Node { value: "x" kids: [] } Node { value: "x" kids: [] }] }
@@ -699,6 +699,29 @@ test deeply_nested_views_have_a_finite_template_chain {
     }
     source += "main \{ print({previous}(17)) }\n"
     prints(source, "17\n")
+}
+
+test a_chain_of_128_nested_template_calls_builds_and_runs {
+    prints(nested_template_calls("17"), "17\n")
+}
+
+test a_chain_of_128_nested_template_calls_reports_an_error_at_the_leaf {
+    rejects_with(nested_template_calls("missing_leaf"), "unknown name `missing_leaf`")
+}
+
+nested_template_calls(leaf: Text) {
+    declarations = ""
+    source = `main { print(`
+    for i = 0..128 {
+        declarations += "layer{i} T = a\n"
+        source += "layer{i}("
+    }
+    source += leaf
+    for i = 0..128 {
+        source += ")"
+    }
+    source += ") }\n"
+    declarations + source
 }
 
 test deeply_nested_views_still_reject_unbounded_specialization {

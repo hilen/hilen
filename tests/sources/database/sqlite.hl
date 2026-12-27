@@ -9,6 +9,8 @@ test_pool -> Result<db.Pool> {
     sqlite.open_pool(":memory:", 1, 10)
 }
 
+async main { verify(test_pool?).await? }
+
 DatabaseRole { Read Edit }
 RequiredRole { role: DatabaseRole }
 OptionalRole { role: DatabaseRole? }
@@ -43,7 +45,7 @@ test database_round_trips_enum_labels {
     connection.run("INSERT INTO roles VALUES ($1), ($2), ($3)", [db.bind(DatabaseRole.Read) db.bind(edit) db.bind(missing)])?
     rows = connection.mapped<OptionalRole>("SELECT role FROM roles ORDER BY rowid", [])?
     expected: [DatabaseRole?] = [Some(DatabaseRole.Read) edit missing]
-    expect(rows.map(a.role) == expected)
+    expect(rows.map { a.role } == expected)
     stored = connection.query("SELECT role FROM roles WHERE role = 'read'", [])?
     expect(stored.count == 1)
     required = connection.mapped<RequiredRole>("SELECT 'edit' AS role", [])?
@@ -58,13 +60,28 @@ test database_round_trips_enum_labels {
 test transaction_commits_success_and_rolls_back_failure {
     connection = sqlite.open_database(":memory:")?
     connection.run("CREATE TABLE changes (value INTEGER)", [])?
-    value = db.transaction<I64>(connection, write_change(a, 1))?
+    value = db.transaction<I64>(connection) { write_change(a, 1) }?
     expect(value == 1)
     result = db.transaction_unit(connection, fail_after_change)
     expect(result { Err(reason) reason == "rejected change" Ok false })
     rows = connection.query("SELECT value FROM changes", [])?
     expect(rows.count == 1)
     expect(rows[0].get("value")?.encoded == "1")
+}
+
+test sqlite_folder_migrations_and_first_row {
+    connection = sqlite.open_database(":memory:")?
+    check_folder(connection, "migration_history")?
+    entries = connection.query("SELECT version, description, length(checksum) AS size FROM migration_history ORDER BY version", [])?
+    expect(entries.count == 2)
+    expect(entries[0].get("version")?.encoded == "1")
+    expect(entries[0].get("description")?.encoded == json("create rows"))
+    expect(entries[0].get("size")?.encoded == "48")
+    connection.run("UPDATE migration_history SET success = FALSE WHERE version = 1", [])?
+    empty: [db.MigrationFile] = []
+    refused = db.migrate_folder(connection, empty, "migration_history")
+    expect(refused { Err(reason) reason == "database contains a failed SQLx migration" Ok false })
+    expect(db.migrate_folder(connection, empty, "invalid;name").is_err)
 }
 
 write_change(connection: db.Database, value: I64) -> Result<I64> {

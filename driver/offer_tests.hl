@@ -58,7 +58,7 @@ test a_source_that_does_not_parse_still_has_its_names {
     expect(ix.behind("wid", 1).labels == expected)
     offers = ix.offers(ix.source.size, false)
     expect(not offers.known.contains("width"))
-    expect(offers.items.any(a.label == "area" and a.detail == "area(width: F64, height: F64)" and a.kind == 3))
+    expect(offers.items.any { a.label == "area" and a.detail == "area(width: F64, height: F64)" and a.kind == 3 })
 }
 
 test a_method_offers_what_it_can_name_by_itself {
@@ -108,24 +108,24 @@ test a_name_of_the_standard_library_is_known {
     not xor shl shr spawn detach F32 F64 I8 I16 I32 I64 I128 U8 U16 U32 U64 U128 Bool
     Text PI sin cos tan asin acos atan atan2 sinh cosh tanh exp log log2 log10 sqrt floor
     ceil round trunc abs min max C I Option Result Heap Weak EventSignal EventState Event UIListener UIEventState UIEvent OnceEventState OnceEvent EventSender hl_date_part hl_zone_id hl_zone_field hl_zone_change hl_zone_offset hl_local_zone hl_date_format parse_iso8601 parse_local_time from_unix zone_offset_at Time clock sleep now time
-    UnicodeScalars Normalization hl_char_properties hl_decomposition hl_composition display_width compose_pair normalize_text letter TextSplit Pair ArrayCursor TextCursor Deque OrderedMap OrderedSet Set random seed Captured stack_trace on_failure clear_failure_handler env read_line read_input args exit platform hostname
+    UnicodeScalars Normalization hl_char_properties hl_decomposition hl_composition display_width compose_pair normalize_text letter TextSplit Pair ArrayCursor TextCursor Deque OrderedMap OrderedSet Set random seed Captured stack_trace on_failure clear_failure_handler env from_env env_field env_value read_line read_input args exit platform hostname
     run capture run_with capture_with PtyHandle TerminalSize PseudoTerminal hl_pty_open hl_pty_drop hl_pty_retain hl_pty_fd hl_pty_read hl_pty_write hl_isatty hl_dimension hl_terminal_raw hl_key hl_background
     is_terminal terminal_size terminal_raw read_key terminal_background cursor_at terminal_style open_pty
-    SampleHandle BuildInfo SystemInfo VolumeHandle VolumeInfo hl_watch_shutdown hl_shutdown_signal hl_restore_signals hl_build_version hl_build_time hl_build_compiler hl_sample hl_sample_free hl_os hl_version hl_architecture hl_cpu_model hl_logical hl_physical hl_memory_total hl_memory_free hl_memory_available hl_resident hl_uptime hl_cpu_seconds hl_sample_time build_info watch_shutdown shutdown_signal restore_signals system_info script_path
+    SampleHandle BuildInfo SystemInfo VolumeHandle VolumeInfo hl_watch_shutdown hl_shutdown_signal hl_restore_signals hl_build_version hl_build_bundle_id hl_build_team_id hl_build_number hl_build_time hl_build_compiler hl_sample hl_sample_free hl_os hl_version hl_architecture hl_cpu_model hl_logical hl_physical hl_memory_total hl_memory_free hl_memory_available hl_resident hl_uptime hl_cpu_seconds hl_sample_time build_info watch_shutdown shutdown_signal restore_signals system_info
     hl_getpid hl_getuid hl_getgid hl_setenv hl_unsetenv hl_env_at hl_executable hl_account process_id user_id group_id
-    user_name group_name environment set_env unset_env find_executable hl_volumes hl_volume_next hl_volume_source hl_volume_mount hl_volume_format hl_volume_total hl_volume_available hl_volume_device hl_volume_read_only mounted_volumes FileHandle FileStream FolderHandle EntryHandle FolderStream EntryInfo
+    user_name group_name environment script_path set_env unset_env find_executable hl_volumes hl_volume_next hl_volume_source hl_volume_mount hl_volume_format hl_volume_total hl_volume_available hl_volume_device hl_volume_read_only mounted_volumes FileHandle FileStream FolderHandle EntryHandle FolderStream EntryInfo
     hl_file_open hl_file_retain hl_file_drop hl_file_close hl_file_flush hl_file_seek
-    hl_file_read hl_file_write hl_file_lock hl_file_matches hl_file_permissions hl_temp_path hl_file_problem open_file temp_path set_permissions walk_folder glob remove_tree copy_tree hl_folder_open hl_folder_retain hl_folder_drop hl_folder_next hl_folder_failed hl_entry_info hl_entry_free hl_entry_size hl_entry_allocated hl_entry_device hl_entry_inode hl_entry_links hl_entry_folder hl_entry_link hl_entry_modified_ns hl_remove_checked
-    open_folder entry_info hl_program_path hl_can_replace hl_replace_file program_path can_replace_file replace_file remove_checked SEEK_SET SEEK_CUR SEEK_END FileInfo read_file write_file append_file
+    hl_file_read hl_file_write hl_file_lock hl_file_matches hl_file_permissions hl_temp_path hl_file_problem open_file application_data_folder temp_path set_permissions walk_folder glob remove_tree copy_tree hl_folder_open hl_folder_retain hl_folder_drop hl_folder_next hl_folder_failed hl_entry_info hl_entry_free hl_entry_size hl_entry_allocated hl_entry_device hl_entry_inode hl_entry_links hl_entry_folder hl_entry_link hl_entry_modified_ns hl_remove_checked
+    open_folder entry_info hl_program_path hl_can_replace hl_replace_file program_path can_replace_file replace_file remove_checked SEEK_SET SEEK_CUR SEEK_END EmbeddedFile FileInfo read_file write_file append_file
     read_bytes write_bytes append_bytes file_exists remove_file read_folder make_folder
     remove_folder folder_exists rename copy_file join_path file_name parent_folder
-    extension resolve_path home current_folder change_folder file_info is_symlink application_data_folder
+    extension resolve_path home current_folder change_folder file_info is_symlink
     make_symlink read_symlink JsonWriter JsonReader json pretty_json from_json json_array_elements json_blank json_plain
-    json_escape json_real json_whole json_error json_stop json_path wire_empty wire_reserved wire_fields wire_payload wire_encode wire_position wire_record wire_read_fields wire_decode wire_variant TomlNode TomlReader TomlDocument TomlFormat
+    json_escape json_real json_whole json_error json_stop json_path WireCaseInput wire_empty wire_reserved wire_fields wire_write_named_field wire_payload wire_encode wire_position wire_record wire_strict_fields wire_read_fields wire_named_position wire_decode wire_variant TomlNode TomlReader TomlDocument TomlFormat
     toml pretty_toml toml_key toml_pair toml_table toml_value toml_bare from_toml toml_document GateHandle SlotHandle Semaphore Permit hl_semaphore hl_permit hl_gate_clone hl_gate_drop
     hl_slot_clone hl_slot_drop semaphore ChildHandle ProcessOptions Child hl_child_open hl_child_id hl_group_send hl_child_send hl_child_retain hl_child_drop
     hl_child_read hl_child_write hl_child_eof hl_child_signal hl_child_poll hl_child_error child_arguments start_process Thread
-    Mutex MutexLock MutexGuard Channel Atomic Future Task DetachedTask CliField CliParser
+    Mutex MutexLock MutexGuard Channel Broadcast BroadcastReceiver Atomic Future Task DetachedTask CliField CliParser
     command_name cli_value cli_parse cli SocketHandle NetLookupHandle TcpListener TcpStream hl_net_lookup hl_net_lookup_poll
     hl_net_lookup_drop hl_net_lookup_error hl_address hl_interface hl_udp_open hl_unix_open tcp_open
     tcp_take tcp_retain tcp_release tcp_fd tcp_port tcp_ready tcp_stopped tcp_stop
@@ -134,6 +134,12 @@ test a_name_of_the_standard_library_is_known {
     Field Method Param Builder main z w
     `.words.join(" ")
     expect(ix.offers(ix.position("print", 0), true).labels == expected)
+}
+
+test number_and_from_env_are_known_to_the_editor {
+    ix = index_source(`main {}`, true, [])
+    expect(ix.entries["from_env"].home == "hilen:std/system.hl")
+    expect(ix.entries["Text.number"].home == "hilen:std/text.hl")
 }
 
 test a_struct_value_offers_its_fields_with_no_value_yet {
@@ -221,6 +227,7 @@ test wait_operations_offer_their_result_types {
         message = inbox.receive.await
         sleep(0.01).await
         print(held.load)
+        print(message)
     }
     `, true, [])
     expect(ix.description("0.held") == "held: MutexGuard<I64>")
@@ -365,6 +372,7 @@ test a_file_knows_what_a_function_of_a_third_file_gives {
     first = [
         `main {
             x = third
+            print(x)
         }
         `
         `third { second }
@@ -462,7 +470,7 @@ test a_match_on_a_type_gives_its_parts_to_an_editor {
         print(p)
     }
     `, true, [])
-    expect(ix.behind("info.", 0).labels == "name fields methods field method builder")
+    expect(ix.behind("info.", 0).labels == "name fields methods field method builder empty_builder explicit_builder")
     expect(ix.behind("field.", 0).labels == "name type index description default named flag get")
     expect(ix.symbol("zero<", 0) == "zero")
     expect(ix.marked(2).contains("Point"))

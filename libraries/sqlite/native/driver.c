@@ -50,6 +50,11 @@ static bool bind_sqlite(DbRequest *q, sqlite3_stmt *stmt) {
 
 static void driver_query(DbRequest *q) {
     sqlite3 *db = q->connection;
+    if (q->script) {
+        if (sqlite3_exec(db, q->sql, NULL, NULL, NULL) != SQLITE_OK)
+            hl_db_fail(q, sqlite3_errmsg(db));
+        return;
+    }
     sqlite3_stmt *stmt = NULL;
     const char *tail;
     if (sqlite3_prepare_v2(db, q->sql, -1, &stmt, &tail) != SQLITE_OK) {

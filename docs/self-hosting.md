@@ -32,14 +32,35 @@ for every C file and header. Each build has a separate home folder.
 Its search path contains only `target/tools`.
 The verified executable is `target/self-host/hl`.
 
+The `tests/self_host` harness also copies the driver test inputs into its
+isolated tree. Keep embedded workspace manifests, member sources and local
+registry packages available at the same relative paths as in the checkout.
+
 To refresh the bundled seed, build `driver` into an empty output folder
-with a compiler that supports the current source. Copy `program.c` and
+with `hl build driver OUTPUT`. Copy `program.c` and
 `program.h` from that output and the matching runtime C files and headers
 from the `std` folder beside the archive printed by `hl prepare-std`. Keep only C sources and
 headers in `bootstrap/compiler`. Verify the new seed with `make driver`.
 
-Hilen reports its own diagnostics and native build errors. To see warnings
-from the C compiler, pass a flag such as `-Wall`.
+Hilen reports its own diagnostics and native build errors. A failed
+function body gives one error, and the compiler continues checking other
+functions. The compiler reports the error that leaves each function check.
+It drops errors from lookups that the checker recovers from. A call that fails
+because its function already failed gives no extra error. The parser shows
+the unexpected token and what it expected.
+
+The resolver dispatches expressions and statements to separate checks.
+The C emitter also handles expression and statement forms in separate
+methods. Each recursive step keeps the locals for the form it is handling.
+A macOS driver built with `-O0` has a 64 MiB stack. When the driver runs
+out of stack while compiling a deeply nested program, it can report
+`error: the recursion is too deep, the stack is full`.
+
+Compiler diagnostics carry a file, line, column and message. The command
+line prints located errors as `path:line:column: message`. The language
+server uses the fields to publish all diagnostics for each affected file.
+
+To see warnings from the C compiler, pass a flag such as `-Wall`.
 
 `make install` then installs the verified compiler and prepares the static
 runtime with `hl prepare-std`. When the system `cc` is older than the
@@ -62,7 +83,7 @@ that `hl` puts first on the search path.
 Build a release compiler from each revision with the same native tools.
 Use both executables on a single snapshot of the driver, compiler and
 standard library. Run `hl c driver` to time C generation. Run
-`hl driver OUTPUT` with a fresh directory for each complete build.
+`hl build driver OUTPUT` with a fresh directory for each complete build.
 The [driver profile](../driver/hilen.toml) selects `-O1` by default.
 An explicit `-O0` is a separate measurement.
 
@@ -103,7 +124,7 @@ Run `docker run --rm --network none --read-only hilen:local hl prepare-std`
 to check that the runtime archive is ready. The command prints its path.
 
 For a shared builder, tag the image with the source commit and pin the
-published digest in the application's Dockerfile. Run `hl .` in the
+published digest in the application's Dockerfile. Run `hl build .` in the
 application directory. Mount the package cache at
 `/root/.cache/hilen/packages` to keep the image's runtime cache visible.
 
@@ -112,11 +133,11 @@ application directory. Mount the package cache at
 The [Windows build](../tests/sources/x64/Makefile) uses LLVM-MinGW for
 the native compiler and runtime. If that Clang lacks WebAssembly, keep a
 second Clang with all three targets available for library builds.
-`hl --target windows-arm64 app` builds an ARM64 executable on Windows.
+`hl build --target windows-arm64 app` builds an ARM64 executable on Windows.
 
 On macOS with Xcode, use `hl run --target ios-simulator app` with a
 booted simulator. Set `HILEN_SIMULATOR` to select a device. The device
-build from `hl --target ios app` needs signing before installation.
+build from `hl build --target ios app` needs signing before installation.
 
 Hilen prepares the shared graphics runtime and native libraries on demand
 and caches them for the selected SDK. Run `hl prepare-ios` to fill the
@@ -131,7 +152,9 @@ and returns after App Store Connect accepts the upload.
 
 Set `name`, `bundle-id`, `team`, `version`, `build`, and the path to a
 1024 by 1024 PNG `icon` in the `[app-store]` table of `hilen.toml`.
-Use `project` for a nested app. For custom native libraries, set
+Use `project` for a nested app. In a [workspace](packages.md#workspaces),
+set it to the app member and put the Apple and mobile settings in the
+root manifest. For custom native libraries, set
 `HILEN_IOS_NATIVE_PREFIX` to a directory with `lib/pkgconfig`. In an
 App Store release manifest, `native-prefix` and `graphics-runtime`
 select a custom library directory and graphics runtime.
@@ -189,6 +212,49 @@ For a single test, `hl test --build-only --test-name NAME PROJECT` prints
 the test index and the path to the executable. Pass the index as its argument.
 In Codeloom, click the run button for a Hilen test to run it normally.
 Shift-click to preview a view test. Both use the compiler in the run command.
+
+## Find unread assignments
+
+Run `hl unread FILE` to list unread assignments in a source file. Run
+`hl unread FOLDER` to scan its projects and standalone source files.
+The scan includes test bodies and uses the host platform and default
+features. Each result gives the path, line, column and name. The last line
+gives the total. The exit code is 0 for a complete scan with no results and
+1 when there are results. A scan that could not check an input reports the
+error on standard error and exits with 2 if it found no results.
+
+The scan includes new names from assignments, typed declarations and
+guards. Reassigning a name with `=` does not read it. Parameters, loop
+bindings, pattern bindings and fields are excluded. The scan lists resolved
+bodies, including template specializations the checker can reach.
+`[custom drop]` marks a type with its own Hilen or native drop hook. This
+includes runtime handles such as tasks and mutex guards. Ordinary builds reject
+unread assignments. The scan can read code that predates either the
+closure or assignment rule. If a body fails to resolve, the scan still
+reports assignments from bodies it could resolve. [`_ = value`](ownership.md#discard-an-assigned-value)
+discards the result immediately and creates no binding for the scan.
+
+## Find and rewrite bare closures
+
+The compiler requires braces around closures. Run
+`hl closures <file or folder>` to list bare closures in older code. It prints one
+`file:line:column` per location and a total. Exit status 0 means the scan
+found no bare closures. Status 1 means it found at least one, and status 2
+means a source could not be checked.
+
+The scan checks the host platform and the project's default features, with
+and without test code. It finds closures in template bodies that the checker
+instantiates. A folder scan includes workspace members. It reads dependency
+locks without updating them.
+
+Run `hl closures --rewrite <file or folder>` to add braces in place. The
+command moves the last argument behind the call where the grammar allows
+it, and otherwise leaves the closure in its argument position. A successful
+rewrite exits with status 0. Comments and whitespace outside the edits
+are preserved. Function and method names passed as values need no edit.
+The command groups a trailing closure's expression in parentheses when
+its first token can start a match pattern. This keeps forms such as
+`items.map { (Row {}) }` unambiguous.
 
 ## Recursive functions
 

@@ -33,7 +33,7 @@ Unit {
         if signature != "static Option_U8 {func.name}(Array **{param.name}) " or not regex.compile("[a-zA-Z_][a-zA-Z_0-9]*")?.matches(param.name)? {
             return Err("unsupported pop declaration")
         }
-        code = raw(body).lines.filter(not a.starts_with("#line ")).join("\n")
+        code = raw(body).lines.filter { not a.starts_with("#line ") }.join("\n")
         if code.contains("#") {
             return Err("directive in pop")
         }
@@ -95,9 +95,9 @@ Tools {
         if code != changed? {
             return Err("different instructions for {names.join(",")}")
         }
-        definitions = code.lines.filter(a.starts_with("define internal "))
+        definitions = code.lines.filter { a.starts_with("define internal ") }
         for name in names {
-            if not definitions.any(a.contains(" @{name}(")) {
+            if not definitions.any({ a.contains(" @{name}(") }) {
                 return Err("missing instructions for {name}")
             }
         }
@@ -162,7 +162,7 @@ Unit {
         loop = nodes[body.children[0]]
         counter = nodes[nodes[loop.children[0]].children[0]].name.clone()
         original = raw(id)
-        lines = original.lines.filter(not a.starts_with("#line "))
+        lines = original.lines.filter { not a.starts_with("#line ") }
         if lines.count < 5 or not lines[0].ends_with(" \{") or not lines[1].ends_with(" \{") or
             not lines[2].trim.starts_with("Text ") or lines[lines.count - 2].trim != "}" or lines.last! != "}" {
             return Err("unexpected borrowed loop structure")
@@ -174,7 +174,7 @@ Unit {
         }
         tools.check_read(func.name, source, source.replace(original, original.replace(indexed, pointer)))?
         template = read_file("{ROOT}/reader.vf")?.replace("@array@", array_fields(tools.directory)?)
-        copies = lines.filter(a.contains(" = h_copy_text(")).count
+        copies = lines.filter { a.contains(" = h_copy_text(") }.count
         template = template.replace("@copies@", "{copies}")
         template = template.replace("@list@", parameter).replace("@index@", counter)
         template = template.replace("@head@", lines[0].part(0, lines[0].size - 3))

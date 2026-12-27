@@ -60,7 +60,7 @@ Resolver {
                 return false
             }
             for i = 0..item.args.count {
-                if not open_literal(item.args[i], program.locals[fields[i]].ty) {
+                if not open_literal(item.args[i], program.locals[fields[case_argument_position(item.fields, i)]].ty) {
                     return false
                 }
             }
@@ -97,7 +97,7 @@ Resolver {
         } else if item.kind == SyntaxKind.CaseValue {
             fields = holds(want, item.target)
             for i = 0..item.args.count {
-                ty = program.locals[fields[i]].ty
+                ty = program.locals[fields[case_argument_position(item.fields, i)]].ty
                 constrain_literal(item.args[i], ty)
             }
         } else if item.kind == SyntaxKind.Literal {

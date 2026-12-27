@@ -134,6 +134,16 @@ CEmitter {
             after = "h_Text_part_view({text}, at{id} + {separator}.size, {text}.size - 1)"
             pair = "({type_name(split)})\{.{field_path(split, fields[0])} = {before}, .{field_path(split, fields[1])} = {after}}"
             source += "        {set_some(expr.ty, "t{id}", pair)}\n    }\n"
+        } else if name == "number" and program.locals[program.types[expr.ty].payloads[0][0]].ty != REAL_TYPE {
+            inner = program.locals[program.types[expr.ty].payloads[0][0]].ty
+            source += "    {ty} t{id} = \{{empty_option(expr.ty)}};\n"
+            if inner == F32_TYPE {
+                source += "    float r{id} = 0;\n    if (Text_number_f32({list}, &r{id})) \{\n"
+            } else {
+                spec = integer_spec(inner)
+                source += "    unsigned __int128 r{id} = 0;\n    if (Text_number_integer({list}, {spec.bits}, {spec.signed}, &r{id})) \{\n"
+            }
+            source += "        {set_some(expr.ty, "t{id}", "({type_name(inner)})r{id}")}\n    }\n"
         } else if name == "number" or name == "index_of" or name == "last_index_of" {
             option = if name == "number" {
                 "Option_F64"

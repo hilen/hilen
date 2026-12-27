@@ -102,7 +102,7 @@ test refuse_stops_the_build_at_the_use_of_the_template {
     }
 
     main {
-        double: F64 -> F64 = 2 * a
+        double: F64 -> F64 = { 2 * a }
         print(show(double))
     }
     `, #`main.hl:28:11: show cannot write F64 -> F64, in line 23 of `show` with `T` as `F64 -> F64`
@@ -135,7 +135,7 @@ test a_builder_makes_a_struct_from_fields_in_any_order {
         print(zeroed(Point { x: 3 y: 4 nick: Some("p") }))
         Point.type {
             Struct(info) {
-                draft = info.builder
+                draft = info.explicit_builder
                 draft.set(info.fields[1], 5)
                 print(draft.clone().build)
                 draft.set(info.fields[0], 6)
@@ -206,13 +206,13 @@ test the_methods_of_an_array_run_on_the_fields {
     main {
         Point.type {
             Struct(info) {
-                print(info.fields.map(a.name))
-                print(info.fields.filter(a.type == F64.type).count)
-                print(info.fields.any(a.type == Text.type))
-                print(info.fields.all(a.type == F64.type))
-                print(info.fields.map(a.name).join("-"))
-                print(info.fields.sorted_by(a.name < b.name).map(a.name))
-                print(info.fields.fold(0, a + b.index))
+                print(info.fields.map { a.name })
+                print(info.fields.filter { a.type == F64.type }.count)
+                print(info.fields.any { a.type == Text.type })
+                print(info.fields.all { a.type == F64.type })
+                print(info.fields.map { a.name }.join("-"))
+                print(info.fields.sorted_by { a.name < b.name }.map { a.name })
+                print(info.fields.fold(0) { a + b.index })
                 info.field("y") {
                     Some(y) print(y.index)
                     None print("none")
@@ -576,8 +576,8 @@ test a_template_struct_has_the_methods_of_its_copy {
         swapped = Pair { first: second second: first }
     }
 
-    names T -> [Text] = T.type {
-        Struct(info) info.methods.map(a.name)
+    names(value: T) -> [Text] = T.type {
+        Struct(info) info.methods.map { a.name }
         _ []
     }
 
@@ -595,11 +595,11 @@ test an_enum_gives_its_cases_and_the_fields_of_each {
         Stop
     }
 
-    describe T -> Text = T.type {
+    describe(value: T) -> Text = T.type {
         Enum(info) {
             parts: [Text] = []
             for case in info.cases {
-                parts.append("{case.index} {case.name} {case.fields.map(a.name)}")
+                parts.append("{case.index} {case.name} {case.fields.map { a.name }}")
             }
             "{info.name}: " + parts.join(", ")
         }
@@ -818,7 +818,7 @@ test a_builder_runs_the_struct_and_parent_drop_once {
     main {
         Item.type {
             Struct(info) {
-                draft = info.builder
+                draft = info.explicit_builder
                 draft.set(info.fields[0], 7)
                 print(draft.build)
                 draft.set(info.fields[1], "seven")

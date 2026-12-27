@@ -24,7 +24,7 @@ test a_library_uses_portable_math_functions {
             "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nangles = \{ lib = '../angles/angles.hllib' }\n"
             "app/main.hl": "main \{ print(angles.rounded(15.0) == 4.0) }\n"
         ], [
-            ProjectStep.Invoke(["angles"])
+            ProjectStep.Invoke(["build" "angles"])
             ProjectStep.Remove("angles/lib.hl")
             ProjectStep.Invoke(["run" "app"])
     ])!
@@ -52,7 +52,7 @@ test binary_library_keeps_external_link_requirements {
             `app/main.hl`: `main { print(db.recent()) }
             `
         ], [
-            ProjectStep.Invoke([`db`])
+            ProjectStep.Invoke(["build" `db`])
             ProjectStep.Remove(`db/lib.hl`)
             ProjectStep.Invoke([`run` `app`])
     ])!
@@ -230,7 +230,7 @@ test binary_imports_require_matching_siblings {
             `app/main.hl`: `main { print(geo.answer()) }
             `
         ], [
-            ProjectStep.Invoke(["geo"])
+            ProjectStep.Invoke(["build" "geo"])
             ProjectStep.Remove("geo/lib.hl")
             ProjectStep.Invoke(["run" "app"])
             ProjectStep.Write("app/hilen.toml" `[package]
@@ -240,7 +240,7 @@ test binary_imports_require_matching_siblings {
             base = { path = '../base' }
             `)
             ProjectStep.Invoke(["run" "app"])
-            ProjectStep.Invoke(["base"])
+            ProjectStep.Invoke(["build" "base"])
             ProjectStep.Write("app/hilen.toml" `[package]
             name = 'app'
             [dependencies]
@@ -251,11 +251,11 @@ test binary_imports_require_matching_siblings {
             ProjectStep.Invoke(["run" "app"])
             ProjectStep.Write("base/lib.hl" `value -> I64 = 40
             `)
-            ProjectStep.Invoke(["base"])
+            ProjectStep.Invoke(["build" "base"])
             ProjectStep.Invoke(["run" "app"])
             ProjectStep.Write("base/lib.hl" `value -> Text = "incompatible"
             `)
-            ProjectStep.Invoke(["base"])
+            ProjectStep.Invoke(["build" "base"])
             ProjectStep.Invoke(["run" "app"])
     ])!
     for i in [0 2 3 4 5] { expect(runs[i].code == 0) }

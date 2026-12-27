@@ -337,7 +337,7 @@ EditorIndex {
         item.written = result >= 0
         item.ty = index_type(tree_in, result)
         for part in params { item.params.append(index_type(tree_in, tree_in.nodes[part].parts[0])) }
-        if not home.is_empty and not foreign and not testing and not item.written {
+        if not home.is_empty and not foreign and not testing and not item.written and node.parts[5] >= 0 {
             body = tree_in.nodes[node.parts[5]]
             if body.kind == compiler.SyntaxKind.Tail {
                 tail = tree_in.nodes[body.parts[0]]

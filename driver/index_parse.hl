@@ -35,7 +35,7 @@ editor_tree(text: Text) -> compiler.SyntaxTree {
         if newline {
             indent = token.start.column
         }
-        if not tokens.is_empty and tokens.last!.kind == compiler.LexKind.Dot and kind != compiler.LexKind.Ident {
+        if not tokens.is_empty and tokens.last!.kind == compiler.LexKind.Dot and kind != compiler.LexKind.Ident and kind != compiler.LexKind.Is {
             tokens.append(editor_insert(token, Ident))
         }
         if newline and not tokens.is_empty and tokens.last!.kind == compiler.LexKind.Equals {

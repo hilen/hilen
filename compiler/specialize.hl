@@ -9,10 +9,16 @@ TemplateHead {
 
 Resolver {
     resolve_use(index: I64, id: I64) -> Result {
+        if program.functions[id].parent_declaration {
+            return Err(parent_receiver_error(index, id))
+        }
         if (program.functions[id].name == "pool" or program.functions[id].name == "connect") and program.files[file].package != "db" and program.files[program.functions[id].site.file].package == "db" {
             if names.find(1, "sqlite.open_database") >= 0 and names.find(1, "postgres.open_database") >= 0 {
                 return Err(error_at(index, "choose sqlite or postgres for this connection"))
             }
+        }
+        if program.functions[id].failed {
+            return Err("")
         }
         if program.functions[id].deferred {
             caller = site_at(index)
@@ -25,17 +31,20 @@ Resolver {
         Ok
     }
 
-    template_slot(index: I64, name: Text) -> Bool {
+    template_slot(index: I64, name: Text) -> Bool = template_slot_at(file, index, name)
+
+    template_slot_at(unit: I64, index: I64, name: Text) -> Bool {
         if index < 0 {
             return false
         }
-        node = node_at(index)
+        tree = program.files[unit].tree
+        node = tree.nodes[index]
         if node.kind == SyntaxKind.ArrayType or node.kind == SyntaxKind.OptionalType or node.kind == SyntaxKind.Field {
-            return template_slot(node.parts[0], name)
+            return template_slot_at(unit, node.parts[0], name)
         }
         if node.kind == SyntaxKind.FunctionType or node.kind == SyntaxKind.DictionaryType {
             for part in node.parts {
-                if template_slot(part, name) {
+                if template_slot_at(unit, part, name) {
                     return true
                 }
             }
@@ -43,11 +52,11 @@ Resolver {
         if node.kind != SyntaxKind.TypeName {
             return false
         }
-        if name_at(index) == name {
+        if tree.tokens[node.token].value == name {
             return true
         }
-        for item in node_at(node.parts[2]).parts {
-            if template_slot(item, name) {
+        for item in tree.nodes[node.parts[2]].parts {
+            if template_slot_at(unit, item, name) {
                 return true
             }
         }
@@ -133,13 +142,18 @@ Resolver {
     }
 
     specialize(index: I64, template: I64, arguments: [I64]) -> Result<I64> {
+        specialize_for_owner(index, template, arguments, templates[template].owner)
+    }
+
+    specialize_for_owner(index: I64, template: I64, arguments: [I64], owner: I64) -> Result<I64> {
         head = templates[template].clone()
         for id = 0..program.functions.count {
             item = program.functions[id]
             if item.template == template and item.default_target < 0 and same_types(item.arguments, arguments) and specialization_scopes[id] == extension_package {
-                if item.result < 0 {
-                    resolve_function(id)?
+                if item.receiver >= 0 and program.locals[item.receiver].ty != owner {
+                    continue
                 }
+                require_function(id)?
                 return Ok(id)
             }
         }
@@ -172,7 +186,7 @@ Resolver {
                 check_limit(head.open[i], concrete[head.parameters.count + i])?
             }
         }
-        signature(head.site.node, head.owner)?
+        signature(head.site.node, owner)?
         id = program.functions.count - 1
         method_patterns[id] = head.bindings.clone()
         scope = extension_package
@@ -326,16 +340,18 @@ Resolver {
             hint = hints.join(", ")
             return Err(error_at(index, "nothing here says what `{head.parameters[i]}` of `{name}` is. Give the place a type, like `p: Point = {name}(..)`, or write it in the call, like `{name}<{hint}>(..)`"))
         }
-        target = specialize(index, template, chosen)?
-        func = program.functions[target].clone()
         args: [I64] = []
-        if func.receiver >= 0 {
+        owner = head.owner
+        if owner >= 0 and node.kind != SyntaxKind.StaticMethod {
             if base >= 0 {
                 args.append(base)
             } else {
                 args.append(self_value(site))
             }
+            owner = program.expressions[args[0]].ty
         }
+        target = specialize_for_owner(index, template, chosen, owner)?
+        func = program.functions[target].clone()
         for i = 0..inputs.count {
             check_sql_argument(target, func.params[args.count], inputs[i])?
             want = program.locals[func.params[args.count]].ty
@@ -353,7 +369,15 @@ Resolver {
                 pattern = program.files[head.site.file].tree.nodes[params[i]].parts[0]
                 slot = pattern_slot(head.site.file, pattern, head.parameters)
                 if slot >= 0 {
-                    return Err(template_mismatch(inputs[i], head.parameters[slot], "call", want, got))
+                    call = if func.receiver >= 0 {
+                        "call to `{name}`"
+                    } else {
+                        "call"
+                    }
+                    return Err(template_mismatch(inputs[i], head.parameters[slot], call, want, got))
+                }
+                if func.receiver >= 0 {
+                    return Err(error_at(inputs[i], "`{name}` needs {describe_number(want)} for this argument, but this is {describe_number(got)}"))
                 }
             }
             require_type(inputs[i], want, got)?

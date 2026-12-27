@@ -1,0 +1,20 @@
+import api
+import web
+import std.system
+
+Config { port: I64 = 8080 }
+
+notes_client -> Result<web.HttpsClient> {
+    config = from_env<Config>()?
+    Ok(web.http_at("127.0.0.1", config.port))
+}
+
+async fetch_notes -> Result<NoteList> {
+    client = notes_client?
+    client.call(LIST_NOTES, web.Empty {}).await
+}
+
+async save_note(body: Text) -> Result<Note> {
+    client = notes_client?
+    client.call(ADD_NOTE, NewNote { body: body }).await
+}

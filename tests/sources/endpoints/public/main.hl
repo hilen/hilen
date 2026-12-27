@@ -1,0 +1,58 @@
+import std { net thread }
+import web { Empty Endpoint Failure HttpsClient Method PublicRouter ServeOptions }
+
+Message { text: Text }
+MessagePath { id: I64 }
+
+ROOT = Endpoint<Empty, Message> { method: Method.Get path: "/" }
+READ = Endpoint<Empty, Message, MessagePath> { method: Method.Get path: "/messages/:id" }
+ECHO = Endpoint<Message, Message> { method: Method.Post path: "/echo" }
+WRITE = Endpoint<Message, Message, MessagePath> { method: Method.Put path: "/messages/:id" }
+
+root -> Result<Message, Failure> = Ok(Message { text: "hello" })
+
+echo(message: Message) -> Result<Message, Failure> = Ok(message)
+
+async check_routes(client: HttpsClient) -> Result {
+    first = client.call(ROOT).await?
+    next = client.call(READ, MessagePath { id: 7 }).await?
+    echoed = client.call(ECHO, Message { text: "echo" }).await?
+    written = client.call(WRITE, Message { text: "write" }, MessagePath { id: 8 }).await?
+    old_root = client.call(ROOT, Empty {}).await?
+    old_read = client.call(READ, Empty {}, MessagePath { id: 9 }).await?
+    if first.text != "hello" or next.text != "7" or echoed.text != "echo" or written.text != "8 write" {
+        return Err("wrong public route response")
+    }
+    if old_root.text != "hello" or old_read.text != "9" {
+        return Err("wrong response to a call with explicit Empty input")
+    }
+    Ok
+}
+
+async check_server -> Result {
+    router = PublicRouter {}
+    router.on_empty(ROOT, root)?
+    router.on_empty(READ) { Ok(Message { text: "{a.id}" }) }?
+    router.on(ECHO, echo)?
+    router.on(WRITE) { Ok(Message { text: "{b.id} {a.text}" }) }?
+
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = web.http_at("127.0.0.1", listener.port?)
+    client.total_timeout = 2.0
+    server = spawn web.serve_router(listener, router)
+    checked = check_routes(client).await
+    listener.stop()
+    served = server.await
+    checked?
+    served?
+
+    configured = web.serve_router(listener, router, ServeOptions { workers: 0 }).await
+    if configured != Err("expected 1 to 256 connections") {
+        return Err("the server ignored the worker option")
+    }
+    Ok
+}
+
+async main {
+    check_server.await?
+}

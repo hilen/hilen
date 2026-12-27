@@ -51,6 +51,8 @@ MutexGuard {
 
     update(work: T -> T) { import C }
 
+    unlock { import C }
+
     drop { import C }
 }
 
@@ -66,6 +68,34 @@ Channel {
     try_receive -> T? { import C }
 
     close { import C }
+
+    clone { import C }
+
+    drop { import C }
+}
+
+Broadcast {}
+
+Broadcast {
+    static new -> Broadcast<T> { import C }
+
+    subscribe -> BroadcastReceiver<T> { import C }
+
+    send(value: T) -> Bool { import C }
+
+    close { import C }
+
+    clone { import C }
+
+    drop { import C }
+}
+
+BroadcastReceiver {}
+
+BroadcastReceiver {
+    async receive -> T? { import C }
+
+    try_receive -> T? { import C }
 
     clone { import C }
 

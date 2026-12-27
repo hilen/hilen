@@ -1,0 +1,10 @@
+MessagePath
+MessageReply
+READ_MESSAGE
+NewNote
+Note
+ADD_NOTE
+NoteList
+LIST_NOTES
+NotePath
+DELETE_NOTE

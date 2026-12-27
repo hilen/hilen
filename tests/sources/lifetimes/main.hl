@@ -54,7 +54,7 @@ test call_conflicts {
 
 test conditional_move {
     head = "main \{ t = \"a\"\n if true \{ x = t\n"
-    accept(head + " return }\n print(t) }")
+    accept(head + " print(x)\n return }\n print(t) }")
     reject(head + " print(x) }\n print(t) }", "`t` moved away on line 2")
     accept(head + " print(x) }\n t = \"b\"\n print(t) }")
 }
@@ -62,7 +62,7 @@ test conditional_move {
 test loop_moves {
     head = "main \{ t = \"a\"\n while true \{ x = t\n"
     accept(head + " t = x }\n print(t) }")
-    accept(head + " return }\n print(t) }")
+    accept(head + " print(x)\n return }\n print(t) }")
     reject(head + " print(x) } }", "`t` moves in a loop")
     reject(head + " continue } }", "`t` moves in a loop")
     reject(head + " break }\n print(t) }", "`t` moved away on line 2")
@@ -75,7 +75,7 @@ test forwarding {
 }
 
 test cleanup_paths {
-    sample("main \{ a = [1]\n b = a\n if true \{ c = [2]\n return }\n print(b) }") {
+    sample("main \{ a = [1]\n b = a\n if true \{ c = [2]\n print(c)\n return }\n print(b) }") {
         Ok(p) {
             entry = p.functions[p.entry].body
             items = p.blocks[entry].statements
@@ -84,7 +84,7 @@ test cleanup_paths {
             dest = p.statements[items[1]].local
             inner = p.statements[body[0]].local
             expect(p.ownership.moves.count == 1)
-            exit = p.ownership.exits[body[1]]
+            exit = p.ownership.exits[body[2]]
             expect(exit.count == 2 and exit[0] == inner and exit[1] == dest)
             drops = p.ownership.drops[entry]
             expect(drops.count == 1 and drops[0] == dest)
@@ -116,13 +116,13 @@ test index_conflicts {
 
 test field_assignment {
     head = "Pair \{ x: Text y: Text }\nmain \{ p = Pair \{ x: \"x\" y: \"y\" }\n"
-    accept(head + " a = p.x\n p.x = \"other\"\n print(p) }")
+    accept(head + " a = p.x\n p.x = \"other\"\n print(a)\n print(p) }")
     reject(head + " a = p.x\n p.y = \"other\"\n print(p) }", "a part of `p` moved away")
     reject(head + " a = p\n p.y = \"other\" }", "`p` moved away")
 }
 
 test short_circuit_cleanup {
-    sample("take [I64] -> Bool \{ kept = a\n true }\nmain \{ xs = [1]\n print(false and take(xs)) }") {
+    sample("take [I64] -> Bool \{ kept = a\n print(kept)\n true }\nmain \{ xs = [1]\n print(false and take(xs)) }") {
         Ok(p) {
             entry = p.functions[p.entry].body
             items = p.blocks[entry].statements
@@ -171,7 +171,7 @@ test pattern_parameters {
 }
 
 test early_cleanup {
-    sample("work(data: [I64]?, item: Result<[I64]>) -> Result<[I64]> \{ data \{ Some(xs) \{ other = [2]\n value = item?\n return Ok(value) } None \{ return Err(\"none\") } } }\nmain \{}") {
+    sample("work(data: [I64]?, item: Result<[I64]>) -> Result<[I64]> \{ data \{ Some(xs) \{ other = [2]\n value = item?\n print(other)\n return Ok(value) } None \{ return Err(\"none\") } } }\nmain \{}") {
         Ok(p) {
             entry = p.blocks[p.functions[0].body]
             arms = p.statements[entry.statements[0]]
@@ -182,7 +182,7 @@ test early_cleanup {
             early = p.ownership.early[question]
             expect(early.count == 2 and early[0] == binding and early[1] == other)
             expect(p.ownership.moves.contains(p.expressions[question].args[0]))
-            expect(p.ownership.exits[items[2]].contains(binding))
+            expect(p.ownership.exits[items[3]].contains(binding))
         }
         Err(why) {
             print(why)
@@ -205,7 +205,7 @@ test dictionary_stores {
 
 test dictionary_borrows {
     head = "main \{ items = [\"a\": [1]]\n k = \"a\"\n"
-    accept(head + " print(items.contains(k))\n print(items.get(k))\n print(items[k])\n print(k)\n keys = items.keys\n print(items) }")
+    accept(head + " print(items.contains(k))\n print(items.get(k))\n print(items[k])\n print(k)\n keys = items.keys\n print(keys)\n print(items) }")
     for expr in ["items[k]" "items.get(k)"] {
         start = head + " found = " + expr + "\n"
         accept(start + " print(found)\n items[\"a\"] = [2] }")
@@ -239,7 +239,7 @@ test each_cleanup {
     walk = borrowed.statements[block.statements[0]]
     expect(borrowed.ownership.borrowed.contains(walk.local))
     expect(not borrowed.ownership.drops[walk.blocks[0]].contains(walk.local))
-    sample(source.replace("status?", "status?\n if item.count == 0 \{ kept = item }")) {
+    sample(source.replace("status?", "status?\n if item.count == 0 \{ kept = item\n print(kept) }")) {
         Ok(p) {
             entry = p.blocks[p.functions[0].body]
             loop = p.statements[entry.statements[0]]
@@ -287,7 +287,7 @@ test nested_iterators {
 
 test text_updates {
     head = "main \{ s = \"abc\"\n t = \"a\"\n"
-    accept(head + " print(s.size)\n print(s.starts_with(t))\n combined = s + t\n s += t\n print(t)\n print(s) }")
+    accept(head + " print(s.size)\n print(s.starts_with(t))\n combined = s + t\n s += t\n print(t)\n print(s)\n print(combined) }")
     reject(head + " kept = s\n s += t }", "`s` moved away on line 3")
     reject(head + " kept = s\n print(s.count) }", "`s` moved away on line 3")
     reject(head + " kept = t\n print(s.contains(t)) }", "`t` moved away on line 3")
@@ -303,17 +303,17 @@ test set_ownership {
 test conditional_values {
     start = "main \{ xs = [1]\n ys = [2]\n"
     choice = "if true \{ xs } else \{ ys }"
-    accept(start + " print(" + choice + ")\n copy = (" + choice + ").clone()\n print(xs)\n print(ys) }")
+    accept(start + " print(" + choice + ")\n copy = (" + choice + ").clone()\n print(xs)\n print(ys)\n print(copy) }")
     for name in ["xs" "ys"] {
         reject(start + " kept = " + choice + "\n print(" + name + ") }", "moved away on line 3")
     }
-    accept(start + " same = if true \{ xs } else \{ xs }\n print(same) }")
+    accept(start + " same = if true \{ xs } else \{ xs }\n print(same)\n print(ys) }")
     reject(start + " for item in (" + choice + ") \{ ys.append(item) } }", "loop walks")
     reject("keep(left: [I64], right: [I64]) -> [I64] \{ print(left)\n right }\n" + start + " print(keep(" + choice + ", ys)) }", "an earlier argument")
 }
 
 test conditional_cleanup {
-    sample("main \{ xs = [1]\n ys = [2]\n kept = if true \{ xs } else \{ ys } }") {
+    sample("main \{ xs = [1]\n ys = [2]\n kept = if true \{ xs } else \{ ys }\n print(kept) }") {
         Ok(p) {
             entry = p.functions[p.entry].body
             items = p.blocks[entry].statements

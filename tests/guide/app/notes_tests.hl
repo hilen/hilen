@@ -1,0 +1,14 @@
+import api
+import ui
+
+test cancel_keeps_the_note {
+    scene = ui.new_test<NotesScreen>("cancel_keeps_the_note", 500, 360)?
+    note = Note { id: 1 body: "Buy bread" }
+    scene.root.notes.append(note.clone())
+    scene.root.render_notes()
+    scene.root.ask_delete(note)
+    expect(not scene.root.dialog.hidden)
+    scene.tap(scene.root.dialog.cancel_button.weak_view)?
+    expect(scene.root.dialog.hidden)
+    expect(scene.root.notes.count == 1)
+}

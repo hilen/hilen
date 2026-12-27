@@ -33,7 +33,9 @@ ExplicitWriter {
         for j = 1..head.parts.count {
             binding = node(head.parts[j])
             key = token(binding.token).value
-            if key == "_" {
+            if not fields.is_empty and not program.locals[fields[0]].name.is_empty {
+                names.append(key.clone())
+            } else if key == "_" {
                 names.append("_")
             }
             else if owner < 0 {

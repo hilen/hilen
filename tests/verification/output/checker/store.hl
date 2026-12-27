@@ -3,7 +3,7 @@ import std.file
 Unit {
     store_size_source(id: I64, tools: Tools) -> Result<Text> {
         func = nodes[id]
-        lines = raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        lines = raw(id).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
         if lines.count != 6 or func.children.count != 3 or lines[4] != "}" or lines[5] != "}" {
             return Err("unsupported length writer")
         }
@@ -30,7 +30,7 @@ Unit {
 Analysis {
     store_bytes(id: I64, tools: Tools) -> Result {
         node = unit.nodes[id].clone()
-        lines = unit.raw(id).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        lines = unit.raw(id).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
         if node.children.count != 3 or lines.count != 8 or lines[6] != "}" or lines[7] != "}" {
             return Err("unsupported byte writer")
         }
@@ -78,7 +78,7 @@ Unit {
         number = "{name}_number_2"
         frame = "{name}_frame_2"
         text = "{name}_text_2"
-        code = raw(unique_definition(number)?).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        code = raw(unique_definition(number)?).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
         if code.count != 14 {
             return Err("unsupported length decoder")
         }
@@ -102,7 +102,7 @@ Unit {
         if code.join("\n") != expected.join("\n") {
             return Err("unmatched length decoder")
         }
-        frame_body = raw(unique_definition(frame)?).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        frame_body = raw(unique_definition(frame)?).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
         if frame_body.count != 11 {
             return Err("unsupported frame decoder")
         }
@@ -117,7 +117,7 @@ Unit {
         if frame_body.join("\n") != expected.join("\n") {
             return Err("wrong frame bounds")
         }
-        lines = raw(unique_definition(text)?).lines.filter(not a.starts_with("#line ")).map(a.trim.clone())
+        lines = raw(unique_definition(text)?).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
         if lines.count != 23 {
             return Err("unsupported text decoder")
         }
@@ -151,8 +151,8 @@ Unit {
     }
 
     unique_definition(name: Text) -> Result<I64> {
-        ids = nodes[root].children.filter(nodes[a].kind == "FunctionDecl" and nodes[a].name == name and
-            not nodes[a].children.is_empty and nodes[nodes[a].children.last!].kind == "CompoundStmt")
+        ids = nodes[root].children.filter { nodes[a].kind == "FunctionDecl" and nodes[a].name == name and
+            not nodes[a].children.is_empty and nodes[nodes[a].children.last!].kind == "CompoundStmt" }
         if ids.count != 1 {
             return Err("expected one definition of {name}")
         }

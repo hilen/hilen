@@ -31,7 +31,7 @@ test named_loans {
 }
 
 test borrowed_array_lookups {
-    for expr in ["xs.first" "xs.last" "xs.first!" "xs.find(a.count > 0)"] {
+    for expr in ["xs.first" "xs.last" "xs.first!" "xs.find \{ a.count > 0 }"] {
         head = "main \{ xs = [\"abc\"]\n word = " + expr + "\n"
         accept(head + " print(word)\n xs.append(\"ok\") }")
         reject(head + " xs.append(\"no\")\n print(word) }", "borrowed by `word`")

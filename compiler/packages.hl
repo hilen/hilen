@@ -24,7 +24,10 @@ Resolver {
     }
 
     imported(index: I64, family: I64, owner: I64) -> Result<I64> {
-        name = name_at(index)
+        imported_name(index, family, owner, name_at(index))
+    }
+
+    imported_name(index: I64, family: I64, owner: I64, name: Text) -> Result<I64> {
         if owner < 0 {
             key = scoped(name.clone())
             local_id = names.find(family, key.clone())

@@ -13,7 +13,7 @@ Tools {
         if not input.contains("\ntypedef HilenSocket * SocketHandle_value;\n") {
             return Ok(proof)
         }
-        source = "\n" + input.lines.filter(not a.starts_with("#line ")).join("\n") + "\n"
+        source = "\n" + input.lines.filter { not a.starts_with("#line ") }.join("\n") + "\n"
         header = read_file("{directory}/std/hilen_net.h")?
         if header != read_file("std/hilen_net.h")? {
             return Err("different socket header")
@@ -98,7 +98,7 @@ Unit {
         } else {
             "{name}_drop_2"
         }
-        matches = nodes[root].children.filter(nodes[a].kind == "FunctionDecl" and nodes[a].name == hook)
+        matches = nodes[root].children.filter { nodes[a].kind == "FunctionDecl" and nodes[a].name == hook }
         if matches.count != 2 {
             return Err("expected one socket hook declaration and definition for {name}")
         }

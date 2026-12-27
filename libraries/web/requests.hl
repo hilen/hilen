@@ -1,6 +1,8 @@
 import std { random time }
 
-http(host: Text) -> HttpsClient = HttpsClient { host: host port: 80 trust: "" secure: false }
+http(host: Text) -> HttpsClient = http_at(host, 80)
+
+http_at(host: Text, port: I64) -> HttpsClient = HttpsClient { host: host port: port trust: "" secure: false }
 
 is_timeout(reason: Text) -> Bool {
     ["request timed out" "HTTPS request timed out" "connect timed out" "name lookup timed out"

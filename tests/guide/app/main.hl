@@ -1,0 +1,101 @@
+import api
+import ui
+import std.text
+
+const PAGE_FILL = theme_hex(0xf2f2f6, 0x111113)
+const PAGE_INK = theme_hex(0x1c1c1e, 0xf2f2f5)
+
+NotesScreen: View {
+    loader: View
+    table: TableView
+    field: TextField
+    add: Button
+    refresh: Button
+    status: Label
+    notes: [Note] = []
+    busy: Bool = false
+    dialog: DeleteDialog
+    delete_id: I64 = 0
+}
+
+NotesScreen {
+    setup {
+        set_theme_fill(PAGE_FILL)
+        field.placeholder = "New note"
+        field.place.t(12).l(12).r(192).h(36)
+        add.set_text("Add")
+        add.place.t(12).r(104).w(80).h(36)
+        add.on_tap(add_note)
+        refresh.set_text("Refresh")
+        refresh.place.t(12).r(12).w(84).h(36)
+        refresh.on_tap(refresh_notes)
+        status.set_theme_ink(PAGE_INK)
+        status.set_text("Use Refresh to load notes")
+        status.place.lr(12).t(54).h(32)
+        table.place.lr(12).t(92).b(12)
+        table.drag_enabled = true
+        table.on_tap(pick_note)
+        dialog.cancel_button.on_tap(close_dialog)
+        dialog.delete_button.on_tap(remove_note)
+    }
+
+    refresh_notes {
+        if busy {
+            return
+        }
+        busy = true
+        status.set_text("Loading notes")
+        _ = loader.load(fetch_notes(), show_notes)
+    }
+
+    show_notes(reply: Result<NoteList>) {
+        busy = false
+        reply {
+            Ok(list) {
+                notes = list.notes
+                render_notes()
+            }
+            Err(reason) { status.set_text(reason) }
+        }
+    }
+
+    add_note {
+        if busy {
+            return
+        }
+        body = field.text.trim.clone()
+        if body.is_empty {
+            status.set_text("Write a note first")
+            return
+        }
+        busy = true
+        field.input_enabled = false
+        _ = loader.load(save_note(body), show_added)
+    }
+
+    show_added(reply: Result<Note>) {
+        busy = false
+        field.input_enabled = true
+        reply {
+            Ok(note) {
+                notes.append(note)
+                field.clear()
+                render_notes()
+            }
+            Err(reason) { status.set_text(reason) }
+        }
+    }
+
+    render_notes {
+        rows: [TableRow] = []
+        for note in notes {
+            rows.append(TableRow { title: note.body.clone() height: 40 background: PAGE_FILL.light })
+        }
+        table.reload(rows)
+        status.set_text("Notes: {notes.count}")
+    }
+}
+
+main {
+    ui.run<NotesScreen>("Notes", 500, 360)?
+}

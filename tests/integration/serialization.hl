@@ -62,14 +62,16 @@ test serialization_uses_named_enum_fields {
     Row { change: Change<I64> [flatten] }
 
     main {
-        value = Change.CreateItem(42 "Milk" None)
+        value = Change.CreateItem(name: "Milk" note: None id: 42)
         print(json(value))
+        print(json(from_json<Change<I64>>(json(value))?))
         row = Row { change: value }
         back = from_toml<Row>(toml(row))?
         print(json(back))
         print(json(from_json<Change<I64>>("\{\"action\":\"delete_item\",\"id\":42}")?))
         print(from_json<Change<I64>>("\{\"action\":\"create_item\",\"name\":\"Milk\"}").is_err)
     }`, `{"action":"create_item","id":42,"name":"Milk"}
+    {"action":"create_item","id":42,"name":"Milk"}
     {"action":"create_item","id":42,"name":"Milk"}
     {"action":"delete_item","id":42}
     true

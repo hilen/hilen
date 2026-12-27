@@ -269,7 +269,7 @@ test typed_errors_cross_a_library_boundary {
                 print(check(-5))
             }
             `
-        ], [[`geo`] [`run` `app`]])!
+        ], [["build" `geo`] [`run` `app`]])!
     expect(runs[0].code == 0)
     expect(runs[1].code == 0)
     expect(runs[1].output == `Err(Problem { code: -5 })
@@ -293,7 +293,7 @@ test every_source_file_of_a_project_is_a_part_of_it {
         ], [
             ProjectStep.Invoke([`run` `app`])
             ProjectStep.Invoke([`run` `app/a.hl`])
-            ProjectStep.Invoke([`app`])
+            ProjectStep.Invoke(["build" `app`])
             ProjectStep.CheckFile(`app/target/app`)
     ])!
     expect(runs[0].code == 0)
@@ -431,7 +431,7 @@ test a_library_file_needs_no_source_of_the_library {
             }
             `
         ], [
-            ProjectStep.Invoke([`geo`])
+            ProjectStep.Invoke(["build" `geo`])
             ProjectStep.Remove(`geo/shapes.hl`)
             ProjectStep.Remove(`geo/hilen.toml`)
             ProjectStep.Invoke([`run` `app`])
@@ -710,7 +710,7 @@ test a_library_gives_heaps_and_takes_them {
             }
             `
         ], [
-            ProjectStep.Invoke([`tree`])
+            ProjectStep.Invoke(["build" `tree`])
             ProjectStep.Remove(`tree/nodes.hl`)
             ProjectStep.Remove(`tree/hilen.toml`)
             ProjectStep.Invoke([`export` `tree/tree.hllib`])
@@ -1134,7 +1134,7 @@ test a_compiled_library_tells_which_closures_go_to_a_thread {
         h = Heap.new(post.Node { value: 7 })
         w = h.weak
         inbox: Channel<I64 -> I64> = Channel.new
-        read: I64 -> I64 = a + w.value
+        read: I64 -> I64 = { a + w.value }
     `
     runs = project_steps([
             "post/hilen.toml": `[package]
@@ -1155,7 +1155,7 @@ test a_compiled_library_tells_which_closures_go_to_a_thread {
             }
 
             reader(node: Weak<Node>) {
-                run: I64 -> I64 = a + node.value
+                run: I64 -> I64 = { a + node.value }
                 run
             }
 
@@ -1173,19 +1173,19 @@ test a_compiled_library_tells_which_closures_go_to_a_thread {
             }
             `
         ], [
-            ProjectStep.Invoke(["post"])
-            ProjectStep.Invoke(["app"])
+            ProjectStep.Invoke(["build" "post"])
+            ProjectStep.Invoke(["build" "app"])
             ProjectStep.Write("app/main.hl" main + `
                 run = post.reader(h.weak)
                 _ = inbox.send(run)
             }
             `)
-            ProjectStep.Invoke(["app"])
+            ProjectStep.Invoke(["build" "app"])
             ProjectStep.Write("app/main.hl" main + `
                 post.show(read)
                 run = post.reader(h.weak)
                 print(run(2))
-                post.later(inbox, a + 5)
+                post.later(inbox, { a + 5 })
             }
             `)
             ProjectStep.Invoke(["run" "app"])

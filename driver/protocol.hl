@@ -126,7 +126,7 @@ Editor {
     docs: [Text: Text] = [:]
     utf8: Bool = false
     stopping: Bool = false
-    previous: [Text: Text] = [:]
+    previous: [Text: [Text]] = [:]
     refresh: I64 = 0
     views: [Text: EditorView] = [:]
     content: [Text: Text] = [:]

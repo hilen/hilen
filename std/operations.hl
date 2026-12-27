@@ -333,7 +333,7 @@ Array {
     }
 
     sort {
-        self.sort_by(a < b)
+        self.sort_by { a < b }
     }
 
     sort_by(before: (Element, Element) -> Bool) {
@@ -341,7 +341,7 @@ Array {
         for i = 0..self.count {
             indices.append(i)
         }
-        order = indices.sorted_by(before(self[a], self[b]))
+        order = indices.sorted_by { before(self[a], self[b]) }
         apply_permutation(self, order)
     }
 
@@ -352,7 +352,7 @@ Array {
             keys.append(key(self[i]))
             indices.append(i)
         }
-        order = indices.sorted_by(keys[a] < keys[b] or not (keys[b] < keys[a]) and a < b)
+        order = indices.sorted_by { keys[a] < keys[b] or not (keys[b] < keys[a]) and a < b }
         result: [Element] = []
         for i in order {
             result.append(self[i].clone())
@@ -367,7 +367,7 @@ Array {
             keys.append(key(self[i]))
             indices.append(i)
         }
-        order = indices.sorted_by(keys[a] < keys[b])
+        order = indices.sorted_by { keys[a] < keys[b] }
         apply_permutation(self, order)
     }
 
@@ -391,9 +391,9 @@ Array {
         Some(self[i].clone())
     }
 
-    min -> Element? = self.min_by_key(a.clone())
+    min -> Element? = self.min_by_key { a.clone() }
 
-    max -> Element? = self.max_by_key(a.clone())
+    max -> Element? = self.max_by_key { a.clone() }
 
     min_by_key<U>(key: Element -> U) -> Element? {
         if self.is_empty {

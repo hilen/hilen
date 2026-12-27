@@ -1,0 +1,176 @@
+import std { net thread }
+import api
+import db { Uuid }
+import web { Empty Endpoint Failure HttpsClient Method Problem Request Response Router }
+
+identify(request: Request) -> Result<Text, Failure> {
+    name = request.headers.get("authorization") else {
+        return Err(Failure.Public(401 "no session"))
+    }
+    Ok(name)
+}
+
+load_name(name: Text) -> Result<Text> {
+    if name.is_empty {
+        return Err("private endpoint error")
+    }
+    Ok(name)
+}
+
+ask(caller: Text, input: Ask) -> Result<Answer, Failure> {
+    if input.name == caller {
+        return Err(Failure.Public(409 "same name"))
+    }
+    Ok(Answer { name: load_name(input.name)? })
+}
+
+member(caller: Text, input: Ask, path: MemberPath) -> Result<Empty, Failure> {
+    if caller != "Sam" or input.name != "Lee" or path.id != -42 or path.name != "a/b + é" {
+        return Err(Failure.Public(400 "wrong member request"))
+    }
+    Ok(Empty {})
+}
+
+list(caller: Text, path: ListPath) -> Result<Answer, Failure> = Ok(Answer { name: "{path.id}" })
+
+record(caller: Text, input: Empty, path: RecordPath) -> Result<Answer, Failure> = Ok(Answer { name: path.id.text.clone() })
+
+current(caller: Text) -> Result<Answer, Failure> = Ok(Answer { name: caller })
+
+save_record(caller: Text, input: Ask, path: RecordPath) -> Result<Empty, Failure> {
+    if input.name != "Lee" or path.id.text != "005255b9-7f6c-4c38-84d0-2956a751d7b4" {
+        return Err(Failure.Public(400 "wrong record request"))
+    }
+    Ok(Empty {})
+}
+
+health(request: Request) -> Result<Response> = Ok(web.text(200, "ok"))
+
+auth_route(request: Request) -> Result<Response> = Ok(web.text(200, "{request.method.wire} {request.path}"))
+
+invite(request: Request, params: [Text: Text]) -> Result<Response> = Ok(web.text(200, params["code"]))
+
+check_problem(response: Response, status: I64, message: Text) -> Bool {
+    body = response.decode<Problem>() else {
+        return false
+    }
+    response.status == status and body.error == message
+}
+
+check(passed: Bool, message: Text) -> Result {
+    if not passed {
+        return Err(message)
+    }
+    Ok
+}
+
+check_routes(guest: HttpsClient, count: Atomic<I64>) -> Result {
+    client = guest.clone()
+    client.headers["authorization"] = "Sam"
+
+    answer = client.call(ASK, Ask { name: "Lee" }).join?
+    check(answer.name == "Lee", "wrong reply to ASK")?
+    client.call(MEMBER, Ask { name: "Lee" }, MemberPath { id: -42 name: "a/b + é" }).join?
+    empty = client.write_json(Method.Patch, "/lists/-42/members/a%2Fb%20%2B%20%C3%A9", Ask { name: "Lee" }).join?
+    check(empty.status == 204 and empty.body.is_empty, "expected empty reply to MEMBER")?
+    answer = client.call(CURRENT, Empty {}).join?
+    check(answer.name == "Sam", "wrong reply to CURRENT")?
+    answer = client.call(LIST, Empty {}, ListPath { id: -42 }).join?
+    check(answer.name == "-42", "wrong reply to LIST")?
+    answer = client.call(LIST, Empty {}, ListPath { id: 9223372036854775807 }).join?
+    check(answer.name == "9223372036854775807", "wrong large integer")?
+    uuid = Uuid.parse("005255b9-7f6c-4c38-84d0-2956a751d7b4")?
+    answer = client.call(RECORD, Empty {}, RecordPath { id: uuid.clone() }).join?
+    check(answer.name == uuid.text, "wrong reply to RECORD")?
+    for path in ["/lists/no" "/lists/9223372036854775808" "/lists/1.5" "/records/no" "/records/%XX"] {
+        check(check_problem(guest.get(path).join?, 401, "no session"), "expected caller refusal before path decoding")?
+        check(check_problem(client.get(path).join?, 404, "not found"), "expected invalid path field to give 404")?
+    }
+    client.call(SAVE_RECORD, Ask { name: "Lee" }, RecordPath { id: uuid.clone() }).join?
+    saved = client.send(Method.Put, "/records/{uuid.text}", `{"name":"Lee"}`).join?
+    check(saved.status == 200 and saved.body.is_empty, "expected empty 200 reply to SAVE_RECORD")?
+    for body in [`{"name":12}` `{`] {
+        response = client.send(Method.Put, "/records/{uuid.text}", body).join?
+        check(check_problem(response, 422, "invalid record"), "expected the endpoint's JSON error")?
+    }
+    check(check_problem(client.send(Method.Put, "/records/no", `{`).join?, 400, "invalid record id"), "expected path refusal before body decoding")?
+    check(check_problem(guest.send(Method.Put, "/records/no", `{`).join?, 401, "no session"), "expected caller refusal before path and body decoding")?
+
+    unnamed = Endpoint<Empty, Answer, ListPath> { method: Method.Get path: "/lists" }
+    for i = 0..2 {
+        check(client.call(unnamed, Empty {}, ListPath { id: 1 }).join == Err("endpoint path /lists is missing a segment for field id"), "client accepted a missing field")?
+    }
+    wrong = Endpoint<Empty, Answer, ListPath> { method: Method.Get path: "/lists/:other" }
+    check(client.call(wrong, Empty {}, ListPath { id: 1 }).join == Err("endpoint path /lists/:other has no field named other in its path type"), "client accepted an unknown field")?
+    unexpected = Endpoint<Empty, Answer> { method: Method.Get path: "/lists/:id" }
+    check(client.call(unexpected, Empty {}).join == Err("endpoint path /lists/:id has no field named id in its path type"), "client accepted an untyped field")?
+
+    check(check_problem(guest.get("/current").join?, 401, "no session"), "expected caller refusal")?
+    check(client.call(ASK, Ask { name: "Sam" }).join == Err("same name"), "expected client error from ASK")?
+    check(check_problem(client.send(Method.Post, "/ask", `{"name":"Sam"}`).join?, 409, "same name"), "wrong status from ASK")?
+    check(check_problem(client.send(Method.Post, "/ask", `{"name":""}`).join?, 500, "internal error"), "expected private failure")?
+    check(check_problem(guest.get("/missing").join?, 404, "not found"), "expected unknown path")?
+    check(check_problem(guest.get("/ask").join?, 405, "method not allowed"), "expected method mismatch")?
+    check_plain_routes(guest)?
+
+    plain = client.clone()
+    plain.headers["content-type"] = "text/plain"
+    check(check_problem(plain.send(Method.Post, "/ask", "hello").join?, 415, "expected JSON"), "expected media type mismatch")?
+    check(check_problem(plain.send(Method.Put, "/records/no", "hello").join?, 415, "expected JSON"), "expected media type check before path conversion")?
+    check(check_problem(client.send(Method.Post, "/ask", `{"name":12}`).join?, 422, "invalid JSON body"), "expected body type mismatch")?
+    check(check_problem(client.send(Method.Post, "/ask", `{`).join?, 422, "invalid JSON body"), "expected malformed JSON rejection")?
+    check(count.load == 31, "caller ran {count.load} times")?
+    Ok
+}
+
+check_plain_routes(guest: HttpsClient) -> Result {
+    check(guest.get("/health").join?.body == "ok", "expected plain route")?
+    check(guest.get("/auth/provider/start").join?.body == "GET /auth/provider/start", "expected nested GET under prefix")?
+    check(guest.send(Method.Delete, "/auth/provider/callback").join?.body == "DELETE /auth/provider/callback", "expected DELETE under prefix")?
+    check(guest.send(Method.Extension("PROPFIND"), "/auth/provider").join?.body == "PROPFIND /auth/provider", "expected extension method under prefix")?
+    check(guest.get("/auth/local").join?.body == "ok", "expected exact route registered first")?
+    check(guest.send(Method.Post, "/auth/local").join?.body == "POST /auth/local", "expected prefix when the exact method differs")?
+    check(guest.get("/auth/").join?.status == 200, "expected prefix itself to match")?
+    check(guest.get("/auth").join?.status == 404, "prefix matched without its slash")?
+    check(guest.get("/auth-other/start").join?.status == 404, "prefix matched a different path")?
+    check(guest.get("/invite/a%2Fb%20%2B%20%C3%A9").join?.body == "a/b + é", "expected decoded plain parameter")?
+    check(guest.get("/invite/%XX").join?.status == 404, "expected invalid plain parameter to give 404")?
+    check(guest.send(Method.Post, "/invite/code").join?.status == 405, "expected plain route method mismatch")?
+    Ok
+}
+
+main {
+    count = Atomic.new(0)
+    calls = count.clone()
+    auth: Request -> Result<Text, Failure> = fn(request: Request) -> Result<Text, Failure> {
+        calls.add(1)
+        identify(request)
+    }
+    router = Router<Text> { caller: auth }
+    wrong = Endpoint<Empty, Answer, ListPath> { method: Method.Get path: "/lists/:other" }
+    check(router.on_empty(wrong, list) == Err("endpoint path /lists/:other has no field named other in its path type"), "router accepted an unknown field")?
+    unnamed = Endpoint<Empty, Answer, ListPath> { method: Method.Get path: "/lists" }
+    check(router.on_empty(unnamed, list) == Err("endpoint path /lists is missing a segment for field id"), "router accepted a missing field")?
+    repeated = Endpoint<Empty, Answer, ListPath> { method: Method.Get path: "/lists/:id/:id" }
+    check(router.on_empty(repeated, list) == Err("endpoint path /lists/:id/:id repeats field id"), "router accepted a repeated field")?
+    router.on(ASK, ask)?
+    router.on(MEMBER, member)?
+    router.on_empty(LIST, list)?
+    router.on(RECORD, record)?
+    router.on_empty(CURRENT) { current(a) }?
+    router.on(SAVE_RECORD, save_record)?
+    router.plain(Method.Get, "/health", health)
+    router.plain(Method.Get, "/auth/local", health)
+    router.plain_prefix("/auth/", auth_route)
+    router.plain_params(Method.Get, "/invite/:code", invite)
+    listener = tcp_listen("127.0.0.1", 0)?
+    guest = web.http("127.0.0.1")
+    guest.port = listener.port?
+    guest.total_timeout = 2.0
+    server = spawn web.serve_routes(listener, None, { router.route(a) }, 1, None)
+    checked = check_routes(guest, count)
+    listener.stop()
+    served = server.join
+    checked?
+    served?
+}

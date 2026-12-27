@@ -223,7 +223,7 @@ Analysis {
     call_statement(state: State, text: Text, id: I64) -> Result {
         if text.starts_with("h_print_") {
             name = text.split("(")[0]
-            if name.size > 8 and unit.enums.contains(name.part(8, name.size - 1)) and proof.printers.any(a.function == name) {
+            if name.size > 8 and unit.enums.contains(name.part(8, name.size - 1)) and proof.printers.any({ a.function == name }) {
                 return unit.print_constant(id, name)
             }
         }

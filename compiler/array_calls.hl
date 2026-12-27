@@ -63,7 +63,7 @@ Resolver {
                         return Ok(owner)
                     }
                 }
-                return Err(error_at(index, "`sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `{program.types[owner].name}`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`"))
+                return Err(error_at(index, "`sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `{program.types[owner].name}`. Say the order with `sorted_by`, like `xs.sorted_by \{ a.size < b.size }`"))
             }
             output = owner
         } else if name == "cursor_item" and program.files[file].package == "std" and program.files[file].path == "std/operations.hl" {

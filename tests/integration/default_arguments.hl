@@ -92,7 +92,7 @@ test function_defaults_work_in_binary_packages {
                 print(greeting().await?)
             }
             `
-        ], [["fixture"] ["run" "app"]])?
+        ], [["build" "fixture"] ["run" "app"]])?
     for run in runs {
         if run.code != 0 {
             print(run.errors)

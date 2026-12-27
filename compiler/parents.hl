@@ -2,6 +2,34 @@ inherited(name: Text) -> Bool {
     name != "text" and name != "json" and name != "drop" and name != "clone" and not name.starts_with("operator_") and not name.starts_with("negate_")
 }
 
+classify_parent_methods(files: [SourceUnit], first: I64) {
+    declared = Set<Text>()
+    for i = first..files.count {
+        unit = files[i]
+        for index in unit.tree.nodes.last!.parts {
+            node = unit.tree.nodes[index]
+            if node.kind == SyntaxKind.Structure {
+                name = unit.tree.tokens[node.token].value
+                declared.insert(namespace_symbol(unit.package.clone(), unit.tree.space.clone(), name.clone()));
+            }
+        }
+    }
+    for i = first..files.count {
+        indices = files[i].tree.nodes.last!.parts.clone()
+        for index in indices {
+            unit = files[i]
+            node = unit.tree.nodes[index]
+            if node.kind != SyntaxKind.Requirement {
+                continue
+            }
+            name = unit.tree.tokens[node.token].value
+            if declared.contains(namespace_symbol(unit.package.clone(), unit.tree.space.clone(), name.clone())) {
+                files[i].tree.nodes[index].kind = SyntaxKind.Methods
+            }
+        }
+    }
+}
+
 Resolver {
     register_storage -> Result {
         count = program.types.count
@@ -60,6 +88,7 @@ Resolver {
     }
 
     inherit_fields -> Result {
+        method_count = program.functions.count
         for child = 0..program.types.count {
             parent = program.types[child].parent
             if parent < 0 {
@@ -83,7 +112,7 @@ Resolver {
                         return Err(program.problem(program.locals[field].site, "`{name}` has a field `{key}` already, so `{label}` cannot have one"))
                     }
                 }
-                for method_id = 0..program.functions.count {
+                for method_id = 0..method_count {
                     slot = program.functions[method_id].receiver
                     if slot < 0 or program.locals[slot].ty != ancestor {
                         continue
@@ -94,12 +123,15 @@ Resolver {
                     }
                     prior = names.find(3 + 2 * child, key.clone())
                     prefix = "`{label}` takes the method `{key}` from `{name}`, so it cannot have"
-                    if prior >= 0 {
+                    if prior >= 0 and not program.functions[method_id].parent_declaration {
                         return Err(program.problem(program.functions[prior].site, "{prefix} its own `{key}`"))
                     }
                     field = lookup(key.clone(), program.types[child].fields)
                     if field >= 0 {
                         return Err(program.problem(program.locals[field].site, "{prefix} a field `{key}`"))
+                    }
+                    if program.functions[method_id].parent_declaration {
+                        inherit_parent_method(child, method_id, prior)?
                     }
                 }
             }
@@ -122,6 +154,150 @@ Resolver {
             program.types[child].fields = fields
         }
         Ok
+    }
+
+    inherit_parent_method(child: I64, declaration: I64, implementation: I64) -> Result {
+        head = program.functions[declaration].clone()
+        owner = program.locals[head.receiver].ty
+        ancestor = program.types[child].parent
+        while ancestor != owner {
+            id = names.find(3 + 2 * ancestor, head.name.clone())
+            if id >= 0 and not program.functions[id].parent_default {
+                return Ok
+            }
+            ancestor = program.types[ancestor].parent
+        }
+        if implementation >= 0 {
+            method = program.functions[implementation].clone()
+            if method.parent_declaration or method.params.count != head.params.count or method.asynchronous != head.asynchronous or method.borrow_result != head.borrow_result {
+                return Err(parent_signature_error(child, declaration, method.site))
+            }
+            for i = 1..head.params.count {
+                want = program.locals[head.params[i]]
+                given = program.locals[method.params[i]]
+                if given.ty != want.ty or given.read_only_borrow != want.read_only_borrow {
+                    return Err(parent_signature_error(child, declaration, method.site))
+                }
+            }
+            if method.result >= 0 and method.result != head.result {
+                return Err(parent_signature_error(child, declaration, method.site))
+            }
+            program.functions[implementation].parent_implementation = true
+            return Ok
+        }
+        family = 3 + 2 * child
+        template = names.find(-family - 3, head.name.clone())
+        if template >= 0 {
+            return Err(parent_signature_error(child, declaration, templates[template].site))
+        }
+        self_local = program.locals[head.receiver].clone()
+        self_local.ty = child
+        head.receiver = program.locals.count
+        program.locals.append(self_local)
+        head.params[0] = head.receiver
+        for i = 1..head.params.count {
+            slot = program.locals[head.params[i]].clone()
+            head.params[i] = program.locals.count
+            program.locals.append(slot)
+        }
+        head.parent_declaration = false
+        head.parent_default = true
+        names.define(family, head.name.clone(), program.functions.count)
+        program.functions.append(head)
+        Ok
+    }
+
+    parent_signature_error(child: I64, declaration: I64, site: SourceSite) {
+        head = program.functions[declaration]
+        owner = program.locals[head.receiver].ty
+        program.problem(site, "`{program.types[child].name}.{head.name}` must have the same parameters and result as `{program.types[owner].name}.{head.name}`")
+    }
+
+    parent_receiver_error(index: I64, id: I64) {
+        method = program.functions[id]
+        owner = program.types[program.locals[method.receiver].ty].name
+        error_at(index, "`{owner}.{method.name}` needs a child receiver, `{owner}` does not know which child method to call")
+    }
+
+    resolve_method_call(index: I64, id: I64, base: I64) -> Result {
+        method = program.functions[id].clone()
+        if not method.parent_declaration {
+            return resolve_use(index, id)
+        }
+        owner = program.locals[method.receiver].ty
+        expr = program.expressions[base]
+        if expr.ty != owner or (receiver >= 0 and expr.kind == SyntaxKind.Variable and expr.target == receiver) {
+            return Err(parent_receiver_error(index, id))
+        }
+        if not method.parent_default {
+            program.functions[id].parent_default = true
+            program.functions[id].body = NO_INDEX
+        }
+        uses.append(site_at(index))
+        outcome = resolve_function(id)
+        uses.pop!
+        outcome
+    }
+
+    inherited_declaration(child: I64, name: Text) -> I64 {
+        ancestor = program.types[child].parent
+        while ancestor >= 0 {
+            id = names.find(3 + 2 * ancestor, name.clone())
+            if id >= 0 and program.functions[id].parent_declaration {
+                return id
+            }
+            ancestor = program.types[ancestor].parent
+        }
+        NO_INDEX
+    }
+
+    check_parent_results -> Result {
+        for method in program.functions {
+            if not method.parent_implementation or method.failed or method.default_target >= 0 {
+                continue
+            }
+            child = program.locals[method.receiver].ty
+            declaration = inherited_declaration(child, method.name.clone())
+            if method.result != program.functions[declaration].result {
+                return Err(parent_signature_error(child, declaration, method.site))
+            }
+        }
+        Ok
+    }
+
+    parent_method_body(id: I64) -> Result<I64> {
+        method = program.functions[id].clone()
+        statements: [I64] = []
+        if method.parent_default and method.result != UNIT_TYPE {
+            owner = program.locals[method.receiver].ty
+            site = if method.parent_declaration {
+                uses.last!
+            } else {
+                parent_sites[owner]
+            }
+            value = if method.borrow_result {
+                NO_INDEX
+            } else if program.types[method.result].family == "Result" and program.types[method.result].payloads[0].is_empty {
+                slot = program.expressions.count
+                program.expressions.append(ProgramExpr { kind: CaseValue site: site ty: method.result target: 0 args: [] fields: [] })
+                slot
+            } else {
+                implicit_default(site, method.result, [])?
+            }
+            if value < 0 {
+                label = program.types[owner].name
+                output = program.types[method.result].name
+                if method.parent_declaration {
+                    return Err(program.problem(site, "`{label}.{method.name}` gives a `{output}` with no default, only a child can give that value"))
+                }
+                return Err(program.problem(site, "`{label}` must fill in `{method.name}` because `{output}` has no default"))
+            }
+            statements.append(program.statements.count)
+            program.statements.append(ProgramStmt { kind: Leave site: site local: NO_INDEX inclusive: false args: [value] blocks: [] })
+        }
+        block = program.blocks.count
+        program.blocks.append(ProgramBlock { statements: statements })
+        Ok(block)
     }
 }
 

@@ -77,7 +77,7 @@ ios_checkout(folder: Text, url: Text, revision: Text) -> Result {
 }
 
 ios_graphics_present(root: Text, target: Text, libraries: [Text]) -> Bool {
-    libraries.all(file_exists("{root}/{target}/lib{a}.a"))
+    libraries.all { file_exists("{root}/{target}/lib{a}.a") }
 }
 
 ios_graphics_runtime(target: Text, libraries: [Text]) -> Result<Text> {
@@ -139,8 +139,8 @@ prepare_ios_graphics(work: Text, target: Text, runtime: Text, libraries: [Text],
 }
 
 ios_native_libraries(libraries: [Text]) -> Bool {
-    libraries.any(["sodium" "png16" "turbojpeg" "webp" "webpdemux" "webpmux" "plutosvg" "plutovg" "qrencode" "cairo" "harfbuzz"
-            "freetype" "fontconfig" "icuuc" "icui18n" "avformat" "avcodec" "avutil" "swscale" "swresample"].contains(a))
+    libraries.any { ["sodium" "png16" "turbojpeg" "webp" "webpdemux" "webpmux" "plutosvg" "plutovg" "qrencode" "cairo" "harfbuzz"
+            "freetype" "fontconfig" "icuuc" "icui18n" "avformat" "avcodec" "avutil" "swscale" "swresample"].contains(a) }
 }
 
 ios_native_prefix(target: Text) -> Result<Text> {

@@ -1,0 +1,18 @@
+import api
+import db
+import web { Failure }
+import std.text
+
+note_body(input: NewNote) -> Result<Text, Failure> {
+    body = input.body.trim.clone()
+    if body.is_empty {
+        return Err(Failure.Public(400 "write a note first"))
+    }
+    Ok(body)
+}
+
+add_note(connection: db.Database, input: NewNote) -> Result<Note, Failure> {
+    body = note_body(input)?
+    row = connection.first<Note>("INSERT INTO notes (body) VALUES ($1) RETURNING id, body", [db.bind(body)])?
+    row.ok_or(Failure.Inner("insert did not return a note"))
+}

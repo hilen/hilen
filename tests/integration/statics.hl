@@ -67,6 +67,10 @@ test drop_runs_once_for_each_value_and_clone_on_each_clone {
         }
     }
 
+    Resource {
+        close { self.drop() }
+    }
+
     Counter {
         value: I64
     }
@@ -94,6 +98,8 @@ test drop_runs_once_for_each_value_and_clone_on_each_clone {
             Some(held) print(held.name)
             None print("none")
         }
+        second.close()
+        third.close()
     }
     `, `a
     moved
@@ -150,6 +156,10 @@ test a_template_struct_has_drop_and_clone {
         }
     }
 
+    Slot {
+        close { self.drop() }
+    }
+
     Tag {
         value: T
     }
@@ -168,6 +178,8 @@ test a_template_struct_has_drop_and_clone {
         u = t.clone()
         print(u.value)
         s = Slot { value: "text" }
+        second.close()
+        s.close()
     }
     `, `1
     clone x
@@ -281,6 +293,7 @@ test a_local_drops_at_the_end_of_its_block {
         drop {
             print("close {name}")
         }
+        close { self.drop() }
     }
 
     half F64 -> Result<F64> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
@@ -289,14 +302,17 @@ test a_local_drops_at_the_end_of_its_block {
         f = File { name: "early" }
         if a > 0 {
             g = File { name: "inner early" }
+            g.close()
             return a
         }
+        f.close()
         0
     }
 
     twice F64 -> Result<F64> {
         f = File { name: "kept" }
         h = half(a)?
+        f.close()
         Ok(h * 4)
     }
 
@@ -318,9 +334,11 @@ test a_local_drops_at_the_end_of_its_block {
             }
             if i == 3 {
                 stop = File { name: "stop" }
+                stop.close()
                 break
             }
             print("in round {i}")
+            round.close()
         }
         print(early(1))
         print(twice(-1))

@@ -1,5 +1,6 @@
 ProgramOwnership {
     matched: [I64: I64] = [:]
+    field_guards: Set<I64> = Set<I64>()
     text_loops: [I64: I64] = [:]
     takes: [I64]
     changes: [I64]
@@ -31,6 +32,7 @@ PlaceStep {
 Place {
     local: I64
     through_heap: Bool = false
+    through_weak: Bool = false
     path: [PlaceStep]
     indices: [I64]
 }
@@ -67,6 +69,8 @@ LifetimePlan {
     defaults: [I64: I64] = [:]
     forwards: [Bool]
     elements: [I64]
+    field_guards: Set<I64> = Set<I64>()
+    guard_moves: [I64: I64] = [:]
     subjects: [I64] = []
     borrowed_returns: Set<I64> = Set<I64>()
     borrowed_inputs: [I64: [I64]] = [:]
@@ -182,6 +186,7 @@ LifetimePlan {
             if expr.target == HEAP_DEREF {
                 place = plan.places[expr.args[0]].clone()
                 place.through_heap = true
+                place.through_weak = place.through_weak or p.types[p.expressions[expr.args[0]].ty].family == "Weak"
             } else if expr.kind == SyntaxKind.Member and expr.target >= 0 {
                 place = plan.places[expr.args[0]].clone()
                 place.path.append(PlaceStep { field: expr.target index: NO_INDEX })
@@ -217,12 +222,19 @@ LifetimePlan {
         plan
     }
 
-    read_value(p: TypedProgram, id: I64, needed: [I64]) {
+    read_value(p: TypedProgram, id: I64, needed: [I64], record: Bool) {
         expr = p.expressions[id]
         if expr.kind == SyntaxKind.Variable and (elements[expr.target] >= 0 or views[expr.target] >= 0) and not needed.contains(expr.target) {
             needed.append(expr.target)
         }
-        for arg in expr.args { read_value(p, arg, needed) }
+        if expr.kind == SyntaxKind.Block {
+            for local in reads(p, expr.target, needed, record) {
+                if not needed.contains(local) {
+                    needed.append(local)
+                }
+            }
+        }
+        for arg in expr.args { read_value(p, arg, needed, record) }
     }
 
     // At a loop back edge the next iteration can still read an outer loan.
@@ -246,7 +258,7 @@ LifetimePlan {
                 }
             }
             if step.kind == SyntaxKind.WhileLoop {
-                for arg in step.args { read_value(p, arg, needed) }
+                for arg in step.args { read_value(p, arg, needed, false) }
             }
             incoming = needed.clone()
             for arm = 0..step.blocks.count {
@@ -268,9 +280,9 @@ LifetimePlan {
                 }
             }
             if step.destination >= 0 {
-                read_value(p, step.destination, needed)
+                read_value(p, step.destination, needed, record)
             }
-            for arg in step.args { read_value(p, arg, needed) }
+            for arg in step.args { read_value(p, arg, needed, record) }
             if record {
                 live[id] = needed.clone()
             }
@@ -304,7 +316,7 @@ LifetimePlan {
         false
     }
 
-    binds_owner(p: TypedProgram, subject: I64, bindings: [I64]) -> Bool {
+    binds_owner(p: TypedProgram, subject: I64, bindings: [I64], condition: Bool) -> Bool {
         if origins[subject] != NO_INDEX {
             return false
         }
@@ -317,7 +329,7 @@ LifetimePlan {
                 return true
             }
             owner = place.local
-            if owner >= 0 and place.path.is_empty and elements[owner] < 0 and (roles[owner] == LocalRole.Owned or modes[owner] == AccessMode.Take) {
+            if not condition and owner >= 0 and place.path.is_empty and elements[owner] < 0 and (roles[owner] == LocalRole.Owned or modes[owner] == AccessMode.Take) {
                 return true
             }
         }
@@ -350,12 +362,23 @@ LifetimePlan {
     }
 
     infer(p: TypedProgram) {
+        fallback_stores = Set<I64>()
+        no_loans: [I64: I64] = [:]
         for step in p.statements {
+            if step.kind == SyntaxKind.Guard and step.guard_new {
+                last = p.blocks[step.blocks[0]].statements.last!
+                if p.statements[last].kind == SyntaxKind.Assign {
+                    fallback_stores.insert(last);
+                }
+            }
+        }
+        for id = 0..p.statements.count {
+            step = p.statements[id]
             if step.kind == SyntaxKind.EachLoop and p.locals[step.local].mutable_item {
                 uses[step.args[0]] = Change
             }
             if step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Update {
-                if modes[step.local] != AccessMode.Take and (step.destination < 0 or not places[step.destination].through_heap) {
+                if not fallback_stores.contains(id) and modes[step.local] != AccessMode.Take and (step.destination < 0 or not places[step.destination].through_heap) {
                     modes[step.local] = Change
                 }
                 if step.destination >= 0 {
@@ -367,7 +390,7 @@ LifetimePlan {
                 }
                 changed_locals.insert(step.local);
             }
-            if step.kind == SyntaxKind.Declare or step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Tail or step.kind == SyntaxKind.Leave {
+            if step.kind == SyntaxKind.Declare or step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Tail or step.kind == SyntaxKind.Leave or step.discard {
                 for arg in step.args {
                     if not borrowed_returns.contains(arg) and not stored.contains(arg) {
                         uses[arg] = Take
@@ -387,7 +410,12 @@ LifetimePlan {
                 if owning[p.locals[step.local].ty] {
                     if step.guard_new and views[step.local] != NO_INDEX {
                         uses[arg] = Read
-                    } else if step.guard_new and (loaned_element(arg) or places[arg].through_heap) {
+                    } else if step.guard_new and places[arg].local >= 0 and
+                        (p.expressions[arg].kind == SyntaxKind.Member and p.expressions[arg].target >= 0 or
+                            heap_field(p, arg) and heap_part(p, arg, no_loans, true) >= 0) {
+                        elements[step.local] = arg
+                        field_guards.insert(step.local);
+                    } else if step.guard_new and loaned_element(arg) {
                         elements[step.local] = arg
                     } else {
                         uses[arg] = Take
@@ -396,7 +424,8 @@ LifetimePlan {
                 if not step.guard_new and modes[step.local] == AccessMode.Read {
                     modes[step.local] = Change
                 }
-            } else if step.kind == SyntaxKind.MatchValue and loaned_element(step.args[0]) {
+            } else if step.kind == SyntaxKind.MatchValue and (loaned_element(step.args[0]) or
+                condition_match(p, step) and match_place(p, step.args[0])) {
                 for bindings in step.bindings {
                     for local in bindings {
                         if local >= 0 and owning[p.locals[local].ty] {
@@ -428,9 +457,18 @@ LifetimePlan {
                     continue
                 }
                 subject = step.args[0]
+                condition = condition_match(p, step)
                 for bindings in step.bindings {
-                    if binds_owner(p, subject, bindings) {
+                    if binds_owner(p, subject, bindings, condition) {
                         uses[subject] = Take
+                        if condition {
+                            for local in bindings {
+                                if local >= 0 and elements[local] >= 0 {
+                                    elements[local] = NO_INDEX
+                                    changed = true
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -439,6 +477,12 @@ LifetimePlan {
                 if arg >= 0 and modes[local] != AccessMode.Read {
                     uses[arg] = Take
                     elements[local] = NO_INDEX
+                    if field_guards.remove(local) {
+                        owner = places[arg].local
+                        if roles[owner] == LocalRole.Receiver and not guard_moves.contains(owner) {
+                            guard_moves[owner] = arg
+                        }
+                    }
                     changed = true
                 }
             }
@@ -453,7 +497,8 @@ LifetimePlan {
                     uses[i] = Read
                 }
                 local = places[i].local
-                if local >= 0 and not places[i].through_heap and uses[i] != AccessMode.Read and modes[local] != AccessMode.Take and modes[local] != uses[i] {
+                if local >= 0 and not places[i].through_heap and uses[i] != AccessMode.Read and
+                    not (uses[i] == AccessMode.Take and heap_field(p, i)) and modes[local] != AccessMode.Take and modes[local] != uses[i] {
                     modes[local] = uses[i]
                     changed = true
                 }
@@ -509,7 +554,7 @@ LifetimePlan {
                         dropped.insert(expr.args[0]);
                     }
                 } else if expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL {
-                    if p.token(expr.site).value == "drop" {
+                    if p.token(expr.site).value == "drop" or p.token(expr.site).value == "unlock" {
                         uses[expr.args[0]] = Take
                         dropped.insert(expr.args[0]);
                     }
@@ -620,8 +665,19 @@ LifetimeCheck {
             }
             owner = lent
             while plan.elements[owner] >= 0 {
-                owner = plan.places[plan.elements[owner]].local
+                from = plan.elements[owner]
+                guard = plan.field_guards.contains(owner)
+                owner = plan.places[from].local
                 if owner == local {
+                    if guard {
+                        if target >= 0 and (plan.heap_field(p, target) or
+                            plan.uses[target] == AccessMode.Change and plan.heap_receiver(p, local) >= 0 or
+                            not plan.places[from].overlaps(plan.places[target])) {
+                            break
+                        }
+                        line = p.expressions[from].site.pos.line
+                        return Err(p.problem(site, "`{p.locals[local].name}` is borrowed by `{p.locals[lent].name}`, use `.clone()` in line {line}"))
+                    }
                     return Err(p.problem(site, "`{p.locals[local].name}` is borrowed by `{p.locals[lent].name}`"))
                 }
             }
@@ -759,6 +815,9 @@ LifetimeCheck {
             return access(p, id, mode, false)
         }
         expr = p.expressions[id]
+        if expr.bound and plan.modes[p.functions[expr.target].receiver] == AccessMode.Take {
+            return Err(p.problem(expr.site, "a callback cannot take ownership of its heap receiver"))
+        }
         if expr.kind == SyntaxKind.Branch or expr.kind == SyntaxKind.MatchValue {
             subject = expr.args[0]
             expression(p, subject)?
@@ -915,6 +974,7 @@ LifetimeCheck {
             join.add(before, prior_empty)
         }
         match_id = current
+        condition = step.kind == SyntaxKind.MatchValue and condition_match(p, step)
         for index = 0..step.blocks.count {
             child = step.blocks[index]
             moved = before.clone()
@@ -923,7 +983,7 @@ LifetimeCheck {
             if index < step.bindings.count {
                 subject = step.args[0]
                 bindings = step.bindings[index]
-                if plan.places[subject].local >= 0 and plan.binds_owner(p, subject, bindings) {
+                if plan.places[subject].local >= 0 and plan.binds_owner(p, subject, bindings, condition) {
                     current = match_id
                     access(p, subject, Take, true)?
                     if plan.places[subject].path.is_empty and p.expressions[subject].kind == SyntaxKind.Variable {
@@ -932,7 +992,11 @@ LifetimeCheck {
                 }
                 for local in bindings {
                     if local >= 0 and plan.owning[p.locals[local].ty] {
-                        active.append(local)
+                        if condition and plan.elements[local] >= 0 and match_place(p, subject) {
+                            info.borrowed.append(local)
+                        } else {
+                            active.append(local)
+                        }
                     }
                 }
             }
@@ -1073,7 +1137,19 @@ LifetimeCheck {
                 }
                 falls = branch(p, step, scope)?
                 if step.guard_new and plan.owning[p.locals[step.local].ty] {
-                    active.append(step.local)
+                    arg = step.args[0]
+                    if plan.field_guards.contains(step.local) and not plan.places[arg].through_weak and
+                        (plan.heap_field(p, arg) or plan.roles[plan.places[arg].local] != LocalRole.Receiver) {
+                        _ = info.field_guards.insert(step.local)
+                        fallback = p.blocks[step.blocks[0]].statements.last!
+                        if p.statements[fallback].kind == SyntaxKind.Assign {
+                            active.append(step.local)
+                        } else {
+                            info.borrowed.append(step.local)
+                        }
+                    } else {
+                        active.append(step.local)
+                    }
                 }
                 refilled(step.local)
             } else if step.destination >= 0 {

@@ -1,3 +1,7 @@
+import std.file
+import std.json
+import std.text
+
 install(connection: Database, version: I64, change: Database -> Result) -> Result {
     connection.run("CREATE TABLE IF NOT EXISTS hilen_migrations (version BIGINT PRIMARY KEY)", [])?
     recorded = connection.query("SELECT version FROM hilen_migrations WHERE version = $1", [bind(version)])?
@@ -9,5 +13,171 @@ install(connection: Database, version: I64, change: Database -> Result) -> Resul
 }
 
 migrate(connection: Database, version: I64, change: Database -> Result) -> Result {
-    transaction_unit(connection, install(a, version, change))
+    transaction_unit(connection) { install(a, version, change) }
+}
+
+MigrationFile {
+    name: Text
+    text: Text = ""
+    path: Text = ""
+}
+
+MigrationFile {
+    static from_path(path: Text) -> MigrationFile {
+        MigrationFile { name: file_name(path.clone()) path: path }
+    }
+
+    static apply_folder(connection: Database, files: [MigrationFile], history: Text, applied: Text -> Void, sqlx_history: Bool?) -> Result {
+        apply_migration_files(connection, files, history, applied, sqlx_history)
+    }
+}
+
+migration_table(name: Text) -> Result<Text> {
+    if name.is_empty or name.size > 63 or ('0' <= name.byte(0) and name.byte(0) <= '9') {
+        return Err("invalid migration history table")
+    }
+    for c in name.bytes {
+        if not ('a' <= c <= 'z' or '0' <= c <= '9' or c == '_') {
+            return Err("invalid migration history table")
+        }
+    }
+    Ok("\"{name}\"")
+}
+
+migration_version(name: Text) -> Result<I64> {
+    fields = name.split("_")
+    version = fields[0].clone()
+    if fields.count < 2 or version.is_empty {
+        return Err("expected a numbered SQLx migration: {name}")
+    }
+    for c in version.bytes {
+        if c < '0' or c > '9' {
+            return Err("invalid SQLx migration version: {name}")
+        }
+    }
+    start = 0
+    while start < version.size - 1 and version.byte(start) == '0' {
+        start++
+    }
+    from_json<I64>(version.part(start, version.size - 1).clone()) {
+        Ok(number) Ok(number)
+        Err(_) Err("invalid SQLx migration version: {name}")
+    }
+}
+
+run_migration_script(connection: Database, sql: Text) -> Result {
+    hl_query_script(connection.handle, sql) {
+        Some(raw) {
+            statement = Statement { handle: raw }
+            if not hl_execute(raw, false) {
+                return Err("cannot start migration script")
+            }
+            statement.result?
+            Ok
+        }
+        None Err("cannot allocate migration script")
+    }
+}
+
+record_migration(connection: Database, file: MigrationFile, table: Text, sqlx: Bool) -> Result<Bool> {
+    key = if sqlx {
+        bind(migration_version(file.name)?)
+    } else {
+        bind(file.name.clone())
+    }
+    digest: Value = if sqlx {
+        Binary(crypto.sha384(file.text.bytes)?)
+    } else {
+        String(crypto.hex(crypto.sha256(file.text.bytes)?))
+    }
+    select = if sqlx {
+        "SELECT checksum AS digest FROM {table} WHERE version = $1"
+    } else {
+        "SELECT digest FROM {table} WHERE name = $1"
+    }
+    lookup = start_query(connection.handle, select, [key.clone()], false)?
+    rows = lookup.result?
+    if not rows.is_empty {
+        if rows[0].get("digest")? != digest {
+            return Err("{file.name} differs from the applied migration")
+        }
+        return Ok(false)
+    }
+    values = [key digest]
+    insert = if sqlx {
+        suffix = if file.name.ends_with(".up.sql") {
+            7
+        } else {
+            4
+        }
+        prefix = file.name.split("_")[0].size + 1
+        description = if prefix < file.name.size - suffix {
+            file.name.part(prefix, file.name.size - suffix - 1).split("_").join(" ")
+        } else {
+            ""
+        }
+        values.append(bind(description))
+        "INSERT INTO {table}(version, checksum, description, success, execution_time) VALUES ($1, $2, $3, TRUE, 0)"
+    } else {
+        "INSERT INTO {table}(name, digest) VALUES ($1, $2)"
+    }
+    record = start_query(connection.handle, insert, values, false)?
+    record.result?
+    run_migration_script(connection, file.text)?
+    Ok(true)
+}
+
+migrate_folder<T: MigrationFile or EmbeddedFile>(connection: Database, files: [T], history: Text, applied: Text -> Void = fn(_: Text) {}, sqlx_history: Bool? = None) -> Result {
+    if T.type == EmbeddedFile.type {
+        migrations: [MigrationFile] = []
+        for file in files {
+            text = Text.from_bytes(file.data) {
+                Ok(value) value
+                Err(reason) { return Err("{file.name}: {reason}") }
+            }
+            migrations.append(MigrationFile { name: file.name text: text })
+        }
+        MigrationFile.apply_folder(connection, migrations, history, applied, sqlx_history)
+    } else {
+        MigrationFile.apply_folder(connection, files, history, applied, sqlx_history)
+    }
+}
+
+apply_migration_files(connection: Database, files: [MigrationFile], history: Text, applied: Text -> Void, sqlx_history: Bool?) -> Result {
+    table = migration_table(history)?
+    sqlx = sqlx_history.value_or(history != "_hl_migrations")
+    schema = if sqlx {
+        "(version BIGINT PRIMARY KEY, description TEXT NOT NULL, installed_on TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, success BOOLEAN NOT NULL, checksum BYTEA NOT NULL, execution_time BIGINT NOT NULL)"
+    } else {
+        "(name TEXT PRIMARY KEY, digest TEXT NOT NULL)"
+    }
+    setup = start_query(connection.handle, "CREATE TABLE IF NOT EXISTS {table} {schema}", [], false)?
+    setup.result?
+    if sqlx {
+        failed = start_query(connection.handle, "SELECT version FROM {table} WHERE NOT success LIMIT 1", [], false)?
+        if not failed.result?.is_empty {
+            return Err("database contains a failed SQLx migration")
+        }
+    }
+    for file in files {
+        if not file.name.ends_with(".sql") or file.name.ends_with(".down.sql") {
+            continue
+        }
+        for c in file.name.bytes {
+            if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '_' or c == '-' or c == '.') {
+                return Err("unsupported migration filename {file.name}")
+            }
+        }
+        migration = file.clone()
+        if not file.path.is_empty {
+            migration.text = read_file(file.path.clone())?
+        }
+        if migration.text.bytes.contains(0) {
+            return Err("migration contains a zero byte: {file.name}")
+        }
+        if transaction<Bool>(connection.clone(), { record_migration(a, migration, table, sqlx) })? {
+            applied(file.name.clone())
+        }
+    }
+    Ok
 }

@@ -33,6 +33,7 @@ test weak_owner {
         other = Heap.new(Point { x: 3 y: 4 })
         print(w)
         print(w.alive)
+        other.drop()
     }`, "Heap<Point> \{ x: 1 y: 2 }\n11\nWeak<Point>\n7\nSome(Point \{ x: 7 y: 5 })\nWeak<Point> empty\nfalse\n")
 }
 

@@ -145,7 +145,7 @@ Analysis {
             }
             proof.copies.append(tools.prove_function(function.clone(), "record-copy", program)?)
         } else {
-            if not proof.copies.any(a.function == "clone_{ty}") {
+            if not proof.copies.any({ a.function == "clone_{ty}" }) {
                 return Err("missing clone contract for {ty}")
             }
             calls.append("clone_{ty}")

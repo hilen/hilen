@@ -339,21 +339,7 @@ Resolver {
                 return Err(error_at(index, "invalid array element"))
             }
             if node.parts.count == 2 {
-                length = program.files[file].tree.tokens[node.parts[1]].whole
-                if length == 0 or length > 2147483647 {
-                    return Err(error_at(index, "invalid fixed array length"))
-                }
-                if not c_scalar(element) and program.types[element].fixed == 0 {
-                    return Err(error_at(index, "a fixed array needs plain elements"))
-                }
-                for id = 0..program.types.count {
-                    if program.types[id].fixed == I64(length) and program.types[id].fixed_element == element {
-                        return Ok(id)
-                    }
-                }
-                label = "[{program.types[element].name}; {length}]"
-                program.types.append(ProgramType { name: label fields: [] family: "StaticArray" fixed: I64(length) fixed_element: element })
-                return Ok(program.types.count - 1)
+                return fixed_array_type(index, node, element)
             }
             return Ok(array_type(element))
         }
@@ -381,6 +367,24 @@ Resolver {
             return Ok(program.types[id].container)
         }
         Ok(id)
+    }
+
+    fixed_array_type(index: I64, node: SyntaxNode, element: I64) -> Result<I64> {
+        length = program.files[file].tree.tokens[node.parts[1]].whole
+        if length == 0 or length > 2147483647 {
+            return Err(error_at(index, "invalid fixed array length"))
+        }
+        if not c_scalar(element) and program.types[element].fixed == 0 {
+            return Err(error_at(index, "a fixed array needs plain elements"))
+        }
+        for id = 0..program.types.count {
+            if program.types[id].fixed == I64(length) and program.types[id].fixed_element == element {
+                return Ok(id)
+            }
+        }
+        label = "[{program.types[element].name}; {length}]"
+        program.types.append(ProgramType { name: label fields: [] family: "StaticArray" fixed: I64(length) fixed_element: element })
+        Ok(program.types.count - 1)
     }
 
     local(index: I64, ty: I64) -> ProgramLocal {
@@ -443,7 +447,11 @@ Resolver {
         if owner < 0 and specializing < 0 and register_known(index, symbol.clone()) {
             return Ok
         }
+        parent_declaration = node.parts[5] < 0
         if specializing < 0 and (current_record < 0 and not collections_bound.contains(owner) or not node_at(node.parts[1]).parts.is_empty) and register_template(index, owner, symbol.clone(), family)? {
+            if parent_declaration {
+                return Err(error_at(index, "a parent method without a body cannot be a template"))
+            }
             return Ok
         }
         if specializing >= 0 {
@@ -473,56 +481,7 @@ Resolver {
             location = site_at(index)
             program.locals.append(ProgramLocal { name: "self" ty: owner site: location })
         }
-        parameters = node_at(node.parts[2])
-        for param in parameters.parts {
-            part = node_at(param)
-            if part.kind == SyntaxKind.Receiver {
-                if self_id < 0 or param != parameters.parts[0] {
-                    return Err(error_at(param, "unexpected receiver"))
-                }
-                written = type_at_node(part.parts[0])?
-                if written != owner {
-                    actual = program.types[owner].name
-                    given = program.types[written].name
-                    message = "`self` of `{name}` is {type_article(actual)} `{actual}`, but it is written as {type_article(given)} `{given}`"
-                    return Err(error_at(part.parts[0], message))
-                }
-                location = site_at(param)
-                program.locals[self_id].site = location
-                continue
-            }
-            if part.kind == SyntaxKind.Parameter {
-                check_case(param, "parameter")?
-            }
-            if part.kind != SyntaxKind.Parameter and part.kind != SyntaxKind.Anonymous {
-                return Err(error_at(param, "expected named parameter"))
-            }
-            key = name_at(param)
-            if lookup(key, params) >= 0 {
-                return Err(error_at(param, "duplicate parameter"))
-            }
-            input = part.parts[0]
-            ty = storage_type(input)?
-            if name_at(input) != "Heap" {
-                ty = storage_record(ty)
-            }
-            if ty == UNIT_TYPE {
-                return Err(error_at(part.parts[0], "expected a value type"))
-            }
-            slot = local(param, ty)
-            slot.read_only_borrow = borrow_storage(input)?
-            if part.kind == SyntaxKind.Parameter and part.parts.count > 3 {
-                slot.default_node = part.parts[3]
-            }
-            if slot.read_only_borrow {
-                slot.borrow_node = input
-            }
-            if part.kind == SyntaxKind.Anonymous {
-                slot.name = "a"
-            }
-            params.append(program.locals.count)
-            program.locals.append(slot)
-        }
+        signature_parameters(node, owner, name, self_id, params)?
         result_node = node.parts[3]
         borrow_result = borrow_storage(result_node)?
         if borrow_result and (node.parts[0] >= 0 or params.is_empty) {
@@ -532,6 +491,9 @@ Resolver {
             storage_type(result_node)?
         } else {
             annotation(result_node)?
+        }
+        if parent_declaration and output < 0 {
+            return Err(error_at(result_node, "a parent method without a body needs a concrete result type"))
         }
         if name == "operator_SetIndex" {
             if output == UNIT_TYPE {
@@ -583,7 +545,7 @@ Resolver {
             if node.parts[3] < 0 {
                 output = NO_INDEX
             }
-        } else if node.parts[3] < 0 {
+        } else if node.parts[3] < 0 and not parent_declaration {
             output = NO_INDEX
         }
         if multiple {
@@ -595,6 +557,7 @@ Resolver {
             names.define(family, symbol, id)
         }
         item = ProgramFunction { asynchronous: node.parts[0] >= 0 receiver: self_id name: name.clone() params: params result: output body: -1 site: site_at(index) }
+        item.parent_declaration = parent_declaration
         if node.kind == SyntaxKind.StaticMethod {
             item.static_owner = owner
         }
@@ -616,12 +579,67 @@ Resolver {
         Ok
     }
 
+    signature_parameters(node: SyntaxNode, owner: I64, name: Text, self_id: I64, params: [I64]) -> Result {
+        parameters = node_at(node.parts[2])
+        for param in parameters.parts {
+            part = node_at(param)
+            if part.kind == SyntaxKind.Receiver {
+                if self_id < 0 or param != parameters.parts[0] {
+                    return Err(error_at(param, "unexpected receiver"))
+                }
+                written = type_at_node(part.parts[0])?
+                if written != owner {
+                    actual = program.types[owner].name
+                    given = program.types[written].name
+                    message = "`self` of `{name}` is {type_article(actual)} `{actual}`, but it is written as {type_article(given)} `{given}`"
+                    return Err(error_at(part.parts[0], message))
+                }
+                location = site_at(param)
+                program.locals[self_id].site = location
+                continue
+            }
+            if part.kind == SyntaxKind.Parameter {
+                check_case(param, "parameter")?
+            }
+            if part.kind != SyntaxKind.Parameter and part.kind != SyntaxKind.Anonymous {
+                return Err(error_at(param, "expected named parameter"))
+            }
+            key = name_at(param)
+            if lookup(key, params) >= 0 {
+                return Err(error_at(param, "duplicate parameter"))
+            }
+            input = part.parts[0]
+            ty = storage_type(input)?
+            if name_at(input) != "Heap" {
+                ty = storage_record(ty)
+            }
+            if ty == UNIT_TYPE {
+                return Err(error_at(part.parts[0], "expected a value type"))
+            }
+            slot = local(param, ty)
+            slot.read_only_borrow = borrow_storage(input)?
+            if part.kind == SyntaxKind.Parameter and part.parts.count > 3 {
+                slot.default_node = part.parts[3]
+            }
+            if slot.read_only_borrow {
+                slot.borrow_node = input
+            }
+            if part.kind == SyntaxKind.Anonymous {
+                slot.name = "a"
+            }
+            params.append(program.locals.count)
+            program.locals.append(slot)
+        }
+        Ok
+    }
+
     declarations {
         for name in ["Void" "I64" "F64" "Bool" "Text" "U8" "U64" "I128" "U128" "I8" "I16" "I32" "U16" "U32" "F32"] { add_type(name.clone()) }
     }
 
     collect -> Result {
         declarations()
+        classify_parent_methods(program.files, 0)
         collect_aliases?
         for pass = 0..2 {
             if pass == 1 {
@@ -823,7 +841,7 @@ Resolver {
                 if start == "main" {
                     return Ok
                 }
-                return Err("{path}: no function `{start}` to run, the program has none of that name")
+                return Err(program.record_error(BuildError { file: path message: "no function `{start}` to run, the program has none of that name" }))
             }
             if not program.functions[entry].params.is_empty {
                 site = program.functions[entry].site

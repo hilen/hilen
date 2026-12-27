@@ -3,6 +3,7 @@ test a_text_is_the_code_of_its_unit {
         own: I64 = measure()
         standard: Bool = std.measure()
         library: Text = geo.measure()
+        print("{own} {standard} {library}")
     }`)!
     own = compiler.parse_source("measure -> I64 = 7")!
     standard = compiler.parse_source("measure -> Bool = true")!

@@ -1,0 +1,35 @@
+build_command_case(driver: Driver) -> Result {
+    expect(driver.success(["build" "--release" "-O0" "test"])?.is_empty)
+    expect(driver.success(["-O0" "test" "out"])?.is_empty)
+    for path in ["test/target/example" "out/program"] {
+        result = capture(driver.path(path.clone()), [])?
+        expect(result.code == 0)
+        expect(result.output == "42\n")
+    }
+    Ok
+}
+
+test build_command_accepts_a_folder_named_after_a_command {
+    driver_case([
+        "test/hilen.toml": "[package]\nname = 'example'\n"
+        "test/main.hl": "main \{ print(42) }\n"
+    ], build_command_case)?
+}
+
+refuse_bare_folder(driver: Driver) -> Result {
+    for word in ["app" "missing"] {
+        message = driver.failure([word.clone()])?
+        expect(message.contains("unknown command: {word}"))
+        expect(message.contains("usage: hl build"))
+        expect(message.contains("To build a folder, use hl build <folder>."))
+    }
+    expect(not file_exists(driver.path("app/target/app")))
+    Ok
+}
+
+test build_command_refuses_a_bare_folder_and_unknown_command {
+    driver_case([
+        "app/hilen.toml": "[package]\nname = 'app'\n"
+        "app/main.hl": "main \{ print(42) }\n"
+    ], refuse_bare_folder)?
+}

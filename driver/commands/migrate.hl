@@ -1,0 +1,33 @@
+import db
+import postgres
+import std { file system }
+
+migration_command -> Result {
+    connection = postgres.open_database("")?
+    history = args.get(1).value_or("_hl_migrations")
+    sqlx = if args.count == 2 {
+        true
+    } else {
+        rows = connection.query("SELECT to_regclass('_sqlx_migrations') IS NOT NULL AS present", [])?
+        rows[0].get("present")? == db.bind(true)
+    }
+    if args.count == 1 and sqlx {
+        history = "_sqlx_migrations"
+    }
+    folder = args[0].clone()
+    files: [db.MigrationFile] = []
+    for name in read_folder(folder)?.sorted {
+        files.append(db.MigrationFile.from_path(join_path(folder, name.clone())))
+    }
+    db.migrate_folder(connection, files, history, { print("applied {a}") }, Some(sqlx))
+}
+
+main {
+    migration_command {
+        Ok {}
+        Err(reason) {
+            eprint(reason)
+            exit(1)
+        }
+    }
+}

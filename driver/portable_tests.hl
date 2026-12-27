@@ -43,6 +43,10 @@ check_database_header -> Result {
     root = join_path(current_folder?, "target/portable-header")
     folder = join_path(root, "db")
     make_folder(join_path(folder, "native"))?
+    crypto = join_path(root, "crypto")
+    if not folder_exists(crypto) {
+        make_symlink(join_path(current_folder?, "libraries/crypto"), crypto)?
+    }
     write_file(join_path(root, "stdint.h"), "#error host stdint.h reached a portable object\n")?
     for name in source_paths("libraries/db", true)? {
         write_file(join_path(folder, file_name(name)), read_file(name)?)?
@@ -173,7 +177,7 @@ check_portable_log -> Result {
         check_portable_library(root.clone(), name.clone(), "tests/sources/{name}")?
     }
     app = "tests/sources/portable"
-    if compile([app.clone()])? != 0 {
+    if compile(["build" app.clone()])? != 0 {
         return Err("portable link failed")
     }
     for workers in ["1" "2" "4" "8"] {
@@ -245,7 +249,7 @@ check_debug_library -> Result {
             expect(lines == debug and frames and unused)
         }
     }
-    if compile([app.clone()])? != 0 {
+    if compile(["build" app.clone()])? != 0 {
         return Err("cannot link debug fixture")
     }
     binary = join_path(app, "target/caller")

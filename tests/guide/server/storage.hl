@@ -1,0 +1,9 @@
+import db
+import sqlite
+import std.file
+
+open_notes(path: Text) -> Result<db.Database> {
+    connection = sqlite.open_database(path)?
+    db.migrate_folder(connection, embed_folder("migrations"), "_hl_migrations")?
+    Ok(connection)
+}

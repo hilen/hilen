@@ -208,6 +208,7 @@ EditorIndex {
             Whole 1
             Byte 1
             Imaginary 1
+            Is roles.get(token.start.offset).value_or(0)
             Ident {
                 if token.value == "_" {
                     return -1

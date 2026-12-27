@@ -155,7 +155,7 @@ test a_function_of_a_library_file_leads_to_what_it_exports {
             "app/main.hl": text.clone()
     ])!
     compiler = resolve_path(env("HILEN_TEST_COMPILER")!)!
-    built = capture_with(compiler, ["geo"], editor.root, ["XDG_CACHE_HOME": join_path(editor.root, ".cache")])!
+    built = capture_with(compiler, ["build" "geo"], editor.root, ["XDG_CACHE_HOME": join_path(editor.root, ".cache")])!
     expect(built.code == 0)
     file = editor.file("app/main.hl")
     editor.clean(file, text)!
@@ -418,5 +418,32 @@ test export_changes_clear_errors_in_nested_sources {
     editor.open(values, "nope = 1.0\n")!
     editor.notice(values, 0)!
     editor.notice(source, 0)!
+    editor.end!
+}
+
+test diagnostics_publish_multiple_files_and_clear_each_file {
+    editor = start_editor!
+    source = "main \{ print(caller()) }\n"
+    editor.put([
+        "app/hilen.toml": APP
+        "app/main.hl": source.clone()
+        "app/a.hl": "caller = first()\nfirst = missing\nsecond = other\n"
+        "app/b:extra.hl": "third = absent\n"
+    ])!
+    main_file = editor.file("app/main.hl")
+    first = editor.file("app/a.hl")
+    second = editor.file("app/b%3Aextra.hl")
+    editor.open(main_file, source.clone())!
+    editor.notice(main_file, 0)!
+    errors = editor.notice(first, 2)!
+    expect(errors.at("diagnostics.0.message").string == #`unknown name `missing``#)
+    expect(errors.at("diagnostics.1.range").is_range(2, 9, 14))
+    expect(editor.notice(second, 1)!.at("diagnostics.0.range").is_range(0, 8, 14))
+
+    editor.put(["app/a.hl": "caller = 42\n" "app/b:extra.hl": "third = 3\n"])!
+    editor.retype(main_file, 2, source)!
+    editor.notice(main_file, 0)!
+    editor.notice(first, 0)!
+    editor.notice(second, 0)!
     editor.end!
 }

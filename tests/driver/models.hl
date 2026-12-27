@@ -1,149 +1,59 @@
-model_command(driver: Driver, words: [Text]) -> Result<Captured> {
-    prefix = join_path(current_folder?, "target/pg")
+model_fixture(driver: Driver) -> Result {
+    repository = current_folder?
+    manifest = "[package]\nname = 'postgres_models'\n[dependencies]\ndb = \{ path = '{repository}/libraries/db' }\npostgres = \{ path = '{repository}/libraries/postgres' }\n"
+    driver.write("hilen.toml", manifest)?
+    driver.write("models.hl", read_file("tests/support/postgres_models.hl")?)?
+    driver.write("runner.hl", read_file("tests/driver/runner.hl")?)?
+    name = read_file(driver.path("test-name"))?
     search = env("PATH").value_or("")
-    capture_with(driver.compiler, words, driver.root, [
-            "PATH": "{prefix}/bin:{search}"
-            "PGHOST": driver.root.clone()
-            "PGDATABASE": "postgres"
-            "PGUSER": capture("id", ["-un"])?.output.trim.clone()
-    ])
-}
-
-model_ok(driver: Driver, words: [Text]) -> Result<Text> {
-    result = model_command(driver, words)?
+    variables = ["PATH": "{repository}/target/pg/bin:{search}" "HILEN_TEST_COMPILER": driver.compiler.clone() "HILEN_DB_LIBRARIES": join_path(repository, "libraries")]
+    result = capture_with(driver.compiler, ["test" driver.root.clone() "--test-name" name], repository, variables)?
     if result.code != 0 {
-        return Err(result.errors)
-    }
-    Ok(result.output)
-}
-
-exercise_models(driver: Driver) -> Result {
-    repo = current_folder?
-    project = "[package]\nname = 'sample'\n[dependencies]\ndb = \{ path = '{repo}/libraries/db' }\npostgres = \{ path = '{repo}/libraries/postgres' }\n"
-    driver.write("hilen.toml", project)?
-    model_ok(driver, ["db" "migrate"])?
-    if not model_ok(driver, ["db" "migrate"])?.is_empty {
-        return Err("migration repeated")
-    }
-    model_ok(driver, ["db" "generate"])?
-    original = read_file(driver.path("models_generated.hl"))?
-    model_ok(driver, ["db" "generate"])?
-    if read_file(driver.path("models_generated.hl"))? != original {
-        return Err("unstable output")
-    }
-    source = model_ok(driver, ["run" "-I{repo}/libraries/db/native" "-I{repo}/libraries/postgres/native" "-I{repo}/libraries/tls/native" "."])?
-    if source != "models passed\n" {
-        return Err(source)
-    }
-    driver.write("models_generated.hl", "custom\n")?
-    refused = model_command(driver, ["db" "generate"])?
-    if refused.code == 0 or read_file(driver.path("models_generated.hl"))? != "custom\n" {
-        return Err("overwrote user file")
-    }
-    driver.write("models_generated.hl", original + "\n")?
-    changed = model_command(driver, ["db" "generate"])?
-    if changed.code == 0 or not changed.errors.contains("manual changes") {
-        return Err("lost edits")
-    }
-    driver.write("migrations/002_failure.sql", "CREATE TABLE test_rollback(id int); SELECT missing_column;")?
-    broken = model_command(driver, ["db" "migrate"])?
-    if broken.code == 0 {
-        return Err("invalid migration succeeded")
-    }
-    driver.write("migrations/002_failure.sql", "CREATE TABLE test_rollback(id int);")?
-    model_ok(driver, ["db" "migrate"])?
-    driver.write("migrations/001_schema.sql", "SELECT 1;")?
-    different = model_command(driver, ["db" "migrate"])?
-    if different.code == 0 or not different.errors.contains("differs") {
-        return Err("missed migration change")
+        return Err(result.output + result.errors)
     }
     Ok
-}
-
-model_cluster(driver: Driver) -> Result {
-    repo = current_folder?
-    helper = join_path(repo, "tests/support/postgres.sh")
-    search = env("PATH").value_or("")
-    variables = ["PATH": "{repo}/target/pg/bin:{search}"]
-    started = capture_with("/bin/sh", [helper.clone() "start" driver.root.clone() "-h '' -k {driver.root}" "-E" "UTF8"], driver.root, variables.clone())?
-    if started.code != 0 {
-        return Err(started.errors)
-    }
-    result = if file_exists(driver.path("migrations/002_next.up.sql")) {
-        sqlx_history(driver.clone())
-    } else {
-        exercise_models(driver.clone())
-    }
-    stopped = capture_with("/bin/sh", [helper "stop" driver.root.clone()], driver.root, variables)?
-    if stopped.code != 0 {
-        return Err(stopped.errors)
-    }
-    result
 }
 
 test postgres_model_generation {
-    if file_exists("target/pg/bin/initdb") {
-        driver_case([
-                "migrations/001_schema.sql": `CREATE TABLE teams(id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, title text NOT NULL);
-                CREATE TABLE members(team_id int REFERENCES teams(id) NOT NULL, user_id bigint NOT NULL, nickname text, tags text[] NOT NULL, PRIMARY KEY(team_id,user_id));`
-                "main.hl": `check -> Result {
-                    conn = postgres.open_database("dbname=postgres")?
-                    team = Teams.insert(conn, NewTeams { title: "red" })?
-                    item = Members.insert(conn, NewMembers { team_id: team.id user_id: 42 nickname: None tags: [Some("a,b") None] })?
-                    if item.related_members_team_id_fkey(conn)?[0].title != "red" { return Err("relationship") }
-                    item.nickname = Some("Ada")
-                    saved = item.update(conn)?
-                    found = Members.find(conn, team.id, 42)?
-                    if found[0].nickname! != "Ada" or found[0].tags[0]! != "a,b" { return Err("wrong row") }
-                    saved.delete(conn)?
-                    if not Members.all(conn)?.is_empty { return Err("delete") }
-                    Ok
-                }
-
-                main {
-                    check?
-                    print("models passed")
-                }`
-            ], model_cluster)!
+    if file_exists("target/pg/bin/initdb") or find_executable("initdb") != None {
+        driver_case(["test-name": "postgres_model_generation"], model_fixture)!
     }
-}
-
-sqlx_history(driver: Driver) -> Result {
-    script = driver.path("migrations/001_schema.sql")
-    digest = capture("shasum", ["-a" "384" script])?
-    if digest.code != 0 {
-        return Err(digest.errors)
-    }
-    checksum = digest.output.part(0, 95)
-    prefix = join_path(current_folder?, "target/pg/bin/psql")
-    sql = "CREATE TABLE _sqlx_migrations(version bigint PRIMARY KEY, description text, success boolean, checksum bytea, execution_time bigint); INSERT INTO _sqlx_migrations VALUES(1,'schema',true,decode('{checksum}','hex'),0)"
-    variables = ["PGHOST": driver.root.clone() "PGDATABASE": "postgres" "PGUSER": capture("id", ["-un"])?.output.trim.clone()]
-    created = capture_with(prefix, ["-X" "-c" sql], driver.root, variables)?
-    if created.code != 0 {
-        return Err(created.errors)
-    }
-    model_ok(driver, ["db" "migrate"])?
-    if not model_ok(driver, ["db" "migrate"])?.is_empty {
-        return Err("SQLx migration repeated")
-    }
-    count = capture_with(prefix, ["-XAt" "-c" "SELECT count(*) FROM _sqlx_migrations WHERE success AND length(checksum)=48"], driver.root, variables)?
-    if count.code != 0 or count.output.trim != "2" {
-        return Err("missing SQLx history")
-    }
-    driver.write("migrations/001_schema.sql", "SELECT 2;")?
-    changed = model_command(driver, ["db" "migrate"])?
-    if changed.code == 0 or not changed.errors.contains("differs") {
-        return Err("changed SQLx digest accepted")
-    }
-    Ok
 }
 
 test sqlx_migration_compatibility {
-    if file_exists("target/pg/bin/initdb") {
+    if file_exists("target/pg/bin/initdb") or find_executable("initdb") != None {
+        driver_case(["test-name": "sqlx_migration_compatibility"], model_fixture)!
+    }
+}
+
+temporary_postgres_stop_case(driver: Driver) -> Result {
+    repository = current_folder?
+    manifest = "[package]\nname = 'stop_failure'\n[dependencies]\npostgres = \{ path = '{repository}/libraries/postgres' }\n"
+    driver.write("hilen.toml", manifest)?
+    result = driver.launch(["run" "."])?
+    expect(result.code == 0 and result.output == "done\n")
+    expect(result.errors.contains("exited with code 1: stop failed"))
+    Ok
+}
+
+test postgres_stop_failure_goes_to_standard_error {
+    if platform == "macos" or platform == "linux" {
         driver_case([
-                "migrations/001_schema.sql": "SELECT should_not_run;"
-                "migrations/002_next.up.sql": "CREATE TABLE second_table(id bigint);"
-                "migrations/002_next.down.sql": "DROP TABLE second_table;"
-            ], model_cluster)!
+                "main.hl": `import postgres
+                import std { file system }
+
+                main {
+                    if true {
+                        folder = current_folder?
+                        control = join_path(folder, "pg_ctl")
+                        set_permissions(control.clone(), 448)?
+                        server = TemporaryPostgres { folder: folder.clone() control: control port: 0 }
+                        _ = server.stop()
+                    }
+                    print("done")
+                }`
+                "data/postmaster.pid": ""
+                "pg_ctl": "#!/bin/sh\necho 'stop failed' >&2\nexit 1\n"
+            ], temporary_postgres_stop_case)!
     }
 }

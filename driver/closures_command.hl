@@ -1,0 +1,233 @@
+import compiler
+
+ClosureSearch {
+    files: [Text: Text] = [:]
+    projects: [Text] = []
+    covered: Set<Text> = Set<Text>()
+    places: [Text: [I64: compiler.BareClosure]] = [:]
+    errors: Set<Text> = Set<Text>()
+}
+
+ClosureSearch {
+    gather(path: Text) -> Result {
+        if is_symlink(path) {
+            return Ok
+        }
+        if folder_exists(path) {
+            if file_exists(join_path(path, "hilen.toml")) {
+                projects.append(path.clone())
+            }
+            for name in read_folder(path)?.sorted {
+                if not name.starts_with(".") and name != "target" and name != "node_modules" {
+                    gather(join_path(path, name.clone()))?
+                }
+            }
+        } else if extension(path) == "hl" and file_exists(path) {
+            files[resolve_path(path.clone())?] = path.clone()
+        }
+        Ok
+    }
+
+    scan(input: Text, binary: Text, testing: Bool) -> Result {
+        errors: [compiler.BuildError] = []
+        project = read_project_configured(input, [:], "", "", binary, "", testing, true, errors, true)?
+        for unit in project.files {
+            if unit.package.is_empty and not unit.prebuilt and file_exists(unit.path.clone()) and not script_source(unit.tree.source.clone()) {
+                covered.insert(resolve_path(unit.path.clone())?);
+            }
+        }
+        project.add_readers?
+        result = compiler.scan_bare_closures(project.files.clone(), testing)
+        matching: [I64: Bool] = [:]
+        for place in result.closures {
+            if not file_exists(place.path.clone()) {
+                continue
+            }
+            key = resolve_path(place.path.clone())?
+            if files.contains(key) {
+                if not matching.contains(place.unit) {
+                    matching[place.unit] = read_file(key.clone())? == project.files[place.unit].tree.source
+                }
+                if not matching[place.unit] {
+                    continue
+                }
+                found = places.get(key.clone()).value_or([:])
+                found[place.point.offset] = place.clone()
+                places[key] = found
+            }
+        }
+        if not result.error.is_empty {
+            return Err(result.error)
+        }
+        Ok
+    }
+
+    inspect(input: Text, binary: Text, testing: Bool) {
+        scan(input, binary, testing) {
+            Ok {}
+            Err(why) { errors.insert(why); }
+        }
+    }
+
+    inspect_configurations(input: Text, binary: Text) {
+        inspect(input.clone(), binary.clone(), false)
+        inspect(input, binary, true)
+    }
+
+    inspect_project(path: Text) -> Result {
+        errors: [compiler.BuildError] = []
+        if workspace_at(path.clone(), errors)? != None {
+            return Ok
+        }
+        manifest = project_manifest(path, errors)?
+        exports = join_path(path, "export.hl")
+        if file_exists(exports.clone()) {
+            covered.insert(resolve_path(exports)?);
+        }
+        if manifest.targets.is_empty {
+            for source in source_paths(path, true)? {
+                if source != exports {
+                    inspect_configurations(path, "")
+                    return Ok
+                }
+            }
+        } else {
+            for binary in manifest.targets.keys.sorted {
+                inspect_configurations(path, binary.clone())
+            }
+        }
+        Ok
+    }
+}
+
+ClosureRewrite {
+    inserts: [I64: Text] = [:]
+    closes: [I64: Text] = [:]
+    deletions: Set<I64> = Set<I64>()
+}
+
+ClosureRewrite {
+    insert(at: I64, text: Text) {
+        inserts[at] = inserts.get(at).value_or("") + text
+    }
+
+    wrap(code: Text, place: compiler.BareClosure) {
+        first = place.point.offset
+        leading = "\{ "
+        end = " }"
+        if place.open >= 0 {
+            separator = place.separator
+            if separator < 0 {
+                separator = place.open
+            }
+            deletions.insert(separator)
+            deletions.insert(place.close)
+            if place.comma >= 0 {
+                deletions.insert(place.comma);
+            }
+            if place.separator >= 0 {
+                insert(separator, ")")
+            } else if place.keep_parens {
+                insert(separator, "()")
+            }
+            if place.grouped {
+                leading += "("
+                end = ")" + end
+            }
+            if place.multiline {
+                insert(separator, " " + leading)
+                leading = ""
+            } else if first == separator + 1 or code.byte(first - 1) != ' ' and code.byte(first - 1) != '\t' {
+                leading = " " + leading
+            }
+        } else if place.protect {
+            leading = "(" + leading
+            end += ")"
+        }
+        insert(first, leading)
+        closes[place.stop] = closes.get(place.stop).value_or("") + end
+    }
+
+    apply(code: Text) -> Text {
+        start = 0
+        output = ""
+        for at = 0..=code.size {
+            remove = deletions.contains(at)
+            if not remove and not inserts.contains(at) and not closes.contains(at) {
+                continue
+            }
+            if start < at {
+                output += code.part(start, at - 1)
+            }
+            output += closes.get(at).value_or("") + inserts.get(at).value_or("")
+            start = at
+            if remove {
+                start++
+            }
+        }
+        if start < code.size {
+            output += code.part(start, code.size - 1)
+        }
+        output
+    }
+}
+
+closures_command(words: [Text]) -> Result<U8> {
+    rewrite = words.count == 3 and words[1] == "--rewrite"
+    if not rewrite and (words.count != 2 or words[1].starts_with("-")) {
+        return Err("usage: hl closures [--rewrite] <file or folder>")
+    }
+    path = words[words.count - 1].clone()
+    if not file_exists(path.clone()) and not folder_exists(path.clone()) {
+        return Err("{path}: file or folder not found")
+    }
+    search = ClosureSearch {}
+    search.gather(path.clone())?
+    if folder_exists(path.clone()) {
+        projects = search.projects.clone()
+        for folder in projects {
+            search.inspect_project(folder.clone()) {
+                Ok {}
+                Err(why) { search.errors.insert(why); }
+            }
+        }
+    }
+    for key in search.files.keys.sorted {
+        if not search.covered.contains(key) {
+            search.inspect_configurations(search.files[key].clone(), "")
+        }
+    }
+    count = 0
+    for key in search.places.keys.sorted {
+        label = search.files[key].clone()
+        found = search.places[key]
+        for offset in found.keys.sorted {
+            point = found[offset].point
+            print("{label}:{point.line}:{point.column}")
+            count++
+        }
+    }
+    print("{count} bare closures")
+    if not search.errors.is_empty {
+        for why in search.errors {
+            eprint(why)
+        }
+        return Ok(2)
+    }
+    if rewrite {
+        for key in search.places.keys.sorted {
+            code = read_file(key.clone())?
+            found = search.places[key]
+            changes = ClosureRewrite {}
+            for offset in found.keys.sorted.reversed {
+                changes.wrap(code, found[offset].clone())
+            }
+            write_file(key.clone(), changes.apply(code))?
+        }
+        return Ok(0)
+    }
+    if count == 0 {
+        return Ok(0)
+    }
+    Ok(1)
+}

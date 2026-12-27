@@ -1,0 +1,47 @@
+test workspace_app_settings_follow_the_target {
+    root = temp_path(true)?
+    folder = join_path(root.clone(), "app")
+    make_folder(folder.clone())?
+    write_file(join_path(root.clone(), "hilen.toml"), `[workspace]
+    members = ["app"]
+
+    [apple]
+    bundle-id = "org.example.workspace"
+    macos-version = "1.2.3"
+
+    [mobile]
+    orientation = "portrait"
+
+    [app-store]
+    project = "app"
+    team = "ABCDE12345"
+    version = "4.5.6"
+    build = "7"
+    icon = "icon.png"`)?
+    write_file(join_path(folder.clone(), "hilen.toml"), `[package]
+    name = "app"
+    display-name = "Workspace Example"`)?
+    write_file(join_path(folder.clone(), "main.hl"), "main \{}")?
+
+    ios = project_for_target(folder, mobile_identity("ios"), "")?
+    expect(ios.build_version == "4.5.6")
+    expect(ios.apple.team_id == "ABCDE12345")
+    expect(ios.orientation == "portrait")
+    release = fly_app(root.clone())?
+    expect(release.bundle_id == ios.apple.bundle_id)
+    expect(release.team == ios.apple.team_id)
+    expect(release.version == ios.build_version)
+    expect(release.build == ios.apple.build_number)
+    if platform == "macos" {
+        program = join_path(root.clone(), "program")
+        write_file(program.clone(), "test")?
+        app = mobile_package(join_path(root.clone(), "target"), "ios", ios.name, ios.display_name,
+            ios.apple, ios.orientation, program)?
+        plist = join_path(app, "Info.plist")
+        version = capture("plutil", ["-extract" "CFBundleShortVersionString" "raw" "-o" "-" plist.clone()])?
+        expect(version.code == 0 and version.output.trim == "4.5.6")
+        build = capture("plutil", ["-extract" "CFBundleVersion" "raw" "-o" "-" plist])?
+        expect(build.code == 0 and build.output.trim == "7")
+    }
+    remove_tree(root)?
+}

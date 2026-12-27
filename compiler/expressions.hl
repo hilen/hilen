@@ -20,7 +20,13 @@ precedence(kind: LexKind) -> I64 = kind {
 }
 
 SyntaxParser {
-    expression -> Result<I64> = binary(1)
+    expression -> Result<I64> {
+        first = at
+        value = binary(1)?
+        nodes[value].first = first
+        nodes[value].last = at - 1
+        Ok(value)
+    }
 
     binary(minimum: I64) -> Result<I64> {
         start = at
@@ -94,11 +100,17 @@ SyntaxParser {
     }
 
     arguments(spaced: Bool) -> Result<I64> {
+        open = at - 1
         saved = enter(spaced)
         args: [I64] = []
         while peek != LexKind.RightParen {
             start = at
-            if not spaced and take(Let) {
+            if spaced and peek == LexKind.Ident and kind(at + 1) == LexKind.Colon {
+                key = name?
+                need(Colon)?
+                value = expression?
+                args.append(node(Init, key, [value]))
+            } else if not spaced and take(Let) {
                 id = name?
                 ty = -1
                 if take(Colon) {
@@ -125,16 +137,17 @@ SyntaxParser {
         }
         need(RightParen)?
         mode = saved
-        Ok(group(args))
+        index = group(args)
+        if not spaced {
+            nodes[index].paren = open
+            nodes[index].trailing = not saved.bare
+        }
+        Ok(index)
     }
 
     variant(owner: I64, id: I64) -> Result<I64> {
         args = -1
         if not newline and take(LeftParen) {
-            if peek == LexKind.RightParen {
-                at = at - 1
-                return Err("`{tokens[id].value}` holds no value here, so it has no `()`")
-            }
             args = arguments(true)?
         }
         Ok(node(CaseValue, id, [owner args]))
@@ -258,6 +271,8 @@ SyntaxParser {
         kind(index) == LexKind.Dot and word(index + 1, "type") and kind(index + 2) != LexKind.LeftParen
     }
 
+    spaced_brace_value -> Bool = mode.spaced and peek == LexKind.LeftParen and not tight(at) and kind(at + 1) == LexKind.LeftBrace
+
     named(id: I64) -> Result<I64> {
         if (word(id, "Array") or word(id, "Dictionary")) and peek == LexKind.Dot and kind(at + 2) == LexKind.LeftParen and (word(at + 1, "new") or word(at + 1, "empty")) {
             empty = word(at + 1, "empty")
@@ -281,7 +296,7 @@ SyntaxParser {
             empty_args = group([])
             return Ok(node(TypeOf, id + 2, [id empty_args]))
         }
-        if capital(id) and not newline and peek == LexKind.LeftParen {
+        if capital(id) and not newline and peek == LexKind.LeftParen and not spaced_brace_value {
             if not native_calls.contains(tokens[id].value) {
                 return variant(-1, id)
             }
@@ -291,14 +306,15 @@ SyntaxParser {
         } else {
             peek
         }
-        if not newline and after == LexKind.LeftParen {
+        if not newline and after == LexKind.LeftParen and not spaced_brace_value {
             written = types(true, false)?
             need(LeftParen)?
             begin = at
             args = arguments(false)?
             return Ok(node(Call, id, [written args begin]))
         }
-        if not mode.bare and capital(id) and after == LexKind.LeftBrace and (peek != LexKind.LeftBrace or not arms(at + 1)) {
+        if not mode.bare and capital(id) and after == LexKind.LeftBrace and
+            (peek != LexKind.LeftBrace or kind(at + 2) == LexKind.Colon or not arms(at + 1)) {
             written = types(false, false)?
             return literal(-1, id, written)
         }
@@ -329,9 +345,13 @@ SyntaxParser {
                 matching(value)
             }
             Fn lambda(start)
+            LeftBrace brace_closure(start)
             TextStart interpolated(start)
             LeftBracket list(start, false, false)
             LeftParen {
+                if mode.spaced and not tight(start) and peek == LexKind.LeftBrace {
+                    leaf(SpacedParen, start);
+                }
                 saved = enter(false)
                 value = expression?
                 need(RightParen)?
@@ -353,31 +373,7 @@ SyntaxParser {
         }
     }
 
-    match_start -> Bool {
-        first = at + 1
-        if not arms(first) {
-            return empty_matches and kind(first) == LexKind.RightBrace
-        }
-        if not capital(first) or kind(first + 1) != LexKind.LeftParen or not tight(first + 1) {
-            return true
-        }
-        // A constructor alone has no arm body.
-        depth = 1
-        next = first + 2
-        while depth > 0 and next < tokens.count {
-            if kind(next) == LexKind.LeftParen {
-                depth++
-            } else if kind(next) == LexKind.RightParen {
-                depth = depth - 1
-            }
-            next++
-        }
-        kind(next) != LexKind.RightBrace
-    }
-
-    trailing_closure -> Result<I64> {
-        open = at
-        at++
+    brace_closure(open: I64) -> Result<I64> {
         next = at + 1
         if kind(next) == LexKind.Colon {
             next = after_type(next + 1)
@@ -409,7 +405,8 @@ SyntaxParser {
 
     trailing_call(base: I64) -> Result<I64> {
         begin = at
-        closure = trailing_closure?
+        at++
+        closure = brace_closure(begin)?
         callee = nodes[base].clone()
         if callee.kind == SyntaxKind.Variable or callee.kind == SyntaxKind.Member {
             written = group([])
@@ -426,6 +423,7 @@ SyntaxParser {
         }
         args = callee.parts[slot]
         nodes[args].parts.append(closure)
+        nodes[args].trailing = false
         nodes[args].end = at
         nodes[base].end = at
         Ok(base)
@@ -441,14 +439,21 @@ SyntaxParser {
         base = atom?
         while true {
             index = at
-            if peek == LexKind.LeftBrace and not mode.bare and not newline and match_start and nodes[base].kind != SyntaxKind.Branch {
-                base = matching(base)?
-            } else if peek == LexKind.LeftBrace and not mode.bare and not newline {
+            if peek == LexKind.LeftBrace and not mode.bare and not newline {
                 tag = nodes[base].kind
-                if tag != SyntaxKind.Variable and tag != SyntaxKind.Member and tag != SyntaxKind.Call and tag != SyntaxKind.MethodCall {
+                can_call = tag == SyntaxKind.Variable or tag == SyntaxKind.Member or tag == SyntaxKind.Call or tag == SyntaxKind.MethodCall
+                first = at + 1
+                if tag != SyntaxKind.Branch and (arms(first) or empty_matches and kind(first) == LexKind.RightBrace) {
+                    base = if can_call {
+                        match_or_trailing_call(base)?
+                    } else {
+                        matching(base)?
+                    }
+                } else if can_call {
+                    base = trailing_call(base)?
+                } else {
                     break
                 }
-                base = trailing_call(base)?
             } else if peek == LexKind.LeftBracket and tight(at) {
                 mark(IndexBracket)
                 at++
@@ -470,7 +475,10 @@ SyntaxParser {
                 at++
                 base = node(Unary, index, [base])
             } else if take(Dot) {
-                id = name?
+                id = at
+                if not take(Is) {
+                    need(Ident)?
+                }
                 if nodes[base].kind == SyntaxKind.Variable and capital(id) {
                     before = nodes[base].token
                     if capital(before) {
@@ -493,7 +501,7 @@ SyntaxParser {
                         continue
                     }
                 }
-                if peek == LexKind.LeftParen or tight(at) and kind(after_angles(at)) == LexKind.LeftParen {
+                if not spaced_brace_value and (peek == LexKind.LeftParen or tight(at) and kind(after_angles(at)) == LexKind.LeftParen) {
                     written = types(true, false)?
                     need(LeftParen)?
                     args = arguments(false)?

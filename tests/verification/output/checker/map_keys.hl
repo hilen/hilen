@@ -97,7 +97,7 @@ Analysis {
         name = ""
         view = false
         if not put.is_empty {
-            if not proof.records.any(a.function == "h_put_Text_I64_map") {
+            if not proof.records.any({ a.function == "h_put_Text_I64_map" }) {
                 return Err("unverified dictionary update")
             }
             if state.kind(put[1])? == "text_map" {
@@ -117,7 +117,7 @@ Analysis {
             inputs = [put[1].clone()]
             calls = ["h_put_Text_I64_map"]
         } else if not keys.is_empty {
-            if not proof.records.any(a.function == "h_keys_Text_I64_map") {
+            if not proof.records.any({ a.function == "h_keys_Text_I64_map" }) {
                 return Err("unverified dictionary keys")
             }
             state.act(keys[2], "u", "text_map")?
@@ -126,7 +126,7 @@ Analysis {
             inputs = [keys[2].clone()]
             calls = ["h_keys_Text_I64_map"]
         } else if not sort.is_empty {
-            if not proof.readers.any(a.function == sort[3]) or not proof.readers.any(a.function == sort[4]) {
+            if not proof.readers.any({ a.function == sort[3] }) or not proof.readers.any({ a.function == sort[4] }) {
                 return Err("unverified text sort callbacks")
             }
             state.act(sort[2], "u", "words")?
@@ -156,7 +156,7 @@ Analysis {
             inputs = [number[1].clone()]
             calls = ["hilen_print_int64_line"]
         } else if not table.is_empty {
-            if not proof.printers.any(a.function == "h_print_Text_I64_map") {
+            if not proof.printers.any({ a.function == "h_print_Text_I64_map" }) {
                 return Err("unverified dictionary printer")
             }
             state.act(table[1], "u", "text_map")?
@@ -180,7 +180,7 @@ Analysis {
             inputs = [print_pair[1].clone() print_pair[2].clone()]
             calls = ["h_view" "hilen_print_parts"]
         } else {
-            if not proof.records.any(a.function == "h_drop_Text_I64_map") {
+            if not proof.records.any({ a.function == "h_drop_Text_I64_map" }) {
                 return Err("unsupported dictionary release")
             }
             state.act(drop[1], "d", "text_map")?
@@ -346,7 +346,7 @@ MapPair {
             }
             call = "{helper}((({pair}*)value->data)[i].{field});"
             line = "    for (int64_t i = 0; i < value->count; i++) {call}"
-            if source.lines.filter(a == line).count != 1 {
+            if source.lines.filter({ a == line }).count != 1 {
                 return Err("missing {field} release in {name}")
             }
             columns += read_file("{ROOT}/map-column.vf")?.replace("@field@", field)

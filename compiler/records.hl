@@ -7,6 +7,7 @@ RecordTemplate {
     methods: [SourceSite] = []
     fields: [Text] = []
     callbacks: [Text] = []
+    parameters_without_values: [I64] = []
 }
 
 Resolver {
@@ -20,6 +21,9 @@ Resolver {
         methods = Set<Text>()
         for i = 2..group.parts.count {
             id = group.parts[i]
+            if node_at(id).parts[5] < 0 {
+                return Err(error_at(id, "a template struct cannot declare a parent method"))
+            }
             name = name_at(id)
             if name.is_empty {
                 method = node_at(id)
@@ -69,6 +73,7 @@ Resolver {
         defaults = empty_types(parameters.count)
         keys: [Text] = []
         callbacks: [Text] = []
+        parameters_without_values: [I64] = []
         for slot = 0..parameters.count {
             param = parameters[slot]
             used = false
@@ -117,7 +122,7 @@ Resolver {
                 if implicit {
                     return Ok(false)
                 }
-                return Err(error_at(params.parts[slot], "the type name `{param}` stands in no field and no case of `{name}`, so no value could tell its type"))
+                parameters_without_values.append(slot)
             }
         }
         if not enumeration {
@@ -135,14 +140,14 @@ Resolver {
         symbol = scoped(name.clone())
         names.define(-2, symbol, records.count)
         site = site_at(index)
-        records.append(RecordTemplate { name: name site: site parameters: parameters implicit: implicit defaults: defaults fields: keys callbacks: callbacks })
+        records.append(RecordTemplate { name: name site: site parameters: parameters implicit: implicit defaults: defaults fields: keys callbacks: callbacks parameters_without_values: parameters_without_values })
         Ok(true)
     }
 
     record_type(index: I64, record: I64, arguments: [I64]) -> Result<I64> {
         head = records[record].clone()
         if arguments.count != head.parameters.count or arguments.contains(NO_INDEX) {
-            return Err(error_at(index, "cannot infer type arguments for `{head.name}`"))
+            return Err(error_at(index, "cannot infer type arguments for `{head.name}`. Write the type with its arguments in `< >`"))
         }
         for i = 0..program.types.count {
             if program.types[i].record == record and same_types(program.types[i].arguments, arguments) {
@@ -305,6 +310,11 @@ Resolver {
         }
         record_defaults(record, chosen)?
         if chosen.contains(NO_INDEX) and not head.callbacks.is_empty {
+            for slot in head.parameters_without_values {
+                if chosen[slot] < 0 {
+                    return record_type(index, record, chosen)
+                }
+            }
             for i = 2..node.parts.count {
                 if not head.callbacks.contains(name_at(node.parts[i])) {
                     continue
@@ -312,7 +322,7 @@ Resolver {
                 init = node_at(node.parts[i])
                 slot = chosen.index_of(NO_INDEX)!
                 parameter = head.parameters[slot]
-                return Err(error_at(init.parts[0], "nothing here says what `{parameter}` is, so the `a` of this function has no type. Give the function a place whose type is written, like `f: F64 -> F64 = 2 * a`"))
+                return Err(error_at(init.parts[0], "nothing here says what `{parameter}` is, so the `a` of this function has no type. Give the function a place whose type is written, like `f: F64 -> F64 = \{ 2 * a }`"))
             }
         }
         record_type(index, record, chosen)

@@ -45,8 +45,57 @@ async check_query(conn: db.Database, id: I64) -> Result {
     Ok
 }
 
-async verify -> Result {
-    pool = test_pool?
+async check_first(conn: db.Database) -> Result {
+    item = conn.first<Fruit>("SELECT id, name FROM first_rows ORDER BY id", [])?
+    if item == None or item!.name != "pear" {
+        return Err("first returned the wrong row")
+    }
+    empty = conn.first<Fruit>("SELECT id, name FROM first_rows WHERE id = $1", [db.bind(0)])?
+    if empty != None {
+        return Err("first returned a row for an empty result")
+    }
+    conn.first<Fruit>("SELECT name AS id, id AS name FROM first_rows ORDER BY id", []) {
+        Ok(_) { return Err("first accepted the wrong column types") }
+        Err(_) {}
+    }
+    found = conn.first_async<Fruit>("SELECT id, name FROM first_rows WHERE id = $1", [db.bind(2)]).await?
+    missing = conn.first_async<Fruit>("SELECT id, name FROM first_rows WHERE id = $1", [db.bind(0)]).await?
+    if found == None or found!.name != "plum" or missing != None {
+        return Err("first_async returned the wrong result")
+    }
+    Ok
+}
+
+check_folder(conn: db.Database, history: Text) -> Result {
+    schema = db.MigrationFile { name: "001_create_rows.up.sql" text: "CREATE TABLE first_rows(id BIGINT, name TEXT); INSERT INTO first_rows VALUES (1, 'pear'), (2, 'plum'), (3, NULL); SELECT 1; SELECT 1, 2;" }
+    down = db.MigrationFile { name: "001_create_rows.down.sql" text: "SELECT should_not_run;" }
+    broken = db.MigrationFile { name: "002_more_rows.sql" text: "CREATE TABLE migration_retry(id BIGINT); SELECT missing_column;" }
+    db.migrate_folder(conn, [down.clone() schema.clone() broken.clone()], history.clone()) {
+        Err(reason) {
+            if not reason.contains("missing_column") {
+                return Err(reason)
+            }
+        }
+        Ok { return Err("broken migration succeeded") }
+    }
+    check_first(conn).join?
+    broken.text = "CREATE TABLE migration_retry(id BIGINT);"
+    files = [down schema.clone() broken]
+    db.migrate_folder(conn, files.clone(), history.clone())?
+    db.migrate_folder(conn, files, history.clone())?
+    schema.text += "\n"
+    db.migrate_folder(conn, [schema], history) {
+        Err(reason) {
+            if not reason.contains("differs from the applied migration") {
+                return Err(reason)
+            }
+        }
+        Ok { return Err("changed migration was accepted") }
+    }
+    Ok
+}
+
+async verify(pool: db.Pool) -> Result {
     check_pool(pool)?
     release_failed(pool)?
     conn = pool.acquire?
@@ -98,8 +147,7 @@ async verify -> Result {
     if typed.count != 1 or typed[0].name != name {
         return Err("async mapping failed")
     }
+    check_folder(conn, "_hl_migrations")?
     print("database passed")
     Ok
 }
-
-async main { verify.await? }

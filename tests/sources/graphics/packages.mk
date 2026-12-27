@@ -1,4 +1,5 @@
 GRAPHICS_COMPILER ?= hl
+GRAPHICS_BUILD ?= "$(GRAPHICS_COMPILER)" build
 GRAPHICS_ROOT ?= ..
 GRAPHICS_REGISTRY ?= target/graphics-registry
 GRAPHICS_TEST = tests/sources/graphics
@@ -30,11 +31,11 @@ build-geometry:
 		cp "$(GRAPHICS_TEST)/$$app.hl" "$$dir/main.hl"; \
 		printf '%s\n' '[package]' "name = \"$$app\"" '[dependencies]' 'gm = "0.2.0"' > "$$dir/hilen.toml"; \
 		if test "$$app" = roundtrip; then echo 'relay = "1.0.0"' >> "$$dir/hilen.toml"; fi; \
-		"$(GRAPHICS_COMPILER)" "$$dir"; \
+		$(GRAPHICS_BUILD) "$$dir"; \
 	done; \
 	mv "$$HILEN_REGISTRY" "$$work/offline"; \
 	sed 's/print("geometry")/print("offline")/' "$(GRAPHICS_TEST)/geometry.hl" > "$$work/geometry/main.hl"; \
-	"$(GRAPHICS_COMPILER)" "$$work/geometry"; \
+	$(GRAPHICS_BUILD) "$$work/geometry"; \
 	echo "$$work" > target/geometry-apps
 
 test-geometry:
@@ -57,23 +58,23 @@ build-installed-graphics:
 	mv "$$work/prefix" "$$work/installed"; \
 	unset HILEN_GRAPHICS_RUNTIME LIBRARY_PATH LD_LIBRARY_PATH CPATH C_INCLUDE_PATH; \
 	export HOME="$$work/home" PATH="$$work/installed/bin:$$PATH"; \
-	$(MAKE) build-geometry build-graphics GRAPHICS_COMPILER=hl; \
+	$(MAKE) build-geometry build-graphics GRAPHICS_COMPILER=hl GRAPHICS_BUILD='hl build'; \
 	dir=$$(cat target/graphics-windows); \
 	export HILEN_REGISTRY="$$(dirname "$$dir")/registry" XDG_CACHE_HOME="$$(dirname "$$dir")/cache"; \
 	mv "$$HILEN_REGISTRY" "$$work/removed"; \
 	lib="$$work/installed/lib/hilen/graphics/libhilen_window.a"; \
 	grep -Fq "$$lib" "$$dir/link.map"; \
 	mv "$$lib" "$$work/window.a"; \
-	if hl "$$dir" 2>"$$work/error"; then exit 1; fi; \
+	if hl build "$$dir" 2>"$$work/error"; then exit 1; fi; \
 	grep -Fq "graphics runtime: $$lib" "$$work/error"; \
 	cp "$$work/window.a" "$$lib"; \
-	hl "$$dir"; \
+	hl build "$$dir"; \
 	image=$$(readlink "$$dir/target/windows"); \
-	hl "$$dir"; \
+	hl build "$$dir"; \
 	test "$$image" = "$$(readlink "$$dir/target/windows")"; \
 	echo 'int extra;' | cc -x c -c -o "$$work/extra.o" -; \
 	ar rcs "$$lib" "$$work/extra.o"; \
-	hl "$$dir"; \
+	hl build "$$dir"; \
 	test "$$image" != "$$(readlink "$$dir/target/windows")"; \
 	mv "$$work/window.a" "$$lib"; \
 	echo "$$work/installed" > target/graphics-prefix

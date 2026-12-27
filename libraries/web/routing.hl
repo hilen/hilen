@@ -108,33 +108,57 @@ parse_target(raw: Text) -> Result<Target> {
     Ok(Target { path: path query: query })
 }
 
+matches_path(wanted: [Text], actual: [Text]) -> Bool {
+    if wanted.count != actual.count {
+        return false
+    }
+    for i = 0..wanted.count {
+        part = wanted[i].clone()
+        if part.starts_with(":") {
+            if part.size < 2 or actual[i].is_empty {
+                return false
+            }
+        } else if part != actual[i] {
+            return false
+        }
+    }
+    true
+}
+
+decode_path(wanted: [Text], actual: [Text]) -> Result<[Text]> {
+    parts = actual.clone()
+    for i = 0..wanted.count {
+        if wanted[i].starts_with(":") {
+            parts[i] = decode_part(actual[i], false)?
+        }
+    }
+    Ok(parts)
+}
+
+named_parts(wanted: [Text], actual: [Text]) -> [Text: Text] {
+    found: [Text: Text] = [:]
+    for i = 0..wanted.count {
+        part = wanted[i].clone()
+        if part.starts_with(":") {
+            name = part.part(1, part.size - 1).clone()
+            found[name] = actual[i].clone()
+        }
+    }
+    found
+}
+
 Request {
     cancel { socket.cancel() }
 
     params(pattern: Text) -> [Text: Text]? {
         wanted = pattern.split("/")
         actual = path.split("/")
-        if wanted.count != actual.count {
+        if not matches_path(wanted, actual) {
             return None
         }
-        found: [Text: Text] = [:]
-        for i = 0..wanted.count {
-            part = wanted[i].clone()
-            if part.starts_with(":") {
-                if part.size < 2 or actual[i].is_empty {
-                    return None
-                }
-                name = part.part(1, part.size - 1).clone()
-                decode_part(actual[i], false) {
-                    Ok(value) { found[name] = value }
-                    Err(_) { return None }
-                }
-            } else {
-                if part != actual[i] {
-                    return None
-                }
-            }
+        decoded = decode_path(wanted, actual) else {
+            return None
         }
-        Some(found)
+        Some(named_parts(wanted, decoded))
     }
 }

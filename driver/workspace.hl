@@ -130,6 +130,11 @@ detached_source(path: Text) -> Bool {
 }
 
 editor_files(uri: Text, docs: [Text: Text]) -> Result<Project> {
+    errors: [compiler.BuildError] = []
+    editor_files_report(uri, docs, errors)
+}
+
+editor_files_report(uri: Text, docs: [Text: Text], errors: [compiler.BuildError]) -> Result<Project> {
     path = editor_path(uri)?
     if uri.starts_with("hilen:") or detached_source(path) {
         text = if docs.contains(uri) {
@@ -137,7 +142,7 @@ editor_files(uri: Text, docs: [Text: Text]) -> Result<Project> {
         } else {
             editor_public(uri)?
         }
-        unit = source_unit(uri.clone(), text.clone())?
+        unit = source_unit_report(uri.clone(), text.clone(), errors)?
         if uri.starts_with("hilen:std/") {
             root = unit.tree.nodes.count - 1
             keep: [I64] = []
@@ -152,7 +157,7 @@ editor_files(uri: Text, docs: [Text: Text]) -> Result<Project> {
         }
         return Ok(Project { folder: "" name: "" files: [unit] sources: [uri.clone(): text] })
     }
-    project = project_files(path.clone(), editor_buffers(docs)?)?
+    project = read_project_report(path.clone(), editor_buffers(docs)?, "", "", "", "", false, false, errors)?
     for i = 0..project.files.count {
         if project.files[i].path != path {
             continue
@@ -169,8 +174,13 @@ editor_files(uri: Text, docs: [Text: Text]) -> Result<Project> {
 }
 
 editor_program(uri: Text, docs: [Text: Text]) -> Result<compiler.TypedProgram> {
-    project = editor_files(uri, docs)?
-    compiler.check_entry(project.files, "")
+    errors: [compiler.BuildError] = []
+    editor_program_report(uri, docs, errors)
+}
+
+editor_program_report(uri: Text, docs: [Text: Text], errors: [compiler.BuildError]) -> Result<compiler.TypedProgram> {
+    project = editor_files_report(uri, docs, errors)?
+    compiler.check_entry_report(project.files, "", errors)
 }
 
 publish(uri: Text, version: Text, diagnostics: Text) {
@@ -186,52 +196,48 @@ Editor {
         }
         folder = parent_folder(path)
         root = source_folder(folder.clone())
-        exports = join_path(root, "export.hl")
-        message = ""
-        target = uri.clone()
-        editor_program(uri.clone(), docs.clone()) {
+        errors: [compiler.BuildError] = []
+        editor_program_report(uri.clone(), docs.clone(), errors) {
             Ok(_) {}
             Err(why) {
-                message = why.clone()
-                parts = why.split(":")
-                if parts.count >= 3 and parts[0].starts_with("/") and parts[1].number.value_or(0) > 0 {
-                    target = editor_uri(parts[0])
-                } else if why.starts_with("{path}: {exports}: ") and file_exists(exports) {
-                    target = editor_uri(exports)
-                    message = parts.slice(2, parts.count - 1).join(":").trim
-                    code = if docs.contains(target) {
-                        docs[target].clone()
-                    } else {
-                        read_file(exports)?
-                    }
-                    for token in compiler.export_tokens(code) {
-                        if token.kind == compiler.LexKind.Ident and why.ends_with("`{token.value}`") {
-                            message = "{exports}:{token.start.line}:{token.start.column}: {message}"
+                if errors.is_empty {
+                    issue = compiler.BuildError { message: why }
+                    manifest = join_path(root, "hilen.toml")
+                    if file_exists(manifest) {
+                        lines = read_file(manifest)?.lines
+                        for i = 0..lines.count {
+                            pair = lines[i].split("=")
+                            if pair.count < 3 {
+                                continue
+                            }
+                            value = pair[2].trim
+                            if not value.contains("\"") {
+                                continue
+                            }
+                            dep = value.split("\"")[1]
+                            if dep.is_empty or not issue.message.contains(dep) {
+                                continue
+                            }
+                            issue.file = manifest.clone()
+                            issue.line = i + 1
+                            issue.column = 1
                             break
                         }
                     }
-                } else if file_exists(join_path(root, "hilen.toml")) {
-                    manifest = join_path(root, "hilen.toml")
-                    lines = read_file(manifest)?.lines
-                    for i = 0..lines.count {
-                        pair = lines[i].split("=")
-                        if pair.count < 3 {
-                            continue
-                        }
-                        value = pair[2].trim
-                        if not value.contains("\"") {
-                            continue
-                        }
-                        dep = value.split("\"")[1]
-                        if dep.is_empty or not why.contains(dep) {
-                            continue
-                        }
-                        target = editor_uri(manifest)
-                        message = "{manifest}:{i + 1}:1: {why}"
-                        break
-                    }
+                    errors.append(issue)
                 }
             }
+        }
+        by_uri: [Text: [compiler.BuildError]] = [:]
+        for issue in errors {
+            target = editor_uri(issue.file)
+            if issue.file.is_empty or not docs.contains(target) and not file_exists(issue.file) {
+                target = uri.clone()
+            }
+            if not by_uri.contains(target) {
+                by_uri[target.clone()] = []
+            }
+            by_uri[target].append(issue)
         }
         addresses = [uri.clone()]
         for key in docs.keys.sorted {
@@ -239,17 +245,22 @@ Editor {
                 addresses.append(key.clone())
             }
         }
-        if not addresses.contains(target) {
-            addresses.append(target.clone())
+        for target in by_uri.keys.sorted {
+            if not addresses.contains(target) {
+                addresses.append(target.clone())
+            }
         }
-        if previous.contains(root) and not addresses.contains(previous[root]) {
-            addresses.append(previous[root].clone())
+        if previous.contains(root) {
+            for target in previous[root] {
+                if not addresses.contains(target) {
+                    addresses.append(target.clone())
+                }
+            }
         }
-        if not message.is_empty {
-            previous[root.clone()] = target.clone()
-        }
-        else {
+        if by_uri.is_empty {
             previous.remove(root)
+        } else {
+            previous[root.clone()] = by_uri.keys.sorted
         }
         changed: [Text] = []
         for key in docs.keys {
@@ -272,13 +283,13 @@ Editor {
                 "null"
             }
             diagnostics = "[]"
-            if key == target and not message.is_empty {
+            if by_uri.contains(key) {
                 code = if docs.contains(key) {
                     docs[key].clone()
                 } else {
                     read_file(editor_path(key)?)?
                 }
-                diagnostics = editor_problem(code, utf8, message.clone())
+                diagnostics = editor_problems(code, utf8, by_uri[key])
             }
             publish(key.clone(), current, diagnostics)
         }

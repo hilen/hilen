@@ -11,9 +11,9 @@ test verbatim_collections {
         print(xs.sum)
         print(xs.windows(2))
         print(xs.chunks(2))
-        print(xs.position(a == 2))
-        print(xs.last_position(a == 3))
-        print(xs.count_where(a > 2))
+        print(xs.position { a == 2 })
+        print(xs.last_position { a == 3 })
+        print(xs.count_where { a > 2 })
         names = ["a": "ab" + "c"]
         print(names.values)
         print(names.remove("a"))
@@ -42,8 +42,8 @@ test verbatim_options {
         y: I64? = None
         print(x.is_some)
         print(y.is_none)
-        print(x.filter(a > 3))
-        print(x.map(a + 4))
+        print(x.filter { a > 3 })
+        print(x.map { a + 4 })
         r: Result<I64> = Err("bad")
         print(r.is_err)
         print(r.err)
@@ -110,12 +110,12 @@ test verbatim_owned_edits {
     freed(`main {
         xs = ["a" + "b" "c" "d" "e"]
         xs.reserve(12)
-        xs.retain(a != "d")
+        xs.retain { a != "d" }
         xs.rotate_right(1)
         print(xs)
         print(xs.splice(1, 2, ["x" "y"]))
         print(xs.drain_range(-1, 2))
-        print(xs.drain_filter(a == "y"))
+        print(xs.drain_filter { a == "y" })
         xs.resize(4, "z")
         xs.shrink_to_fit()
         print(xs.capacity)
@@ -155,17 +155,17 @@ test verbatim_iterators {
         print(xs.map_while(until_three))
         print(xs.find_map(until_three))
         print(xs.filter_map(until_three))
-        print(xs.take_while(a < 3))
-        print(xs.skip_while(a < 3))
+        print(xs.take_while { a < 3 })
+        print(xs.skip_while { a < 3 })
         print(xs.step_by(2))
-        print(xs.partition(a > 2))
+        print(xs.partition { a > 2 })
         print(xs.split_at(2))
         print(xs.chunks(3).flatten)
         print(xs.binary_search(4))
         print(xs.is_sorted)
         print(xs.min)
         print(xs.max)
-        print(["aa" "b" "cc"].sorted_by_key(a.size))
+        print(["aa" "b" "cc"].sorted_by_key { a.size })
     }
     `, `1
     2
@@ -205,9 +205,9 @@ test verbatim_wrappers {
         print(x.get_or_insert_with(fallback))
         print(x)
         y: Result<I64> = Ok(4)
-        print(y.map(a + 1)?)
+        print(y.map { a + 1 }?)
         z: Result<I64> = Err("bad")
-        print(z.map_err(a.size).err)
+        print(z.map_err { a.size }.err)
         nested: Option<Option<I64>> = Some(Some(5))
         print(nested.flatten)
         r: Result<Option<I64>> = Ok(None)
@@ -295,7 +295,7 @@ test verbatim_invalid_operations {
     rejects_with(`main {
         values = [1 2]
         view = values.slice(0, 1)
-        values.retain(a > 0)
+        values.retain { a > 0 }
         print(view)
     }`, "borrow")
 }
@@ -309,10 +309,10 @@ test verbatim_cursors {
         print(cursor.next_back)
         print(cursor.nth(1))
         print(cursor.next)
-        xs.iter_mut(a * 2)
-        print(xs.update_first(a + 1))
-        print(xs.update_last(a + 1))
-        print(xs.update_at(9, a))
+        xs.iter_mut { a * 2 }
+        print(xs.update_first { a + 1 })
+        print(xs.update_last { a + 1 })
+        print(xs.update_at(9) { a })
         for pair in xs.zip(["a" "b"]) {
             print("{pair.first}:{pair.second}")
         }
@@ -408,22 +408,22 @@ test verbatim_callbacks {
         words = ["aa" "c" "bb"]
         words.sort_by_key(key)
         print(words)
-        print(words.find_last(a.size == 2))
-        print(words.min_by_key(a.size))
-        print(words.max_by_key(a.size))
-        print(words.chunk_by(a.size == b.size))
-        print(words.flat_map(a.characters))
+        print(words.find_last { a.size == 2 })
+        print(words.min_by_key { a.size })
+        print(words.max_by_key { a.size })
+        print(words.chunk_by { a.size == b.size })
+        print(words.flat_map { a.characters })
         m = ["one": 1]
         print(m.get_or_insert_with("one", default_value))
         print(m.get_or_insert_with("two", default_value))
-        print(m.update_at("two", a + 1))
-        m.retain(b > 1)
+        print(m.update_at("two") { a + 1 })
+        m.retain { b > 1 }
         print(m.values)
         x: I64? = Some(3)
-        print(x.is_some_and(a > 0))
+        print(x.is_some_and { a > 0 })
         print(x.value_or_else(default_value))
         y: Result<I64> = Err("bad")
-        print(y.value_or_else(a.size))
+        print(y.value_or_else { a.size })
     }
     `, `aa
     c
@@ -542,13 +542,13 @@ test verbatim_nested_outcomes {
     }
     double(x: I64) -> Result<I64> = Ok(2 * x)
     main {
-        a: I64? = Some(3)
-        b: I64? = None
-        print(a.and_then(positive))
-        print(b.map_or(0, a + 1))
+        present: I64? = Some(3)
+        missing: I64? = None
+        print(present.and_then(positive))
+        print(missing.map_or(0) { a + 1 })
         other: I64? = Some(5)
-        print(a.zip(other)!.second)
-        print(a.ok_or("no")?)
+        print(present.zip(other)!.second)
+        print(present.ok_or("no")?)
         ready: Result<I64> = Ok(4)
         print(ready.and_then(double)?)
         nested: Result<Result<I64>> = Ok(Err("inner"))

@@ -1,5 +1,8 @@
 AppleBundle {
     bundle_id: Text = ""
+    team_id: Text = ""
+    ios_version: Text = ""
+    build_number: Text = ""
     url_schemes: [Text] = []
     universal_links: [Text] = []
     macos_icon: Text = ""
@@ -9,13 +12,16 @@ AppleBundle {
 }
 
 apple_bundle_id(value: Text) -> Bool {
-    not value.is_empty and value.split(".").all(not a.is_empty and a.bytes.all(
-            (a >= 'a' and a <= 'z') or (a >= 'A' and a <= 'Z') or (a >= '0' and a <= '9') or a == '-'))
+    not value.is_empty and value.split(".").all { part in
+        not part.is_empty and part.bytes.all {
+            (a >= 'a' and a <= 'z') or (a >= 'A' and a <= 'Z') or (a >= '0' and a <= '9') or a == '-'
+        }
+    }
 }
 
 apple_url_scheme(value: Text) -> Bool {
     not value.is_empty and (('a' <= value.byte(0) and value.byte(0) <= 'z') or ('A' <= value.byte(0) and value.byte(0) <= 'Z')) and
-        value.bytes.all((a >= 'a' and a <= 'z') or (a >= 'A' and a <= 'Z') or (a >= '0' and a <= '9') or a == '+' or a == '-' or a == '.')
+        value.bytes.all { (a >= 'a' and a <= 'z') or (a >= 'A' and a <= 'Z') or (a >= '0' and a <= '9') or a == '+' or a == '-' or a == '.' }
 }
 
 apple_domain(value: Text) -> Bool {
@@ -74,7 +80,10 @@ apple_config(reader: TomlReader, index: I64) -> Result<AppleBundle> {
                 apple.macos_icon = value.scalar.clone()
             } else if key == "macos-minimum-version" {
                 parts = value.scalar.split(".")
-                if parts.count > 3 or not parts.all(not a.is_empty and a.bytes.all(a >= '0' and a <= '9')) {
+                valid = parts.count <= 3 and parts.all { part in
+                    not part.is_empty and part.bytes.all { a >= '0' and a <= '9' }
+                }
+                if not valid {
                     return Err(reader.problem(value.start, "expected a minimum macOS version like 15.0"))
                 }
                 apple.macos_minimum = value.scalar.clone()
@@ -89,11 +98,64 @@ apple_config(reader: TomlReader, index: I64) -> Result<AppleBundle> {
     Ok(apple)
 }
 
+apple_number(value: Text) -> Bool = not value.is_empty and value.bytes.all { a >= '0' and a <= '9' }
+
+apple_release_number(value: Text) -> Bool = value.split(".").all { apple_number(a.clone()) }
+
+apply_workspace_identity(reader: TomlReader, index: I64, apple: AppleBundle) -> Result {
+    table = reader.nodes[index]
+    if table.kind != "table" and table.kind != "inline" {
+        return Err(reader.problem(table.start, "expected an app-store table"))
+    }
+    for key in ["bundle-id" "team" "version" "build"] {
+        if not table.children.contains(key) {
+            continue
+        }
+        value = reader.nodes[table.children[key]]
+        if value.kind != "text" or value.scalar.trim.is_empty {
+            return Err(reader.problem(value.start, "app-store.{key} must be a nonempty string"))
+        }
+        if key == "bundle-id" {
+            if not apple_bundle_id(value.scalar.clone()) {
+                return Err(reader.problem(value.start, "invalid app-store.bundle-id"))
+            }
+            if not apple.bundle_id.is_empty and apple.bundle_id != value.scalar {
+                return Err(reader.problem(value.start, "app-store.bundle-id and apple.bundle-id must match"))
+            }
+            apple.bundle_id = value.scalar.clone()
+        } else if key == "team" {
+            apple.team_id = value.scalar.clone()
+        } else {
+            if not apple_release_number(value.scalar.clone()) {
+                return Err(reader.problem(value.start, "app-store.{key} must contain numbers separated by dots"))
+            }
+            if key == "version" {
+                apple.ios_version = value.scalar.clone()
+            } else {
+                apple.build_number = value.scalar.clone()
+            }
+        }
+    }
+    Ok
+}
+
+AppleBundle {
+    version_for(target: Text) -> Text {
+        if target == "os:ios" or target == "os:ios-simulator" {
+            return ios_version.clone()
+        }
+        if target == "os:macos" {
+            return macos_version.clone()
+        }
+        ""
+    }
+}
+
 plist_escape(value: Text) -> Text = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 plist_string(value: Text) -> Text = "<string>{plist_escape(value)}</string>"
 
-plist_array(values: [Text]) -> Text = "<array>{values.map(plist_string(a.clone())).join("")}</array>"
+plist_array(values: [Text]) -> Text = "<array>{values.map { plist_string(a.clone()) }.join("")}</array>"
 
 plist_key(key: Text, value: Text) -> Text = "<key>{key}</key>{value}\n"
 
@@ -125,7 +187,7 @@ plist_contains(file: Text, key: Text) -> Result<Bool> {
     Ok(result.code == 0)
 }
 
-apple_links(apple: AppleBundle) -> Text = plist_array(apple.universal_links.map("applinks:{a}"))
+apple_links(apple: AppleBundle) -> Text = plist_array(apple.universal_links.map { "applinks:{a}" })
 
 apple_entitlements(apple: AppleBundle, push_environment: Text) -> Text {
     fields = ""
@@ -172,8 +234,13 @@ macos_bundle(root: Text, name: Text, program: Text, apple: AppleBundle, folder: 
     } else {
         package_version
     }
+    build = if apple.build_number.is_empty {
+        version.clone()
+    } else {
+        apple.build_number.clone()
+    }
     entries = ["CFBundleName": title "CFBundleExecutable": name.clone() "CFBundleIdentifier": apple.bundle_id.clone()
-        "CFBundlePackageType": "APPL" "CFBundleShortVersionString": version.clone() "CFBundleVersion": version]
+        "CFBundlePackageType": "APPL" "CFBundleShortVersionString": version.clone() "CFBundleVersion": build]
     if not apple.macos_minimum.is_empty {
         entries["LSMinimumSystemVersion"] = apple.macos_minimum.clone()
     }

@@ -133,13 +133,39 @@ prepare_libraries(compiler: Text, root: Text) -> Result {
         }
         directory = join_path(root, "target/portable-test/{name}")
         copy_project(source, directory.clone())?
-        built = capture_with(compiler, [directory.clone()], root, ["XDG_CACHE_HOME": root.clone()])?
+        built = capture_with(compiler, ["build" directory.clone()], root, ["XDG_CACHE_HOME": root.clone()])?
         if built.code != 0 {
             return Err("{name}: {built.errors}")
         }
     }
     copy_project("tests/sources/debug_library/app", join_path(root, "target/portable-test/app"))?
     copy_project("tests/sources/portable", join_path(root, "tests/sources/portable"))
+}
+
+prepare_postgres_fixture(root: Text) -> Result {
+    database = "tests/sources/database"
+    source = "{database}/postgres"
+    folder = join_path(root, source.clone())
+    copy_project(source, folder.clone())?
+    for file in ["main.hl" "builder.hl"] {
+        copy_file(join_path(database, file.clone()), join_path(folder, file.clone()))?
+    }
+    make_symlink(resolve_path("libraries")?, join_path(root, "libraries"))
+}
+
+prepare_workspace_fixture(compiler: Text, root: Text, variables: [Text: Text]) -> Result {
+    workspace = "tests/sources/workspace"
+    for member in ["" "/app" "/worker" "/utility" "/local" "/packages/base" "/packages/extra"] {
+        source = workspace + member
+        copy_project(source.clone(), join_path(root, source))?
+    }
+    for package in ["base" "extra"] {
+        published = capture_with(compiler, ["publish" "{workspace}/packages/{package}"], root, variables)?
+        if published.code != 0 {
+            return Err(published.errors)
+        }
+    }
+    Ok
 }
 
 fixture_source(root: Text, file: Text) -> Result<Text> {
@@ -214,6 +240,12 @@ fixture_source(root: Text, file: Text) -> Result<Text> {
 
 check_generated(compiler: Text, root: Text, kind: Check) -> Result {
     prepare_libraries(compiler, root.clone())?
+    native = resolve_path("libraries/tls/native")?
+    variables = ["C_INCLUDE_PATH": native "XDG_CACHE_HOME": root.clone()]
+    workspace_variables = variables.clone()
+    workspace_variables["HILEN_REGISTRY"] = join_path(root, "registry")
+    prepare_postgres_fixture(root.clone())?
+    prepare_workspace_fixture(compiler, root.clone(), workspace_variables)?
     relay = join_path(root, "relay")
     copy_project("tests/sources/graphics/relay", relay.clone())?
     gm = resolve_path("../libs/gm")?
@@ -230,7 +262,7 @@ check_generated(compiler: Text, root: Text, kind: Check) -> Result {
                 files.append(join_path(relay, file_name(file)))
             } else if file.starts_with("tests/sources/debug_library/") or parent == "tests/sources/pipeline" or parent == "tests/sources/service" {
                 files.append(join_path(root, "target/portable-test/{file_name(parent)}/{file_name(file)}"))
-            } else if file.starts_with("tests/sources/portable/") {
+            } else if file.starts_with("tests/sources/portable/") or file.starts_with("tests/sources/database/postgres/") or file.starts_with("tests/sources/workspace/") {
                 files.append(join_path(root, file.clone()))
             } else if parent_folder(file) != "examples/libraries/gm" {
                 files.append(fixture_source(root, file)?)
@@ -240,13 +272,14 @@ check_generated(compiler: Text, root: Text, kind: Check) -> Result {
     if files.count < 8 {
         return Err("only {files.count} programs found")
     }
-    native = resolve_path("libraries/tls/native")?
     failures: [Text] = []
     for file in files.sorted {
-        output = capture_with(compiler, ["c" file.clone()], root, [
-                "C_INCLUDE_PATH": native.clone()
-                "XDG_CACHE_HOME": root.clone()
-        ])?
+        environment = if file.starts_with(join_path(root, "tests/sources/workspace/")) {
+            workspace_variables.clone()
+        } else {
+            variables.clone()
+        }
+        output = capture_with(compiler, ["c" file.clone()], root, environment)?
         if output.code != 0 {
             failures.append("{file}: {output.errors}")
             continue

@@ -99,8 +99,10 @@ JsonWriter {
                     Text {}
                     Number(_) {}
                     Enum(info) {
-                        if info.cases.any(not a.fields.is_empty) {
-                            refuse("json writes a key of an enum only when no case holds a value, and a case of {info.name} holds one")
+                        for case in info.cases {
+                            if not case.fields.is_empty {
+                                refuse("json writes a key of an enum only when no case holds a value, and a case of {info.name} holds one")
+                            }
                         }
                     }
                     _ refuse("json cannot write a key of the type {key}")

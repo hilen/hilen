@@ -470,8 +470,8 @@ test reflection_lists_the_methods_a_child_takes {
         dog = Dog { name: "Rex" legs: 4 breed: "lab" }
         Dog.type {
             Struct(info) {
-                print(info.fields.map(a.name))
-                print(info.methods.map(a.name))
+                print(info.fields.map { a.name })
+                print(info.methods.map { a.name })
                 info.method("walk") {
                     Some(walk) print(walk.call(dog))
                     None print("no walk")
@@ -510,9 +510,14 @@ test a_child_can_have_a_parent_of_a_library {
 
             Dog {
                 bark = "{name} barks"
+                wants_frames = true
             }
             `
-            `geo/export.hl`: `Animal
+            `geo/parent_methods.hl`: `Animal {
+                wants_frames -> Bool
+            }
+            `
+            `geo/export.hl`: `Animal { walk rename wants_frames }
             Dog
             `
             `app/hilen.toml`: `[package]
@@ -532,6 +537,8 @@ test a_child_can_have_a_parent_of_a_library {
                 dog = geo.Dog { name: "Rex" legs: 4 breed: "lab" }
                 print(dog.bark)
                 print(dog.walk)
+                print(dog.wants_frames)
+                print(cat.wants_frames)
             }
             `
             `lib/hilen.toml`: `[package]
@@ -551,19 +558,25 @@ test a_child_can_have_a_parent_of_a_library {
                 dog = geo.Dog { name: "Rex" legs: 4 breed: "lab" }
                 print(dog.bark)
                 print(dog.walk)
+                print(dog.wants_frames)
+                print(cat.wants_frames)
             }
             `
-        ], [[`run` `app`] [`geo`] [`run` `lib`]])!
+        ], [[`run` `app`] ["build" `geo`] [`run` `lib`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `Max walks
     Rex barks
     Rex walks
+    true
+    false
     `)
     expect(runs[1].code == 0)
     expect(runs[2].code == 0)
     expect(runs[2].output == `Max walks
     Rex barks
     Rex walks
+    true
+    false
     `)
 }
 
@@ -718,4 +731,219 @@ test each_type_keeps_its_methods_before_the_next_type {
     Rex plays
     Max walks
     `)
+}
+
+test parent_signatures_dispatch_on_the_child {
+    prints(`Style { amount: I64 }
+
+    View { page: I64 = 9 }
+
+    View {
+        setup
+        arrange
+        wants_frames -> Bool
+        apply_styles(styles: Style) -> Result
+        hash -> U64
+
+        rename I64 {
+            page = a
+        }
+    }
+
+    Shell: View { ready: Bool }
+    Spare: View { index: I64 }
+    Panel: Spare { active: Bool }
+    Window: Shell { visible: Bool }
+
+    Shell {
+        setup { page = 0 }
+        wants_frames = true
+
+        apply_styles(styles: Style) -> Result {
+            page = styles.amount
+            Ok
+        }
+    }
+
+    Panel {
+        wants_frames = true
+    }
+
+    Framed {
+        wants_frames -> Bool
+    }
+
+    frames<T: Framed>(value: T) = value.wants_frames
+
+    exercise -> Result {
+        shell = Shell {}
+        shell.setup()
+        print(shell.page)
+        shell.apply_styles(Style { amount: 4 })?
+        print(shell.page)
+        print(frames(shell))
+        Shell.type {
+            Struct(info) {
+                info.method("apply_styles") {
+                    Some(apply) apply.call(shell, Style { amount: 7 })?
+                    None {}
+                }
+                print(info.methods.map { a.name }.count)
+            }
+            _ {}
+        }
+        print(shell.page)
+        spare = Spare {}
+        spare.setup()
+        spare.arrange()
+        spare.apply_styles(Style { amount: 3 })?
+        print(spare.page)
+        print(frames(spare))
+        print(spare.hash)
+        print(Panel {}.wants_frames)
+        print(Window {}.wants_frames)
+        spare.rename(2)
+        print(spare.page)
+        Ok
+    }
+
+    main {
+        exercise()!
+    }
+    `, `0
+    4
+    true
+    6
+    7
+    9
+    false
+    0
+    true
+    true
+    2
+    `)
+}
+
+test parent_signatures_check_the_child_signature {
+    rejects_with(`View { page: I64 }
+    View {
+        arrange(page: I64)
+    }
+    Shell: View { ready: Bool }
+    Shell {
+        arrange(page: Text) {}
+    }
+    `, #`main.hl:7:5: `Shell.arrange` must have the same parameters and result as `View.arrange``#)
+
+    rejects_with(`View { page: I64 }
+    View {
+        wants_frames -> Bool
+    }
+    Shell: View { ready: Bool }
+    Shell {
+        wants_frames = 2
+    }
+    `, #`main.hl:7:5: `Shell.wants_frames` must have the same parameters and result as `View.wants_frames``#)
+}
+
+test parent_signatures_need_a_child_implementation_for_a_result_without_a_default {
+    rejects_with(`Direction { Left Right }
+    View { page: I64 }
+    View {
+        direction -> Direction
+    }
+    Shell: View { ready: Bool }
+    `, #`main.hl:6:1: `Shell` must fill in `direction` because `Direction` has no default`#)
+
+    prints(`Direction { Left Right }
+    View { page: I64 }
+    View {
+        direction -> Direction
+    }
+    Shell: View { ready: Bool }
+    Shell {
+        direction -> Direction = Left
+    }
+    main {
+        shell = Shell {}
+        print(shell.direction)
+    }
+    `, "Left\n")
+}
+
+test parent_signatures_do_nothing_and_give_defaults_on_a_plain_parent {
+    prints(`View { page: I64 = 9 }
+
+    View {
+        setup
+        wants_frames -> Bool
+        apply_styles -> Result
+    }
+
+    Shell: View { ready: Bool }
+    Shell {
+        setup { page = 0 }
+    }
+
+    prepare<T>(view: T) {
+        view.setup()
+        print(view.page)
+    }
+
+    main {
+        view = View {}
+        view.setup()
+        print(view.page)
+        prepare(view)
+        shell = Shell {}
+        prepare(shell)
+        print(view.wants_frames)
+        print(view.apply_styles().is_ok)
+    }
+    `, `9
+    9
+    0
+    false
+    true
+    `)
+}
+
+test parent_signatures_refuse_a_plain_parent_call_without_a_result_default {
+    rejects_with(`Direction { Left Right }
+    View { page: I64 }
+    View {
+        direction -> Direction
+    }
+    Shell: View { ready: Bool }
+    Shell {
+        direction -> Direction = Left
+    }
+    main {
+        view = View {}
+        print(view.direction)
+    }
+    `, #``View.direction` gives a `Direction` with no default, only a child can give that value`#)
+}
+
+test parent_signatures_refuse_calls_on_self_in_a_parent_method {
+    rejects_with(`View { page: I64 }
+    View {
+        setup
+
+        start {
+            setup()
+        }
+    }
+    Shell: View { ready: Bool }
+    `, #`main.hl:6:9: `View.setup` needs a child receiver, `View` does not know which child method to call`#)
+
+    rejects_with(`View { page: I64 }
+    View {
+        setup
+        start {
+            self.setup()
+        }
+    }
+    Shell: View { ready: Bool }
+    `, #``View.setup` needs a child receiver, `View` does not know which child method to call`#)
 }

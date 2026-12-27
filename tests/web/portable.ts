@@ -106,7 +106,7 @@ function graphics(mode: "window" | "gpu" | "views" | "media") {
     }
     const dependencies = keys.map((key) => `${key} = "${packages[key]}"`).join("\n");
     writeFileSync(join(folder, "hilen.toml"), `[package]\nname = "${name}"\n[dependencies]\n${dependencies}\n`);
-    compile("--target", "web", folder);
+    compile("build", "--target", "web", folder);
     if (name === "drawing" && process.platform === "darwin" && process.arch === "arm64") {
       compile("-L" + resolve("target/graphics-macos-arm64"), folder);
     }
@@ -116,7 +116,7 @@ function graphics(mode: "window" | "gpu" | "views" | "media") {
   if (mode === "window") {
     const source = join(root, "second/main.hl");
     writeFileSync(source, readFileSync(source, "utf8").replace('print("closed")', 'print("offline")'));
-    compile("--target", "web", join(root, "second"));
+    compile("build", "--target", "web", join(root, "second"));
   }
   for (const [name, keys] of Object.entries(apps)) {
     const cache = join(root, name, "target/.web/.c", name);

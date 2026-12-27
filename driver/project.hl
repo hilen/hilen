@@ -17,6 +17,7 @@ source_paths(directory: Text, root: Bool) -> Result<[Text]> {
 }
 
 Project {
+    read_only: Bool = false
     apple: AppleBundle = AppleBundle {}
     orientation: Text = ""
     display_name: Text = ""
@@ -44,7 +45,20 @@ Project {
     input: Text = ""
 }
 
+export_problem(path: Text, file: Text, token: compiler.Lexeme, message: Text, located: Bool, errors: [compiler.BuildError]) -> Text {
+    errors.append(compiler.BuildError { file: file line: token.start.line column: token.start.column message: message.clone() })
+    if located {
+        return "{path}:{token.start.line}:{token.start.column}: {message}"
+    }
+    "{path}: {message}"
+}
+
 export_names(path: Text, package: Text, code: Text, declared: Set<Text>) -> Result<[Text]> {
+    errors: [compiler.BuildError] = []
+    export_names_report(path.clone(), package, code, declared, errors, path)
+}
+
+export_names_report(path: Text, package: Text, code: Text, declared: Set<Text>, errors: [compiler.BuildError], file: Text) -> Result<[Text]> {
     names: [Text] = []
     owner = ""
     previous = ""
@@ -52,19 +66,18 @@ export_names(path: Text, package: Text, code: Text, declared: Set<Text>) -> Resu
         if token.kind == compiler.LexKind.Comment {
             continue
         }
-        place = "{path}:{token.start.line}:{token.start.column}"
         if token.kind == compiler.LexKind.End {
             if not owner.is_empty {
-                return Err("{path}: the list of `{owner}` has no `}`")
+                return Err(export_problem(path, file, token, "the list of `{owner}` has no `}`", false, errors))
             }
             break
         }
         if token.kind == compiler.LexKind.Problem {
-            return Err("{place}: {token.value}")
+            return Err(export_problem(path, file, token, token.value.clone(), true, errors))
         }
         if token.kind == compiler.LexKind.LeftBrace and not previous.is_empty and owner.is_empty {
             if not declared.contains("{previous}.") {
-                return Err("{place}: {previous} is not a type")
+                return Err(export_problem(path, file, token, "{previous} is not a type", true, errors))
             }
             owner = previous.clone()
             names.append("{owner}.")
@@ -78,9 +91,9 @@ export_names(path: Text, package: Text, code: Text, declared: Set<Text>) -> Resu
         if token.kind != compiler.LexKind.Ident {
             bad = code.part(token.start.offset, token.end - 1)
             if not owner.is_empty {
-                return Err("{path}: `{bad}` is no method of `{owner}`")
+                return Err(export_problem(path, file, token, "`{bad}` is no method of `{owner}`", false, errors))
             }
-            return Err("{path}: `{bad}` is no name of a struct, a function or a constant")
+            return Err(export_problem(path, file, token, "`{bad}` is no name of a struct, a function or a constant", false, errors))
         }
         name = if owner.is_empty {
             token.value.clone()
@@ -88,13 +101,13 @@ export_names(path: Text, package: Text, code: Text, declared: Set<Text>) -> Resu
             "{owner}.{token.value}"
         }
         if names.contains(name) {
-            return Err("{path}: `{name}` stands twice in export.hl")
+            return Err(export_problem(path, file, token, "`{name}` stands twice in export.hl", false, errors))
         }
         if not declared.contains(name) {
             if not owner.is_empty {
-                return Err("{path}: `{owner}` has no method `{token.value}`")
+                return Err(export_problem(path, file, token, "`{owner}` has no method `{token.value}`", false, errors))
             }
-            return Err("{path}: the library `{package}` has no struct, function or constant `{name}`")
+            return Err(export_problem(path, file, token, "the library `{package}` has no struct, function or constant `{name}`", false, errors))
         }
         previous = name.clone()
         names.append(name)
@@ -103,27 +116,39 @@ export_names(path: Text, package: Text, code: Text, declared: Set<Text>) -> Resu
 }
 
 source_unit(path: Text, code: Text) -> Result<compiler.SourceUnit> {
-    configured_unit(path, code, ["test:false" "os:{platform}"])
+    errors: [compiler.BuildError] = []
+    source_unit_report(path, code, errors)
 }
 
-configured_unit(path: Text, code: Text, active: [Text]) -> Result<compiler.SourceUnit> {
-    compiler.parse_configured(code, false, active) {
+source_unit_report(path: Text, code: Text, errors: [compiler.BuildError]) -> Result<compiler.SourceUnit> {
+    configured_unit(path, code, ["test:false" "os:{platform}"], errors)
+}
+
+configured_unit(path: Text, code: Text, active: [Text], errors: [compiler.BuildError]) -> Result<compiler.SourceUnit> {
+    compiler.parse_file(path.clone(), code, false, active) {
         Ok(tree) {
             modules: [Text] = []
             for i in tree.modules {
                 module = tree.tokens[i].value.clone()
                 known = ["text" "terminal" "process" "file" "system" "thread" "event" "random" "net" "json" "toml" "serialization" "cli" "time" "math"]
                 if not known.contains(module) {
-                    return Err("{path}:{tree.tokens[i].start.line}: unknown standard library {module}")
+                    issue = compiler.BuildError { file: path line: tree.tokens[i].start.line column: tree.tokens[i].start.column message: "unknown standard library {module}" }
+                    errors.append(issue.clone())
+                    return Err(issue.display)
                 }
                 if modules.contains(module) {
-                    return Err("{path}: duplicate import std.{module}")
+                    issue = compiler.BuildError { file: path line: tree.tokens[i].start.line column: tree.tokens[i].start.column message: "duplicate import std.{module}" }
+                    errors.append(issue.clone())
+                    return Err(issue.display)
                 }
                 modules.append(module)
             }
             Ok(compiler.SourceUnit { path: path tree: tree explicit_std: not modules.is_empty modules: modules })
         }
-        Err(why) Err("{path}:{why}")
+        Err(issue) {
+            errors.append(issue.clone())
+            Err(issue.display)
+        }
     }
 }
 
@@ -166,7 +191,7 @@ library_names(unit: compiler.SourceUnit, declared: Set<Text>) {
 }
 
 Project {
-    dependencies(directory: Text, data: Manifest, first: I64) -> Result {
+    dependencies(directory: Text, data: Manifest, first: I64, errors: [compiler.BuildError]) -> Result {
         if data.apple.push_notifications {
             apple.push_notifications = true
         }
@@ -203,12 +228,19 @@ Project {
                 continue
             }
             visiting[key.clone()] = true
-            dependency = read_manifest(library, "")?
+            dependency = project_manifest(library, errors)?
             dependency.require_platform(library.clone(), conditions)?
             first_native = dependency.profiles.debug.flags.count
             dependency.identity = identity.clone()
             dependency_conditions = dependency.select_features([conditions[0].clone() conditions[1].clone() "test:false"], "")?
-            resolve_versions(library, dependency)?
+            lock_root = if dependency.workspace_root.is_empty {
+                data.workspace_root.clone()
+            } else {
+                dependency.workspace_root.clone()
+            }
+            resolve_versions(library, dependency, lock_root.clone(), read_only)?
+            explicit_std = not dependency.version.is_empty or not dependency.workspace_root.is_empty and not dependency.versions.keys.is_empty
+            dependency.workspace_root = lock_root
             for i = first_native..dependency.profiles.debug.flags.count {
                 flag = dependency.profiles.debug.flags[i]
                 if not profiles.debug.flags.contains(flag) {
@@ -223,19 +255,19 @@ Project {
             }
             sources[join_path(library, "hilen.toml")] = dependency.source.clone()
             begin = files.count
-            add_sources(library, dependency.name.clone(), dependency.targets, "", dependency_conditions)?
-            if not dependency.version.is_empty {
+            add_sources(library, dependency.name.clone(), dependency.targets, "", dependency_conditions, errors)?
+            if explicit_std {
                 for i = begin..files.count { files[i].explicit_std = true }
             }
-            dependencies(library, dependency, begin)?
+            dependencies(library, dependency, begin, errors)?
             visiting[key.clone()] = false
         }
         Ok
     }
 
-    add_file(path: Text, code: Text) -> Result {
+    add_file(path: Text, code: Text, errors: [compiler.BuildError]) -> Result {
         sources[path.clone()] = code.clone()
-        unit = configured_unit(path, code, conditions.clone())?
+        unit = configured_unit(path, code, conditions.clone(), errors)?
         unit.bindings = read_native_headers(unit.tree, profiles.debug.flags)?
         files.append(unit)
         Ok
@@ -272,7 +304,7 @@ Project {
         read_native_headers(tree, flags)
     }
 
-    add_sources(directory: Text, package: Text, targets: [Text: Text], selected: Text, active: [Text]) -> Result {
+    add_sources(directory: Text, package: Text, targets: [Text: Text], selected: Text, active: [Text], errors: [compiler.BuildError]) -> Result {
         first = files.count
         declared = Set<Text>()
         export_path = join_path(directory, "export.hl")
@@ -314,14 +346,17 @@ Project {
                 continue
             }
             sources[path.clone()] = code.clone()
-            unit = configured_unit(path.clone(), code, active.clone())?
+            unit = configured_unit(path.clone(), code, active.clone(), errors)?
             if path == entry and not editor_has_main(unit.tree) {
                 return Err("{path}: target {selected} needs a main function")
             }
             unit.bindings = package_bindings(directory, unit.tree)?
             unit.package = package.clone()
-            library_names(unit, declared)
             files.append(unit)
+        }
+        compiler.classify_parent_methods(files, first)
+        for i = first..files.count {
+            library_names(files[i], declared)
         }
         if files.count == first and not (script and package.is_empty) {
             return Err("{directory}: no Hilen sources")
@@ -350,7 +385,7 @@ Project {
                 read_file(export_path)?
             }
             sources[export_path.clone()] = code.clone()
-            listed = export_names("{input}: {export_path}", label, code, declared)?
+            listed = export_names_report("{input}: {export_path}", label, code, declared, errors, export_path.clone())?
             if package.is_empty {
                 exports = listed.clone()
             }
@@ -427,6 +462,15 @@ project_with_sources(input: Text, buffers: [Text: Text], identity: Text, sources
 }
 
 read_project(input: Text, buffers: [Text: Text], identity: Text, sources: Text, binary: Text, features: Text, testing: Bool, source_only: Bool) -> Result<Project> {
+    errors: [compiler.BuildError] = []
+    read_project_report(input, buffers, identity, sources, binary, features, testing, source_only, errors)
+}
+
+read_project_report(input: Text, buffers: [Text: Text], identity: Text, sources: Text, binary: Text, features: Text, testing: Bool, source_only: Bool, errors: [compiler.BuildError]) -> Result<Project> {
+    read_project_configured(input, buffers, identity, sources, binary, features, testing, source_only, errors, false)
+}
+
+read_project_configured(input: Text, buffers: [Text: Text], identity: Text, sources: Text, binary: Text, features: Text, testing: Bool, source_only: Bool, errors: [compiler.BuildError], read_only: Bool) -> Result<Project> {
     directory = folder_exists(input)
     if not directory and not buffers.contains(input) and not file_exists(input) {
         return Err("{input}: file not found")
@@ -456,7 +500,7 @@ read_project(input: Text, buffers: [Text: Text], identity: Text, sources: Text, 
     if not binary.is_empty and (script or not file_exists(manifest_path)) {
         return Err("{input}: --bin needs a project")
     }
-    project = Project { input: input.clone() folder: folder.clone() name: "" files: [] script: script buffers: buffers identity: identity }
+    project = Project { input: input.clone() folder: folder.clone() name: "" files: [] script: script buffers: buffers identity: identity read_only: read_only }
     manifest_exists = file_exists(manifest_path)
     // Cached builds include the architecture even when no declaration tests it.
     project.conditions = if source_only and not manifest_exists and project.identity.is_empty and not code.contains("arch") {
@@ -466,7 +510,7 @@ read_project(input: Text, buffers: [Text: Text], identity: Text, sources: Text, 
     }
     if manifest_exists {
         project.has_manifest = true
-        manifest = read_manifest(folder, "")?
+        manifest = project_manifest(folder, errors)?
         manifest.require_platform(folder.clone(), project.conditions)?
         selected = if script {
             ""
@@ -475,11 +519,20 @@ read_project(input: Text, buffers: [Text: Text], identity: Text, sources: Text, 
         }
         manifest.identity = project.identity.clone()
         project.conditions = manifest.select_features(project.conditions, features)?
-        resolve_versions(folder, manifest)?
+        workspace_root = manifest.workspace_root.clone()
+        resolve_versions(folder, manifest, workspace_root.clone(), read_only)?
         project.build_version = manifest.version.clone()
         project.display_name = manifest.display_name.clone()
         project.apple = manifest.apple.clone()
         project.orientation = manifest.orientation.clone()
+        if not workspace_root.is_empty {
+            root_path = join_path(workspace_root, "hilen.toml")
+            project.sources[root_path.clone()] = read_file(root_path)?
+            version = project.apple.version_for(project.conditions[0])
+            if not version.is_empty {
+                project.build_version = version
+            }
+        }
         project.profiles = manifest.profiles.clone()
         project.name = if selected.is_empty {
             manifest.name.clone()
@@ -491,16 +544,16 @@ read_project(input: Text, buffers: [Text: Text], identity: Text, sources: Text, 
                 folder
             } else {
                 sources
-            }, "", manifest.targets, selected, project.conditions)?
+            }, "", manifest.targets, selected, project.conditions, errors)?
         if script {
-            project.add_file(input.clone(), code.clone())?
+            project.add_file(input.clone(), code.clone(), errors)?
         }
         if not manifest.version.is_empty or not manifest.versions.keys.is_empty {
             for i = 0..project.files.count { project.files[i].explicit_std = true }
         }
         project.loaded[manifest.name.clone()] = resolve_path(folder)?
         project.visiting[manifest.name.clone()] = true
-        project.dependencies(folder, manifest, 0)?
+        project.dependencies(folder, manifest, 0, errors)?
     } else {
         if directory {
             return Err("{input}: missing hilen.toml")
@@ -518,7 +571,7 @@ read_project(input: Text, buffers: [Text: Text], identity: Text, sources: Text, 
         }
         empty_manifest = Manifest { name: "" source: "" paths: [:] profiles: Profiles {} }
         project.conditions = empty_manifest.select_features(project.conditions, features)?
-        project.add_file(input.clone(), code)?
+        project.add_file(input.clone(), code, errors)?
     }
     if script {
         project.name = "script"

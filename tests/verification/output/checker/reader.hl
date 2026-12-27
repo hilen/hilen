@@ -570,7 +570,7 @@ Unit {
         if nodes[id].kind == "CallExpr" and value == "h_push" {
             value = source.part(nodes[id].begin.offset, source.size - 1).split(";")[0].clone()
         }
-        value.lines.filter(not a.starts_with("#line ")).map(a.trim.clone()).filter(not a.is_empty).join(" ")
+        value.lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }.filter { not a.is_empty }.join(" ")
     }
 
     check_enum(id: I64, alias: I64) -> Result {
@@ -598,7 +598,7 @@ Unit {
             }
             members.append(item.name.clone())
         }
-        layout = raw(alias).lines.filter(not a.starts_with("#line ")).join("\n")
+        layout = raw(alias).lines.filter { not a.starts_with("#line ") }.join("\n")
         if layout != "typedef enum {name} : {width} \{\n    {members.join(",\n    ")}\n} {name}" {
             return Err("incorrect enum layout {name}")
         }
@@ -666,7 +666,7 @@ Unit {
         structure?
         known = contracts
         shapes: [Text: FieldRecord] = [:]
-        for shape in field_records(source.lines.filter(not a.starts_with("#line ")))? {
+        for shape in field_records(source.lines.filter { not a.starts_with("#line ") })? {
             shapes[shape.name.clone()] = shape.clone()
         }
         names = Set<Text>()
@@ -717,7 +717,7 @@ Unit {
                     continue
                 }
                 if not known.contains(name) {
-                    layout = (raw(alias) + ";").lines.filter(not a.starts_with("#line ")).join("\n")
+                    layout = (raw(alias) + ";").lines.filter { not a.starts_with("#line ") }.join("\n")
                     if not shapes.contains(name) or shapes[name].layout != layout or shapes[name].members.keys.count != node.children.count {
                         return Err("unsupported record {name}")
                     }

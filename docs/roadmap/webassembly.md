@@ -1,6 +1,6 @@
 # Browser builds
 
-`hl --target web` builds a program and the standard library for
+`hl build --target web app` builds a program and the standard library for
 [the browser](../browser.md). The [portable browser test](../../tests/web/portable.ts)
 checks the selected WebAssembly bytes against the original archives.
 Pinned graphics packages from a local registry run in Chromium, Firefox

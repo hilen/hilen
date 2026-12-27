@@ -20,7 +20,7 @@ Resolver {
 library_mode(p: TypedProgram, f: ProgramFunction, param: I64) -> AccessMode {
     tree = p.files[f.site.file].tree
     head = tree.nodes[f.site.node]
-    if head.kind != SyntaxKind.Function and head.kind != SyntaxKind.StaticMethod {
+    if head.kind != SyntaxKind.Function and head.kind != SyntaxKind.StaticMethod or head.parts[5] < 0 {
         return Read
     }
     part = tree.nodes[head.parts[5]]
@@ -46,7 +46,7 @@ library_mode(p: TypedProgram, f: ProgramFunction, param: I64) -> AccessMode {
 }
 
 specialized_function(program: TypedProgram, f: ProgramFunction) -> Bool {
-    if f.template >= 0 {
+    if f.template >= 0 or f.parent_default {
         return true
     }
     receiver = if f.receiver >= 0 {

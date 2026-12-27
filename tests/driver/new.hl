@@ -1,0 +1,36 @@
+test new_package_builds_runs_and_has_a_test {
+    driver_case([:], new_package_case)?
+}
+
+new_package_case(driver: Driver) -> Result {
+    driver.success(["new" "hello_world"])?
+    driver.success(["build" "hello_world"])?
+    result = capture(driver.path("hello_world/target/hello_world"), [])?
+    expect(result.code == 0)
+    expect(result.output == "Hello from Hilen\n")
+
+    tested = driver.success(["test" "hello_world"])?
+    expect(tested.contains("ok greeting_has_text"))
+    Ok
+}
+
+test new_refuses_invalid_names_and_existing_paths {
+    driver_case(["existing/keep.txt": "keep" "plain_file": "keep"], new_refusal_case)?
+}
+
+new_refusal_case(driver: Driver) -> Result {
+    expect(driver.failure([])?.contains("hl new <name> [--app]"))
+    expect(driver.failure(["new"])?.contains("usage: hl new"))
+    for name in ["Bad" "owner/package" "std" "if" "../outside" "1project"] {
+        expect(driver.failure(["new" name.clone()])?.contains("invalid package name"))
+    }
+    for name in ["existing" "plain_file"] {
+        expect(driver.failure(["new" name.clone() "--app"])?.contains("already exists"))
+    }
+    expect(driver.failure(["new" "hello" "--unknown"])?.contains("usage: hl new"))
+    expect(not file_exists(driver.path("existing/hilen.toml")))
+    expect(not folder_exists(driver.path("hello")))
+    expect(read_file(driver.path("existing/keep.txt"))? == "keep")
+    expect(read_file(driver.path("plain_file"))? == "keep")
+    Ok
+}

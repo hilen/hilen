@@ -31,7 +31,7 @@ Text {
 
     is_empty -> Bool { import C }
 
-    number -> F64? { import C }
+    number<T: Number = F64> -> T? { import C }
 
     lines -> [Text] { import C }
 

@@ -533,10 +533,10 @@ checked_passes(body: Text) {
             if tidy.lines[id].gone {
                 continue
             }
-            before = tidy.lines.filter(not a.gone).count
+            before = tidy.lines.filter { not a.gone }.count
             joined = tidy.join_tests(id)
             if joined {
-                expect(tidy.lines.filter(not a.gone).count == before - 3)
+                expect(tidy.lines.filter { not a.gone }.count == before - 3)
                 check_live_uses(tidy)
             }
             if first or joined {

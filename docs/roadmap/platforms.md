@@ -33,6 +33,9 @@ the packages resolved for the app target. Packages that send push
 notifications from a server need no app capability.
 
 Use `[app-store]` for the team, release version, build number, and icon.
+In a [workspace](../packages.md#workspaces), put the Apple and mobile
+settings in the root manifest. Use `app-store.project` to select the
+member that `hl fly` archives.
 `hl fly --archive-only` generates an unsigned archive. `hl fly` signs and
 uploads the release with the configured App Store Connect account.
 

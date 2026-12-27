@@ -97,23 +97,21 @@ editor_check(text: Text) -> Result<compiler.TypedProgram> {
     compiler.check_entry(project.files, "")
 }
 
-editor_problem(text: Text, utf8: Bool, why: Text) -> Text {
-    parts = why.split(":")
-    start = EditorPoint { line: 0 character: 0 }
-    message = why.clone()
-    if parts.count >= 4 {
-        start.line = I64(parts[1].number.value_or(1)) - 1
-        start.character = I64(parts[2].number.value_or(1)) - 1
-        message = parts.slice(3, parts.count - 1).join(":").trim
-    }
-    range = EditorRange { start: start end: start }
-    for token in compiler.scan(text.clone()) {
-        if token.start.line == start.line + 1 and token.start.column == start.character + 1 {
-            range = editor_range(text, token, utf8)
-            break
+editor_problems(text: Text, utf8: Bool, errors: [compiler.BuildError]) -> Text {
+    tokens = compiler.scan(text.clone())
+    items: [Text] = []
+    for issue in errors {
+        start = EditorPoint { line: max(0, issue.line - 1) character: max(0, issue.column - 1) }
+        range = EditorRange { start: start end: start }
+        for token in tokens {
+            if token.start.line == issue.line and token.start.column == issue.column {
+                range = editor_range(text, token, utf8)
+                break
+            }
         }
+        items.append("\{\"range\":{json(range)},\"severity\":1,\"source\":\"hilen\",\"message\":{json(issue.message)}}")
     }
-    "[\{\"range\":{json(range)},\"severity\":1,\"source\":\"hilen\",\"message\":{json(message)}}]"
+    "[{items.join(",")}]"
 }
 
 editor_lenses(uri: Text, text: Text, utf8: Bool) -> Text {

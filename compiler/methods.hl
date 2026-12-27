@@ -43,8 +43,14 @@ Resolver {
             }
         }
         for i = 2..node.parts.count {
+            method = node.parts[i]
+            if node_at(method).parts[5] < 0 {
+                if not type_sites.contains(owner) or program.files[type_sites[owner].file].tree.nodes[type_sites[owner].node].kind != SyntaxKind.Structure or not inherited(name_at(method)) or program.token(site_at(method)).kind != LexKind.Ident {
+                    return Err(error_at(method, "only an inherited struct method can be written without a body"))
+                }
+            }
             first = program.functions.count
-            signature(node.parts[i], owner)?
+            signature(method, owner)?
             if node.parts[0] >= 0 and program.functions.count > first {
                 program.functions[first].extension_owner = "{program.files[file].tree.tokens[node.parts[0]].value}.{name_at(index)}"
             }
@@ -192,6 +198,25 @@ Resolver {
         Ok(NO_INDEX)
     }
 
+    template_method(owner: I64, name: Text) -> I64 {
+        ancestor = owner
+        while ancestor >= 0 {
+            family = 3 + ancestor * 2
+            template = names.find(-family - 3, name.clone())
+            if template >= 0 {
+                if ancestor == owner or visible_method_site(ancestor, templates[template].site, "") {
+                    return template
+                }
+                return NO_INDEX
+            }
+            if not inherited(name) or names.find(family, name.clone()) >= 0 {
+                break
+            }
+            ancestor = program.types[ancestor].parent
+        }
+        NO_INDEX
+    }
+
     extension_package -> Text {
         if extension_scope >= 0 {
             return program.files[extension_scope].package.clone()
@@ -200,8 +225,15 @@ Resolver {
     }
 
     visible_method(owner: I64, id: I64) -> Bool {
-        unit = program.functions[id].site.file
-        extended = program.functions[id].extension_owner
+        if program.functions[id].parent_default and not program.functions[id].parent_declaration {
+            declaration = inherited_declaration(owner, program.functions[id].name.clone())
+            return visible_method(program.locals[program.functions[declaration].receiver].ty, declaration)
+        }
+        visible_method_site(owner, program.functions[id].site, program.functions[id].extension_owner.clone())
+    }
+
+    visible_method_site(owner: I64, site: SourceSite, extended: Text) -> Bool {
+        unit = site.file
         viewer = if extension_scope >= 0 and not extended.is_empty {
             extension_scope
         } else {
@@ -223,7 +255,7 @@ Resolver {
         }
         if exports.contains(prefix.clone()) {
             tree = program.files[unit].tree
-            token = tree.nodes[program.functions[id].site.node].token
+            token = tree.nodes[site.node].token
             if not exports.contains(prefix + method_spelling(tree, token)) {
                 return false
             }

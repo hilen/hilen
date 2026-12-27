@@ -222,7 +222,7 @@ Analysis {
         program = ""
         if head[1] == "bool j_read" {
             value = "j_value{head[2]}"
-            if not proof.readers.any(a.function == value) or not body.contains("bool valid = {value}(j, out);") {
+            if not proof.readers.any({ a.function == value }) or not body.contains("bool valid = {value}(j, out);") {
                 return Err("unverified reader body {value}")
             }
             program = read_file("{ROOT}/json-depth.vf")?.replace("@reader@", function).replace("@value@", value).replace("@body@", body)

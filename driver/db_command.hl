@@ -70,77 +70,31 @@ db_psql(options: [Text]) -> Result<Text> {
     Ok(result.output.trim.clone())
 }
 
-db_migrate(folder: Text, history: Text?) -> Result {
-    table = history.value_or("_sqlx_migrations")
-    if table.is_empty or table.size > 63 or ('0' <= table.byte(0) and table.byte(0) <= '9') {
-        return Err("invalid migration history table")
+DB_MIGRATION_SOURCE = embed_text("commands/migrate.hl")
+
+build_migration_command(work: Text, arguments: [Text]) -> Result<U8> {
+    libraries = env("HILEN_DB_LIBRARIES").value_or("")
+    dependencies = if libraries.is_empty {
+        "db = \"1.2.0\"\npostgres = \"1.2.0\"\n"
+    } else {
+        root = resolve_path(libraries)?
+        "db = \{ path = {json(join_path(root, "db"))} }\npostgres = \{ path = {json(join_path(root, "postgres"))} }\n"
     }
-    for c in table.bytes {
-        if not ('a' <= c <= 'z' or '0' <= c <= '9' or c == '_') {
-            return Err("invalid migration history table")
-        }
+    write_file(join_path(work, "hilen.toml"), "[package]\nname = 'db_migration'\n[dependencies]\n" + dependencies)?
+    write_file(join_path(work, "main.hl"), DB_MIGRATION_SOURCE)?
+    output = join_path(work, "build")
+    status = compile(["build" work output.clone()])?
+    if status != 0 {
+        return Ok(status)
     }
-    if history != None {
-        db_psql(["-c" "CREATE TABLE IF NOT EXISTS {table} (version BIGINT PRIMARY KEY, description TEXT NOT NULL, installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL, checksum BYTEA NOT NULL, execution_time BIGINT NOT NULL)"])?
-    }
-    sqlx = db_psql(["-c" "SELECT to_regclass('{table}') IS NOT NULL"])? == "t"
-    if not sqlx {
-        db_psql(["-c" "CREATE TABLE IF NOT EXISTS _hl_migrations (name text PRIMARY KEY, digest text NOT NULL)"])?
-    } else if db_psql(["-c" "SELECT count(*) FROM {table} WHERE NOT success"])? != "0" {
-        return Err("database contains a failed SQLx migration")
-    }
-    for name in read_folder(folder)?.sorted {
-        if not name.ends_with(".sql") or name.ends_with(".down.sql") {
-            continue
-        }
-        for c in name.bytes {
-            if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '_' or c == '-' or c == '.') {
-                return Err("unsupported migration filename {name}")
-            }
-        }
-        file = join_path(folder, name.clone())
-        digest = ""
-        previous = ""
-        record = ""
-        if sqlx {
-            fields = name.split("_")
-            version = fields[0].clone()
-            if fields.count < 2 or version.is_empty {
-                return Err("expected a numbered SQLx migration: {name}")
-            }
-            for c in version.bytes {
-                if c < '0' or c > '9' {
-                    return Err("invalid SQLx migration version: {name}")
-                }
-            }
-            hash = capture("shasum", ["-a" "384" "--" file.clone()])?
-            if hash.code != 0 or hash.output.size < 96 {
-                return Err("cannot checksum {name}")
-            }
-            digest = hash.output.part(0, 95).clone()
-            previous = db_psql(["-c" "SELECT encode(checksum, 'hex') FROM {table} WHERE version={version}"])?
-            suffix = if name.ends_with(".up.sql") {
-                7
-            } else {
-                4
-            }
-            description = name.part(version.size + 1, name.size - suffix - 1).split("_").join(" ")
-            record = "INSERT INTO {table}(version, description, success, checksum, execution_time) VALUES ({version}, '{description}', true, decode('{digest}', 'hex'), 0)"
-        } else {
-            digest = digest_file(file)?
-            previous = db_psql(["-c" "SELECT digest FROM _hl_migrations WHERE name='{name}'"])?
-            record = "INSERT INTO _hl_migrations VALUES ('{name}','{digest}')"
-        }
-        if previous == digest {
-            continue
-        }
-        if not previous.is_empty {
-            return Err("{name} differs from the applied migration")
-        }
-        db_psql(["-1" "-c" record "-f" file])?
-        print("applied {name}")
-    }
-    Ok
+    run(join_path(output, executable_name(native_tools)), arguments)
+}
+
+db_migration_command(arguments: [Text]) -> Result<U8> {
+    work = temp_path(true)?
+    result = build_migration_command(work.clone(), arguments)
+    remove_tree(work)?
+    result
 }
 
 db_generate(path: Text) -> Result {
@@ -181,12 +135,10 @@ db_command(words: [Text]) -> Result<U8> {
     if words.count >= 2 and words[1] == "migrate" {
         path = words.get(2).value_or("migrations")
         if words.count <= 3 {
-            db_migrate(path, None)?
-            return Ok(0)
+            return db_migration_command([path])
         }
         if words.count == 5 and words[3] == "--history" {
-            db_migrate(path, Some(words[4].clone()))?
-            return Ok(0)
+            return db_migration_command([path words[4].clone()])
         }
     }
     Err("usage: hl db generate [file.hl] or hl db migrate [folder] [--history table]")

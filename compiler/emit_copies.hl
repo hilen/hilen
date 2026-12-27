@@ -157,7 +157,7 @@ CEmitter {
         subject = expr.args[0]
         owner = program.expressions[subject].ty
         read = "t{subject}"
-        if not owning.contains(owner) and match_place(subject) {
+        if not owning.contains(owner) and match_place(program, subject) {
             read = place(subject)?
         } else {
             value(subject)?

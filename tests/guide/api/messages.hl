@@ -1,0 +1,9 @@
+import web { Empty Endpoint Method }
+
+MessagePath { id: I64 }
+MessageReply { message: Text }
+
+READ_MESSAGE = Endpoint<Empty, MessageReply, MessagePath> {
+    method: Method.Get
+    path: "/api/messages/:id"
+}

@@ -161,7 +161,8 @@ EditorIndex {
         }
         scope = -1
         for i = 0..scopes.count {
-            if scopes[i].first <= at and scopes[i].end >= at {
+            entry = scopes[i]
+            if entry.first <= at and entry.end >= at and (entry.owner.is_empty or entry.body >= 0) {
                 scope = i
             }
         }

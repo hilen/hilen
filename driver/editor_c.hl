@@ -123,7 +123,7 @@ trim_editor_views(kept: Text) -> Result {
     if entries.count <= 255 {
         return Ok
     }
-    ordered = entries.sorted_by(a.stamp < b.stamp or a.stamp == b.stamp and a.folder < b.folder)
+    ordered = entries.sorted_by { a.stamp < b.stamp or a.stamp == b.stamp and a.folder < b.folder }
     for i = 0..entries.count - 255 {
         remove_cache_folder(ordered[i].folder.clone())?
     }

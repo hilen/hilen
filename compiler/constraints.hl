@@ -244,7 +244,7 @@ Resolver {
                     }
                 }
                 id = method_id(program.files[file].tree.nodes.count - 1, actual, need.name.clone(), false)?
-                if id < 0 or program.functions[id].params.count != need.inputs.count + 1 {
+                if id < 0 or program.functions[id].parent_declaration or program.functions[id].params.count != need.inputs.count + 1 {
                     matches = false
                     break
                 }
@@ -253,8 +253,8 @@ Resolver {
                         matches = false
                     }
                 }
-                if matches and program.functions[id].result < 0 {
-                    resolve_function(id)?
+                if matches {
+                    require_function(id)?
                 }
                 if not matches or program.functions[id].result != need.output {
                     matches = false

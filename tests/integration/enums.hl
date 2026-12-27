@@ -738,7 +738,7 @@ test a_match_has_1_arm_for_each_case {
 
     main {
         ip = Ip.V4
-        ip {
+        match ip {
             V4
             4
             V6 6

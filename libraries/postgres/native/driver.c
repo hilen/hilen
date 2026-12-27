@@ -41,6 +41,7 @@ bool pg_backend_key(PgHandle link, const uint8_t *key, size_t size) {
 
 const char *pg_url(PgHandle link) { return ((PgLink *)link)->url; }
 const char *pg_sql(PgHandle link) { return ((PgLink *)link)->request->sql; }
+bool pg_script(PgHandle link) { return ((PgLink *)link)->request->script; }
 int64_t pg_count(PgHandle link) { return ((PgLink *)link)->request->count; }
 int32_t pg_kind(PgHandle link, int64_t i) { return ((PgLink *)link)->request->params[i].kind; }
 int64_t pg_length(PgHandle link, int64_t i) { return ((PgLink *)link)->request->params[i].size; }

@@ -4,7 +4,7 @@ Unit {
     text_source(id: I64) -> Result<Text> {
         func = nodes[id]
         parts = func.children
-        lines = raw(id).lines.filter(not a.starts_with("#line "))
+        lines = raw(id).lines.filter { not a.starts_with("#line ") }
         if lines.count < 3 or not lines[0].ends_with(" \{") or lines.last! != "}" {
             return Err("unsupported text return")
         }

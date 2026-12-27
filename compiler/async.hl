@@ -1,7 +1,7 @@
 ASYNC_CALL = -40
 
 async_family(name: Text) -> Bool {
-    name == "Thread" or name == "Channel" or name == "Atomic" or name == "Mutex" or name == "MutexGuard" or name == "Task" or name == "Future" or name == "DetachedTask"
+    name == "Thread" or name == "Channel" or name == "Broadcast" or name == "BroadcastReceiver" or name == "Atomic" or name == "Mutex" or name == "MutexGuard" or name == "Task" or name == "Future" or name == "DetachedTask"
 }
 
 Resolver {
@@ -42,7 +42,7 @@ Resolver {
         }
         for id = 0..program.types.count {
             family = program.types[id].family
-            if family == "Channel" or family == "Mutex" or family == "Thread" {
+            if family == "Channel" or family == "Broadcast" or family == "BroadcastReceiver" or family == "Mutex" or family == "Thread" {
                 if not thread_safe(program.types[id].shared) {
                     for local in program.locals {
                         if local.ty == id {
@@ -106,7 +106,7 @@ Resolver {
             return Err(error_at(index, "expected one type in {family}"))
         }
         inner = type_at_node(types.parts[0])?
-        if inner == UNIT_TYPE and (family == "Channel" or family == "Mutex" or family == "Atomic") {
+        if inner == UNIT_TYPE and (family == "Channel" or family == "Broadcast" or family == "BroadcastReceiver" or family == "Mutex" or family == "Atomic") {
             return Err(error_at(index, "expected a value type"))
         }
         Ok(shared_type(family, inner))
@@ -131,7 +131,13 @@ Resolver {
         } else {
             "DetachedTask"
         }
-        inner = program.functions[expr.target].result
+        callee = program.functions[expr.target]
+        inner = callee.result
+        if program.types[inner].family == "Future" and
+            (callee.default_target >= 0 or callee.name.starts_with("hilen_default_") and program.files[callee.site.file].prebuilt) {
+            inner = program.types[inner].shared
+            expr.fields = [inner]
+        }
         expr.kind = Schedule
         expr.site = site_at(index)
         expr.ty = shared_type(family, inner)
@@ -192,9 +198,15 @@ Resolver {
         if name_at(index) != "new" {
             return Err(error_at(index, "expected {family}.new"))
         }
-        if family == "Channel" {
+        if family == "BroadcastReceiver" {
+            return Err(error_at(index, "use Broadcast.subscribe to create a receiver"))
+        }
+        if family == "Channel" or family == "Broadcast" {
             if expected < 0 or program.types[expected].family != family or not inputs.is_empty {
-                return Err(error_at(index, "expected a channel type"))
+                if family == "Channel" {
+                    return Err(error_at(index, "expected a channel type"))
+                }
+                return Err(error_at(index, "expected a broadcast type"))
             }
             return Ok(async_op(index, expected, [], []))
         }
@@ -232,7 +244,7 @@ Resolver {
                 return Err(error_at(index, "{family} cannot be cloned"))
             }
             output = owner
-        } else if name == "drop" {
+        } else if name == "drop" or family == "MutexGuard" and name == "unlock" {
             output = UNIT_TYPE
         } else if waitable and (name == "await" or name == "join") {
             if name == "await" and not asynchronous {
@@ -251,8 +263,17 @@ Resolver {
             }
         } else if waitable and name == "finished" {
             output = BOOL_TYPE
-        } else if family == "Channel" {
-            if name == "send" {
+        } else if family == "Broadcast" {
+            if name == "subscribe" {
+                output = shared_type("BroadcastReceiver", inner)
+            } else if name == "send" {
+                count = 1
+                output = BOOL_TYPE
+            } else if name != "close" {
+                return Err(error_at(index, "unknown broadcast operation {name}"))
+            }
+        } else if family == "Channel" or family == "BroadcastReceiver" {
+            if family == "Channel" and name == "send" {
                 count = 1
                 output = BOOL_TYPE
             } else if name == "receive" or name == "try_receive" {
@@ -260,6 +281,8 @@ Resolver {
                 if name == "receive" {
                     output = shared_type("Future", output)
                 }
+            } else if family == "BroadcastReceiver" {
+                return Err(error_at(index, "unknown broadcast receiver operation {name}"))
             } else if name != "close" {
                 return Err(error_at(index, "unknown channel operation {name}"))
             }
@@ -282,13 +305,39 @@ Resolver {
                 if inputs.count != 1 {
                     return Err(error_at(index, "update needs one expression"))
                 }
+                work = inputs[0]
+                tag = node_at(work).kind
+                inline = single_closure_expression(work)
+                named = if tag != SyntaxKind.Lambda and tag != SyntaxKind.Block {
+                    named_callback(work)?
+                } else {
+                    NO_INDEX
+                }
+                callback = if tag == SyntaxKind.Lambda or tag == SyntaxKind.Block and inline < 0 {
+                    closure_body([inner], inner, work)?
+                } else {
+                    named
+                }
                 local = program.locals.count
                 site = site_at(index)
                 program.locals.append(ProgramLocal { name: "a" ty: inner site: site })
-                active.append(local)
-                rhs = expected_value(inputs[0], inner)?
-                active.remove(active.count - 1)
+                rhs = if callback >= 0 {
+                    called_element(work, callback, local)?
+                } else {
+                    expression = if inline >= 0 {
+                        inline
+                    } else {
+                        work
+                    }
+                    active.append(local)
+                    updated = expected_value(expression, inner)?
+                    active.remove(active.count - 1)
+                    updated
+                }
                 require_type(index, inner, program.expressions[rhs].ty)?
+                if named < 0 {
+                    record_bare_closure(work)?
+                }
                 return Ok(async_op(index, UNIT_TYPE, [base rhs], [local]))
             } else if family == "Atomic" and (name == "swap" or name == "add") {
                 if name == "add" and not operand(inner).numeric {

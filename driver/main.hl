@@ -11,7 +11,8 @@ cache_folder -> Result<Text> {
 }
 
 native_warning_flags(flags: [Text]) -> [Text] {
-    if flags.any(a == "-w" or (a.starts_with("-W") and not a.contains(",") and not a.starts_with("-Wno-")) or a.starts_with("-pedantic")) {
+    explicit = flags.any { a == "-w" or (a.starts_with("-W") and not a.contains(",") and not a.starts_with("-Wno-")) or a.starts_with("-pedantic") }
+    if explicit {
         return []
     }
     ["-w"]
@@ -103,7 +104,7 @@ compile(words: [Text]) -> Result<U8> {
     if not words.is_empty and words[0] == "fly" {
         return fly_command(words)
     }
-    if words.count >= 2 and words[0] == "db" and (words[1] == "generate" or words[1] == "migrate") {
+    if not words.is_empty and words[0] == "db" {
         return db_command(words)
     }
     if not words.is_empty and words[0] == "withdraw" {
@@ -170,8 +171,17 @@ compile(words: [Text]) -> Result<U8> {
     if not words.is_empty and words[0] == "compare" {
         return compare_command(words)
     }
+    if not words.is_empty and words[0] == "closures" {
+        return closures_command(words)
+    }
     if not words.is_empty and words[0] == "test" {
         return test_command(words)
+    }
+    if not words.is_empty and words[0] == "unread" {
+        return unread_command(words)
+    }
+    if not words.is_empty and words[0] == "new" {
+        return new_command(words)
     }
     if not words.is_empty and words[0] == "supports" {
         if words.count != 2 {
@@ -184,9 +194,9 @@ compile(words: [Text]) -> Result<U8> {
     if not words.is_empty and (words[0] == "fmt" or words[0] == "c" or words[0] == "explicit") {
         return source_command(words)
     }
-    started = now.stamp
+    usage = "usage: hl build [flags] <input> [empty output folder]\n       hl run [flags] <input> [function] [-- arguments]\n       hl unread <file or folder>\n       hl closures [--rewrite] <file or folder>\n       hl new <name> [--app]\n       hl <file.hl> [arguments]"
     if words.is_empty {
-        return Err("usage: hl [run] [flags] <input> [empty output folder]")
+        return Err(usage)
     }
     if words[0] == "export" {
         if words.count != 2 {
@@ -197,18 +207,23 @@ compile(words: [Text]) -> Result<U8> {
     if words[0] == "prepare-ios" {
         return prepare_ios_command(words)
     }
-    execute = words[0] == "run"
-    at = if execute {
+    command = words[0].clone()
+    execute = command == "run"
+    at = if execute or command == "build" {
         1
-    } else {
+    } else if command.starts_with("-") or (command.ends_with(".hl") and not folder_exists(command)) {
         0
+    } else {
+        return Err("unknown command: {command}\n{usage}\nTo build a folder, use hl build <folder>.")
     }
+    started = now.stamp
     release = false
     web = false
     windows_arm = false
     mobile = ""
     binary = ""
     features = ""
+    end_of_flags = false
     flags: [Text] = []
     while at < words.count and words[at].starts_with("-") {
         if words[at] == "--release" {
@@ -246,6 +261,7 @@ compile(words: [Text]) -> Result<U8> {
             }
         }
         else if words[at] == "--" {
+            end_of_flags = true
             at++ break
         }
         else {
@@ -269,6 +285,37 @@ compile(words: [Text]) -> Result<U8> {
         "hl-1-aarch64-w64-windows-gnu"
     } else {
         ""
+    }
+    if folder_exists(input) {
+        errors: [compiler.BuildError] = []
+        workspace = workspace_at(input.clone(), errors)?
+        if workspace != None {
+            if execute or at != words.count or not binary.is_empty {
+                return Err("{input}: choose a workspace member to run, use --bin or set an output folder")
+            }
+            status: U8 = 0
+            for folder in workspace_folders(workspace!)? {
+                data = project_manifest(folder.clone(), errors)?
+                member_words = words.take(at - 1)
+                if data.targets.keys.count <= 1 {
+                    member_words.append(folder.clone())
+                    status = max(status, compile(member_words)?)
+                } else {
+                    option = member_words.count
+                    if end_of_flags {
+                        option = option - 1
+                    }
+                    for target in data.targets.keys.sorted {
+                        target_words = member_words.clone()
+                        target_words.insert(option, "--bin")
+                        target_words.insert(option + 1, target.clone())
+                        target_words.append(folder.clone())
+                        status = max(status, compile(target_words)?)
+                    }
+                }
+            }
+            return Ok(status)
+        }
     }
     project = project_with_sources(input.clone(), [:], identity, "", binary.clone(), features.clone(), false)?
     if not mobile.is_empty and (project.script or not project.has_manifest or not project.has_main) {
@@ -330,7 +377,7 @@ compile(words: [Text]) -> Result<U8> {
         }
         tests = project_with_sources(input.clone(), [:], "", "", binary, features, true)?
         tests.add_readers?
-        return run_tests(tests, TestSelection { exact: start interactive: true }, options.arguments)
+        return run_tests(tests, TestSelection { exact: start interactive: true }, options.arguments, false)
     }
     program = compiler.check_entry(project.files.clone(), start.clone())?
     if at == words.count {
@@ -348,7 +395,7 @@ compile(words: [Text]) -> Result<U8> {
     project.prepare_links(program)?
     generated = compiler.generate_build(program, module, mobile.is_empty and not web and not project.objects.keys.is_empty and at == words.count)?
     project.add_portable_c(generated, "")?
-    build_metadata(generated, project.build_version)?
+    build_metadata(generated, project)?
     generated.objects = project.objects
     tools = if not mobile.is_empty {
         mobile_entry(generated, mobile.clone(), project.name.clone(), project.apple.clone())
@@ -459,10 +506,12 @@ main {
     }
 }
 
-build_metadata(generated: compiler.GeneratedC, version: Text) -> Result {
+build_metadata(generated: compiler.GeneratedC, project: Project) -> Result {
     if generated.header.contains("hilen_machine.h") or generated.source.contains("hilen_machine.h") {
         identity = object_identity?
-        defines = "#define HILEN_APP_VERSION {json(version)}\n#define HILEN_COMPILER_VERSION {json(identity)}\n"
+        defines = "#define HILEN_APP_VERSION {json(project.build_version)}\n#define HILEN_COMPILER_VERSION {json(identity)}\n" +
+            "#define HILEN_APP_BUNDLE_ID {json(project.apple.bundle_id)}\n#define HILEN_APP_TEAM_ID {json(project.apple.team_id)}\n" +
+            "#define HILEN_APP_BUILD_NUMBER {json(project.apple.build_number)}\n"
         if generated.header.is_empty {
             generated.source = defines + generated.source
         } else {

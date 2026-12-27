@@ -7,6 +7,7 @@ GeneratedC {
     network: Bool = false
     parts: [Text: Text] = [:]
     objects: [Text: [U8]] = [:]
+    embedded_inputs: [Text: [U8]] = [:]
     libraries: [Text] = []
     external_headers: Bool = false
     header: Text
@@ -629,7 +630,8 @@ CEmitter {
         // Each body is written alone, so the long text in front of it is never copied.
         finished = source.clone()
         for id in function_order {
-            if program.functions[id].foreign or program.functions[id].deferred {
+            f = program.functions[id]
+            if f.foreign or f.deferred or (f.parent_declaration and not f.parent_default) {
                 continue
             }
             line = location(program.functions[id].site)
@@ -652,7 +654,7 @@ CEmitter {
                 }
             }
             node = unit.tree.nodes[program.functions[id].site.node]
-            if node.kind == SyntaxKind.Function and unit.tree.nodes[node.parts[5]].kind == SyntaxKind.HiddenBody {
+            if node.kind == SyntaxKind.Function and node.parts[5] >= 0 and unit.tree.nodes[node.parts[5]].kind == SyntaxKind.HiddenBody {
                 continue
             }
             separate = stands_apart(id)
@@ -779,5 +781,5 @@ emit_build(program: TypedProgram, name: Text, split_templates: Bool, certify: Bo
             emitter.specializations = PROGRAM_HEADER + emitter.specializations
         }
     }
-    Ok(GeneratedC { ownership_rows: emitter.ownership_rows specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries header: emitter.header source: emitter.source })
+    Ok(GeneratedC { ownership_rows: emitter.ownership_rows specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries header: emitter.header source: emitter.source embedded_inputs: emitter.program.embedded_inputs })
 }

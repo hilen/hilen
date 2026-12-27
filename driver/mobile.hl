@@ -235,6 +235,12 @@ mobile_package(root: Text, target: Text, name: Text, display_name: Text, apple: 
         if not display_name.is_empty {
             plist_set(info.clone(), "CFBundleDisplayName", "-string", display_name)?
         }
+        if not apple.ios_version.is_empty {
+            plist_set(info.clone(), "CFBundleShortVersionString", "-string", apple.ios_version.clone())?
+        }
+        if not apple.build_number.is_empty {
+            plist_set(info.clone(), "CFBundleVersion", "-string", apple.build_number.clone())?
+        }
         apple_update_info(info, apple.clone(), id, orientation)?
         if target == "ios" {
             write_file(join_path(app, "Apple.entitlements"), apple_entitlements(apple, "development"))?

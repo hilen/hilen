@@ -205,7 +205,8 @@ copy_tree(source: Text, target: Text) -> Result {
     items = walk_folder(source)?
     make_folder(target)?
     for item in items {
-        dest = join_path(target, item.part(source.size, item.size - 1).split("/").filter(not a.is_empty).join("/"))
+        parts = item.part(source.size, item.size - 1).split("/").filter { not a.is_empty }
+        dest = join_path(target, parts.join("/"))
         if is_symlink(item) {
             make_symlink(read_symlink(item)?, dest)?
         } else if folder_exists(item) {

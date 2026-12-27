@@ -32,7 +32,7 @@ file_digest(path: Text) -> Result<Text> {
 
 Tools {
     runtime_files -> Result<[Text]> {
-        files = read_folder("{directory}/std")?.filter(a.ends_with(".h") or a == "libhilen.a").sorted
+        files = read_folder("{directory}/std")?.filter { a.ends_with(".h") or a == "libhilen.a" }.sorted
         if not files.contains("libhilen.a") or not files.contains("std.h") {
             return Err("missing runtime archive or headers")
         }

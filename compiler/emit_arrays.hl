@@ -246,6 +246,9 @@ CEmitter {
             ty = program.locals[local].ty
             if owning.contains(ty) {
                 name = variable(local)
+                if program.ownership.field_guards.contains(local) {
+                    source += "    if (h_guard_fallback{local}) "
+                }
                 if named.contains(ty) {
                     source += "    drop_{type_name(ty)}(&{name});\n"
                 }
