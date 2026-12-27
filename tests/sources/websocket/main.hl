@@ -193,10 +193,10 @@ http_route(request: web.Request) -> web.Response {
     if request.path == "/health" {
         return web.text(200, "ready")
     }
-    if request.path == "/echo" and request.method == "POST" {
+    if request.path == "/echo" and request.method == web.Method.Post {
         return web.text(200, request.body)
     }
-    if request.path == "/echo" and request.method == "PUT" and request.headers["content-type"] == "application/json" {
+    if request.path == "/echo" and request.method == web.Method.Put and request.headers["content-type"] == "application/json" {
         return web.text(200, request.body)
     }
     web.problem(404, "missing route")
@@ -265,7 +265,7 @@ async shared_listener(options: web.HttpsClient, config: tls.TlsConfig?) -> Resul
     }
     expect(upgrade_status(client, "/chat", "13").await? == 503)
     http_pipeline(client).await?
-    put = client.send("PUT", "/echo", "\"žinutė\"").await?
+    put = client.send(web.Method.Put, "/echo", "\"žinutė\"").await?
     expect(put.status == 200 and put.body == "\"žinutė\"")
     socket.close(1000, "done")?
     socket.receive? {
@@ -394,7 +394,7 @@ test websocket_rejects_wrong_version {
     listener = tcp_listen("127.0.0.1", 0)?
     client = tcp_connect("127.0.0.1", listener.port?)?
     stream = web.plain_stream(listener.accept?, web.HttpLimits {})
-    request = web.HttpHead { method: "GET" target: "/chat" headers: [
+    request = web.HttpHead { method: Some(web.Method.Get) target: "/chat" headers: [
             "connection": "Upgrade" "upgrade": "websocket"
             "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" "sec-websocket-version": "12"
     ] }

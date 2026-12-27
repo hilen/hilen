@@ -707,3 +707,36 @@ test deeply_nested_views_still_reject_unbounded_specialization {
     main { print(grow(1)) }
     `, "recursive template expansion")
 }
+
+test awaited_calls_infer_their_result_type {
+    prints(`import std.json
+
+    Person { name: Text }
+    Client {}
+
+    Client {
+        async request<T, U>(body: U) -> Result<T> = from_json<T>(json(body))
+
+        async person -> Result<Person> {
+            request(Person { name: "Ada" }).await
+        }
+
+        async renamed -> Result<Text> {
+            person: Person = request(Person { name: "Grace" }).await?
+            Ok(person.name)
+        }
+
+        async explicit_future -> Result<Person> {
+            pending: Future<Result<Person>> = request(Person { name: "Mira" })
+            pending.await
+        }
+    }
+
+    async main {
+        client = Client {}
+        print(client.person.await?.name)
+        print(client.renamed.await?)
+        print(client.explicit_future.await?.name)
+    }
+    `, "Ada\nGrace\nMira\n")
+}

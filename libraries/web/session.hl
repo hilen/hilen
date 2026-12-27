@@ -102,7 +102,7 @@ Session {
         pairs.join("; ")
     }
 
-    request(method: Text, path: Text, body: [U8]) -> Result<Response> {
+    request(method: Method, path: Text, body: [U8]) -> Result<Response> {
         next = client.clone()
         cookie = cookie_header(path.clone())
         if not cookie.is_empty {
@@ -120,9 +120,9 @@ Session {
         other = Session { client: client.clone() }
         while true {
             reply = if external {
-                other.request("GET", target.clone(), [])?
+                other.request(Method.Get, target.clone(), [])?
             } else {
-                request("GET", target.clone(), [])?
+                request(Method.Get, target.clone(), [])?
             }
             if not [301 302 303 307 308].contains(reply.status) {
                 return Ok(reply)

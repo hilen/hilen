@@ -39,7 +39,7 @@ async main {
     stream = proxied.open_stream.await?
     file = temp_path(false)?
     write_file(file, "sample")?
-    stream.upload_from(proxied.request_head("POST", "/upload")?, open_file(file, "r")?, progress)?
+    stream.upload_from(proxied.request_head(web.Method.Post, "/upload")?, open_file(file, "r")?, progress)?
     if stream.read_head?.status != 200 {
         exit(1)
     }

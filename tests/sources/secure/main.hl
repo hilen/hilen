@@ -44,7 +44,7 @@ async visit(port: I64) -> Result {
     for i = 0..65537 {
         data.append(U8(i % 256))
     }
-    echo = client.send_bytes("POST", "/upload", data.clone()).await?
+    echo = client.send_bytes(web.Method.Post, "/upload", data.clone()).await?
     if echo.data.count != data.count {
         return Err("short download")
     }

@@ -62,7 +62,7 @@ verify_proxy -> Result {
         return Err("response")
     }
     target = web.query_path("/describe?kind=photo", ["emoji": "🐓" "name": "a &+b"])
-    client.send_bytes("POST", target, [255]).join?
+    client.send_bytes(web.Method.Post, target, [255]).join?
     parts = [
         web.FormPart { name: "prompt" content_type: "text/plain" data: "draw this".bytes }
         web.FormPart { name: "image" filename: "1" data: [1 0 255] }

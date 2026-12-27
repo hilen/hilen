@@ -19,7 +19,7 @@ digest(path: Text) -> Result<Text> {
 client(port: I64) -> Result {
     socket = tcp_connect("127.0.0.1", port)?
     stream = web.plain_stream(socket, limits)
-    request = web.HttpHead { method: "POST" target: "/file" headers: ["Host": "localhost" "X-Test": "binary"] }
+    request = web.HttpHead { method: Some(web.Method.Post) target: "/file" headers: ["Host": "localhost" "X-Test": "binary"] }
     parts = [
         web.FormPart { name: "meta" data: [0 255 128] }
         web.FormPart { name: "file" filename: "data.bin" path: "input.bin" }
@@ -37,7 +37,7 @@ client(port: I64) -> Result {
 
 receive(stream: web.HttpStream) -> Result {
     request = stream.read_head?
-    if request.method != "POST" or request.headers["x-test"] != "binary" {
+    if request.method != Some(web.Method.Post) or request.headers["x-test"] != "binary" {
         return Err("invalid request")
     }
     stream.begin_form(request)?

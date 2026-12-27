@@ -312,7 +312,7 @@ test chunked_tls_round_trip {
     result = binary_session(root.clone(), compiler_path!, `send(port: I64) -> Result {
         socket = tcp_connect("127.0.0.1", port)?
         stream = web.secure_stream(tls.connect(socket, "localhost", read_file("cert.pem")?)?, web.HttpLimits {})
-        request = web.HttpHead { method: "POST" target: "/" headers: ["Host": "localhost"] chunked: true }
+        request = web.HttpHead { method: Some(web.Method.Post) target: "/" headers: ["Host": "localhost"] chunked: true }
         stream.write_head(request)?
         stream.write_chunk([0 255])?
         stream.write_chunk([128])?
@@ -356,7 +356,7 @@ test https_client_decodes_utf8_after_joining_chunks {
         job = Thread.spawn(listener.port?, fetch)
         peer = web.secure_stream(config.accept(listener.accept?)?, web.HttpLimits {})
         head = peer.read_head?
-        if head.method != "POST" {
+        if head.method != Some(web.Method.Post) {
             return Err("expected POST")
         }
         peer.read_body?

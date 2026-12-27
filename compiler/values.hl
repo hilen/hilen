@@ -234,7 +234,12 @@ Resolver {
                         return Err(error_at(index, "`{label}` has no `static` function `{name}`"))
                     }
                 } else {
-                    base_id = value(node.parts[0])?
+                    base_expected = if name == "await" and expected > UNIT_TYPE {
+                        shared_type("Future", expected)
+                    } else {
+                        NO_INDEX
+                    }
+                    base_id = expected_value(node.parts[0], base_expected)?
                     owner = program.expressions[base_id].ty
                     if node.kind == SyntaxKind.MethodCall and node_at(node.parts[2]).parts.is_empty and node_at(node.parts[1]).parts.is_empty {
                         list = program.types[owner].element >= 0 or program.types[owner].key >= 0
@@ -736,6 +741,17 @@ Resolver {
                     }
                     if input.kind == SyntaxKind.Call and name_at(node.parts[0]) == "from_json" {
                         hint = wrapped(index, "Result", expected, TEXT_TYPE)
+                    }
+                    if token.kind == LexKind.Question and (input.kind == SyntaxKind.Member or input.kind == SyntaxKind.MethodCall) and name_at(node.parts[0]) == "await" and result > UNIT_TYPE {
+                        family = program.types[result].family.clone()
+                        if family == "Result" {
+                            errors = holds(result, 1)
+                            if not errors.is_empty {
+                                hint = wrapped(index, "Result", expected, program.locals[errors[0]].ty)
+                            }
+                        } else if family == "Option" {
+                            hint = wrapped(index, "Option", expected, UNIT_TYPE)
+                        }
                     }
                 }
                 arg = expected_value(node.parts[0], hint)?

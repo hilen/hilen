@@ -106,7 +106,7 @@ WebSocketDispatch {
 
 WebSocketDispatch {
     upgrade(request: Request, stream: HttpStream) -> Result {
-        message = HttpHead { method: request.method.clone() headers: request.headers.clone() length: request.body.size }
+        message = HttpHead { method: Some(request.method.clone()) headers: request.headers.clone() length: request.body.size }
         reply = websocket_reply(message) {
             Ok(value) value
             Err(_) {

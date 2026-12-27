@@ -1,0 +1,40 @@
+Method {
+    Get
+    Head
+    Post
+    Put
+    Delete
+    Connect
+    Options
+    Trace
+    Patch
+    Extension(Text)
+}
+
+Method {
+    static parse(value: Text) -> Result<Method> {
+        if not valid_header(value, "") {
+            return Err("invalid HTTP method")
+        }
+        for method in [Method.Get Method.Head Method.Post Method.Put Method.Delete Method.Connect
+            Method.Options Method.Trace Method.Patch] {
+            if method.wire == value {
+                return Ok(method)
+            }
+        }
+        Ok(Method.Extension(value))
+    }
+
+    wire -> Text = self {
+        Get "GET"
+        Head "HEAD"
+        Post "POST"
+        Put "PUT"
+        Delete "DELETE"
+        Connect "CONNECT"
+        Options "OPTIONS"
+        Trace "TRACE"
+        Patch "PATCH"
+        Extension(value) value.clone()
+    }
+}

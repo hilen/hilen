@@ -140,8 +140,11 @@ uploads. Check `web.is_timeout` when handling a failed request.
 For HTTPS text replies, the client joins the body bytes before checking UTF-8.
 A chunk can split a letter. Invalid text returns an error.
 The response parser joins repeated `Vary` fields in their original order.
-`client.send("PUT", path, body)` sends a JSON body when the caller
-supplies no content type.
+Clients and server requests use `web.Method` for HTTP verbs. Use
+`get_json` to decode a response, `send_json` to encode a request and
+decode its response, and `write_json` to allow an empty success body.
+These helpers check the HTTP status before decoding a success response.
+Use `Request.decode` to decode a JSON body on the server.
 
 Use `uuid.v4` to generate a random UUID and `uuid.parse` to normalize UUID
 text. Use `std.json.json_array_elements` when each element needs its own

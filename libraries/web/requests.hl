@@ -44,7 +44,7 @@ HttpsClient {
     }
 
     async post_form(path: Text, parts: [FormPart]) -> Result<Response> {
-        head = request_head("POST", path)?
+        head = request_head(Method.Post, path)?
         stream = open_stream.await?
         boundary = "hl{now.stamp}x{I64(random * 1000000000.0)}"
         stream.send_form(head, boundary, parts)?

@@ -48,12 +48,12 @@ async verify -> Result {
     job = spawn server(listener, config)
     data: [U8] = [255 0 128]
     for i = 0..1050000 { data.append(42) }
-    reply = client.send_bytes("POST", "/upload", data).await?
+    reply = client.send_bytes(web.Method.Post, "/upload", data).await?
     if reply.data.count != data.count or reply.data[0] != 255 or reply.data[1] != 0 or reply.headers["x-reply"] != "yes" {
         return Err("binary")
     }
     stream = client.open_stream.await?
-    request = client.request_head("PUT", "/stream")?
+    request = client.request_head(web.Method.Put, "/stream")?
     request.chunked = true
     stream.write_head(request)?
     stream.write_chunk([0 128])?
@@ -75,7 +75,7 @@ async verify -> Result {
     client.limits.timeout = 2.0
     sleep(0.2).await
     client.total_timeout = 0.06
-    client.send_bytes("GET", "/total", []).await {
+    client.send_bytes(web.Method.Get, "/total", []).await {
         Ok(_) { return Err("missing total timeout") }
         Err(why) {
             if not why.contains("timed out") {
@@ -91,7 +91,7 @@ async verify -> Result {
     client.close_idle()
     job.await?
     client.headers["Test"] = "bad\nvalue"
-    client.request_head("GET", "/") { Ok(_) { return Err("injection") } Err(_) {} }
+    client.request_head(web.Method.Get, "/") { Ok(_) { return Err("injection") } Err(_) {} }
     client.headers = [:]
     client.connect_timeout = 0.05
     client.open_stream.await { Ok(_) { return Err("connect timeout") } Err(why) {

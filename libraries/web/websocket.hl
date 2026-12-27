@@ -38,7 +38,7 @@ ws_upgrade(head: HttpHead) -> Result {
 
 HttpsClient {
     async websocket(path: Text) -> Result<WebSocket> {
-        request = request_head("GET", path)?
+        request = request_head(Method.Get, path)?
         for name in request.headers.keys {
             if name == "upgrade" or name.starts_with("sec-websocket-") {
                 return Err("reserved WebSocket header")
@@ -75,7 +75,7 @@ accept_websocket(stream: HttpStream, head: HttpHead) -> Result<WebSocket> {
 websocket_reply(head: HttpHead) -> Result<HttpHead> {
     ws_upgrade(head.clone())?
     fields = head.headers
-    if head.method != "GET" or not fields.contains("sec-websocket-version") or fields["sec-websocket-version"] != "13" or not fields.contains("sec-websocket-key") {
+    if head.method != Some(Method.Get) or not fields.contains("sec-websocket-version") or fields["sec-websocket-version"] != "13" or not fields.contains("sec-websocket-key") {
         return Err("invalid WebSocket request")
     }
     key = fields["sec-websocket-key"]

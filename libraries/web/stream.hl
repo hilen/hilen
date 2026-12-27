@@ -24,7 +24,7 @@ HttpLimits {
 }
 
 HttpHead {
-    method: Text = ""
+    method: Method? = None
     target: Text = ""
     cookies: [Text] = []
     status: I64 = 0
@@ -128,8 +128,9 @@ content_length(text: Text, limit: I64) -> Result<I64> {
     Ok(length)
 }
 
-request_line(method: Text, target: Text) -> Result<Text> {
-    if not valid_header(method, "") or not target.starts_with("/") {
+request_line(method: Method, target: Text) -> Result<Text> {
+    wire = method.wire
+    if not valid_header(wire, "") or not target.starts_with("/") {
         return Err("invalid request line")
     }
     for c in target.bytes {
@@ -137,7 +138,7 @@ request_line(method: Text, target: Text) -> Result<Text> {
             return Err("invalid request target")
         }
     }
-    Ok("{method} {target} HTTP/1.1")
+    Ok("{wire} {target} HTTP/1.1")
 }
 
 HttpStream {
@@ -246,15 +247,16 @@ HttpStream {
             if words.count != 3 or words[2] != "HTTP/1.1" or not fields.contains("host") or fields["host"].is_empty {
                 return Err("invalid request")
             }
-            request_line(words[0], words[1])?
-            head.method = words[0].clone()
+            method = Method.parse(words[0].clone())?
+            request_line(method.clone(), words[1])?
+            head.method = Some(method)
             head.target = words[1].clone()
         }
         if fields.contains("content-length") {
             head.length = content_length(fields["content-length"], limits.body)?
         }
         if fields.contains("expect") {
-            if head.method.is_empty or lower_ascii(fields["expect"]) != "100-continue" {
+            if head.method == None or lower_ascii(fields["expect"]) != "100-continue" {
                 return Err("unsupported expectation")
             }
             delay = time_left?
@@ -381,7 +383,8 @@ HttpStream {
         }
         line = ""
         if head.status == 0 {
-            line = request_line(head.method, head.target)?
+            method = head.method else { return Err("missing request method") }
+            line = request_line(method, head.target)?
         } else {
             if head.status < 100 or head.status > 599 {
                 return Err("invalid status")

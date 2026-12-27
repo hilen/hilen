@@ -10,6 +10,7 @@ HttpsClient {
     port: I64
     trust: Text
     headers: [Text: Text] = [:]
+    json_error: (Response) -> Text = json_response_error
     limits: HttpLimits = HttpLimits {}
     connect_timeout: F64 = 10.0
     total_timeout: F64 = 30.0
@@ -40,7 +41,7 @@ HttpsClient {
         Ok
     }
 
-    request_head(method: Text, path: Text) -> Result<HttpHead> {
+    request_head(method: Method, path: Text) -> Result<HttpHead> {
         request_line(method, path)?
         fields: [Text: Text] = [:]
         for key in headers.keys {
@@ -63,7 +64,7 @@ HttpsClient {
         } else {
             "{authority}:{port}"
         }
-        Ok(HttpHead { method: method target: path headers: fields })
+        Ok(HttpHead { method: Some(method) target: path headers: fields })
     }
 
     async dial(until: F64) -> Result<TcpStream> {
@@ -155,7 +156,7 @@ HttpsClient {
         Ok(stream)
     }
 
-    async send_bytes(method: Text, path: Text, data: [U8]) -> Result<Response> {
+    async send_bytes(method: Method, path: Text, data: [U8]) -> Result<Response> {
         head = request_head(method, path)?
         stream = open_stream.await?
         stream.write_body(head, data)?
@@ -165,26 +166,25 @@ HttpsClient {
     close_idle { tls.close_idle(host, port, trust) }
 
     async get(path: Text) -> Result<Response> {
-        response = send("GET", path, "").await?
+        response = send(Method.Get, path, "").await?
         Ok(response)
     }
 
     async post<T>(path: Text, message: T) -> Result<Response> {
-        response = send("POST", path, json(message)).await?
-        Ok(response)
+        send(Method.Post, path, json(message)).await
     }
 
-    async send(method: Text, path: Text, body: Text) -> Result<Response> {
-        if method != "GET" and method != "POST" and method != "PUT" {
+    async send(method: Method, path: Text, body: Text) -> Result<Response> {
+        if method != Method.Get and method != Method.Post and method != Method.Put {
             return Err("unsupported method")
         }
         validate?
-        if method == "PUT" or not secure or not certificate_name.is_empty or ip_version != 0 or not proxy_host.is_empty {
-            if method == "GET" and not body.is_empty {
+        if method == Method.Put or not secure or not certificate_name.is_empty or ip_version != 0 or not proxy_host.is_empty {
+            if method == Method.Get and not body.is_empty {
                 return Err("unexpected GET body")
             }
             head = request_head(method.clone(), path)?
-            if method != "GET" and not head.headers.contains("content-type") {
+            if method != Method.Get and not head.headers.contains("content-type") {
                 head.headers["content-type"] = "application/json"
             }
             stream = open_stream.await?
@@ -199,7 +199,7 @@ HttpsClient {
         if connect_end > deadline {
             connect_end = deadline
         }
-        if method == "GET" and not body.is_empty {
+        if method == Method.Get and not body.is_empty {
             return Err("unexpected GET body")
         }
         if body.size > limits.body {
@@ -207,14 +207,14 @@ HttpsClient {
         }
         crlf = letter(13) + "\n"
         head = request_head(method.clone(), path.clone())?
-        request = "{method} {path} HTTP/1.1{crlf}Connection: keep-alive{crlf}"
+        request = "{method.wire} {path} HTTP/1.1{crlf}Connection: keep-alive{crlf}"
         for key in head.headers.keys.sorted {
             request += "{key}: {head.headers[key]}{crlf}"
         }
         if not head.headers.contains("accept") {
             request += "Accept: application/json{crlf}"
         }
-        if method == "POST" {
+        if method == Method.Post {
             if not head.headers.contains("content-type") {
                 request += "Content-Type: application/json{crlf}"
             }

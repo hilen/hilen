@@ -62,6 +62,10 @@ An explicit argument takes priority. A known result type can supply the
 argument next. A default takes priority over inference from remaining
 values. In this example the first point uses `F32` and the second uses `I32`.
 
+An awaited call can infer its result from the enclosing return type or
+from a typed local. This also works with `.await?` when the enclosing
+function returns a compatible result or optional value.
+
 Each parameter written as `Number` can have a different type. Use a named
 parameter such as `<T: Number>` and write both arguments as `T` when they
 must agree. Fields use named parameters. A constraint on a local variable

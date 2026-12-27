@@ -237,8 +237,13 @@ Resolver {
                 chosen[i] = type_at_node(written[i])?
             }
         }
-        if expected > UNIT_TYPE {
-            infer_pattern(head.site.file, node.parts[3], expected, head.parameters, chosen)
+        result_expected = if node.parts[0] >= 0 and expected > UNIT_TYPE and program.types[expected].family == "Future" {
+            program.types[expected].shared
+        } else {
+            expected
+        }
+        if result_expected > UNIT_TYPE {
+            infer_pattern(head.site.file, node.parts[3], result_expected, head.parameters, chosen)
             if head.parameters.count == 1 and chosen[0] < 0 and node.parts[3] >= 0 {
                 result_node = program.files[head.site.file].tree.nodes[node.parts[3]]
                 if result_node.kind == SyntaxKind.TypeName or result_node.kind == SyntaxKind.OptionalType {
@@ -249,7 +254,7 @@ Resolver {
                         }
                     }
                     if not used {
-                        chosen[0] = expected
+                        chosen[0] = result_expected
                     }
                 }
             }

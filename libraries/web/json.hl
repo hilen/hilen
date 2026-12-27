@@ -1,0 +1,43 @@
+import std.json
+
+json_response_error(response: Response) -> Text {
+    response.decode<Problem>() {
+        Ok(problem) problem.error
+        Err(_) "HTTP request returned {response.status}"
+    }
+}
+
+HttpsClient {
+    async get_json<T>(path: Text) -> Result<T> {
+        response = get(path).await?
+        response.require_success(json_error)?
+        response.decode<T>()
+    }
+
+    async send_json<T, U>(method: Method, path: Text, body: U) -> Result<T> {
+        response = write_json(method, path, body).await?
+        response.decode<T>()
+    }
+
+    async write_json<T>(method: Method, path: Text, body: T) -> Result<Response> {
+        pipe = self.clone()
+        for key in pipe.headers.keys {
+            if lower_ascii(key) == "content-type" {
+                pipe.headers.remove(key);
+            }
+        }
+        pipe.headers["content-type"] = "application/json"
+        response = pipe.send(method, path, json(body)).await?
+        response.require_success(json_error)?
+        Ok(response)
+    }
+}
+
+Response {
+    require_success(error: Response -> Text) -> Result {
+        if status >= 200 and status < 300 {
+            return Ok
+        }
+        Err(error(self))
+    }
+}
