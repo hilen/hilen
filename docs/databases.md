@@ -59,9 +59,15 @@ numbers, booleans, text or `db.Uuid` values. An array can be empty or hold
 optional values. A byte array stays binary. The SQLite driver rejects
 PostgreSQL arrays.
 
-Wrap UUID text in `db.Uuid` to bind a PostgreSQL `uuid`. An array of
-`db.Uuid` binds as `uuid[]`. Read those columns into the same types or
-as text and arrays of text.
+Use `Uuid.parse` to validate and normalize UUID text. Bind a `db.Uuid`
+directly. PostgreSQL uses its `uuid` type, and SQLite stores the UUID as
+text. An array of UUIDs binds as PostgreSQL `uuid[]`. Map UUID columns to
+`Uuid` fields to read typed values.
+
+Bind enum cases without fields directly. Their labels use `snake_case`
+unless the enum declares another name. PostgreSQL can infer a native enum
+type from the SQL statement. SQLite stores its label as text. Use enum
+fields in mapped rows to read those labels back as cases.
 
 Use `db.Timestamp` for microseconds since the Unix epoch. Set `zoned` to
 false for a timestamp without a time zone. The `instant` method returns

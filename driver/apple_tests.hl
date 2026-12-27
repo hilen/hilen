@@ -1,0 +1,59 @@
+test mobile_orientation_is_shared_by_apple_and_android {
+    manifest = parse_manifest(`[package]
+    name = "example"
+
+    [mobile]
+    orientation = "landscape"
+
+    [apple]
+    bundle-id = "org.example.app"
+    url-schemes = ["example"]
+    universal-links = ["example.org"]`, "")?
+    expect(ios_orientations(manifest.orientation.clone()) == ["UIInterfaceOrientationLandscapeLeft" "UIInterfaceOrientationLandscapeRight"])
+    expect(android_manifest(manifest.name, manifest.orientation).contains(`android:screenOrientation="sensorLandscape"`))
+    expect(apple_url_types(manifest.apple.clone(), "org.example.app").contains("<string>example</string>"))
+    entitlements = apple_entitlements(manifest.apple, "production")
+    expect(entitlements.contains("<string>applinks:example.org</string>"))
+    expect(not entitlements.contains("aps-environment"))
+}
+
+test ios_push_capabilities_follow_the_selected_dependencies {
+    root = temp_path(true)?
+    app = join_path(root.clone(), "app")
+    receiver = join_path(root.clone(), "receiver")
+    make_folder(app.clone())?
+    make_folder(receiver.clone())?
+    write_file(join_path(app.clone(), "hilen.toml"), `[package]
+    name = "example"
+
+    [dependencies]
+    receiver = { path = "../receiver", os = "ios" }`)?
+    write_file(join_path(app.clone(), "main.hl"), "main \{}")?
+    write_file(join_path(receiver.clone(), "hilen.toml"), `[package]
+    name = "receiver"
+
+    [apple]
+    push-notifications = true`)?
+    write_file(join_path(receiver.clone(), "receiver.hl"), "register -> Bool = true")?
+    write_file(join_path(receiver, "export.hl"), "register")?
+    ios = project_for_target(app.clone(), mobile_identity("ios"), "")?
+    macos = project_for_target(app, "", "")?
+    expect(apple_entitlements(ios.apple, "production").contains("<key>aps-environment</key><string>production</string>"))
+    expect(not apple_entitlements(macos.apple, "production").contains("aps-environment"))
+    remove_tree(root)?
+}
+
+test macos_bundle_can_replace_its_own_link {
+    if platform != "macos" {
+        return
+    }
+    root = temp_path(true)?
+    program = join_path(root.clone(), "program")
+    write_file(program.clone(), "first")?
+    apple = AppleBundle { bundle_id: "org.example.app" }
+    macos_bundle(root.clone(), "example", program.clone(), apple.clone(), root.clone(), "Example", "1.0.0")?
+    write_file(program.clone(), "second")?
+    macos_bundle(root.clone(), "example", program, apple, root.clone(), "Example", "1.0.0")?
+    expect(read_file(join_path(root.clone(), "example.app/Contents/MacOS/example"))? == "second")
+    remove_tree(root)?
+}

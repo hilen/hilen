@@ -176,7 +176,7 @@ Resolver {
             return program.files[item.item].tree.tokens[item.value].value.clone()
         }
         if item.shape == "Field" {
-            if item.variant >= 0 {
+            if item.variant >= 0 and program.locals[item.item].name.is_empty {
                 return "{item.index}"
             }
             return program.locals[item.item].name.clone()
@@ -371,8 +371,9 @@ Resolver {
         }
         if syntax.kind == SyntaxKind.Member or syntax.kind == SyntaxKind.MethodCall {
             subject = metadata(syntax.parts[0])
-            if (subject.shape == "Struct" or subject.shape == "Case") and name_at(index) == "builder" {
-                return new_builder(index, subject)
+            member = name_at(index)
+            if subject.shape == "Struct" and (member == "builder" or member == "empty_builder" or member == "explicit_builder") or subject.shape == "Case" and member == "builder" {
+                return new_builder(index, subject, member)
             }
             mapped = known_list_call(index)?
             if mapped >= 0 {

@@ -48,8 +48,15 @@ Resolver {
         for i = 2..node.parts.count {
             part = node_at(node.parts[i])
             slots: [I64] = []
+            field_names = Set<Text>()
             for item in part.parts {
-                ty = storage_type(item)?
+                payload = node_at(item)
+                source = if payload.kind == SyntaxKind.Field {
+                    payload.parts[0]
+                } else {
+                    item
+                }
+                ty = storage_type(source)?
                 if ty == id {
                     return Err(error_at(node.parts[i], "an enum cannot hold itself, its value would never end, but `{program.types[id].name}` holds itself through this case"))
                 }
@@ -58,7 +65,14 @@ Resolver {
                 }
                 site = site_at(item)
                 slot = payload_field(site, ty)
-                if borrow_storage(item)? {
+                if payload.kind == SyntaxKind.Field {
+                    name = name_at(item)
+                    if not field_names.insert(name.clone()) {
+                        return Err(error_at(item, "case field `{name}` is defined twice"))
+                    }
+                    program.locals[slot].name = name
+                }
+                if borrow_storage(source)? {
                     program.locals[slot].borrow_node = item
                     program.locals[slot].read_only_borrow = true
                 }

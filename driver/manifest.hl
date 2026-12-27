@@ -1,4 +1,6 @@
 Manifest {
+    apple: AppleBundle = AppleBundle {}
+    orientation: Text = ""
     display_name: Text = ""
     platforms: [Text] = []
     defaults: [Text] = []
@@ -113,7 +115,7 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
     reader.document?
     entries = reader.nodes[0].children
     for key in entries.keys.sorted {
-        if key != "package" and key != "dependencies" and key != "profile" and key != "native" and key != "targets" and key != "features" and key != "app-store" {
+        if not ["package" "dependencies" "profile" "native" "targets" "features" "app-store" "apple" "mobile"].contains(key.clone()) {
             start = manifest_key(reader, entries[key])
             return Err(reader.problem(start, "unsupported project key {key}"))
         }
@@ -134,6 +136,12 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
         profiles.configure(reader, entries["profile"])?
     }
     manifest = Manifest { name: package.scalar.clone() paths: [:] profiles: profiles source: reader.text.clone() }
+    if entries.contains("apple") {
+        manifest.apple = apple_config(reader, entries["apple"])?
+    }
+    if entries.contains("mobile") {
+        manifest.orientation = mobile_orientation(reader, entries["mobile"])?
+    }
     if entries.contains("features") {
         manifest.configure_features(reader, entries["features"])?
     }

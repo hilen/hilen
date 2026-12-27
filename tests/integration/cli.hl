@@ -238,12 +238,10 @@ test cli_defaults_work_for_inherited_and_template_fields {
         print(Local {})
         print(Item { value: "hi" })
         print(cli_parse<Local>("local", []))
-        print(from_json<Local>("\{}"))
     }
     `, "")
     expect(output == `Local { count: 10 path: "." }
     Item { value: "hi" count: 3 }
-    Ok(Local { count: 10 path: "." })
     Ok(Local { count: 10 path: "." })
     `)
 }

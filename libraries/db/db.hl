@@ -49,7 +49,7 @@ Pool {
     }
 }
 
-[transparent]
+[custom, no_default]
 Uuid { text: Text }
 
 Value {
@@ -126,6 +126,18 @@ bind T -> Value = T.type {
         } else {
             refuse("unsupported database struct")
         }
+    }
+    Enum(info) {
+        label = ""
+        for case in info.cases {
+            if not case.fields.is_empty {
+                refuse("database enum {info.name} cannot have cases with values")
+            }
+            if case.is(a) {
+                label = case.wire_name
+            }
+        }
+        String(label)
     }
     Array(_) bind_array(a)
     Option(_) a {

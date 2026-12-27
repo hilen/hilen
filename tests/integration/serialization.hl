@@ -1,19 +1,78 @@
 test serialization_across_formats {
     freed(embed_text("../sources/serialization.hl"), `seen
-    private
-    {"firstName":"a","count":3,"key":9,"action":{"kind":"move_to","data":[1,"here"]},"id":"test","distance":400,"source":"local"}
+    None
+    {"firstName":"a","count":3,"key":9,"action":{"kind":"move_to","data":[1,"here"]},"id":"test","distance":400}
     firstName="a"
     count=3
     key=9
     action={kind="move_to",data=[1,"here"]}
     id="test"
     distance=400
-    source="local"
-    {"firstName":"a","count":3,"key":9,"action":{"kind":"move_to","data":[1,"here"]},"id":"test","distance":400,"source":"local"}
+    {"firstName":"a","count":3,"key":9,"action":{"kind":"move_to","data":[1,"here"]},"id":"test","distance":400}
     4
     true
     true
     [{"kind":"other"},{"kind":"wait"}]
+    `)
+}
+
+test serialization_defaults_enum_labels_to_snake_case {
+    freed(`State { InProgress }
+    [rename_all: "PascalCase"]
+    Legacy { InProgress }
+    Record { state: State legacy: Legacy }
+
+    main {
+        value = Record { state: State.InProgress legacy: Legacy.InProgress }
+        print(json(value))
+        print(toml(value))
+        print(json(from_toml<Record>(toml(value))?))
+    }`, `{"state":"in_progress","legacy":"InProgress"}
+    state="in_progress"
+    legacy="InProgress"
+    {"state":"in_progress","legacy":"InProgress"}
+    `)
+}
+
+test serialization_derives_the_tag_from_the_enum_name {
+    freed(`ListOp<T> { CreateList(T) ClearAll }
+    NewList { id: Text name: Text }
+    Row { operation: ListOp<NewList> [flatten] }
+
+    main {
+        value = Row { operation: ListOp<NewList>.CreateList(NewList { id: "list-1" name: "Home" }) }
+        print(json(value))
+        print(json(from_json<Row>(json(value))?))
+        print(json(from_toml<Row>(toml(value))?))
+        print(json(ListOp<NewList>.ClearAll))
+    }`, `{"list_op":"create_list","id":"list-1","name":"Home"}
+    {"list_op":"create_list","id":"list-1","name":"Home"}
+    {"list_op":"create_list","id":"list-1","name":"Home"}
+    {"list_op":"clear_all"}
+    `)
+}
+
+test serialization_uses_named_enum_fields {
+    freed(`[tag: "action"]
+    Change<T> {
+        CreateItem(id: T name: Text note: Text?)
+        DeleteItem(id: T)
+        ClearAll
+    }
+    Row { change: Change<I64> [flatten] }
+
+    main {
+        value = Change.CreateItem(42 "Milk" None)
+        print(json(value))
+        row = Row { change: value }
+        back = from_toml<Row>(toml(row))?
+        print(json(back))
+        print(json(from_json<Change<I64>>("\{\"action\":\"delete_item\",\"id\":42}")?))
+        print(from_json<Change<I64>>("\{\"action\":\"create_item\",\"name\":\"Milk\"}").is_err)
+    }`, `{"action":"create_item","id":42,"name":"Milk"}
+    {"action":"create_item","id":42,"name":"Milk"}
+    {"action":"delete_item","id":42}
+    true
     `)
 }
 
@@ -56,10 +115,10 @@ test serialization_rejects_conflicting_rules {
         "Item \{ x: Text? [explicit_null, skip_empty] }": "explicit_null conflicts"
         "Item \{ x: Text? [explicit_null: 1] }": "explicit_null needs a boolean"
         "Item \{ One [explicit_null] Two }": "explicit_null needs a field"
-        "Item \{ x: Step [flatten] }\n[tag: \"t\"] Step \{ One Two }": "flatten needs a struct"
-        "Item \{ t: Text x: Step [flatten] }\n[tag: \"t\", internal] Step \{ One Two }": "duplicate serialized name t"
-        "Item \{ x: Step [flatten] y: Text }\n[tag: \"t\", internal] Step \{ One Two(Data) }\nData \{ z: Text [alias: \"y\"] }": "duplicate serialized name y"
-        "Item \{ a: [Text: Text] [flatten] x: Step [flatten] }\n[tag: \"t\", internal] Step \{ One Two(Data) }\nData \{ b: [Text: Text] [flatten] }": "only one flattened dictionary"
+        "Item \{ x: Step [flatten] }\n[tag: \"t\", content: \"data\"] Step \{ One Two }": "flatten needs a struct"
+        "Item \{ t: Text x: Step [flatten] }\n[tag: \"t\"] Step \{ One Two }": "duplicate serialized name t"
+        "Item \{ x: Step [flatten] y: Text }\n[tag: \"t\"] Step \{ One Two(Data) }\nData \{ z: Text [alias: \"y\"] }": "duplicate serialized name y"
+        "Item \{ a: [Text: Text] [flatten] x: Step [flatten] }\n[tag: \"t\"] Step \{ One Two(Data) }\nData \{ b: [Text: Text] [flatten] }": "only one flattened dictionary"
         "Item \{ x: Text [alias: \"y\"] y: Text }": "duplicate serialized name"
         "Item \{ x: Text [skip, skip_serializing] }": "conflicting skip rules"
         "[rename_all: \"invalid\"] Item \{ x: Text }": "unsupported rename_all"
@@ -71,14 +130,13 @@ test serialization_rejects_conflicting_rules {
         "Item \{ x: Text nested: Child [flatten] }\nChild \{ x: Text }": "duplicate serialized name"
         "Item \{ One [unknown] Two [unknown] }": "unknown needs a single case"
         "[tag: \"t\", content: \"t\"] Item \{ One Two }": "different names"
-        "[internal] Item \{ One }": "internal needs a tag"
-        "[tag: \"t\", internal, content: \"data\"] Item \{ One }": "internal needs a tag"
-        "[tag: \"t\", internal: 1] Item \{ One }": "internal needs a boolean"
-        "[tag: \"t\", internal] Item \{ One(Text) }": "internal needs one struct"
-        "[tag: \"t\", internal] Item \{ One(Child Child) }\nChild \{ x: Text }": "internal needs one struct"
-        "[tag: \"t\", internal] Item \{ One(Child) }\nChild \{ t: Text }": "duplicate serialized name t"
-        "[tag: \"t\", internal] Item \{ One(Child) }\nChild \{ x: Text [alias: \"t\"] }": "duplicate serialized name t"
-        "[tag: \"t\", internal] Item \{ One(Child) }\n[transparent] Child \{ x: Text }": "internal needs one struct"
+        "[internal] Item \{ one: Text }": "unsupported attribute `internal`"
+        "[tag: \"t\"] Item \{ One(Child) }\nChild \{ t: Text }": "duplicate serialized name t"
+        "ListOp \{ One(Child) }\nChild \{ list_op: Text }": "duplicate serialized name list_op"
+        "ListOp \{ One(Payload) }\nPayload \{ value: Text }\nChild \{ list_op: Text action: ListOp [flatten] }": "duplicate serialized name list_op"
+        "Op \{ Create(op: Text) }": "duplicate serialized name op"
+        "Op \{ Create(id: Text id: Text) }": "case field `id` is defined twice"
+        "[tag: \"t\"] Item \{ One(Child) }\nChild \{ x: Text [alias: \"t\"] }": "duplicate serialized name t"
         "[transparent] Item \{ x: Text y: Text }": "transparent needs a single field"
     ]
     for code in invalid.keys {
@@ -95,16 +153,16 @@ test serialization_rejects_malformed_input {
     main {
         print(from_json<Data>("\{\"old\":\"a\",\"name\":\"b\"}"))
         print(from_toml<Data>("old='a'\nname='b'"))
-        print(from_json<Command>("\{\"type\":\"Set\",\"content\":[1]}"))
-        print(from_toml<Command>("type='Set'"))
-        print(from_json<Command>("\{\"type\":\"End\",\"content\":5}"))
+        print(from_json<Command>("\{\"type\":\"set\",\"content\":[1]}"))
+        print(from_toml<Command>("type='set'"))
+        print(from_json<Command>("\{\"type\":\"end\",\"content\":5}"))
         print(from_toml<Command>("content=5"))
         print(from_json<Data>("\{\"name\":\"a\"} true"))
     }`, `Err("duplicate field name")
     Err("duplicate field name")
-    Err("wrong payload size for Set")
-    Err("missing payload for Set")
-    Err("unexpected payload for End")
+    Err("wrong payload size for set")
+    Err("missing payload for set")
+    Err("unexpected payload for end")
     Err("missing tag type")
     Err("expected the end of the text")
     `)
@@ -155,7 +213,7 @@ test serialization_flattened_dictionary {
     freed(`Profile {
         details: Details [flatten]
         first_name: Text [alias: "given"]
-        internal: Text = "" [skip]
+        internal: Text? [skip]
     }
     Details {
         extra: [Text: I64] [flatten]
@@ -181,15 +239,15 @@ test serialization_flattened_dictionary {
     `)
 }
 
-test serialization_internal_tags {
-    freed(embed_text("../sources/internal_tags.hl"), `{"type":"terminal_resize","stream":18446744073709551615,"rows":3,"cols":3}
+test serialization_uses_tags_for_flat_payloads {
+    freed(embed_text("../sources/tagged_payloads.hl"), `{"type":"terminal_resize","stream":18446744073709551615,"rows":3,"cols":3}
     {"type":"terminal_resize","stream":18446744073709551615,"rows":3,"cols":3}
     {"type":"terminal_resize","stream":4,"rows":5,"cols":3,"note":"x"}
     {"type":"terminal_resize","stream":7,"rows":4,"cols":3}
     {"type":"unknown"}
     {"type":"ping"}
     [{"stage":"writing"},{"stage":"clearing","from":"x"},{"stage":"clearing"},{"stage":"failed","error":"x"}]
-    {"type":"Send","content":"x"}
+    {"type":"send","content":"x"}
     Err("missing key rows")
     Err("duplicate field type")
     Err("missing tag type")
@@ -215,11 +273,11 @@ test serialization_flattened_steps_and_nullable_fields {
     `)
 }
 
-test serialization_internal_reader_without_flatten {
+test serialization_reads_a_tagged_payload_as_a_record {
     freed(`import std.serialization
     import std.json
 
-    [tag: "kind", internal]
+    [tag: "kind"]
     Action { Send(Message) }
     Message { body: Text }
     Input { value: Text }
@@ -227,7 +285,7 @@ test serialization_internal_reader_without_flatten {
         members(index: I64) -> Result<[Text: I64]> = Ok(["kind": 0 "body": 1])
         read(index: I64) -> Result<Text> {
             if index == 0 {
-                return Ok("Send")
+                return Ok("send")
             }
             Ok(value.clone())
         }
@@ -236,12 +294,12 @@ test serialization_internal_reader_without_flatten {
     main {
         input = Input { value: "hi" }
         print(json(wire_decode<Input, Action>(input, 0)?))
-    }`, `{"kind":"Send","body":"hi"}
+    }`, `{"kind":"send","body":"hi"}
     `)
 }
 
 test serialization_flattened_cases_share_payload_names {
-    freed(`[tag: "kind", internal]
+    freed(`[tag: "kind"]
     Event { First(Data) Second(Data) Unknown [unknown] }
     Data {
         value: Text
@@ -252,10 +310,10 @@ test serialization_flattened_cases_share_payload_names {
         label: Text [alias: "title"]
     }
     main {
-        row = from_json<Row>("\{\"title\":\"a\",\"value\":\"b\",\"n\":1,\"kind\":\"Second\"}")?
+        row = from_json<Row>("\{\"title\":\"a\",\"value\":\"b\",\"n\":1,\"kind\":\"second\"}")?
         print(json(row))
         print(json(from_json<Row>("\{\"kind\":\"future\",\"label\":\"c\"}")?))
-    }`, `{"kind":"Second","value":"b","n":1,"label":"a"}
-    {"kind":"Unknown","label":"c"}
+    }`, `{"kind":"second","value":"b","n":1,"label":"a"}
+    {"kind":"unknown","label":"c"}
     `)
 }

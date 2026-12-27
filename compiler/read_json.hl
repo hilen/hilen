@@ -73,12 +73,7 @@ CEmitter {
         source += "        if (!j_take(j, ',')) return j_expected(j, \"\\140,\\140 or \\140}\\140\");\n    }\n"
         for field in item.fields {
             slot = program.locals[field].clone()
-            if program.defaults.contains(field) {
-                default_id = program.defaults[field]
-                source += "    if (!seen{field}) \{\n"
-                value(default_id)?
-                source += "        out->{field_path(owner, field)} = t{default_id};\n    }\n"
-            } else if program.types[slot.ty].family != "Option" {
+            if program.types[slot.ty].family != "Option" {
                 source += "    if (!seen{field}) \{ j->at = opened; return j_error(j, \"the key \\\"{slot.name}\\\" is missing\", \"\", \"\", 0); }\n"
             }
         }
@@ -123,7 +118,7 @@ CEmitter {
         source += "    bool object = j_take(j, '\{');\n    size_t opened = j->at;\n    int64_t path = j->path.count;\n"
         source += "    Text key = \{0};\n    if (!j_string(j, &key)) \{ h_drop_text(key); return false; }\n"
         for i = 0..item.variants.count {
-            name = item.variants[i]
+            name = default_wire_name(item.variants[i], "", true)
             empty = item.payloads.is_empty or item.payloads[i].is_empty
             source += "    if (object == {not empty} && j_named(key, \"{name}\")) \{\n        h_drop_text(key);\n"
             source += "        {tag} = {case_name(ty, i)};\n"

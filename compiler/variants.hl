@@ -63,7 +63,14 @@ Resolver {
                 }
                 arg = value(inputs[j])?
                 args.append(arg)
-                infer_pattern(head.site.file, variant.parts[j], program.expressions[arg].ty, head.parameters, chosen)
+                field = variant.parts[j]
+                part = program.files[head.site.file].tree.nodes[field]
+                pattern = if part.kind == SyntaxKind.Field {
+                    part.parts[0]
+                } else {
+                    field
+                }
+                infer_pattern(head.site.file, pattern, program.expressions[arg].ty, head.parameters, chosen)
             }
             record_defaults(record, chosen)?
             return record_type(index, record, chosen)

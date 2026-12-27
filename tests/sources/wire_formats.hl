@@ -1,4 +1,4 @@
-[tag: "step", internal, rename_all: "snake_case"]
+[tag: "step", rename_all: "snake_case"]
 LoginStep {
     Start
     Code(Answer) [alias: "submit"]
@@ -12,7 +12,7 @@ LoginRequest {
     step: LoginStep [flatten]
 }
 
-[tag: "state", internal, rename_all: "snake_case"]
+[tag: "state", rename_all: "snake_case"]
 LoginState { Waiting(WaitingLogin) }
 WaitingLogin {
     url: Text

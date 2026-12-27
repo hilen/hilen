@@ -51,7 +51,7 @@ Resolver {
         builder_type(inner, owner, tag)
     }
 
-    new_builder(index: I64, base: Known) -> Result<I64> {
+    new_builder(index: I64, base: Known, mode: Text) -> Result<I64> {
         ty = builder_type(index, base.owner, base.variant)?
         site = site_at(index)
         fields = program.types[ty].fields.clone()
@@ -59,11 +59,20 @@ Resolver {
         for field in fields {
             inner = program.locals[field].ty
             inputs: [I64] = []
-            origin = program.locals[field].site
-            part = program.files[origin.file].tree.nodes[origin.node].clone()
-            if part.kind == SyntaxKind.Field and part.parts[1] >= 0 {
+            if base.variant < 0 and mode != "empty_builder" {
                 actual = program.types[base.owner].fields[args.count]
-                inputs.append(default_field(actual)?)
+                if mode == "builder" {
+                    value = construction_default(base.owner, actual, [base.owner])?
+                    if value >= 0 {
+                        inputs.append(value)
+                    }
+                } else {
+                    origin = program.locals[field].site
+                    part = program.files[origin.file].tree.nodes[origin.node]
+                    if part.kind == SyntaxKind.Field and part.parts[1] >= 0 {
+                        inputs.append(default_field(actual)?)
+                    }
+                }
             }
             tag = if inputs.is_empty {
                 1

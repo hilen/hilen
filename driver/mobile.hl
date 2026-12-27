@@ -11,6 +11,52 @@ mobile_target(target: Text) -> Bool = target == "ios" or target == "ios-simulato
 
 mobile_identity(target: Text) -> Text = "hl-mobile-{target}-arm64"
 
+mobile_orientation(reader: TomlReader, index: I64) -> Result<Text> {
+    table = reader.nodes[index]
+    if table.kind != "table" and table.kind != "inline" {
+        return Err(reader.problem(table.start, "expected a mobile table"))
+    }
+    for key in table.children.keys {
+        if key != "orientation" {
+            return Err(reader.problem(manifest_key(reader, table.children[key]), "unknown mobile key {key}"))
+        }
+    }
+    if not table.children.contains("orientation") {
+        return Ok("")
+    }
+    value = reader.nodes[table.children["orientation"]]
+    if value.kind != "text" or not ["portrait" "landscape" "any"].contains(value.scalar.clone()) {
+        return Err(reader.problem(value.start, "mobile.orientation must be portrait, landscape or any"))
+    }
+    Ok(value.scalar.clone())
+}
+
+ios_orientations(orientation: Text) -> [Text] {
+    if orientation == "portrait" {
+        return ["UIInterfaceOrientationPortrait"]
+    }
+    if orientation == "landscape" {
+        return ["UIInterfaceOrientationLandscapeLeft" "UIInterfaceOrientationLandscapeRight"]
+    }
+    ["UIInterfaceOrientationPortrait" "UIInterfaceOrientationPortraitUpsideDown" "UIInterfaceOrientationLandscapeLeft" "UIInterfaceOrientationLandscapeRight"]
+}
+
+android_manifest(name: Text, orientation: Text) -> Text {
+    setting = if orientation == "landscape" {
+        "sensorLandscape"
+    } else if orientation == "any" {
+        "fullUser"
+    } else {
+        orientation
+    }
+    attribute = if setting.is_empty {
+        ""
+    } else {
+        ` android:screenOrientation="` + setting + `"`
+    }
+    mobile_manifest(ANDROID_MANIFEST, "android", name).replace("@ORIENTATION@", attribute)
+}
+
 mobile_command(folder: Text, tool: Text, arguments: [Text]) -> Result {
     code = run_with(tool.clone(), arguments, folder, [:])?
     if code != 0 {
@@ -101,7 +147,7 @@ mobile_tools(target: Text) -> Result<Toolchain> {
     })
 }
 
-mobile_entry(generated: compiler.GeneratedC, target: Text, name: Text) {
+mobile_entry(generated: compiler.GeneratedC, target: Text, name: Text, apple: AppleBundle) {
     has_arguments = generated.source.contains("int main(int argc,")
     generated.source = "#define main hilen_program_main\n" + generated.source + "\n#undef main\n#include \"entry.h\"\n"
     if not has_arguments {
@@ -117,7 +163,8 @@ mobile_entry(generated: compiler.GeneratedC, target: Text, name: Text) {
         generated.parts["ios.m"] = IOS_MAIN
     }
     if target == "ios-simulator" {
-        generated.parts["Simulator.entitlements"] = mobile_manifest(IOS_SIMULATOR_ENTITLEMENTS, target.clone(), name)
+        id = apple_mobile_id(apple, target, name)
+        generated.parts["Simulator.entitlements"] = IOS_SIMULATOR_ENTITLEMENTS.replace("@ID@", plist_escape(id))
     }
 }
 
@@ -128,18 +175,25 @@ mobile_id(target: Text, name: Text) -> Text {
     "org.hilen.app." + name.split("_").join("-")
 }
 
+apple_mobile_id(apple: AppleBundle, target: Text, name: Text) -> Text {
+    if target != "android" and not apple.bundle_id.is_empty {
+        return apple.bundle_id
+    }
+    mobile_id(target, name)
+}
+
 mobile_manifest(template: Text, target: Text, name: Text) -> Text {
     template.split("@NAME@").join(name.clone()).split("@ID@").join(mobile_id(target, name))
 }
 
-android_package(work: Text, program: Text, name: Text) -> Result {
+android_package(work: Text, program: Text, name: Text, orientation: Text) -> Result {
     sdk = android_sdk?
     tools = android_component(sdk.clone(), "build-tools")?
     jar = join_path(sdk, "platforms/android-35/android.jar")
     if not file_exists(jar) {
         return Err("install Android SDK platform 35")
     }
-    write_file(join_path(work, "AndroidManifest.xml"), mobile_manifest(ANDROID_MANIFEST, "android", name.clone()))?
+    write_file(join_path(work, "AndroidManifest.xml"), android_manifest(name.clone(), orientation))?
     write_file(join_path(work, "Main.java"), ANDROID_ACTIVITY)?
     make_folder(join_path(work, "lib/arm64-v8a"))?
     copy_file(program, join_path(work, "lib/arm64-v8a/libhilen.so"))?
@@ -158,7 +212,7 @@ android_package(work: Text, program: Text, name: Text) -> Result {
     mobile_command(work, join_path(tools, "apksigner"), ["verify" "{name}.apk"])
 }
 
-mobile_package(root: Text, target: Text, name: Text, display_name: Text, program: Text) -> Result<Text> {
+mobile_package(root: Text, target: Text, name: Text, display_name: Text, apple: AppleBundle, orientation: Text, program: Text) -> Result<Text> {
     suffix = if target == "android" {
         "apk"
     } else {
@@ -171,14 +225,19 @@ mobile_package(root: Text, target: Text, name: Text, display_name: Text, program
     make_folder(folder)?
     work = resolve_path(folder)?
     if target == "android" {
-        android_package(work.clone(), program, name.clone())?
+        android_package(work.clone(), program, name.clone(), orientation)?
     } else {
         app = join_path(work, leaf.clone())
         make_folder(app)?
         info = join_path(app, "Info.plist")
-        write_file(info.clone(), mobile_manifest(IOS_INFO, target.clone(), name.clone()))?
+        id = apple_mobile_id(apple.clone(), target.clone(), name.clone())
+        write_file(info.clone(), IOS_INFO.replace("@NAME@", name.clone()).replace("@ID@", id.clone()))?
         if not display_name.is_empty {
-            mobile_command(work.clone(), "plutil", ["-insert" "CFBundleDisplayName" "-string" display_name info])?
+            plist_set(info.clone(), "CFBundleDisplayName", "-string", display_name)?
+        }
+        apple_update_info(info, apple.clone(), id, orientation)?
+        if target == "ios" {
+            write_file(join_path(app, "Apple.entitlements"), apple_entitlements(apple, "development"))?
         }
         copy_file(program, join_path(app, "program"))?
         if chmod(join_path(app, "program"), 493) != 0 {
@@ -193,8 +252,8 @@ mobile_package(root: Text, target: Text, name: Text, display_name: Text, program
     resolve_path(join_path(root, leaf))
 }
 
-launch_mobile(target: Text, name: Text, path: Text) -> Result {
-    id = mobile_id(target.clone(), name)
+launch_mobile(target: Text, name: Text, path: Text, apple: AppleBundle) -> Result {
+    id = apple_mobile_id(apple, target.clone(), name)
     if target == "ios-simulator" {
         device = env("HILEN_SIMULATOR").value_or("booted")
         mobile_command(".", "xcrun", ["simctl" "install" device.clone() path])?

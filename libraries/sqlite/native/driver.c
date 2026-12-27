@@ -35,7 +35,8 @@ static bool bind_sqlite(DbRequest *q, sqlite3_stmt *stmt) {
         int rc = SQLITE_ERROR;
         switch (c.kind) {
             case DB_NIL: rc = sqlite3_bind_null(stmt, index); break;
-            case DB_STRING: rc = sqlite3_bind_text(stmt, index, c.data, c.size, SQLITE_STATIC); break;
+            case DB_STRING:
+            case DB_PG_UUID: rc = sqlite3_bind_text(stmt, index, c.data, c.size, SQLITE_STATIC); break;
             case DB_INTEGER: rc = sqlite3_bind_int64(stmt, index, hl_parse_i64(c.data)); break;
             case DB_REAL: rc = sqlite3_bind_double(stmt, index, hl_parse_real(c.data, c.size)); break;
             case DB_BOOLEAN: rc = sqlite3_bind_int(stmt, index, c.data[0] == 't'); break;

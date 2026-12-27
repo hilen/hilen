@@ -1306,19 +1306,12 @@ Resolver {
                 }
                 fields = program.types[ty].fields.clone()
                 keys: [Text] = []
-                defaults: [I64] = []
                 supplied: [Text] = []
                 for field in fields {
                     keys.append(program.locals[field].name.clone())
-                    field_site = program.locals[field].site
-                    if program.types[ty].family == "NativeRecord" {
-                        defaults.append(NO_INDEX)
-                    } else {
-                        defaults.append(program.files[field_site.file].tree.nodes[field_site.node].parts[1])
-                    }
                 }
                 for i = 2..node.parts.count { supplied.append(name_at(node.parts[i])) }
-                plan = literal_plan(keys, defaults, supplied, false)
+                plan = literal_plan(keys, supplied)
                 for i = 2..node.parts.count {
                     if i - 2 >= plan.fields.count {
                         key = name_at(node.parts[i])
@@ -1351,18 +1344,19 @@ Resolver {
                     require_type(node.parts[i], program.locals[field].ty, program.expressions[arg].ty)?
                     args.append(arg)
                 }
-                if plan.missing >= 0 and program.types[ty].family != "Union" {
-                    return Err(error_at(index, "missing field `{keys[plan.missing]}` of `{name}`"))
-                }
-                for position in plan.defaults {
-                    field = fields[position]
-                    members.append(field)
-                    previous_record = current_record
-                    if record >= 0 {
-                        current_record = ty
+                if program.types[ty].family != "Union" {
+                    for position = 0..fields.count {
+                        if plan.fields.contains(position) {
+                            continue
+                        }
+                        field = fields[position]
+                        arg = construction_default(ty, field, [ty])?
+                        if arg < 0 {
+                            return Err(error_at(index, "missing field `{keys[position]}` of `{name}`"))
+                        }
+                        members.append(field)
+                        args.append(arg)
                     }
-                    args.append(default_field(field)?)
-                    current_record = previous_record
                 }
             }
             _ { return Err(error_at(index, "unsupported expression {node.kind}")) }

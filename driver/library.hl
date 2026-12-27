@@ -148,9 +148,21 @@ LibraryView {
                 params.append(source.part(first, last - 1).clone())
             }
         }
-        receiver_count = if f.receiver >= 0 { 1 } else { 0 }
-        modifier = if f.static_owner >= 0 { "static " } else { "" }
-        output = if f.asynchronous { "Future<{result}>" } else { result }
+        receiver_count = if f.receiver >= 0 {
+            1
+        } else {
+            0
+        }
+        modifier = if f.static_owner >= 0 {
+            "static "
+        } else {
+            ""
+        }
+        output = if f.asynchronous {
+            "Future<{result}>"
+        } else {
+            result
+        }
         text = ""
         for count in f.required..f.params.count {
             wrapper = f.default_calls[count]

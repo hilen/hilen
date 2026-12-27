@@ -81,11 +81,22 @@ SyntaxParser {
                 } else if flags and peek == LexKind.LeftParen {
                     return Err("a flag cannot hold a value")
                 } else if not newline and take(LeftParen) {
+                    named = peek == LexKind.Ident and kind(at + 1) == LexKind.Colon
                     while not take(RightParen) {
                         if peek == LexKind.Comma {
                             return Err("the types of a case have no `,` between them")
                         }
-                        items.append(read_type(true)?)
+                        if named {
+                            field = name?
+                            need(Colon)?
+                            ty = read_type(true)?
+                            items.append(node(Field, field, [ty NO_INDEX NO_INDEX]))
+                        } else {
+                            if peek == LexKind.Ident and kind(at + 1) == LexKind.Colon {
+                                return Err("case fields must all be named or all positional")
+                            }
+                            items.append(read_type(true)?)
+                        }
                     }
                     if items.count < 1 {
                         return Err("empty case")

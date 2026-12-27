@@ -105,7 +105,10 @@ SyntaxParser {
                     }
                 }
             }
-            if ["skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown" "transparent" "custom" "internal"].contains(key) and not ids.is_empty and kind(ids[0]) != LexKind.True and kind(ids[0]) != LexKind.False {
+            if key == "internal" {
+                return Err("unsupported attribute `internal`")
+            }
+            if ["skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown" "transparent" "custom" "default" "no_default"].contains(key) and not ids.is_empty and kind(ids[0]) != LexKind.True and kind(ids[0]) != LexKind.False {
                 return Err("{key} needs a boolean")
             }
             if not condition and key != "alias" and ids.count > 1 and not key.starts_with("case:") {

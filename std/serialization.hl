@@ -75,7 +75,11 @@ wire_fields<W, T>(writer: W, data: T, reserved: [Text]) {
                 if case.is(data) {
                     writer.key(info.wire_tag)
                     writer.write(case.wire_name)
-                    if not case.fields.is_empty {
+                    if case.wire_named {
+                        for field in case.fields {
+                            wire_write_named_field(writer, field.name, field.get(data))
+                        }
+                    } else if not case.fields.is_empty {
                         wire_fields(writer, case.fields[0].get(data), reserved)
                     }
                 }
@@ -93,6 +97,23 @@ wire_fields<W, T>(writer: W, data: T, reserved: [Text]) {
             _ refuse("flatten needs text dictionary keys")
         }
         _ refuse("flatten needs a struct or dictionary")
+    }
+}
+
+wire_write_named_field<W, T>(writer: W, name: Text, data: T) {
+    key = writer.field_name(name, false)
+    T.type {
+        Option(_) data {
+            Some(value) {
+                writer.key(key)
+                writer.write(value)
+            }
+            None {}
+        }
+        _ {
+            writer.key(key)
+            writer.write(data)
+        }
     }
 }
 
@@ -134,12 +155,22 @@ wire_encode<W, T>(writer: W, data: T) {
                         writer.open_record()
                         writer.key(info.wire_tag)
                         writer.write(case.wire_name)
-                        if not info.wire_internal and not case.fields.is_empty {
+                        if not info.wire_flat_payload and not case.fields.is_empty {
                             writer.key(info.wire_content)
                         }
                     }
                     if not case.fields.is_empty {
-                        if info.wire_internal {
+                        if case.wire_named {
+                            if not info.wire_flat_payload {
+                                writer.open_record()
+                            }
+                            for field in case.fields {
+                                wire_write_named_field(writer, field.name, field.get(data))
+                            }
+                            if not info.wire_flat_payload {
+                                writer.close_record()
+                            }
+                        } else if info.wire_flat_payload {
                             wire_payload(writer, case.fields[0].get(data), info.wire_tag)
                         } else if case.fields.count == 1 {
                             writer.write(case.fields[0].get(data))
@@ -177,11 +208,30 @@ wire_record<R, T>(reader: R, members: [Text: I64]) -> Result<T> {
     wire_read_fields<R, T>(reader, members, reserved)
 }
 
+wire_strict_fields<R>(reader: R) -> Bool = R.type {
+    Struct(info) info.method("strict_fields") {
+        Some(method) method.call(reader)
+        None false
+    }
+    _ false
+}
+
 wire_read_fields<R, T>(reader: R, members: [Text: I64], reserved: [Text]) -> Result<T> = T.type {
     Struct(info) {
-        draft = info.builder
+        strict = wire_strict_fields(reader)
+        draft = if strict {
+            info.empty_builder
+        } else {
+            info.explicit_builder
+        }
         for field in info.fields {
             if field.wire_skip or field.wire_skip_deserializing {
+                if strict {
+                    field.type {
+                        Option(_) {}
+                        _ { return Err("missing key {field.wire_name}") }
+                    }
+                }
                 continue
             }
             if field.wire_flatten {
@@ -203,18 +253,23 @@ wire_read_fields<R, T>(reader: R, members: [Text: I64], reserved: [Text]) -> Res
                 } else {
                     field.type {
                         Option(_) {}
-                        _ draft.get(field) {
-                            Some(_) {}
-                            None {
-                                if field.wire_skip_empty {
-                                    field.type {
-                                        Text draft.set(field, "")
-                                        Array(_) draft.set(field, [])
-                                        Dict(_ _) draft.set(field, [:])
-                                        _ refuse("skip_empty needs text, an array, a dictionary or an option")
+                        _ {
+                            if strict {
+                                return Err("missing key {key}")
+                            }
+                            draft.get(field) {
+                                Some(_) {}
+                                None {
+                                    if field.wire_skip_empty {
+                                        field.type {
+                                            Text draft.set(field, "")
+                                            Array(_) draft.set(field, [])
+                                            Dict(_ _) draft.set(field, [:])
+                                            _ refuse("skip_empty needs text, an array, a dictionary or an option")
+                                        }
+                                    } else {
+                                        return Err("missing key {key}")
                                     }
-                                } else {
-                                    return Err("missing key {key}")
                                 }
                             }
                         }
@@ -236,7 +291,19 @@ wire_read_fields<R, T>(reader: R, members: [Text: I64], reserved: [Text]) -> Res
         for case in info.cases {
             if case.index == selected {
                 draft = case.builder
-                if not case.fields.is_empty {
+                if case.wire_named {
+                    for field in case.fields {
+                        child = wire_named_position(reader, members, field.name)
+                        if child >= 0 {
+                            draft.set(field, reader.read(child)?)
+                        } else {
+                            field.type {
+                                Option(_) draft.set(field, None)
+                                _ { return Err("missing key {field.name}") }
+                            }
+                        }
+                    }
+                } else if not case.fields.is_empty {
                     draft.set(case.fields[0], reader.flattened(members, reserved)?)
                 }
                 return Ok(draft.build!)
@@ -259,10 +326,15 @@ wire_read_fields<R, T>(reader: R, members: [Text: I64], reserved: [Text]) -> Res
     _ refuse("flatten needs a struct or dictionary")
 }
 
+wire_named_position<R>(reader: R, members: [Text: I64], name: Text) -> I64 {
+    key = reader.field_name(name, false)
+    members.get(name).value_or(members.get(key).value_or(-1))
+}
+
 wire_decode<R, T>(reader: R, index: I64) -> Result<T> = T.type {
     Struct(info) {
         if info.wire_transparent {
-            draft = info.builder
+            draft = info.empty_builder
             draft.set(info.fields[0], reader.read(index)?)
             return Ok(draft.build!)
         } else if info.wire_custom {
@@ -296,7 +368,7 @@ wire_decode<R, T>(reader: R, index: I64) -> Result<T> = T.type {
                 return Err("missing tag {info.wire_tag}")
             }
             name = reader.read(entries[info.wire_tag])?
-            if info.wire_internal {
+            if info.wire_flat_payload {
                 entries.remove(info.wire_tag)
                 members = entries
             } else {
@@ -309,7 +381,25 @@ wire_decode<R, T>(reader: R, index: I64) -> Result<T> = T.type {
                 draft = case.builder
                 if case.fields.is_empty {
                     return Ok(draft.build!)
-                } else if info.wire_internal {
+                } else if case.wire_named {
+                    if not info.wire_flat_payload {
+                        if payload < 0 {
+                            return Err("missing payload for {name}")
+                        }
+                        members = reader.members(payload)?
+                    }
+                    for field in case.fields {
+                        child = wire_named_position(reader, members, field.name)
+                        if child >= 0 {
+                            draft.set(field, reader.read(child)?)
+                        } else {
+                            field.type {
+                                Option(_) draft.set(field, None)
+                                _ { return Err("missing key {field.name}") }
+                            }
+                        }
+                    }
+                } else if info.wire_flat_payload {
                     draft.set(case.fields[0], reader.record(members)?)
                 } else {
                     if payload < 0 {

@@ -56,6 +56,10 @@ StructType {
     method(name: Text) -> Method? { .. }
 
     builder<Made> -> Builder<Made> { .. }
+
+    empty_builder<Made> -> Builder<Made> { .. }
+
+    explicit_builder<Made> -> Builder<Made> { .. }
 }
 
 // An enum type, like `Move`.

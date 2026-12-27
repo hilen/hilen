@@ -131,7 +131,7 @@ CEmitter {
         }
         source += "    switch ({selector}) \{\n"
         for i = 0..item.variants.count {
-            name = item.variants[i]
+            name = default_wire_name(item.variants[i], "", true)
             source += "    case {case_name(ty, i)}: \{\n"
             if item.payloads.is_empty or item.payloads[i].is_empty {
                 source += "        j_put(j, \"\\\"{name}\\\"\");\n"

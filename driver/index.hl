@@ -90,6 +90,9 @@ index_type(tree: compiler.SyntaxTree, id: I64) -> Text {
         return ""
     }
     node = tree.nodes[id]
+    if node.kind == compiler.SyntaxKind.Field {
+        return index_type(tree, node.parts[0])
+    }
     name = index_span(tree, node.token, node.end)
     if name.ends_with("=") {
         name = name.part(0, name.size - 2).clone()

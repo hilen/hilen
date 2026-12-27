@@ -1,0 +1,202 @@
+AppleBundle {
+    bundle_id: Text = ""
+    url_schemes: [Text] = []
+    universal_links: [Text] = []
+    macos_icon: Text = ""
+    macos_minimum: Text = ""
+    macos_version: Text = ""
+    push_notifications: Bool = false
+}
+
+apple_bundle_id(value: Text) -> Bool {
+    not value.is_empty and value.split(".").all(not a.is_empty and a.bytes.all(
+            (a >= 'a' and a <= 'z') or (a >= 'A' and a <= 'Z') or (a >= '0' and a <= '9') or a == '-'))
+}
+
+apple_url_scheme(value: Text) -> Bool {
+    not value.is_empty and (('a' <= value.byte(0) and value.byte(0) <= 'z') or ('A' <= value.byte(0) and value.byte(0) <= 'Z')) and
+        value.bytes.all((a >= 'a' and a <= 'z') or (a >= 'A' and a <= 'Z') or (a >= '0' and a <= '9') or a == '+' or a == '-' or a == '.')
+}
+
+apple_domain(value: Text) -> Bool {
+    domain = value.strip_prefix("*.").value_or(value.clone())
+    domain.contains(".") and apple_bundle_id(domain)
+}
+
+apple_config(reader: TomlReader, index: I64) -> Result<AppleBundle> {
+    table = reader.nodes[index]
+    if table.kind != "table" and table.kind != "inline" {
+        return Err(reader.problem(table.start, "expected an apple table"))
+    }
+    apple = AppleBundle {}
+    for key in table.children.keys.sorted {
+        value = reader.nodes[table.children[key]]
+        if key == "push-notifications" {
+            if value.kind != "bool" {
+                return Err(reader.problem(value.start, "apple.push-notifications must be a boolean"))
+            }
+            apple.push_notifications = value.scalar == "true"
+        } else if key == "url-schemes" or key == "universal-links" {
+            if value.kind != "array" {
+                return Err(reader.problem(value.start, "apple.{key} must be an array of strings"))
+            }
+            values: [Text] = []
+            for child in value.items {
+                entry = reader.nodes[child]
+                valid = if key == "url-schemes" {
+                    apple_url_scheme(entry.scalar.clone())
+                } else {
+                    apple_domain(entry.scalar.clone())
+                }
+                if entry.kind != "text" or not valid {
+                    return Err(reader.problem(entry.start, "invalid apple.{key} value"))
+                }
+                values.append(entry.scalar.clone())
+            }
+            if key == "url-schemes" {
+                apple.url_schemes = values
+            } else {
+                apple.universal_links = values
+            }
+        } else {
+            if not ["bundle-id" "macos-icon" "macos-minimum-version" "macos-version"].contains(key.clone()) {
+                return Err(reader.problem(manifest_key(reader, table.children[key]), "unknown apple key {key}"))
+            }
+            if value.kind != "text" or value.scalar.is_empty {
+                return Err(reader.problem(value.start, "apple.{key} must be a nonempty string"))
+            }
+            if key == "bundle-id" {
+                if not apple_bundle_id(value.scalar.clone()) {
+                    return Err(reader.problem(value.start, "invalid apple.bundle-id"))
+                }
+                apple.bundle_id = value.scalar.clone()
+            } else if key == "macos-icon" {
+                apple.macos_icon = value.scalar.clone()
+            } else if key == "macos-minimum-version" {
+                parts = value.scalar.split(".")
+                if parts.count > 3 or not parts.all(not a.is_empty and a.bytes.all(a >= '0' and a <= '9')) {
+                    return Err(reader.problem(value.start, "expected a minimum macOS version like 15.0"))
+                }
+                apple.macos_minimum = value.scalar.clone()
+            } else {
+                if not valid_version(value.scalar.clone()) {
+                    return Err(reader.problem(value.start, "expected a macOS version like 1.0.0"))
+                }
+                apple.macos_version = value.scalar.clone()
+            }
+        }
+    }
+    Ok(apple)
+}
+
+plist_escape(value: Text) -> Text = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+plist_string(value: Text) -> Text = "<string>{plist_escape(value)}</string>"
+
+plist_array(values: [Text]) -> Text = "<array>{values.map(plist_string(a.clone())).join("")}</array>"
+
+plist_key(key: Text, value: Text) -> Text = "<key>{key}</key>{value}\n"
+
+plist_document(contents: Text) -> Text {
+    header = `<?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0"><dict>`
+    "{header}\n{contents}</dict></plist>\n"
+}
+
+apple_url_types(apple: AppleBundle, id: Text) -> Text {
+    fields = plist_key("CFBundleURLName", plist_string(id)) + plist_key("CFBundleTypeRole", plist_string("Viewer")) +
+        plist_key("CFBundleURLSchemes", plist_array(apple.url_schemes))
+    "<array><dict>{fields}</dict></array>"
+}
+
+plist_set(file: Text, key: Text, kind: Text, value: Text) -> Result {
+    existing = capture("plutil", ["-extract" key.clone() "xml1" "-o" "-" file.clone()])?
+    operation = if existing.code == 0 {
+        "-replace"
+    } else {
+        "-insert"
+    }
+    mobile_command(".", "plutil", [operation key kind value file])
+}
+
+plist_contains(file: Text, key: Text) -> Result<Bool> {
+    result = capture("plutil", ["-extract" key "xml1" "-o" "-" file])?
+    Ok(result.code == 0)
+}
+
+apple_links(apple: AppleBundle) -> Text = plist_array(apple.universal_links.map("applinks:{a}"))
+
+apple_entitlements(apple: AppleBundle, push_environment: Text) -> Text {
+    fields = ""
+    if not apple.universal_links.is_empty {
+        fields += plist_key("com.apple.developer.associated-domains", apple_links(apple.clone()))
+    }
+    if apple.push_notifications and not push_environment.is_empty {
+        fields += plist_key("aps-environment", plist_string(push_environment))
+    }
+    plist_document(fields)
+}
+
+apple_update_info(file: Text, apple: AppleBundle, id: Text, orientation: Text) -> Result {
+    if not apple.url_schemes.is_empty {
+        plist_set(file.clone(), "CFBundleURLTypes", "-xml", apple_url_types(apple, id))?
+    }
+    if not orientation.is_empty {
+        plist_set(file, "UISupportedInterfaceOrientations", "-xml", plist_array(ios_orientations(orientation)))?
+    }
+    Ok
+}
+
+macos_bundle(root: Text, name: Text, program: Text, apple: AppleBundle, folder: Text, display_name: Text, package_version: Text) -> Result<Text> {
+    prefix = ".packages/{name}/"
+    relative = "{prefix}{now.stamp}-{I64(random * 1000000000)}"
+    leaf = "{name}.app"
+    contents = join_path(join_path(root.clone(), relative.clone()), "{leaf}/Contents")
+    binaries = join_path(contents.clone(), "MacOS")
+    make_folder(binaries.clone())?
+    binary = join_path(binaries, name.clone())
+    copy_file(program, binary.clone())?
+    if chmod(binary, 493) != 0 {
+        return Err("cannot mark the macOS app executable")
+    }
+    title = if display_name.is_empty {
+        name.clone()
+    } else {
+        display_name
+    }
+    version = if not apple.macos_version.is_empty {
+        apple.macos_version.clone()
+    } else if package_version.is_empty {
+        "1.0.0"
+    } else {
+        package_version
+    }
+    entries = ["CFBundleName": title "CFBundleExecutable": name.clone() "CFBundleIdentifier": apple.bundle_id.clone()
+        "CFBundlePackageType": "APPL" "CFBundleShortVersionString": version.clone() "CFBundleVersion": version]
+    if not apple.macos_minimum.is_empty {
+        entries["LSMinimumSystemVersion"] = apple.macos_minimum.clone()
+    }
+    if not apple.macos_icon.is_empty {
+        icon = file_name(apple.macos_icon.clone())
+        resources = join_path(contents.clone(), "Resources")
+        make_folder(resources.clone())?
+        copy_file(join_path(folder, apple.macos_icon.clone()), join_path(resources, icon.clone()))?
+        entries["CFBundleIconFile"] = icon
+    }
+    fields = ""
+    for key in entries.keys {
+        fields += plist_key(key.clone(), plist_string(entries[key]))
+    }
+    if not apple.url_schemes.is_empty {
+        fields += plist_key("CFBundleURLTypes", apple_url_types(apple.clone(), apple.bundle_id.clone()))
+    }
+    fields += plist_key("NSHighResolutionCapable", "<true/>")
+    write_file(join_path(contents.clone(), "Info.plist"), plist_document(fields))?
+    if not apple.universal_links.is_empty {
+        write_file(join_path(contents, "Apple.entitlements"), apple_entitlements(apple, ""))?
+    }
+    write_file(join_path(root.clone(), "{relative}/inputs"), "macos")?
+    publish_link(root.clone(), leaf.clone(), "{relative}/{leaf}", prefix, leaf.clone(), false)?
+    resolve_path(join_path(root, "{leaf}/Contents/MacOS/{name}"))
+}

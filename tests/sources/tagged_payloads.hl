@@ -1,4 +1,4 @@
-[tag: "type", internal, rename_all: "snake_case"]
+[tag: "type", rename_all: "snake_case"]
 Request {
     Ping
     TerminalResize(Size) [alias: "resize"]
@@ -12,7 +12,7 @@ Size {
     more: [Text: Text] [flatten]
 }
 
-[tag: "stage", internal, rename_all: "snake_case"]
+[tag: "stage", rename_all: "snake_case"]
 Handoff {
     Writing
     Clearing(Source)
@@ -26,10 +26,10 @@ Failure { error: Text }
 Adjacent { Send(Text) }
 
 main {
-    request = from_json<Request>(`{"height":3,"type":"resize","stream":18446744073709551615}`)?
+    request = from_json<Request>(`{"height":3,"type":"resize","stream":18446744073709551615,"cols":3}`)?
     print(json(request))
     print(json(from_toml<Request>(toml(request))?))
-    extra = from_json<Request>(`{"type":"terminal_resize","stream":4,"rows":5,"note":"x"}`)?
+    extra = from_json<Request>(`{"type":"terminal_resize","stream":4,"rows":5,"cols":3,"note":"x"}`)?
     print(json(extra))
     print(json(Request.TerminalResize(Size { stream: 7 rows: 4 more: ["type": "ping"] })))
     print(json(from_json<Request>(`{"type":"future","note":7}`)?))

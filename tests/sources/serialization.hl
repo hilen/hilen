@@ -2,15 +2,15 @@
 Message {
     first_name: Text [alias: "old" "legacy"]
     count: I64 = 3
-    secret: Text = "private" [skip]
+    secret: Text? = Some("private") [skip]
     note: Text?
     extra: Detail [flatten]
     action: Action
-    flags: [Text] [skip_empty]
+    flags: [Text]? [skip_empty]
     id: Identity
     distance: Distance = Distance { meters: 4 }
-    source: Text = "local" [skip_deserializing]
-    input: Text = "unset" [skip_serializing]
+    source: Text? [skip_deserializing]
+    input: Text? = Some("unset") [skip_serializing]
 }
 
 Detail {
@@ -28,8 +28,8 @@ Action {
 Identity { value: Text }
 
 main {
-    item = from_json<Message>("\{\"source\":\"remote\",\"input\":\"seen\",\"secret\":\"hidden\",\"old\":\"a\",\"key\":9,\"action\":\{\"kind\":\"move\",\"data\":[1,\"here\"]},\"id\":\"test\"}")?
-    print(item.input)
+    item = from_json<Message>("\{\"source\":\"remote\",\"input\":\"seen\",\"secret\":\"hidden\",\"old\":\"a\",\"count\":3,\"key\":9,\"action\":\{\"kind\":\"move\",\"data\":[1,\"here\"]},\"id\":\"test\",\"distance\":400}")?
+    print(item.input!)
     print(item.secret)
     print(json(item))
     print(toml(item))

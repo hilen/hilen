@@ -13,6 +13,29 @@ Windows ARM64, physical devices, release signing and clean installs.
 Use the [graphics checklist](graphics.md#desktop-and-device-work-still-open)
 to verify each native window, renderer and input path separately.
 
+## App metadata
+
+Set `bundle-id` in `[apple]` in the app's `hilen.toml`. Hilen uses it to
+generate the macOS and iOS bundle metadata. Add `url-schemes` for custom
+links and `universal-links` for the domains the app opens. The compiler
+generates the associated domains entitlement from those domains. Use
+`macos-icon` for the path to the Mac icon and `macos-minimum-version` for
+the deployment target. The Mac build places the bundle beside the
+executable in `target`.
+
+Set `orientation` in `[mobile]` to `portrait`, `landscape`, or `any`.
+Hilen writes the corresponding orientation to the iPhone plist and Android
+manifest.
+
+A package that receives iOS push notifications can declare
+`push-notifications = true` in `[apple]`. Hilen reads that requirement from
+the packages resolved for the app target. Packages that send push
+notifications from a server need no app capability.
+
+Use `[app-store]` for the team, release version, build number, and icon.
+`hl fly --archive-only` generates an unsigned archive. `hl fly` signs and
+uploads the release with the configured App Store Connect account.
+
 ## Desktop graphics
 
 The [Linux installation tests](../../tests/install/graphics.mk) separate the

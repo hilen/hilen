@@ -114,6 +114,9 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
         if name == "wire_encode" or name == "wire_decode" or name == "wire_record" {
             needed.insert("serialization");
         }
+        if name == "json" or name == "from_json" or name == "pretty_json" {
+            needed.insert("json_serialization");
+        }
         if name == "TomlDocument" or name == "toml_document" or name == "toml" or name == "pretty_toml" or name == "from_toml" {
             needed.insert(name.clone());
         }
@@ -299,6 +302,7 @@ Project {
             methods = ["" "+" "-" "utc" "days" "year" "month" "day" "hour" "minute" "second" "weekday" "text"]
             files.append(reader_unit("std/time.hl", TIME_SOURCE, ["Time"], methods)?)
         }
+        wire = wire or needed.contains("json_serialization")
         if wire or needed.contains("serialization") or needed.contains("toml") or needed.contains("pretty_toml") or needed.contains("from_toml") or needed.contains("toml_document") or needed.contains("TomlDocument") {
             rules = source_unit("std/serialization.hl", embed_text("../std/serialization.hl"))?
             rules.package = "std"

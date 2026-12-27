@@ -150,6 +150,8 @@ JsonReader {
 
     flattened(fields: [Text: I64], reserved: [Text]) -> Result<T> = wire_read_fields(self, fields, reserved)
 
+    strict_fields -> Bool = true
+
     field_name(name: Text, explicit: Bool) = name.clone()
 
     is_text(index: I64) = text.byte(index) == '"'

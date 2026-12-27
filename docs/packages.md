@@ -130,6 +130,33 @@ selects a browser executable. Archive reads limit expanded data to 64 MiB.
 The plist package handles XML. PDF edits support white rectangles and
 UTF-16BE replacements in page content streams.
 
+## Struct defaults and JSON
+
+When you construct a struct, you can omit fields with defaults. Integers and
+floats default to zero, booleans to `false`, text and collections to empty
+values, and optional values to `None`. A struct itself has a default when all
+its fields do. Use `=` for a different field default. An enum can mark one
+case without fields with `[default]`. Use `[no_default]` on a type that
+requires an explicit value.
+
+When decoding JSON, a missing required field is an error. A missing optional
+field becomes `None`. This also applies if the field has a struct initializer.
+
+Enum labels use `snake_case`. Cases can declare named fields directly. When
+each case with data has named fields or carries one ordinary struct, Hilen puts
+the case label and its fields in one JSON object. The enum name gives the tag
+key. Use `tag` to choose another key and `content` with a tag to put the data
+under a separate key.
+
+```hilen
+Op {
+    CreateList(id: Text name: Text)
+    DeleteList(id: Text)
+}
+```
+
+`CreateList` encodes as `{"op":"create_list","id":"list-1","name":"Home"}`.
+
 ## Application libraries
 
 The [web client](../libraries/web) supports plain HTTP through `web.http`
@@ -146,9 +173,10 @@ decode its response, and `write_json` to allow an empty success body.
 These helpers check the HTTP status before decoding a success response.
 Use `Request.decode` to decode a JSON body on the server.
 
-Use `uuid.v4` to generate a random UUID and `uuid.parse` to normalize UUID
-text. Use `std.json.json_array_elements` when each element needs its own
-decoder. It returns the original JSON text of each element.
+Use `uuid.new_v4` to generate a `db.Uuid`. Use `Uuid.parse` to validate and
+normalize text into a UUID. The `v4` and `parse` functions in `uuid` return
+text. Use `json_array_elements` from `std.json` to get the original JSON
+text of each array element.
 
 The [apns library](../libraries/apns) signs and caches provider tokens with
 `jwt` and sends notifications using an HTTP/2-capable `curl`. Its `send`

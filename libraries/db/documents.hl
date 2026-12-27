@@ -1,5 +1,6 @@
 import std { time json }
 
+[no_default]
 Timestamp {
     micros: I64
     zoned: Bool = true

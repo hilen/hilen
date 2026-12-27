@@ -1,0 +1,71 @@
+Resolver {
+    construction_default(owner: I64, field: I64, chain: [I64]) -> Result<I64> {
+        if program.types[owner].family == "NativeRecord" {
+            return Ok(NO_INDEX)
+        }
+        slot = program.locals[field].clone()
+        part = program.files[slot.site.file].tree.nodes[slot.site.node]
+        if part.kind == SyntaxKind.Field and part.parts[1] >= 0 {
+            previous = current_record
+            if program.types[owner].record >= 0 {
+                current_record = owner
+            }
+            value = default_field(field)?
+            current_record = previous
+            return Ok(value)
+        }
+        if property(Known { shape: "Type" owner: owner }, "no_default").number != 0 {
+            return Ok(NO_INDEX)
+        }
+        implicit_default(slot.site, slot.ty, chain)
+    }
+
+    implicit_default(site: SourceSite, ty: I64, chain: [I64]) -> Result<I64> {
+        item = program.types[ty].clone()
+        if item.fixed > 0 or property(Known { shape: "Type" owner: ty }, "no_default").number != 0 {
+            return Ok(NO_INDEX)
+        }
+        expr = ProgramExpr { kind: Fresh site: site ty: ty target: NO_INDEX args: [] fields: [] }
+        if ty == TEXT_TYPE {
+            expr.kind = SyntaxKind.Constant
+            expr.target = program.constants.count
+            program.constants.append(fold_string(""))
+        } else if item.element >= 0 {
+            expr.kind = SyntaxKind.ArrayValue
+        } else if item.key >= 0 or item.family == "Set" {
+            expr.kind = SyntaxKind.DictionaryValue
+        } else if item.family == "Option" {
+            expr.kind = SyntaxKind.CaseValue
+            expr.target = 1
+        } else if not item.variants.is_empty {
+            expr.kind = SyntaxKind.CaseValue
+            for i = 0..item.variants.count {
+                case = Known { shape: "Case" owner: ty variant: i }
+                if property(case, "default").number != 0 {
+                    expr.target = i
+                    break
+                }
+            }
+            if expr.target < 0 {
+                return Ok(NO_INDEX)
+            }
+        } else if not (ty == BOOL_TYPE or integer_type(ty) or real_type(ty)) {
+            if item.record < 0 and not type_sites.contains(ty) or not item.family.is_empty or item.heap >= 0 or item.container >= 0 or chain.contains(ty) {
+                return Ok(NO_INDEX)
+            }
+            expr.kind = SyntaxKind.Literal
+            chain.append(ty)
+            for field in item.fields {
+                value = construction_default(ty, field, chain.clone())?
+                if value < 0 {
+                    return Ok(NO_INDEX)
+                }
+                expr.fields.append(field)
+                expr.args.append(value)
+            }
+        }
+        id = program.expressions.count
+        program.expressions.append(expr)
+        Ok(id)
+    }
+}

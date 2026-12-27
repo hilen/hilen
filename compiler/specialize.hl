@@ -30,7 +30,7 @@ Resolver {
             return false
         }
         node = node_at(index)
-        if node.kind == SyntaxKind.ArrayType or node.kind == SyntaxKind.OptionalType {
+        if node.kind == SyntaxKind.ArrayType or node.kind == SyntaxKind.OptionalType or node.kind == SyntaxKind.Field {
             return template_slot(node.parts[0], name)
         }
         if node.kind == SyntaxKind.FunctionType or node.kind == SyntaxKind.DictionaryType {

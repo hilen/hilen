@@ -331,6 +331,7 @@ source_release(entries: [Text: Text]) -> Bool {
 }
 
 Resolution {
+    push_notifications: Bool = false
     source_packages: Set<Text> = Set<Text>()
     identity: Text
     versions: [Text: Text] = [:]
@@ -396,6 +397,9 @@ Resolution {
         conditions = build_conditions(identity.clone(), false)?
         data.require_platform(folder.clone(), conditions)?
         data.select_features(conditions, "")?
+        if data.apple.push_notifications {
+            push_notifications = true
+        }
         if data.version != version or not data.paths.keys.is_empty {
             return Err("{key}: invalid release manifest")
         }
@@ -539,6 +543,9 @@ resolve_versions(folder: Text, data: Manifest) -> Result {
         }
     }
     for key in data.versions.keys.sorted { graph.resolve_package(key.clone(), data.versions[key].clone())? }
+    if graph.push_notifications {
+        data.apple.push_notifications = true
+    }
     for flag in graph.native_flags {
         data.profiles.debug.flags.append(flag.clone())
         data.profiles.release.flags.append(flag.clone())

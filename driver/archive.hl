@@ -196,8 +196,8 @@ ObjectArchive {
 
 Project {
     add_portable_c(generated: compiler.GeneratedC, library_native: Text) -> Result {
-        apple = identity.starts_with("hl-1-arm64-apple-") or identity == mobile_identity("ios") or identity == mobile_identity("ios-simulator")
-        if apple and library_native.is_empty and links.contains("hilen_ui") {
+        apple_target = identity.starts_with("hl-1-arm64-apple-") or identity == mobile_identity("ios") or identity == mobile_identity("ios-simulator")
+        if apple_target and library_native.is_empty and links.contains("hilen_ui") {
             generated.parts[".native/apple_canvas.c"] = embed_text("apple/canvas.c")
             generated.source += "\n#include \".native/apple_canvas.c\"\n"
         }

@@ -1,3 +1,4 @@
+[no_default]
 Time {
     stamp: I64
     zone: I64

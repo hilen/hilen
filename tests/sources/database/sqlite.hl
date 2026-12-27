@@ -1,9 +1,58 @@
+import std.json
+import db { Uuid }
+
 test_pool -> Result<db.Pool> {
     sqlite.open_database("/dev/null/unavailable") {
         Ok(_) { return Err("opened invalid file") }
         Err(_) {}
     }
     sqlite.open_pool(":memory:", 1, 10)
+}
+
+DatabaseRole { Read Edit }
+RequiredRole { role: DatabaseRole }
+OptionalRole { role: DatabaseRole? }
+
+Delivery { Ready [rename: "Ready-for-pickup"] }
+DeliveryRow { status: Delivery }
+
+UuidRow { id: Uuid }
+
+test uuid_json_validates_and_normalizes_ids {
+    id = from_json<Uuid>(`"005255B97F6C4C3884D02956A751D7B4"`)?
+    expect(json(id) == `"005255b9-7f6c-4c38-84d0-2956a751d7b4"`)
+    expect(from_json<Uuid>(`"invalid"`).is_err)
+    expect(from_json<Uuid>(`42`).is_err)
+}
+
+test sqlite_binds_uuid_values_as_text {
+    connection = sqlite.open_database(":memory:")?
+    connection.run("CREATE TABLE ids (id TEXT PRIMARY KEY)", [])?
+    connection.run("INSERT INTO ids VALUES ('005255b9-7f6c-4c38-84d0-2956a751d7b4')", [])?
+    id = Uuid.parse("005255B97F6C4C3884D02956A751D7B4")?
+    rows = connection.mapped<UuidRow>("SELECT id FROM ids WHERE id = $1", [db.bind(id.clone())])?
+    expect(rows.count == 1)
+    expect(rows[0].id == id)
+}
+
+test database_round_trips_enum_labels {
+    connection = sqlite.open_database(":memory:")?
+    connection.run("CREATE TABLE roles (role TEXT)", [])?
+    edit: DatabaseRole? = Some(DatabaseRole.Edit)
+    missing: DatabaseRole? = None
+    connection.run("INSERT INTO roles VALUES ($1), ($2), ($3)", [db.bind(DatabaseRole.Read) db.bind(edit) db.bind(missing)])?
+    rows = connection.mapped<OptionalRole>("SELECT role FROM roles ORDER BY rowid", [])?
+    expected: [DatabaseRole?] = [Some(DatabaseRole.Read) edit missing]
+    expect(rows.map(a.role) == expected)
+    stored = connection.query("SELECT role FROM roles WHERE role = 'read'", [])?
+    expect(stored.count == 1)
+    required = connection.mapped<RequiredRole>("SELECT 'edit' AS role", [])?
+    expect(required[0].role == DatabaseRole.Edit)
+    expect(connection.mapped<RequiredRole>("SELECT 'owner' AS role", []).is_err)
+    expect(connection.mapped<RequiredRole>("SELECT NULL AS role", []).is_err)
+    delivery = connection.mapped<DeliveryRow>("SELECT $1 AS status WHERE $1 = 'Ready-for-pickup'", [db.bind(Delivery.Ready)])?
+    expect(delivery.count == 1)
+    expect(delivery[0].status == Delivery.Ready)
 }
 
 test transaction_commits_success_and_rolls_back_failure {

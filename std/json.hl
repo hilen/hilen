@@ -181,12 +181,12 @@ JsonWriter {
                 for case in info.cases {
                     if case.is(a) {
                         if case.fields.is_empty {
-                            out += "\"{case.name}\""
+                            out += "\"{case.wire_name}\""
                         } else {
                             out += "\{"
                             depth++
                             line()
-                            out += "\"{case.name}\""
+                            out += "\"{case.wire_name}\""
                             colon()
                             if case.fields.count == 1 {
                                 value(case.fields[0].get(a))
@@ -364,7 +364,7 @@ JsonReader {
             }
             opened = at
             at++
-            draft = info.builder
+            draft = info.empty_builder
             space()
             if peek == '}' {
                 at++
@@ -425,7 +425,7 @@ JsonReader {
                 name = quoted?
                 for case in info.cases {
                     if case.fields.is_empty {
-                        if name == case.name {
+                        if name == case.wire_name {
                             case.builder.build {
                                 Some(made) {
                                     return Ok(made)
@@ -453,7 +453,7 @@ JsonReader {
             space()
             for case in info.cases {
                 if not case.fields.is_empty {
-                    if name == case.name {
+                    if name == case.wire_name {
                         draft = case.builder
                         if case.fields.count == 1 {
                             draft.set(case.fields[0], value?)
@@ -518,7 +518,7 @@ JsonReader {
         Enum(info) {
             for case in info.cases {
                 if case.fields.is_empty {
-                    if name == case.name {
+                    if name == case.wire_name {
                         case.builder.build {
                             Some(made) {
                                 return Ok(made)

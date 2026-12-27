@@ -57,42 +57,42 @@ test function_defaults_check_positions_and_types {
 
 test function_defaults_work_in_binary_packages {
     runs = project_runs([
-        "fixture/hilen.toml": `[package]
-        name = "fixture"
-        `
-        "fixture/export.hl": "Number\nsum\ngreeting\n"
-        "fixture/values.hl": `Number { value: I64 }
+            "fixture/hilen.toml": `[package]
+            name = "fixture"
+            `
+            "fixture/export.hl": "Number\nsum\ngreeting\n"
+            "fixture/values.hl": `Number { value: I64 }
 
-        next(value: I64) -> I64 = value + 2
+            next(value: I64) -> I64 = value + 2
 
-        sum(left: I64, right: I64 = next(left)) -> I64 = left + right
+            sum(left: I64, right: I64 = next(left)) -> I64 = left + right
 
-        async greeting(name: Text = "Ada") -> Result<Text> = Ok(name)
+            async greeting(name: Text = "Ada") -> Result<Text> = Ok(name)
 
-        Number {
-            add(value: I64 = next(self.value)) -> I64 = self.value + value
+            Number {
+                add(value: I64 = next(self.value)) -> I64 = self.value + value
 
-            shift(offset: I64 = 2) { self.value += offset }
-        }
-        `
-        "app/hilen.toml": `[package]
-        name = "app"
-        [dependencies]
-        fixture = { lib = "../fixture/fixture.hllib" }
-        `
-        "app/main.hl": `import fixture
+                shift(offset: I64 = 2) { self.value += offset }
+            }
+            `
+            "app/hilen.toml": `[package]
+            name = "app"
+            [dependencies]
+            fixture = { lib = "../fixture/fixture.hllib" }
+            `
+            "app/main.hl": `import fixture
 
-        async main {
-            first = Number { value: 5 }
-            print(sum(3))
-            print(first.add())
-            print(first.add(1))
-            first.shift()
-            print(first.value)
-            print(greeting().await?)
-        }
-        `
-    ], [["fixture"] ["run" "app"]])?
+            async main {
+                first = Number { value: 5 }
+                print(sum(3))
+                print(first.add())
+                print(first.add(1))
+                first.shift()
+                print(first.value)
+                print(greeting().await?)
+            }
+            `
+        ], [["fixture"] ["run" "app"]])?
     for run in runs {
         if run.code != 0 {
             print(run.errors)

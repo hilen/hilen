@@ -181,7 +181,15 @@ reflection_view(uri: Text, tree: compiler.SyntaxTree) -> EditorView {
                 if field.kind == compiler.SyntaxKind.Variant {
                     if not field.parts.is_empty {
                         payload: [Text] = []
-                        for part in field.parts { payload.append(reflection_type(index_type(tree, part))) }
+                        for part in field.parts {
+                            value = tree.nodes[part]
+                            ty = reflection_type(index_type(tree, part))
+                            if value.kind == compiler.SyntaxKind.Field {
+                                payload.append("{tree.tokens[value.token].value}: {ty}")
+                            } else {
+                                payload.append(ty)
+                            }
+                        }
                         lines[label.start.line - 1] = "    {label.value}({payload.join(" ")})"
                     }
                     continue

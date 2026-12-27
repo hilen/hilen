@@ -351,7 +351,7 @@ compile(words: [Text]) -> Result<U8> {
     build_metadata(generated, project.build_version)?
     generated.objects = project.objects
     tools = if not mobile.is_empty {
-        mobile_entry(generated, mobile.clone(), project.name.clone())
+        mobile_entry(generated, mobile.clone(), project.name.clone(), project.apple.clone())
         mobile_tools(mobile.clone())?
     } else if web {
         web_tools?
@@ -359,6 +359,9 @@ compile(words: [Text]) -> Result<U8> {
         windows_tools(true)
     } else {
         native_tools
+    }
+    if tools.target == "macos" and not project.apple.macos_minimum.is_empty {
+        tools.flags.append("-mmacosx-version-min={project.apple.macos_minimum}")
     }
     flags = options.arguments.clone()
     if (mobile == "ios" or mobile == "ios-simulator") and not env("PKG_CONFIG_LIBDIR").is_some and ios_native_libraries(generated.libraries.clone()) {
@@ -404,10 +407,10 @@ compile(words: [Text]) -> Result<U8> {
     }
     cached = cached_program(root.clone(), name, project.sources, generated, flags, execute or project.script, tools)?
     if not mobile.is_empty {
-        path = mobile_package(root.clone(), mobile.clone(), name.clone(), project.display_name, cached.program)?
+        path = mobile_package(root.clone(), mobile.clone(), name.clone(), project.display_name, project.apple.clone(), project.orientation, cached.program)?
         print(path)
         if execute {
-            launch_mobile(mobile, name, path)?
+            launch_mobile(mobile, name, path, project.apple)?
         }
         return Ok(0)
     }
@@ -415,16 +418,20 @@ compile(words: [Text]) -> Result<U8> {
         write_page(join_path(project.folder, "target/web"), name, cached.program)?
         return Ok(0)
     }
+    executable = cached.program
+    if tools.target == "macos" and not project.apple.bundle_id.is_empty and start == "main" and not project.script {
+        executable = macos_bundle(root, name.clone(), executable, project.apple, project.folder, project.display_name, project.build_version)?
+    }
     if not execute and not project.script {
         return Ok(0)
     }
     built = now.stamp
     status = if web {
-        serve_page(name, cached.program, passed)?
+        serve_page(name, executable, passed)?
     } else if project.script {
-        run_with(cached.program, passed, "", ["HILEN_SCRIPT_PATH": resolve_path(input)?])?
+        run_with(executable, passed, "", ["HILEN_SCRIPT_PATH": resolve_path(input)?])?
     } else {
-        run(cached.program, passed)?
+        run(executable, passed)?
     }
     if execute {
         ran = now.stamp - built

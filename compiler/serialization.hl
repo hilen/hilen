@@ -35,6 +35,13 @@ wire_case(name: Text, style: Text) -> Text {
     out
 }
 
+default_wire_name(name: Text, style: Text, enum_case: Bool) -> Text {
+    if enum_case and style.is_empty {
+        return wire_case(name, "snake_case")
+    }
+    wire_case(name, style)
+}
+
 SyntaxParser {
     wire_flag(id: I64, key: Text) -> Bool {
         label = "{id}:{key}"
@@ -51,19 +58,36 @@ SyntaxParser {
 
     check_wire(id: I64) -> Result {
         node = nodes[id].clone()
+        cases = node.kind == SyntaxKind.Enumeration
+        has_default = false
         active = false
         for key in ["skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown" "alias"] {
             if properties.contains("{id}:{key}") {
                 return Err("{key} needs a field or case")
             }
         }
-        for key in ["rename_all" "tag" "content" "custom" "transparent" "internal"] {
+        for key in ["rename_all" "tag" "content" "custom" "transparent"] {
             if properties.contains("{id}:{key}") {
                 active = true
             }
         }
+        if properties.contains("{id}:default") {
+            return Err("default needs an enum case")
+        }
         for i = 2..node.parts.count {
-            for key in ["rename_all" "tag" "content" "custom" "transparent" "internal"] {
+            child = node.parts[i]
+            if properties.contains("{child}:default") {
+                if not cases or not nodes[child].parts.is_empty {
+                    return Err("default needs an enum case without fields")
+                }
+                if wire_flag(child, "default") {
+                    if has_default {
+                        return Err("an enum can have only one default case")
+                    }
+                    has_default = true
+                }
+            }
+            for key in ["rename_all" "tag" "content" "custom" "transparent"] {
                 if properties.contains("{node.parts[i]}:{key}") {
                     return Err("{key} needs a type")
                 }
@@ -78,7 +102,6 @@ SyntaxParser {
             return Ok
         }
         properties["{id}:@wire"] = []
-        cases = node.kind == SyntaxKind.Enumeration
         style = wire_text(id, "rename_all")
         if not style.is_empty and not ["snake_case" "kebab-case" "camelCase" "PascalCase" "SCREAMING_SNAKE_CASE" "lowercase" "UPPERCASE"].contains(style) {
             return Err("unsupported rename_all style {style}")
@@ -88,11 +111,7 @@ SyntaxParser {
         if not tag.is_empty and not cases or not content.is_empty and tag.is_empty {
             return Err("tag and content need a tagged enum")
         }
-        internal = wire_flag(id, "internal")
-        if internal and (tag.is_empty or not content.is_empty) {
-            return Err("internal needs a tag without content")
-        }
-        if not internal and not tag.is_empty and (tag == content or tag == "content" and content.is_empty) {
+        if not tag.is_empty and tag == content {
             return Err("tag and content need different names")
         }
         if wire_flag(id, "transparent") and (cases or node.parts.count != 3 or wire_flag(id, "custom")) {
@@ -117,7 +136,7 @@ SyntaxParser {
             }
             name = wire_text(child, "rename")
             if name.is_empty {
-                name = wire_case(tokens[nodes[child].token].value, style)
+                name = default_wire_name(tokens[nodes[child].token].value, style, cases)
             }
             if wire_flag(child, "unknown") {
                 if not cases or fallback or not nodes[child].parts.is_empty {
@@ -154,6 +173,52 @@ SyntaxParser {
 }
 
 Resolver {
+    wire_flat_payload(owner: Known) -> Bool {
+        item = program.types[owner.owner]
+        if item.variants.is_empty or item.record < 0 and not type_sites.contains(owner.owner) {
+            return false
+        }
+        if not property(owner, "content").text.is_empty or property(owner, "custom").number != 0 {
+            return false
+        }
+        if item.payloads.is_empty {
+            return not property(owner, "tag").text.is_empty
+        }
+        for fields in item.payloads {
+            if fields.is_empty or wire_named_payload(fields) {
+                continue
+            }
+            ty = program.locals[fields[0]].ty
+            if fields.count != 1 or not wire_record_payload(ty) {
+                return false
+            }
+        }
+        true
+    }
+
+    wire_record_payload(ty: I64) -> Bool {
+        payload = Known { shape: "Type" owner: ty }
+        describe_type(ty) == "Struct" and property(payload, "transparent").number == 0 and property(payload, "custom").number == 0
+    }
+
+    wire_named_payload(fields: [I64]) -> Bool {
+        not fields.is_empty and not program.locals[fields[0]].name.is_empty
+    }
+
+    wire_tag(owner: Known) -> Text {
+        tag = property(owner, "tag").text
+        if not tag.is_empty or not wire_flat_payload(owner) {
+            return tag
+        }
+        record = program.types[owner.owner].record
+        name = if record >= 0 {
+            records[record].name.clone()
+        } else {
+            reflected_name(owner)
+        }
+        wire_case(name, "snake_case")
+    }
+
     wire_metadata(item: Known, name: Text) -> FoldValue {
         owner = Known { shape: "Type" owner: item.owner }
         if name == "wire_extras" {
@@ -166,18 +231,22 @@ Resolver {
         }
         if name == "wire_name" or name == "wire_explicit" {
             renamed = property(item, "rename").text
-            style = property(owner, "rename_all").text
+            style = if item.shape == "Field" and item.variant >= 0 {
+                ""
+            } else {
+                property(owner, "rename_all").text
+            }
             if name == "wire_explicit" {
                 return fold_boolean(not renamed.is_empty or not style.is_empty)
             }
             if not renamed.is_empty {
                 return fold_string(renamed.clone())
             }
-            return fold_string(wire_case(reflected_name(item), style))
+            return fold_string(default_wire_name(reflected_name(item), style, item.shape == "Case"))
         }
         if name == "wire_tag" or name == "wire_content" {
             if name == "wire_tag" {
-                return fold_string(property(owner, "tag").text)
+                return fold_string(wire_tag(owner))
             }
             content = property(owner, "content").text
             if content.is_empty {
@@ -185,7 +254,13 @@ Resolver {
             }
             return fold_string(content.clone())
         }
-        for key in ["skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown" "transparent" "custom" "internal"] {
+        if name == "wire_flat_payload" {
+            return fold_boolean(wire_flat_payload(owner))
+        }
+        if name == "wire_named" and item.shape == "Case" {
+            return fold_boolean(wire_named_payload(holds(item.owner, item.variant)))
+        }
+        for key in ["skip" "skip_serializing" "skip_deserializing" "skip_empty" "explicit_null" "flatten" "unknown" "transparent" "custom"] {
             if name == "wire_{key}" {
                 return fold_boolean(property(item, key).number != 0)
             }
@@ -202,8 +277,11 @@ Resolver {
             } else {
                 fields.append(field.clone())
                 if property(field, "flatten").number != 0 and describe_type(ty) == "Enum" {
-                    for payload in program.types[ty].payloads {
-                        if payload.count == 1 {
+                    for i = 0..program.types[ty].payloads.count {
+                        payload = program.types[ty].payloads[i]
+                        if wire_named_payload(payload) {
+                            fields += reflected_items(Known { shape: "fields" owner: ty variant: i })
+                        } else if payload.count == 1 {
                             fields += wire_members(program.locals[payload[0]].ty)
                         }
                     }
@@ -230,8 +308,8 @@ Resolver {
                     continue
                 }
                 nested = Known { shape: "Type" owner: slot.ty }
-                if describe_type(slot.ty) == "Enum" and property(nested, "internal").number != 0 {
-                    tag = property(nested, "tag").text
+                if describe_type(slot.ty) == "Enum" and wire_flat_payload(nested) {
+                    tag = wire_tag(nested)
                     if not used.insert(tag.clone()) {
                         return Err(program.problem(slot.site, "duplicate serialized name {tag}"))
                     }
@@ -239,7 +317,7 @@ Resolver {
                     continue
                 }
                 if describe_type(slot.ty) != "Struct" or property(nested, "transparent").number != 0 or property(nested, "custom").number != 0 {
-                    return Err(program.problem(slot.site, "flatten needs a struct with named fields, an internally tagged enum or a text dictionary"))
+                    return Err(program.problem(slot.site, "flatten needs a struct, an enum with flat payloads or a text dictionary"))
                 }
                 wire_names(slot.ty, used)?
                 continue
@@ -265,13 +343,18 @@ Resolver {
                 continue
             }
             slot = program.locals[fields[0]]
-            payload = Known { shape: "Type" owner: slot.ty }
-            if fields.count != 1 or describe_type(slot.ty) != "Struct" or property(payload, "transparent").number != 0 or property(payload, "custom").number != 0 {
-                return Err(program.problem(slot.site, "internal needs one struct with named fields per payload"))
-            }
             used = Set<Text>()
             used.insert(tag.clone())
-            wire_names(slot.ty, used)?
+            if wire_named_payload(fields) {
+                for field in fields {
+                    part = program.locals[field]
+                    if not used.insert(part.name.clone()) {
+                        return Err(program.problem(part.site, "duplicate serialized name {part.name}"))
+                    }
+                }
+            } else {
+                wire_names(slot.ty, used)?
+            }
             for name in used {
                 if name != tag {
                     if outer.contains(name) {
@@ -301,13 +384,13 @@ Resolver {
             } else {
                 type_sites[ty]
             }
-            if program.files[site.file].tree.properties.contains("{site.node}:@wire") {
-                if item.variants.is_empty {
-                    used = Set<Text>()
-                    wire_names(ty, used)?
-                } else if property_at(site, "internal", -1).number != 0 {
-                    wire_payloads(ty, property_at(site, "tag", -1).text, Set<Text>())?
-                }
+            owner = Known { shape: "Type" owner: ty }
+            if wire_flat_payload(owner) {
+                wire_payloads(ty, wire_tag(owner), Set<Text>())?
+            } else if not item.payloads.is_empty and property(owner, "tag").text == "content" and property(owner, "content").text.is_empty {
+                return Err(program.problem(site, "tag and content need different names"))
+            } else if item.variants.is_empty and program.files[site.file].tree.properties.contains("{site.node}:@wire") {
+                wire_names(ty, Set<Text>())?
             }
         }
         Ok
@@ -339,7 +422,7 @@ Resolver {
                 type_sites[ty]
             }
             tree = program.files[site.file].tree
-            if tree.properties.contains("{site.node}:@wire") {
+            if tree.properties.contains("{site.node}:@wire") or wire_flat_payload(Known { shape: "Type" owner: ty }) or item.payloads.any(wire_named_payload(a)) {
                 return true
             }
         }

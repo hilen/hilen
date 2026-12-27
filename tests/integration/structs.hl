@@ -268,8 +268,8 @@ test a_wrong_struct_is_refused {
     A {}
     `, #`main.hl:2:1: struct `A` is defined twice
     `#)
-    reject(`Point { x: F64 y: F64 }
-    Line { from: Point to: Point }
+    reject(`Point { x: F64 y: Direction }
+    Direction { Up Down }
     main {
         print(Point { x: 1 })
     }
@@ -310,6 +310,50 @@ test a_wrong_struct_is_refused {
     }
     `, `main.hl:4:7: a number has no fields
     `)
+}
+
+test struct_construction_uses_type_defaults {
+    freed(`Mode { Active Idle [default] }
+    Inner { count: I64 }
+    Values {
+        count: I64
+        rate: F32
+        enabled: Bool
+        title: Text
+        ids: [I64]
+        names: [Text: I64]
+        seen: Set<I64>
+        note: Text?
+        child: Inner
+        mode: Mode
+        visible: Bool = true
+    }
+    main {
+        value = Values {}
+        other = Values {}
+        value.ids.append(1)
+        print(value.count == 0 and value.rate == 0 and not value.enabled and value.title.is_empty)
+        print(other.ids.is_empty and value.names.keys.is_empty and value.seen.count == 0)
+        print(value.note == None and value.child.count == 0 and value.mode == Mode.Idle and value.visible)
+        Values.type {
+            Struct(info) {
+                built = info.builder.build!
+                print(built == other)
+            }
+            _ {}
+        }
+    }`, `true
+    true
+    true
+    true
+    `)
+    reject(`[no_default]
+    Identifier { text: Text }
+    Entry { id: Identifier }
+    main {
+        print(Entry {})
+    }`, #`main.hl:5:11: missing field `id` of `Entry`
+    `#)
 }
 
 test a_value_of_the_wrong_type_is_refused {
