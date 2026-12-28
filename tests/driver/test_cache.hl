@@ -1,0 +1,62 @@
+[os: macos]
+test the_test_cache_reuses_the_suite_and_checks_inputs {
+    driver_case([
+            "app/hilen.toml": `[package]
+            name = "app"
+            [dependencies]
+            helper = { path = "../helper" }
+            [profile.debug]
+            flags = ["-Iapp"]
+            `
+            "helper/hilen.toml": "[package]\nname = 'helper'\n"
+            "helper/export.hl": "answer\n"
+            "helper/helper.hl": "answer = 7\n"
+            "app/fixture.h": "#define TEST_CACHE_NUMBER 42\n"
+            "app/label.txt": "one"
+            "app/data/first": "a"
+            "app/suite.hl": `import C <fixture.h> {
+                TEST_CACHE_NUMBER: I32
+            }
+
+            test source_value { expect(helper.answer() == 7) }
+            test native_value { expect(TEST_CACHE_NUMBER == 42) }
+            test embedded_label { expect(embed_text("label.txt") == "one") }
+            test embedded_folder { expect(embed_folder("data").count == 1) }
+            [ignore: "manual fixture"] test manual { expect(false) }
+            `
+        ], test_cache_inputs)!
+}
+
+test_cache_inputs(driver: Driver) -> Result {
+    first = driver.success(["test" "app"])?
+    if not first.contains("4 passed, 0 failed") {
+        return Err(first)
+    }
+    image = resolve_path(driver.path("app/target/app-tests"))?
+    marker = join_path(parent_folder(image), "test-inputs")
+    saved = file_info(marker)?.modified.stamp
+    listed = driver.success(["test" "app" "--list"])?
+    if not listed.contains("manual ignored: manual fixture") or not listed.contains("5 tests") {
+        return Err(listed)
+    }
+    reused = driver.success(["test" "app" "--test-name" "embedded_folder"])?
+    if not reused.contains("1 passed, 0 failed") or file_info(marker)?.modified.stamp != saved {
+        return Err("an unchanged test run rewrote its input cache")
+    }
+    driver.write("app/label.txt", "two")?
+    check_cache_miss(driver, "embedded_label")?
+    driver.write("app/data/second", "b")?
+    check_cache_miss(driver, "embedded_folder")?
+    driver.write("app/fixture.h", "#define TEST_CACHE_NUMBER 43\n")?
+    check_cache_miss(driver, "native_value")?
+    driver.write("helper/helper.hl", "answer = 8\n")?
+    check_cache_miss(driver, "source_value")
+}
+
+check_cache_miss(driver: Driver, name: Text) -> Result {
+    changed = driver.launch(["test" "app" "--test-name" name.clone()])?
+    if changed.code == 0 or not changed.output.contains("failed {name}") {
+        return Err("test cache reused a stale input for {name}: {changed.output}{changed.errors}")
+    }
+    Ok
+}

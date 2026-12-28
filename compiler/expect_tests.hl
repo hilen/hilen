@@ -1,5 +1,15 @@
 check_tests(files: [SourceUnit]) -> Result<TypedProgram> = check_unit(files, "", true)
 
+TestInputs {
+    files: [Text: [U8]] = [:]
+    folders: [Text: [Text]] = [:]
+}
+
+check_tests_with_inputs(files: [SourceUnit], inputs: Weak<TestInputs>) -> Result<TypedProgram> {
+    errors: [BuildError] = []
+    check_unit_report(files, "", true, errors, Some(inputs))
+}
+
 test_name(tree: SyntaxTree, index: I64) -> Text {
     node = tree.nodes[index]
     name = tree.tokens[node.token].value.clone()

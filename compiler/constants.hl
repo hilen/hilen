@@ -29,8 +29,17 @@ Resolver {
     }
 
     read_embedded_file(index: I64, path: Text) -> Result<[U8]> {
+        if test_inputs.is_some and test_inputs!.files.contains(path) {
+            return Ok(test_inputs!.files[path].clone())
+        }
         read_bytes(path) {
-            Ok(bytes) Ok(bytes)
+            Ok(bytes) {
+                if test_inputs.is_some {
+                    inputs = test_inputs!.clone()
+                    inputs.files[path] = bytes.clone()
+                }
+                Ok(bytes)
+            }
             Err(why) Err(error_at(index, "cannot embed {path}: {why}"))
         }
     }
@@ -55,6 +64,7 @@ Resolver {
         }
         site = site_at(index)
         files: [I64] = []
+        members: [Text] = []
         for name in entries {
             path = join_path(folder, name.clone())
             if is_symlink(path) {
@@ -68,6 +78,7 @@ Resolver {
                 continue
             }
             bytes = read_embedded_file(index, path.clone())?
+            members.append(name.clone())
             program.embedded_inputs[path] = bytes.clone()
             label = constant_expr(index, fold_string(name.clone()))
             data = embedded_bytes(index, bytes)
@@ -75,6 +86,10 @@ Resolver {
             fields = program.types[ty].fields.clone()
             program.expressions.append(ProgramExpr { kind: Literal site: site ty: ty target: NO_INDEX args: [label data] fields: fields })
             files.append(id)
+        }
+        if test_inputs.is_some {
+            inputs = test_inputs!.clone()
+            inputs.folders[folder] = members
         }
         list = array_type(ty)
         id = program.expressions.count

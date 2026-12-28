@@ -137,6 +137,8 @@ explicit_source
 explicit_code
 ExplicitCode
 check_tests
+check_tests_with_inputs
+TestInputs
 AssignmentUse
 assignment_uses
 AssignmentScan

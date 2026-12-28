@@ -918,10 +918,10 @@ check_unit(files: [SourceUnit], start: Text, testing: Bool) -> Result<TypedProgr
     check_unit_report(files, start, testing, errors)
 }
 
-check_unit_report(files: [SourceUnit], start: Text, testing: Bool, errors: [BuildError]) -> Result<TypedProgram> {
+check_unit_report(files: [SourceUnit], start: Text, testing: Bool, errors: [BuildError], inputs: Weak<TestInputs>? = None) -> Result<TypedProgram> {
     diagnostics = Mutex.new(BuildDiagnostics {})
     program = new_program(files, diagnostics.clone())
-    check_build(program, start, testing) {
+    check_build(program, start, testing, inputs) {
         Ok(checked) Ok(checked)
         Err(why) {
             recorded = diagnostics.load
@@ -948,8 +948,9 @@ new_resolver(program: TypedProgram, start: Text, testing: Bool) -> Resolver {
     resolver
 }
 
-check_build(program: TypedProgram, start: Text, testing: Bool) -> Result<TypedProgram> {
+check_build(program: TypedProgram, start: Text, testing: Bool, inputs: Weak<TestInputs>?) -> Result<TypedProgram> {
     resolver = new_resolver(program, start, testing)
+    resolver.test_inputs = inputs
     resolver.resolve?
     check_ownership(resolver.program)?
     check_written(resolver.program)?

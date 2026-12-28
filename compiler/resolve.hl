@@ -12,6 +12,7 @@ Resolver {
     ranges: [I64: [I64]] = [:]
     parent_sites: [I64: SourceSite] = [:]
     testing: Bool = false
+    test_inputs: Weak<TestInputs>? = None
     test_failure: I64 = -1
     known: [Known] = []
     known_functions: [SourceSite] = []
@@ -23,6 +24,7 @@ Resolver {
     collection_methods: [SourceSite] = []
     collections_bound: Set<I64> = Set<I64>()
     extension_scope: I64 = -1
+    specializations: [I64: [I64]] = [:]
     specialization_scopes: [I64: Text] = [:]
     method_pattern: Candidate = Candidate {}
     method_patterns: [I64: Candidate] = [:]

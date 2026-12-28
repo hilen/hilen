@@ -1,0 +1,174 @@
+TestCase {
+    name: Text
+    ignored: Text? = None
+    timeout: I64 = 0
+}
+
+TestCache {
+    cases: [TestCase]
+    libraries: [Text]
+    external_headers: Bool
+    headers: Text
+    native_inputs: Text
+    image: Text
+    files: [Text]
+    folders: [Text: [Text]]
+}
+
+test_cache_key(project: Project, flags: [Text], tools: Toolchain) -> Result<Text> {
+    stamp = BuildStamp {}
+    stamp.record(digest_file(program_path?)?)
+    stamp.record(compiler_version(tools)?)
+    stamp.record(current_folder?)
+    for key in ["SDKROOT" "MACOSX_DEPLOYMENT_TARGET" "CPATH" "C_INCLUDE_PATH" "LIBRARY_PATH" "PATH" "DEVELOPER_DIR" "HILEN_GRAPHICS_RUNTIME"] {
+        stamp.record(env(key).value_or(""))
+    }
+    stamp.record(json(flags))
+    stamp.record(project.identity)
+    stamp.record(project.build_version)
+    stamp.record("{project.sources.keys.count}")
+    for path in project.sources.keys.sorted {
+        stamp.record(path)
+        stamp.record(project.sources[path])
+    }
+    stamp.record("{project.files.count}")
+    for unit in project.files {
+        stamp.record(unit.path)
+        stamp.record(unit.package)
+        stamp.record(json(unit.explicit_std))
+        stamp.record(json(unit.prebuilt))
+        stamp.record(json(unit.imports))
+        stamp.record(json(unit.exports))
+        stamp.record(json(unit.modules))
+        stamp.record("{unit.bindings.keys.count}")
+        for id in unit.bindings.keys.sorted {
+            stamp.record("{id}")
+            stamp.record(json(unit.bindings[id]))
+        }
+    }
+    stamp.record(json(project.requirements))
+    stamp.record(json(project.links))
+    stamp.record("{project.objects.keys.count}")
+    for name in project.objects.keys.sorted {
+        stamp.record(name)
+        stamp.record_bytes(project.objects[name])
+    }
+    stamp.record("{project.bundled_headers.keys.count}")
+    for name in project.bundled_headers.keys.sorted {
+        stamp.record(name)
+        stamp.record(project.bundled_headers[name])
+    }
+    stamp.record("{project.interfaces.keys.count}")
+    for name in project.interfaces.keys.sorted {
+        stamp.record(name)
+        stamp.record(project.interfaces[name])
+    }
+    stamp.record("{project.portable_c.keys.count}")
+    for name in project.portable_c.keys.sorted {
+        stamp.record(name)
+        path = join_path(join_path(project.loaded[name], "native"), project.portable_c[name])
+        stamp.record(path)
+        stamp.record(digest_file(path)?)
+    }
+    Ok(stamp.text)
+}
+
+test_cache_flags(flags: [Text]) -> Bool {
+    value = false
+    for flag in flags {
+        if value {
+            value = false
+        } else if ["-I" "-L" "-D" "-U" "-l" "-include" "-isystem" "-framework"].contains(flag) {
+            value = true
+        } else if not (optimization(flag) or ["-g" "-g0" "-flto" "-pthread"].contains(flag) or
+                flag.starts_with("-I") or flag.starts_with("-L") or flag.starts_with("-D") or
+                flag.starts_with("-U") or flag.starts_with("-l") or flag.starts_with("-isystem") or
+                flag.starts_with("/") and flag.ends_with(".a")) {
+            return false
+        }
+    }
+    not value
+}
+
+test_native_inputs(libraries: [Text], flags: [Text], tools: Toolchain) -> Result<Text> {
+    links = runtime_links(libraries, flags.clone(), tools.target)?
+    for path in env("LIBRARY_PATH").value_or("").split(":") {
+        if not path.is_empty {
+            flags.append("-L{path}")
+        }
+    }
+    archive_inputs(flags + links + tools.links)
+}
+
+read_test_cache(program: Text, key: Text, flags: [Text], tools: Toolchain) -> Result<TestCache?> {
+    folder = parent_folder(program)
+    image = join_path(folder, "image")
+    cache = join_path(folder, "test-inputs")
+    if not file_exists(cache) or is_symlink(cache) or not file_exists(image) or is_symlink(image) {
+        return Ok(None)
+    }
+    file = LibraryFile { data: read_bytes(cache)? at: 0 }
+    if file.text? != key {
+        return Ok(None)
+    }
+    metadata: TestCache = from_json(file.text?)?
+    if metadata.native_inputs != test_native_inputs(metadata.libraries, flags.clone(), tools)? {
+        return Ok(None)
+    }
+    for path in metadata.files {
+        count = file.frame?
+        data = read_bytes(path)?
+        if data.count != count {
+            return Ok(None)
+        }
+        for i = 0..count {
+            if data[i] != file.data[file.at + i] {
+                return Ok(None)
+            }
+        }
+        file.at += count
+    }
+    for folder_path in metadata.folders.keys {
+        members: [Text] = []
+        for name in read_folder(folder_path)? {
+            path = join_path(folder_path, name.clone())
+            if not is_symlink(path) and file_info(path)?.is_file {
+                members.append(name.clone())
+            }
+        }
+        if json(members) != json(metadata.folders[folder_path]) {
+            return Ok(None)
+        }
+    }
+    if not metadata.headers.is_empty {
+        if metadata.external_headers {
+            flags.insert(0, "-I.headers")
+        }
+        if metadata.headers != header_stamp(folder, flags, tools)? {
+            return Ok(None)
+        }
+    }
+    if metadata.image != digest_file(image)? or metadata.image != digest_file(program)? {
+        return Ok(None)
+    }
+    Ok(Some(metadata))
+}
+
+write_test_cache(image: Text, key: Text, metadata: TestCache, inputs: Heap<compiler.TestInputs>) -> Result {
+    file = LibraryFile { data: [] at: 0 }
+    file.store(key.bytes)
+    file.store(json(metadata).bytes)
+    for path in metadata.files {
+        file.store(inputs.files[path])
+    }
+    path = join_path(parent_folder(image), "test-inputs")
+    temporary = "{path}-{now.stamp}-{I64(random * 1000000000)}"
+    write_bytes(temporary, file.data)?
+    rename(temporary, path) {
+        Ok Ok
+        Err(why) {
+            _ = remove_file(temporary)
+            Err(why)
+        }
+    }
+}

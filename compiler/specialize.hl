@@ -146,20 +146,24 @@ Resolver {
     }
 
     specialize_for_owner(index: I64, template: I64, arguments: [I64], owner: I64) -> Result<I64> {
-        head = templates[template].clone()
-        for id = 0..program.functions.count {
-            item = program.functions[id]
-            if item.template == template and item.default_target < 0 and same_types(item.arguments, arguments) and specialization_scopes[id] == extension_package {
-                if item.receiver >= 0 and program.locals[item.receiver].ty != owner {
-                    continue
+        if specializations.contains(template) {
+            scope = extension_package
+            candidates = specializations[template].clone()
+            for id in candidates {
+                item = program.functions[id]
+                if same_types(item.arguments, arguments) and specialization_scopes[id] == scope {
+                    if item.receiver >= 0 and program.locals[item.receiver].ty != owner {
+                        continue
+                    }
+                    require_function(id)?
+                    return Ok(id)
                 }
-                require_function(id)?
-                return Ok(id)
             }
         }
         if specialization_depth >= MAX_SPECIALIZATION_DEPTH {
             return Err(error_at(index, "recursive template expansion"))
         }
+        head = templates[template].clone()
         prior_file = file
         prior_template = specializing
         prior_type = concrete.clone()
@@ -191,6 +195,10 @@ Resolver {
         method_patterns[id] = head.bindings.clone()
         scope = extension_package
         specialization_scopes[id] = scope
+        if not specializations.contains(template) {
+            specializations[template] = []
+        }
+        specializations[template].append(id)
         specializing = prior_template
         concrete = prior_type
         current_record = prior_record

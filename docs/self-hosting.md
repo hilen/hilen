@@ -222,6 +222,11 @@ The runner starts one test process per available logical core while tests are qu
 Use `--jobs 1` for a serial run, or set `HILEN_TEST_JOBS` to choose a default limit.
 The runner prints the results in test order and reports failures after the run.
 
+On macOS and Linux, the runner can reuse a test executable and its list of
+tests before type checking. It checks the compiler, sources, embedded files
+and folders, and native build inputs. If an input changes or the cache is
+unavailable, the runner builds as usual. Every selected test runs again.
+
 For a single test, `hl test --build-only --test-name NAME PROJECT` prints
 the test index and the path to the executable. Pass the index as its argument.
 In Codeloom, click the run button for a Hilen test to run it normally.
