@@ -100,6 +100,13 @@ An `if` or `while` with an `is` pattern borrows the subject when the
 body only reads its bindings. Moving a binding follows the same rules as
 moving it in a `match` arm.
 
+The [native resource test](../tests/integration/moves.hl) moves a file
+from a pair inside `Result<Option<Pair>>`. It checks that the caller can
+still use the returned file and that both files close once on success
+and early exit. Shopping borrows its GPU surface from an option across
+frames. The macOS desktop check covers the first presentation, a redraw
+after resizing and a clean exit.
+
 A `for` loop borrows the array when the body reads or clones its elements.
 Moving an element consumes the array, even if the move is conditional.
 The loop drops the unvisited elements when it exits early.

@@ -2,18 +2,6 @@
 
 ## Highest priority
 
-### Ownership of native resource fields
-
-Verify ownership when a match arm returns a native resource field from a
-nested result or option. Check that the resource stays live through its
-last use and is released once on success and early exit. Shopping's first
-frame borrows its surface from an option while drawing. Verify that path
-with the desktop app.
-
-[Futures and tasks](platforms.md#threads) transfer a move-only result
-once. Native tests cover awaiting and joining, repeat waits, select,
-cancellation and cleanup of an unclaimed result.
-
 ### Portable graphics and libraries
 
 The [portable graphics tests](graphics.md#5-verify-browser-support) run

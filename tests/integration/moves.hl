@@ -179,6 +179,85 @@ test returning_a_field_in_a_struct_or_case_reads_it_before_cleanup {
     `)
 }
 
+test a_match_transfers_a_native_field_and_releases_both_owners_once {
+    freed(`import C <stdio.h> {
+        File = FILE *
+        tmpfile -> File?
+        fputs(text: Text, file: File) -> I32
+        fclose File -> I32
+    }
+    Resource { file: File releases: Atomic<I64> }
+    Resource {
+        drop {
+            fclose(file)
+            releases.add(1)
+        }
+    }
+    Pair { kept: Resource spare: Resource }
+    open(releases: Atomic<I64>) -> Result<Resource> = tmpfile {
+        Some(file) Ok(Resource { file: file releases: releases })
+        None Err("cannot open temporary file")
+    }
+    open_pair(kept: Atomic<I64>, spare: Atomic<I64>) -> Result<Pair?> {
+        first = open(kept)?
+        second = open(spare)?
+        Ok(Some(Pair { kept: first spare: second }))
+    }
+    write(resource: Resource) {
+        print(resource.releases.load == 0 and fputs("ready", resource.file) >= 0)
+    }
+    check(fail: Bool) -> Result {
+        if fail {
+            return Err("early exit")
+        }
+        Ok
+    }
+    take(kept: Atomic<I64>, spare: Atomic<I64>, fail: Bool) -> Result<Resource> {
+        opened = open_pair(kept, spare)
+        opened {
+            Ok(pair) pair {
+                Some(ready) {
+                    write(ready.kept)
+                    check(fail)?
+                    Ok(ready.kept)
+                }
+                None Err("missing pair")
+            }
+            Err(reason) Err(reason)
+        }
+    }
+    use_result(kept: Atomic<I64>, spare: Atomic<I64>) -> Result {
+        resource = take(kept.clone(), spare.clone(), false)?
+        print(spare.load)
+        write(resource)
+        Ok
+    }
+    main {
+        kept = Atomic.new(0)
+        spare = Atomic.new(0)
+        use_result(kept.clone(), spare.clone())?
+        print(kept.load)
+
+        failed_kept = Atomic.new(0)
+        failed_spare = Atomic.new(0)
+        take(failed_kept.clone(), failed_spare.clone(), true) {
+            Ok(_) print("unexpected resource")
+            Err(reason) print(reason)
+        }
+        print(failed_kept.load)
+        print(failed_spare.load)
+    }
+    `, `true
+    1
+    true
+    1
+    true
+    early exit
+    1
+    1
+    `)
+}
+
 test consuming_loops_return_owned_heaps {
     freed(`Node { value: I64 }
     first(xs: [Heap<Node>]) -> Heap<Node>? {
