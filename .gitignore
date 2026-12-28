@@ -1,5 +1,4 @@
 /target
-/codeloom/
 /.clang-format
 # What `hilen` builds in the examples: their programs in the `target`
 # folders, and the library file of their library.
