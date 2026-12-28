@@ -223,10 +223,10 @@ function pageImports(post: (message: Message) => void, service: PageRequest["ser
   return Object.fromEntries(names.map((name) => [name, call(name)]));
 }
 
-type Input = { kind: number; key?: string; released?: boolean; point?: number[] };
+type Input = { kind: number; key?: string; released?: boolean; point?: number[]; text?: string; start?: number; length?: number; contact?: number; touch?: number[] };
 type ViewEvent = { kind: number; key?: string; physical?: string; held?: boolean[]; x?: number; y?: number; dx?: number; dy?: number; file?: File; path?: string };
 
-function watchCanvas(canvas: HTMLCanvasElement, keyboard: (event: KeyboardEvent) => void, clipboard: boolean) {
+function watchCanvas(canvas: HTMLCanvasElement, keyboard: (event: KeyboardEvent) => void, clipboard: boolean, textEvent: (event: Input) => void) {
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
   const queues = new Set<ViewEvent[]>();
@@ -243,6 +243,7 @@ function watchCanvas(canvas: HTMLCanvasElement, keyboard: (event: KeyboardEvent)
   let composing = false;
   let pending: ViewEvent | undefined;
   const commit = (value: string) => {
+    if (value) textEvent({ kind: 7, text: value });
     for (const symbol of value) {
       if (symbol === "\0") continue;
       send({ kind: 8, key: symbol === "\n" ? "Enter" : symbol, physical: pending?.physical, held: pending?.held });
@@ -258,6 +259,9 @@ function watchCanvas(canvas: HTMLCanvasElement, keyboard: (event: KeyboardEvent)
   editor.addEventListener("compositionstart", () => {
     pending = undefined;
     composing = true;
+  }, options);
+  editor.addEventListener("compositionupdate", (event) => {
+    if (composing) textEvent({ kind: 8, text: event.data, start: 0, length: [...event.data].length });
   }, options);
   editor.addEventListener("compositionend", (event) => {
     if (!composing) return;
@@ -350,7 +354,11 @@ function watchCanvas(canvas: HTMLCanvasElement, keyboard: (event: KeyboardEvent)
     send({ kind: 12, x: event.offsetX, y: event.offsetY, dx: -event.deltaX, dy: -event.deltaY });
   }, options);
   if (!canvas.hidden) editor.focus({ preventScroll: true });
-  return { queues, cancel, close() {
+  return { queues, cancel, position(x: number, y: number, width: number, height: number, cursor: number) {
+    const bounds = canvas.getBoundingClientRect();
+    editor.style.left = `${bounds.left + x + Math.max(0, Math.min(cursor, width))}px`;
+    editor.style.top = `${bounds.top + y + height}px`;
+  }, close() {
     listeners.abort();
     editor.remove();
     queues.clear();
@@ -367,6 +375,8 @@ function attachCanvas(title: string, visible: boolean, clipboard: boolean) {
   document.body.append(canvas);
   const events: Input[] = [];
   let input: ReturnType<typeof watchCanvas> | undefined;
+  let textInput = false;
+  let textArea: Parameters<ReturnType<typeof watchCanvas>["position"]> | undefined;
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
   const sizes = [0, 0, 0, 0];
@@ -392,7 +402,16 @@ function attachCanvas(title: string, visible: boolean, clipboard: boolean) {
   const observer = new ResizeObserver(measure);
   observer.observe(canvas);
   window.addEventListener("resize", measure, options);
-  document.addEventListener("visibilitychange", redraw, options);
+  const contacts = new Map<number, number[]>();
+  const cancelTouches = () => {
+    for (const [contact, touch] of contacts) events.push({ kind: 12, contact, touch });
+    contacts.clear();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) cancelTouches();
+    events.push({ kind: document.hidden ? 13 : 14 });
+    redraw();
+  }, options);
   window.addEventListener("pageshow", redraw, options);
 
   let pressed: { id: number; x: number; y: number } | undefined;
@@ -404,6 +423,7 @@ function attachCanvas(title: string, visible: boolean, clipboard: boolean) {
   const blur = () => {
     controls.clear();
     cancel();
+    cancelTouches();
   };
   window.addEventListener("blur", blur, options);
   canvas.addEventListener("blur", blur, options);
@@ -428,6 +448,20 @@ function attachCanvas(title: string, visible: boolean, clipboard: boolean) {
   };
   canvas.addEventListener("pointercancel", interrupted, options);
   canvas.addEventListener("lostpointercapture", interrupted, options);
+  const touch = (event: PointerEvent) => {
+    if (event.pointerType !== "touch" || document.hidden) return;
+    const contact = event.pointerId;
+    const kind = event.type === "pointerdown" ? 9 : event.type === "pointermove" ? 10 : event.type === "pointerup" ? 11 : 12;
+    if (contacts.has(contact) === (kind === 9)) return;
+    const bounds = canvas.getBoundingClientRect();
+    const point = [event.clientX - bounds.left, event.clientY - bounds.top, event.pressure];
+    if (kind < 11) contacts.set(contact, point);
+    else contacts.delete(contact);
+    events.push({ kind, contact, touch: point });
+  };
+  for (const event of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture"] as const) {
+    canvas.addEventListener(event, touch, options);
+  }
   const keyboard = (event: KeyboardEvent) => {
     if (event.repeat || event.isComposing) return;
     const down = event.type === "keydown";
@@ -444,19 +478,46 @@ function attachCanvas(title: string, visible: boolean, clipboard: boolean) {
   canvas.addEventListener("keydown", keyboard, options);
   canvas.addEventListener("keyup", keyboard, options);
   if (visible) canvas.focus();
+  const editor = () => {
+    if (!input) {
+      input = watchCanvas(canvas, keyboard, clipboard, (event) => {
+        if (textInput) events.push(event);
+      });
+      if (textArea) input.position(...textArea);
+    }
+    return input;
+  };
+  const closeEditor = () => {
+    if (textInput || !input || input.queues.size) return;
+    input.close();
+    input = undefined;
+    if (!canvas.hidden) canvas.focus();
+  };
+  const edges = ["left", "top", "right", "bottom"];
+  for (const edge of edges) canvas.style.setProperty(`--safe-${edge}`, `env(safe-area-inset-${edge}, 0px)`);
   return {
-    canvas, events, sizes, measure, refs: 1, key: "", released: false, point: [0, 0],
+    canvas, events, sizes, measure, refs: 1, key: "", released: false, point: [0, 0], current: undefined as Input | undefined,
+    textInput(enabled: boolean) {
+      textInput = enabled;
+      if (enabled) editor();
+      else closeEditor();
+      return 1;
+    },
+    textArea(x: number, y: number, width: number, height: number, cursor: number) {
+      if (width < 0 || height < 0) return 0;
+      textArea = [x, y, width, height, cursor];
+      input?.position(...textArea);
+      return 1;
+    },
+    safeInset(edge: number) {
+      return Math.round(parseFloat(getComputedStyle(canvas).getPropertyValue(`--safe-${edges[edge]}`))) || 0;
+    },
     watch(queue: ViewEvent[]) {
-      input ??= watchCanvas(canvas, keyboard, clipboard);
-      input.queues.add(queue);
+      editor().queues.add(queue);
     },
     unwatch(queue: ViewEvent[]) {
       input?.queues.delete(queue);
-      if (input && !input.queues.size) {
-        input.close();
-        input = undefined;
-        if (!canvas.hidden) canvas.focus();
-      }
+      closeEditor();
     },
     deactivate() { input?.cancel(); },
     close() {
@@ -560,9 +621,24 @@ function pageWindows(memory: WebAssembly.Memory, clipboard: boolean, access: Ret
       case "drop": if (--active.refs === 0) close(); break;
       case "dimension": active.measure(); return active.sizes[a] ?? -1;
       case "pointer": return active.point[a] ?? 0;
+      case "text_input": return active.textInput(!!a);
+      case "text_input_area": return active.textArea(a, b, visible, args[4], args[5]);
+      case "text": {
+        const bytes = new TextEncoder().encode((active.current?.text ?? "") + "\0");
+        if (a && bytes.length <= b) new Uint8Array(memory.buffer, a, bytes.length).set(bytes);
+        return bytes.length;
+      }
+      case "edit_start": return active.current?.start ?? -1;
+      case "edit_length": return active.current?.length ?? -1;
+      case "scale": return devicePixelRatio;
+      case "safe_inset": return active.safeInset(a);
+      case "suspended": return Number(document.hidden);
+      case "touch_id": return active.current?.contact ?? 0;
+      case "touch": return active.current?.touch?.[a] ?? 0;
       case "control_released": return Number(active.released);
       case "poll": {
         const event = active.events.shift();
+        active.current = event;
         active.released = !!event?.released;
         if (event?.point) active.point = event.point;
         if (event?.key !== undefined) active.key = event.key;
@@ -930,15 +1006,41 @@ function showLines() {
 }
 
 function reporter() {
-  let sent = Promise.resolve();
+  type Report = { path: string; chunks: Uint8Array[]; size: number };
+  const limit = 64 * 1024;
+  let pending: Report[] = [];
+  let sending = false;
+
+  async function send() {
+    sending = true;
+    while (pending.length) {
+      const batch = pending;
+      pending = [];
+      for (const { path, chunks, size } of batch) {
+        let body = chunks[0];
+        if (chunks.length > 1) {
+          body = new Uint8Array(size);
+          let offset = 0;
+          for (const chunk of chunks) {
+            body.set(chunk, offset);
+            offset += chunk.length;
+          }
+        }
+        await fetch(path, { method: "POST", body: body as BodyInit }).catch(() => {});
+      }
+    }
+    sending = false;
+  }
+
   return (path: string, body?: Uint8Array) => {
-    sent = sent.then(
-      () =>
-        fetch(path, { method: "POST", body: body as BodyInit }).then(
-          () => {},
-          () => {},
-        ),
-    );
+    const last = pending.at(-1);
+    if (body && last?.path === path && last.size + body.length <= limit) {
+      last.chunks.push(body);
+      last.size += body.length;
+    } else {
+      pending.push({ path, chunks: body ? [body] : [], size: body?.length ?? 0 });
+    }
+    if (!sending) void send();
   };
 }
 

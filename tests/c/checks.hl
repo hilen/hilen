@@ -76,13 +76,13 @@ Check {
     Numbers
 }
 
-check_file(file: Text, text: Text, kind: Check) -> Result {
+check_code(file: Text, code: Text, kind: Check) -> Result {
     issues: [Text] = []
     kind {
-        Names { issues = broken_names(code_only(text)?) }
-        Values { issues = without_value(code_only(text)?) }
+        Names { issues = broken_names(code) }
+        Values { issues = without_value(code) }
         Numbers {
-            lines = code_only(text)?.lines
+            lines = code.lines
             for i = 0..lines.count {
                 if lines[i].contains("ckd_") or lines[i].contains("hilen_fail(") {
                     issues.append("{i + 1}: {lines[i].trim}")
@@ -101,7 +101,7 @@ check_standard(kind: Check) -> Result {
     failures: [Text] = []
     for path in files.sorted {
         text = read_file(path)?
-        check_file(path.clone(), text, kind) {
+        check_code(path.clone(), code_only(text)?, kind) {
             Ok {}
             Err(why) failures.append(why)
         }
@@ -238,39 +238,56 @@ fixture_source(root: Text, file: Text) -> Result<Text> {
     Ok(folder)
 }
 
-check_generated(compiler: Text, root: Text, kind: Check) -> Result {
-    prepare_libraries(compiler, root.clone())?
+GeneratedPrograms {
+    Fixtures
+    Graphics
+    Examples
+}
+
+check_generated(compiler: Text, root: Text, group: GeneratedPrograms) -> Result {
     native = resolve_path("libraries/tls/native")?
     variables = ["C_INCLUDE_PATH": native "XDG_CACHE_HOME": root.clone()]
     workspace_variables = variables.clone()
     workspace_variables["HILEN_REGISTRY"] = join_path(root, "registry")
-    prepare_postgres_fixture(root.clone())?
-    prepare_workspace_fixture(compiler, root.clone(), workspace_variables)?
     relay = join_path(root, "relay")
-    copy_project("tests/sources/graphics/relay", relay.clone())?
-    gm = resolve_path("../libs/gm")?
-    write_file(join_path(relay, "hilen.toml"), "[package]\nname = 'relay'\n[dependencies]\ngm = \{ path = '{gm}' }\n")?
-    files: [Text] = []
-    folders = ["tests/sources" "examples"]
-    if kind != Check.Values {
-        folders.append("benchmarks")
+    sources = group {
+        Fixtures {
+            prepare_libraries(compiler, root.clone())?
+            prepare_postgres_fixture(root.clone())?
+            prepare_workspace_fixture(compiler, root.clone(), workspace_variables)?
+            files_in("tests/sources", ["hl"], compiler)?.filter { not a.starts_with("tests/sources/graphics/") }
+        }
+        Graphics {
+            copy_project("tests/sources/graphics/relay", relay.clone())?
+            gm = resolve_path("../libs/gm")?
+            write_file(join_path(relay, "hilen.toml"), "[package]\nname = 'relay'\n[dependencies]\ngm = \{ path = '{gm}' }\n")?
+            files_in("tests/sources/graphics", ["hl"], compiler)?
+        }
+        Examples files_in("examples", ["hl"], compiler)?
     }
-    for folder in folders {
-        for file in files_in(folder.clone(), ["hl"], compiler)? {
-            parent = parent_folder(file)
-            if parent == "tests/sources/graphics/relay" {
-                files.append(join_path(relay, file_name(file)))
-            } else if file.starts_with("tests/sources/debug_library/") or parent == "tests/sources/pipeline" or parent == "tests/sources/service" {
-                files.append(join_path(root, "target/portable-test/{file_name(parent)}/{file_name(file)}"))
-            } else if file.starts_with("tests/sources/portable/") or file.starts_with("tests/sources/database/postgres/") or file.starts_with("tests/sources/workspace/") {
-                files.append(join_path(root, file.clone()))
-            } else if parent_folder(file) != "examples/libraries/gm" {
-                files.append(fixture_source(root, file)?)
-            }
+    files: [Text] = []
+    for file in sources {
+        parent = parent_folder(file)
+        if parent == "tests/sources/graphics/relay" {
+            files.append(join_path(relay, file_name(file)))
+        } else if file.starts_with("tests/sources/debug_library/") or parent == "tests/sources/pipeline" or parent == "tests/sources/service" {
+            files.append(join_path(root, "target/portable-test/{file_name(parent)}/{file_name(file)}"))
+        } else if file.starts_with("tests/sources/portable/") or file.starts_with("tests/sources/database/postgres/") or file.starts_with("tests/sources/workspace/") {
+            files.append(join_path(root, file.clone()))
+        } else if parent != "examples/libraries/gm" {
+            files.append(fixture_source(root, file)?)
         }
     }
     if files.count < 8 {
         return Err("only {files.count} programs found")
+    }
+    benchmarks = Set<Text>()
+    if group == GeneratedPrograms.Examples {
+        for file in files_in("benchmarks", ["hl"], compiler)? {
+            path = fixture_source(root, file)?
+            benchmarks.insert(path.clone())
+            files.append(path)
+        }
     }
     failures: [Text] = []
     for file in files.sorted {
@@ -284,9 +301,15 @@ check_generated(compiler: Text, root: Text, kind: Check) -> Result {
             failures.append("{file}: {output.errors}")
             continue
         }
-        check_file(file.clone(), output.output, kind) {
-            Ok {}
-            Err(why) { failures.append(why) }
+        code = code_only(output.output)?
+        for kind in [Check.Numbers Check.Names Check.Values] {
+            if kind == Check.Values and benchmarks.contains(file) {
+                continue
+            }
+            check_code(file.clone(), code.clone(), kind) {
+                Ok {}
+                Err(why) { failures.append(why) }
+            }
         }
     }
     if not failures.is_empty {
@@ -296,7 +319,7 @@ check_generated(compiler: Text, root: Text, kind: Check) -> Result {
     Ok
 }
 
-programs(kind: Check) -> Result {
+programs(group: GeneratedPrograms) -> Result {
     selected = env("HILEN_TEST_COMPILER").value_or("")
     if selected.is_empty {
         return Err("set HILEN_TEST_COMPILER")
@@ -307,7 +330,7 @@ programs(kind: Check) -> Result {
         return Err(created.errors)
     }
     root = created.output.trim.clone()
-    result = check_generated(compiler, root.clone(), kind)
+    result = check_generated(compiler, root.clone(), group)
     removed = capture("rm", ["-rf" root])?
     if removed.code != 0 {
         return Err(removed.errors)
@@ -324,24 +347,24 @@ test fixture_discovery_respects_project_platforms {
     expect(files.contains("tests/sources/line_drops.hl"))
 }
 
-test the_c_of_hilen_writes_no_check_in_place {
-    programs(Check.Numbers)!
+test generated_test_fixtures_pass_c_checks {
+    programs(GeneratedPrograms.Fixtures)!
+}
+
+test generated_graphics_pass_c_checks {
+    programs(GeneratedPrograms.Graphics)!
+}
+
+test generated_examples_and_benchmarks_pass_c_checks {
+    programs(GeneratedPrograms.Examples)!
 }
 
 test the_standard_library_has_no_broken_name {
     check_standard(Check.Names)!
 }
 
-test the_c_of_hilen_has_no_broken_name {
-    programs(Check.Names)!
-}
-
 test the_standard_library_gives_each_variable_a_value {
     check_standard(Check.Values)!
-}
-
-test the_c_of_hilen_gives_each_variable_a_value {
-    programs(Check.Values)!
 }
 
 test hilen_writes_no_function_of_1_line {

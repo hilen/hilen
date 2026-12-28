@@ -16,7 +16,7 @@ async function check(name: string) {
   console.log(name, calls);
   assert.deepEqual(imports.filter((item) => !["env", "hilen", "wasi", "wasi_snapshot_preview1", "hilen_window"].includes(item.module)), []);
   if (name === "geometry") assert.deepEqual(calls, []);
-  else assert.deepEqual(calls, ["control_released", "dimension", "drop", "key", "open", "pointer", "poll", "retain"]);
+  else assert.deepEqual(calls, ["control_released", "dimension", "drop", "key", "open", "pointer", "poll", "retain", "text", "text_input", "text_input_area"]);
   const page = await browser.newPage({ viewport: { width: 640, height: 480 }, deviceScaleFactor: 1.5 });
   await page.addInitScript(() => {
     const signals = new Set<AbortSignal>();
@@ -67,6 +67,7 @@ async function check(name: string) {
       await Promise.all([line("down"), page.keyboard.down("a")]);
       await page.keyboard.down("a");
       await Promise.all([line("up"), page.keyboard.up("a")]);
+      await Promise.all([line("text"), page.keyboard.insertText("ą界")]);
       const done = name === "second" ? "offline" : "closed";
       await Promise.all([line(width === 640 ? "ready 680" : done), page.setViewportSize({ width: width + 40, height: 480 })]);
     }

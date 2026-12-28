@@ -4,6 +4,7 @@ COPY bootstrap/compiler/ ./
 RUN cc -std=c23 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections program.c std/*.c -lm -latomic -o hl
 
 WORKDIR /src
+COPY bootstrap/graphics.mk bootstrap/graphics.mk
 COPY compiler/ compiler/
 COPY driver/ driver/
 COPY std/ std/

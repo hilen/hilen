@@ -985,7 +985,7 @@ test a_run_with_no_change_starts_the_kept_program {
     for i in [0 2 6 9] { expect(runs[i].errors.starts_with("built in ")) }
     for i in [1 3 4 10] { expect(runs[i].errors.starts_with("no change since the last build, ran in ")) }
     expect(runs[7].output == "466\n")
-    expect(runs[5].output == runs[8].output)
+    expect((runs[5].output != runs[8].output) == (platform == "macos"))
 }
 
 test a_program_that_reads_its_build_time_is_kept_after_the_clock_moves {

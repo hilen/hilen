@@ -39,6 +39,9 @@ BuildStamp {
 build_stamp(sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text], tools: Toolchain) -> Text {
     stamp = BuildStamp {}
     stamp.record(tools.target)
+    if tools.target == "macos" {
+        stamp.record("immutable-executable")
+    }
     stamp.record(tools.cc)
     for key in ["SDKROOT" "MACOSX_DEPLOYMENT_TARGET" "CPATH" "C_INCLUDE_PATH" "LIBRARY_PATH"] {
         env(key) {
@@ -202,6 +205,10 @@ publish_program(root: Text, name: Text, program: Text, image: Text) -> Result {
     old_image = join_path(parent_folder(current), "image")
     if not matches_file(current, read_bytes(old_image)?)? {
         return Err("{current}: modified outside this build")
+    }
+    if platform == "macos" {
+        // Keep a fresh executable inode for macOS code signing.
+        return Ok
     }
     copy_file(image, current)?
     rename(current, program)

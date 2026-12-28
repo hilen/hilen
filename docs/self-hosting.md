@@ -175,6 +175,9 @@ for the limits of the tested configurations.
 
 ## Tests
 
+On macOS, rebuilding a program publishes a fresh signed executable and
+updates the link at its usual path.
+
 For routine pushes, run `make check`. It runs `make fmt` before `make smoke`.
 Run `hl fmt` from the repository root to format Hilen files in place.
 It includes tracked files and new files that Git does not ignore.

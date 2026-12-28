@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 image=${HILEN_IMAGE:-hilen:local}
-work=$(mktemp -d)
+mkdir -p target
+work=$(mktemp -d "$PWD/target/db-login.XXXXXXXX")
 name=hilen-login-$$
 cleanup() {
     docker rm -fv "$name" >/dev/null 2>&1 || true

@@ -67,7 +67,7 @@ published_image(driver: Driver) -> Result {
     Ok
 }
 
-test a_new_program_goes_into_the_same_file {
+test a_rebuilt_program_runs_from_the_same_path {
     driver_case(["main.hl": `main { print(1) }`], replace_program)!
 }
 
@@ -86,8 +86,8 @@ replace_program(driver: Driver) -> Result {
         if info.code != 0 or info.output.is_empty {
             return Err(info.errors)
         }
-        if not previous.is_empty and info.output != previous {
-            return Err("changed file identity")
+        if not previous.is_empty and (info.output != previous) != (platform == "macos") {
+            return Err("unexpected file identity after rebuild")
         }
         previous = info.output.clone()
         ran = capture(target, [])?

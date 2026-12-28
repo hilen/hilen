@@ -1,9 +1,8 @@
 import std.time
 
 hold(screen: window.Window) -> Result {
-    first: Heap<ui.DisplayRequest>? = None
-    ui.keep_awake {
-        Ok(request) { first = Some(request) }
+    first = ui.keep_awake {
+        Ok(request) request
         Err(reason) {
             if ui.screen_awake or reason != "cannot prevent display sleep" {
                 return Err("wrong wake lock failure")
@@ -15,8 +14,8 @@ hold(screen: window.Window) -> Result {
     if not ui.screen_awake {
         return Err("missing initial wake lock")
     }
-    second: Heap<ui.DisplayRequest>? = Some(ui.keep_awake?)
-    first = None
+    second = ui.keep_awake?
+    first.release()
     if not ui.screen_awake {
         return Err("second request lost its lock")
     }
@@ -38,7 +37,7 @@ hold(screen: window.Window) -> Result {
     if not ui.screen_awake {
         print("revoked")
     }
-    second = None
+    second.release()
     if ui.screen_awake {
         return Err("lock survived last release")
     }

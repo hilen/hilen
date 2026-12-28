@@ -54,6 +54,20 @@ driver_case(files: [Text: Text], check: Driver -> Result) -> Result {
 }
 
 prepare(driver: Driver, files: [Text: Text], check: Driver -> Result) -> Result {
+    if platform != "windows" {
+        shared = env("XDG_CACHE_HOME").value_or("")
+        if shared.is_empty {
+            shared = join_path(home?, ".cache")
+        }
+        archive_root = join_path(shared, "hilen/runtime")
+        make_folder(archive_root)?
+        archive_root = resolve_path(archive_root)?
+        for cache in [".cache" "cache"] {
+            local = driver.path("{cache}/hilen")
+            make_folder(local)?
+            make_symlink(archive_root.clone(), join_path(local, "runtime"))?
+        }
+    }
     for name in files.keys { driver.write(name.clone(), files[name])? }
     check(driver)
 }

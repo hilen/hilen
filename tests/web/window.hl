@@ -43,10 +43,19 @@ cycle(width: I32, height: I32, pixels: I32) -> Result {
             if step != 2 or screen.key != "A" or screen.control_released {
                 return Err("unexpected key up")
             }
+            screen.text_input_area(41, 53, 12, 16, 0)?
+            screen.start_text_input?
             print("up")
             step++
+        } else if event == window.Event.TextInput {
+            if step != 3 or screen.text != "ą界" {
+                return Err("unexpected text input")
+            }
+            screen.stop_text_input?
+            print("text")
+            step++
         } else if event == window.Event.Resized {
-            if step != 3 or screen.width != width + 40 or screen.pixel_width != pixels + 60 {
+            if step != 4 or screen.width != width + 40 or screen.pixel_width != pixels + 60 {
                 return Err("unexpected resize")
             }
             return Ok

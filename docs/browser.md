@@ -49,7 +49,9 @@ a compatible WebAssembly object stop the build.
 One canvas fills the page. The browser controls its size. Use logical
 dimensions for input and pixel dimensions for drawing. The page handles
 input, keeps the window alive while a surface uses it and releases resources
-on exit. The [window test](../tests/web/window.hl) opens the window twice.
+on exit. Start text input on the window to receive text and composition
+events. The [window test](../tests/web/window.hl) opens the window twice
+and checks Unicode text input.
 
 The [view tests](../tests/web/views.ts) cover drawing, text, file selection
 and clipboard events. A page can render a panel without WebGPU. A device

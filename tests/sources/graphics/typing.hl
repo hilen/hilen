@@ -51,7 +51,7 @@ fonts -> Result {
     if style.measure(mixed, 480, 32).width <= normal.width + 10 {
         return Err("wrong font run width")
     }
-    run = sample(style, mixed)?
+    _ = sample(style, mixed)?
     style.fonts = []
     unavailable = sample(style, "שלום")?
     ui.system_fallback(true)
@@ -68,8 +68,8 @@ fonts -> Result {
     }
     ui.system_fallback(true)
     plain = ui.Typography {}
-    accents = sample(plain, "Ážuolas")?
-    rtl = sample(plain, "שלום עולם")?
+    _ = sample(plain, "Ážuolas")?
+    _ = sample(plain, "שלום עולם")?
     if plain.metric("שלום", 480, 32, 13, 0) <= plain.metric("שלום", 480, 32, 13, 8) {
         return Err("wrong Hebrew caret direction")
     }

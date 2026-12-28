@@ -9,7 +9,7 @@ aND = "aND"
 
 # Protocol identifiers, ownership traces and native regex symbols.
 [default]
-extend-ignore-re = ['"ot(u)?"', '"(trak|seeked)"', 'MIGH[A-Za-z0-9+/]{60}', '\b(hl_)?(tre|TRE)(_|\.|-)']
+extend-ignore-re = ['"ot(u)?"', '"(trak|seeked)"', 'MIGH[A-Za-z0-9+/]{60}', '\b(hl_)?(tre|TRE)(_|\.|-)', 'Mexico/BajaSur']
 
 [default.extend-words]
 feld = "feld"
