@@ -25,13 +25,13 @@ static void init_mutexes(void) {
     for (int i = 2; i < 15; i++) check_mutex(pthread_mutex_init(&fixed_locks[i], nullptr));
 }
 
-HILEN_CALL void *hl_native_mutex(int id) {
+HILEN_CALL void* hl_native_mutex(int id) {
     if (id >= 2) {
         if (id >= 15) return nullptr;
         check_mutex(pthread_once(&mutex_once, init_mutexes));
         return &fixed_locks[id];
     }
-    pthread_mutex_t *lock = malloc(sizeof(*lock));
+    pthread_mutex_t* lock = malloc(sizeof(*lock));
     if (!lock) return nullptr;
     pthread_mutexattr_t attr = {0};
     check_mutex(pthread_mutexattr_init(&attr));
@@ -41,22 +41,22 @@ HILEN_CALL void *hl_native_mutex(int id) {
     return lock;
 }
 
-HILEN_CALL void hl_native_mutex_free(void *lock) {
+HILEN_CALL void hl_native_mutex_free(void* lock) {
     check_mutex(pthread_mutex_destroy(lock));
     free(lock);
 }
 
-HILEN_CALL void hl_native_mutex_enter(void *lock) {
+HILEN_CALL void hl_native_mutex_enter(void* lock) {
     check_mutex(pthread_mutex_lock(lock));
 }
 
-HILEN_CALL int hl_native_mutex_try(void *lock) {
+HILEN_CALL int hl_native_mutex_try(void* lock) {
     int status = pthread_mutex_trylock(lock);
     if (status != EBUSY) check_mutex(status);
     return status == 0;
 }
 
-HILEN_CALL void hl_native_mutex_leave(void *lock) {
+HILEN_CALL void hl_native_mutex_leave(void* lock) {
     check_mutex(pthread_mutex_unlock(lock));
 }
 
@@ -73,10 +73,10 @@ HILEN_CALL void hl_disk_sleep(int micros) {
 
 #if defined(F_OFD_SETLK) && defined(F_OFD_GETLK)
 
-HILEN_CALL int hl_disk_sync_parent(const char *path) {
-    char *parent = strdup(path);
+HILEN_CALL int hl_disk_sync_parent(const char* path) {
+    char* parent = strdup(path);
     if (!parent) return -1;
-    char *slash = strrchr(parent, '/');
+    char* slash = strrchr(parent, '/');
     if (slash) slash[slash == parent] = 0;
     int fd = open(slash ? parent : ".", O_RDONLY | O_CLOEXEC | O_DIRECTORY);
     free(parent);
@@ -86,10 +86,10 @@ HILEN_CALL int hl_disk_sync_parent(const char *path) {
     return status;
 }
 
-HILEN_CALL int hl_disk_open(const char *path, int flags) {
+HILEN_CALL int hl_disk_open(const char* path, int flags) {
     int fd = 0;
     if (!path) {
-        const char *root = getenv("TMPDIR");
+        const char* root = getenv("TMPDIR");
         if (!root || !*root) root = "/tmp";
         char name[PATH_MAX] = {0};
         size_t length = strlen(root);
@@ -123,10 +123,10 @@ HILEN_CALL int hl_disk_close(int fd) {
     return close(fd);
 }
 
-HILEN_CALL int hl_disk_read(int fd, void *data, int count, int64_t offset) {
+HILEN_CALL int hl_disk_read(int fd, void* data, int count, int64_t offset) {
     int done = 0;
     while (done < count) {
-        ssize_t n = pread(fd, (char *)data + done, count - done, offset + done);
+        ssize_t n = pread(fd, (char*)data + done, count - done, offset + done);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) return -1;
         if (!n) break;
@@ -135,10 +135,10 @@ HILEN_CALL int hl_disk_read(int fd, void *data, int count, int64_t offset) {
     return done;
 }
 
-HILEN_CALL int hl_disk_write(int fd, const void *data, int count, int64_t offset) {
+HILEN_CALL int hl_disk_write(int fd, const void* data, int count, int64_t offset) {
     int done = 0;
     while (done < count) {
-        ssize_t n = pwrite(fd, (const char *)data + done, count - done, offset + done);
+        ssize_t n = pwrite(fd, (const char*)data + done, count - done, offset + done);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return n == 0 || errno == ENOSPC || errno == EDQUOT ? 1 : -1;
         done += n;
@@ -183,26 +183,26 @@ HILEN_CALL int hl_disk_range(int fd, int mode, int64_t offset, int count) {
     return mode == HL_CHECK_LOCK && range.l_type != F_UNLCK;
 }
 
-HILEN_CALL int hl_disk_remove(const char *path, bool sync) {
+HILEN_CALL int hl_disk_remove(const char* path, bool sync) {
     if (unlink(path)) return errno == ENOENT ? 1 : -1;
     return sync ? hl_disk_sync_parent(path) : 0;
 }
 
-HILEN_CALL int hl_disk_access(const char *path, int mode) {
+HILEN_CALL int hl_disk_access(const char* path, int mode) {
     struct stat info = {0};
     if (stat(path, &info)) return errno == ENOENT ? 0 : -1;
     if (mode == 0) return info.st_size > 0;
     return access(path, mode == 1 ? R_OK | W_OK : R_OK) == 0;
 }
 
-HILEN_CALL int hl_disk_path(const char *path, char *out, int size) {
+HILEN_CALL int hl_disk_path(const char* path, char* out, int size) {
     char resolved[PATH_MAX] = {0};
-    const char *leaf = "";
+    const char* leaf = "";
     if (!realpath(path, resolved)) {
         if (errno != ENOENT || strlen(path) >= PATH_MAX) return -1;
         char parent[PATH_MAX] = {0};
         strcpy(parent, path);
-        char *slash = strrchr(parent, '/');
+        char* slash = strrchr(parent, '/');
         leaf = slash ? path + (slash - parent) + 1 : path;
         if (slash) slash[slash == parent] = 0;
         if (!*leaf || !realpath(slash ? parent : ".", resolved)) return -1;
@@ -215,7 +215,7 @@ HILEN_CALL int hl_disk_path(const char *path, char *out, int size) {
     return 0;
 }
 
-HILEN_CALL int hl_disk_random(char *out, int count) {
+HILEN_CALL int hl_disk_random(char* out, int count) {
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
     int done = 0;
@@ -229,17 +229,17 @@ HILEN_CALL int hl_disk_random(char *out, int count) {
     return done;
 }
 #else
-HILEN_CALL int hl_disk_open(const char *path, int flags) { return -1; }
+HILEN_CALL int hl_disk_open(const char* path, int flags) { return -1; }
 HILEN_CALL int hl_disk_close(int fd) { return -1; }
-HILEN_CALL int hl_disk_read(int fd, void *data, int count, int64_t offset) { return -1; }
-HILEN_CALL int hl_disk_write(int fd, const void *data, int count, int64_t offset) { return -1; }
+HILEN_CALL int hl_disk_read(int fd, void* data, int count, int64_t offset) { return -1; }
+HILEN_CALL int hl_disk_write(int fd, const void* data, int count, int64_t offset) { return -1; }
 HILEN_CALL int hl_disk_truncate(int fd, int64_t size) { return -1; }
 HILEN_CALL int64_t hl_disk_size(int fd) { return -1; }
 HILEN_CALL int hl_disk_sync(int fd, bool full) { return -1; }
 HILEN_CALL int hl_disk_range(int fd, int mode, int64_t offset, int count) { return -1; }
-HILEN_CALL int hl_disk_remove(const char *path, bool sync) { return -1; }
-HILEN_CALL int hl_disk_sync_parent(const char *path) { return -1; }
-HILEN_CALL int hl_disk_access(const char *path, int mode) { return -1; }
-HILEN_CALL int hl_disk_path(const char *path, char *out, int size) { return -1; }
-HILEN_CALL int hl_disk_random(char *out, int count) { return 0; }
+HILEN_CALL int hl_disk_remove(const char* path, bool sync) { return -1; }
+HILEN_CALL int hl_disk_sync_parent(const char* path) { return -1; }
+HILEN_CALL int hl_disk_access(const char* path, int mode) { return -1; }
+HILEN_CALL int hl_disk_path(const char* path, char* out, int size) { return -1; }
+HILEN_CALL int hl_disk_random(char* out, int count) { return 0; }
 #endif

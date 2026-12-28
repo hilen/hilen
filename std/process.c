@@ -19,7 +19,7 @@
 #include "process.h"
 
 // macOS 26 deprecates the _np name, older systems and glibc have only that one.
-static int hilen_add_chdir(posix_spawn_file_actions_t *actions, const char *folder) {
+static int hilen_add_chdir(posix_spawn_file_actions_t* actions, const char* folder) {
 #if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 260000
     return posix_spawn_file_actions_addchdir(actions, folder);
 #else
@@ -38,24 +38,24 @@ typedef struct HilenChild {
     int code;
 } HilenChild;
 
-extern char **environ;
+extern char** environ;
 
 /* A spawn must not see a pipe between creation and FD_CLOEXEC. */
 static pthread_mutex_t spawn_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct Launch {
-    char **arguments;
-    char **environment;
-    char *folder;
-    const char *path;
+    char** arguments;
+    char** environment;
+    char* folder;
+    const char* path;
     size_t inherited;
 } Launch;
 
-static char *hilen_process_string(TextView text) {
+static char* hilen_process_string(TextView text) {
     if (memchr(text.bytes, 0, (size_t)text.length) != nullptr) {
         return nullptr;
     }
-    char *copy = strndup(text.bytes, (size_t)text.length);
+    char* copy = strndup(text.bytes, (size_t)text.length);
     if (copy == nullptr) {
         hilen_stop("out of memory");
     }
@@ -74,14 +74,14 @@ static void hilen_release_launch(Launch launch) {
     free(launch.folder);
 }
 
-static int hilen_prepare_launch(Launch *launch, TextView program, const Array *arguments,
-                               TextView folder, const Array *variables) {
+static int hilen_prepare_launch(Launch* launch, TextView program, const Array* arguments,
+                               TextView folder, const Array* variables) {
     size_t count = 0;
     while (environ[count] != nullptr) {
         count++;
     }
-    launch->arguments = calloc((size_t)arguments->count + 2, sizeof(char *));
-    launch->environment = calloc(count + (size_t)variables->count + 1, sizeof(char *));
+    launch->arguments = calloc((size_t)arguments->count + 2, sizeof(char*));
+    launch->environment = calloc(count + (size_t)variables->count + 1, sizeof(char*));
     if (launch->arguments == nullptr || launch->environment == nullptr) {
         hilen_stop("out of memory");
     }
@@ -90,17 +90,17 @@ static int hilen_prepare_launch(Launch *launch, TextView program, const Array *a
     if (launch->arguments[0] == nullptr || program.length == 0 || launch->folder == nullptr) {
         return EINVAL;
     }
-    const Text *args = (const Text *)arguments->data;
+    const Text* args = (const Text*)arguments->data;
     for (int64_t i = 0; i < arguments->count; i++) {
         launch->arguments[i + 1] = hilen_process_string(args[i].view);
         if (launch->arguments[i + 1] == nullptr) {
             return EINVAL;
         }
     }
-    const Text *vars = (const Text *)variables->data;
+    const Text* vars = (const Text*)variables->data;
     for (int64_t i = 0; i < variables->count; i++) {
         TextView entry = vars[i].view;
-        const char *equals = memchr(entry.bytes, '=', (size_t)entry.length);
+        const char* equals = memchr(entry.bytes, '=', (size_t)entry.length);
         if (!entry.length || equals == entry.bytes || memchr(entry.bytes, 0, (size_t)entry.length)) {
             return EINVAL;
         }
@@ -109,7 +109,7 @@ static int hilen_prepare_launch(Launch *launch, TextView program, const Array *a
         bool keep = true;
         for (int64_t j = 0; j < variables->count; j++) {
             TextView entry = vars[j].view;
-            const char *equals = memchr(entry.bytes, '=', (size_t)entry.length);
+            const char* equals = memchr(entry.bytes, '=', (size_t)entry.length);
             size_t length = equals ? (size_t)(equals - entry.bytes) : (size_t)entry.length;
             if (strncmp(environ[i], entry.bytes, length) == 0 && environ[i][length] == '=') {
                 keep = false;
@@ -135,18 +135,18 @@ static int hilen_prepare_launch(Launch *launch, TextView program, const Array *a
 }
 
 /* Search the child's PATH, including folders relative to its working folder. */
-static int hilen_start_child(const Launch *launch, posix_spawn_file_actions_t *actions, pid_t *pid, posix_spawnattr_t *attrs) {
-    const char *name = launch->arguments[0];
+static int hilen_start_child(const Launch* launch, posix_spawn_file_actions_t* actions, pid_t* pid, posix_spawnattr_t* attrs) {
+    const char* name = launch->arguments[0];
     if (strchr(name, '/') != nullptr) {
         return posix_spawn(pid, name, actions, attrs, launch->arguments, launch->environment);
     }
     size_t length = strlen(name);
-    char *file = malloc(strlen(launch->path) + length + 2);
+    char* file = malloc(strlen(launch->path) + length + 2);
     if (file == nullptr) {
         hilen_stop("out of memory");
     }
     int error = ENOENT;
-    const char *part = launch->path;
+    const char* part = launch->path;
     for (;;) {
         size_t size = strcspn(part, ":");
         memcpy(file, part, size);
@@ -176,14 +176,14 @@ typedef struct Stream {
     hilen_bytes data;
 } Stream;
 
-static void hilen_close_stream(int *fd) {
+static void hilen_close_stream(int* fd) {
     if (*fd >= 0) {
         close(*fd);
         *fd = -1;
     }
 }
 
-static int hilen_redirect(posix_spawn_file_actions_t *actions, Stream *stream, int target) {
+static int hilen_redirect(posix_spawn_file_actions_t* actions, Stream* stream, int target) {
     int ends[2] = {};
     if (pipe(ends) != 0) {
         return errno;
@@ -227,7 +227,7 @@ static int hilen_collect(Stream streams[2]) {
     return 0;
 }
 
-static int hilen_process(const Launch *launch, bool collect, Stream streams[2], uint8_t *code) {
+static int hilen_process(const Launch* launch, bool collect, Stream streams[2], uint8_t* code) {
     posix_spawn_file_actions_t actions = {};
     int error = posix_spawn_file_actions_init(&actions);
     if (error != 0) {
@@ -273,8 +273,8 @@ static int hilen_process(const Launch *launch, bool collect, Stream streams[2], 
     return error;
 }
 
-Result_Captured Captured_execute(TextView program, const Array *arguments, TextView folder,
-                                 const Array *variables, int32_t collect) {
+Result_Captured Captured_execute(TextView program, const Array* arguments, TextView folder,
+                                 const Array* variables, int32_t collect) {
     Launch launch = {};
     int error = hilen_prepare_launch(&launch, program, arguments, folder, variables);
     Stream streams[2] = {
@@ -296,7 +296,7 @@ Result_Captured Captured_execute(TextView program, const Array *arguments, TextV
         Text reason = Text_of_c("cannot run ");
         Text_add_assign(&reason, program);
         Text_add_assign_bytes(&reason, ": ", 2);
-        const char *why = strerror(error);
+        const char* why = strerror(error);
         Text_add_assign_bytes(&reason, why, (int64_t)strlen(why));
         return (Result_Captured){ .tag = RESULT_ERR, .as.Err = { reason } };
     }
@@ -305,20 +305,20 @@ Result_Captured Captured_execute(TextView program, const Array *arguments, TextV
 
 static thread_local int child_error = 0;
 
-const char *hl_child_error() { return strerror(child_error); }
+const char* hl_child_error() { return strerror(child_error); }
 
-static Array split_arguments(const uint8_t *bytes, size_t count) {
+static Array split_arguments(const uint8_t* bytes, size_t count) {
     Array result = {};
     for (size_t i = 0; i < count; i++) result.count += bytes[i] == 0;
-    Text *items = calloc(result.count, sizeof *items);
+    Text* items = calloc(result.count, sizeof *items);
     if (!items && result.count) hilen_stop("out of memory");
     size_t start = 0;
     for (int64_t i = 0; i < result.count; i++) {
-        const char *s = (const char *)bytes + start;
+        const char* s = (const char*)bytes + start;
         items[i].view = (TextView){s, (int64_t)strlen(s)};
         start += items[i].view.length + 1;
     }
-    result.data = (unsigned char *)items;
+    result.data = (unsigned char*)items;
     return result;
 }
 
@@ -327,19 +327,19 @@ static int nonblocking(int fd) {
     return flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ? errno : 0;
 }
 
-static int redirect_path(posix_spawn_file_actions_t *actions, int fd, const char *path) {
+static int redirect_path(posix_spawn_file_actions_t* actions, int fd, const char* path) {
     if (!strcmp(path, "inherit")) return 0;
     if (!strcmp(path, "null")) path = "/dev/null";
     int flags = fd == STDIN_FILENO ? O_RDONLY : O_WRONLY | O_CREAT | O_TRUNC;
     return posix_spawn_file_actions_addopen(actions, fd, path, flags, 0600);
 }
 
-HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count,
-                          const uint8_t *vars, size_t size, const uint8_t *places, size_t length,
+HilenChild* hl_child_open(const char* program, const uint8_t* args, size_t count,
+                          const uint8_t* vars, size_t size, const uint8_t* places, size_t length,
                           int32_t detached) {
     Array paths = split_arguments(places, length);
     if (paths.count != 4) hilen_stop("a child takes a folder and 3 streams");
-    const Text *path = (const Text *)paths.data;
+    const Text* path = (const Text*)paths.data;
     const char *folder = path[0].view.bytes, *in = path[1].view.bytes;
     const char *out_path = path[2].view.bytes, *err_path = path[3].view.bytes;
     free(paths.data);
@@ -406,7 +406,7 @@ HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count
         child_error = error;
         return NULL;
     }
-    HilenChild *child = calloc(1, sizeof *child);
+    HilenChild* child = calloc(1, sizeof *child);
     if (!child || pthread_mutex_init(&child->lock, NULL)) hilen_stop("cannot allocate child");
     child->refs = 1;
     child->pid = child->original = pid;
@@ -417,26 +417,26 @@ HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count
     return child;
 }
 
-void hl_child_retain(HilenChild *child) { child->refs++; }
+void hl_child_retain(HilenChild* child) { child->refs++; }
 
-int32_t hl_child_id(HilenChild *child) { return child->original; }
+int32_t hl_child_id(HilenChild* child) { return child->original; }
 
-static void *reap_child(void *raw) {
+static void* reap_child(void* raw) {
     pid_t pid = (pid_t)(intptr_t)raw;
     while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
     return NULL;
 }
 
-void hl_child_drop(HilenChild *child) {
+void hl_child_drop(HilenChild* child) {
     if (!child || child->refs-- != 1) return;
     hilen_close_stream(&child->input);
     hilen_close_stream(&child->output);
     hilen_close_stream(&child->errors);
     if (child->pid > 0 && child->detached) {
         pthread_t thread = 0;
-        if (!pthread_create(&thread, NULL, reap_child, (void *)(intptr_t)child->pid))
+        if (!pthread_create(&thread, NULL, reap_child, (void*)(intptr_t)child->pid))
             pthread_detach(thread);
-        else reap_child((void *)(intptr_t)child->pid);
+        else reap_child((void*)(intptr_t)child->pid);
     } else if (child->pid > 0) {
         kill(child->pid, SIGKILL);
         while (waitpid(child->pid, NULL, 0) < 0 && errno == EINTR) {}
@@ -451,11 +451,11 @@ static int64_t child_io(ssize_t n) {
     return errno == EAGAIN || errno == EINTR ? -2 : -1;
 }
 
-int64_t hl_child_read(HilenChild *child, int32_t errors, uint8_t *data, size_t count) {
+int64_t hl_child_read(HilenChild* child, int32_t errors, uint8_t* data, size_t count) {
     return child_io(read(errors ? child->errors : child->output, data, count));
 }
 
-int64_t hl_child_write(HilenChild *child, const uint8_t *data, size_t count, int64_t offset) {
+int64_t hl_child_write(HilenChild* child, const uint8_t* data, size_t count, int64_t offset) {
     pthread_mutex_lock(&child->lock);
     int flags = 0;
 #ifdef MSG_NOSIGNAL
@@ -466,17 +466,17 @@ int64_t hl_child_write(HilenChild *child, const uint8_t *data, size_t count, int
     return n;
 }
 
-void hl_child_eof(HilenChild *child) {
+void hl_child_eof(HilenChild* child) {
     pthread_mutex_lock(&child->lock);
     hilen_close_stream(&child->input);
     pthread_mutex_unlock(&child->lock);
 }
 
-int32_t hl_child_signal(HilenChild *child, int32_t force) {
+int32_t hl_child_signal(HilenChild* child, int32_t force) {
     return hl_child_send(child, force ? SIGKILL : SIGTERM);
 }
 
-int32_t hl_child_send(HilenChild *child, int32_t number) {
+int32_t hl_child_send(HilenChild* child, int32_t number) {
     pthread_mutex_lock(&child->lock);
     int status = child->pid > 0 ? kill(child->pid, number) : 0;
     if (status) child_error = errno;
@@ -484,7 +484,7 @@ int32_t hl_child_send(HilenChild *child, int32_t number) {
     return status;
 }
 
-int32_t hl_child_poll(HilenChild *child) {
+int32_t hl_child_poll(HilenChild* child) {
     pthread_mutex_lock(&child->lock);
     int code = child->code;
     if (child->pid > 0) {
@@ -505,7 +505,7 @@ int32_t hl_child_poll(HilenChild *child) {
     return code;
 }
 
-int32_t hl_group_send(HilenChild *child, int32_t number) {
+int32_t hl_group_send(HilenChild* child, int32_t number) {
     pthread_mutex_lock(&child->lock);
     int status = -1;
     if (!child->detached || child->pid <= 0) child_error = EINVAL;
@@ -517,16 +517,16 @@ int32_t hl_group_send(HilenChild *child, int32_t number) {
     return status;
 }
 
-HILEN_CALL char *hl_filter(const char *program, const char *operation, const uint8_t *input, size_t count) {
+HILEN_CALL char* hl_filter(const char* program, const char* operation, const uint8_t* input, size_t count) {
     static const uint8_t paths[] = "\0pipe\0pipe\0pipe";
-    HilenChild *child = hl_child_open(program, (const uint8_t *)operation, strlen(operation) + 1,
+    HilenChild* child = hl_child_open(program, (const uint8_t*)operation, strlen(operation) + 1,
                                       NULL, 0, paths, sizeof paths, false);
     if (!child) return NULL;
     hilen_bytes result[2] = {};
     struct pollfd fds[] = {{child->output, POLLIN, 0}, {child->errors, POLLIN, 0}, {child->input, POLLOUT, 0}};
     size_t sent = 0;
     int status = 0;
-    char *reply = NULL;
+    char* reply = NULL;
     while (fds[0].fd >= 0 || fds[1].fd >= 0 || fds[2].fd >= 0) {
         if (fds[2].fd >= 0 && sent == count) {
             hl_child_eof(child);
@@ -551,7 +551,7 @@ HILEN_CALL char *hl_filter(const char *program, const char *operation, const uin
             int64_t n = hl_child_read(child, i, bytes, sizeof bytes);
             if (n == -1) goto done;
             if (!n) fds[i].fd = -1;
-            if (n > 0) hilen_add_bytes(&result[i], (const char *)bytes, (size_t)n);
+            if (n > 0) hilen_add_bytes(&result[i], (const char*)bytes, (size_t)n);
         }
     }
     while (waitpid(child->pid, &status, 0) < 0) {
@@ -573,4 +573,4 @@ done:
     return reply;
 }
 
-HILEN_CALL void hl_filter_free(char *value) { free(value); }
+HILEN_CALL void hl_filter_free(char* value) { free(value); }

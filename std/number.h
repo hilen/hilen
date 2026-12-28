@@ -14,13 +14,13 @@ typedef unsigned __int128 hilen_uint128;
 
 HILEN_CALL double hilen_rest(double value, double by);
 HILEN_CALL int64_t hilen_power(int64_t base, int64_t power, int64_t is_signed, int64_t bits,
-                   const char *message);
-HILEN_CALL void hilen_int128_operator(int64_t op, int64_t is_signed, const uint64_t *left,
-                        const uint64_t *right, uint64_t *out, const char *message);
-HILEN_CALL void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t *value, const uint64_t *amount,
-                     uint64_t *out);
+                   const char* message);
+HILEN_CALL void hilen_int128_operator(int64_t op, int64_t is_signed, const uint64_t* left,
+                        const uint64_t* right, uint64_t* out, const char* message);
+HILEN_CALL void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t* value, const uint64_t* amount,
+                     uint64_t* out);
 HILEN_CALL double hilen_int128_to_double(uint64_t low, uint64_t high, int64_t is_signed);
-HILEN_CALL void hilen_double_to_int128(double value, int64_t is_signed, uint64_t *out, const char *message);
+HILEN_CALL void hilen_double_to_int128(double value, int64_t is_signed, uint64_t* out, const char* message);
 HILEN_CALL int64_t hilen_double_index(double index);
 
 HILEN_CALL uint64_t double_hash(double value);
@@ -37,47 +37,47 @@ HILEN_CALL uint64_t uint32_hash(uint32_t value);
 HILEN_CALL uint64_t uint128_hash(unsigned __int128 value);
 
 #define HILEN_CHECKED(Class, type, bits, last, named, range, least, most, lowest, past) \
-    static inline type Class##_add_at(type a, type b, const char *file, int line) { \
+    static inline type Class##_add_at(type a, type b, const char* file, int line) { \
         type sum = 0; \
         if (ckd_add(&sum, a, b)) { \
             h_stop(file, line, "%s", "the result of `+` does not fit " named ", which holds " range, 0, 0, 0); \
         } \
         return sum; \
     } \
-    static inline type Class##_sub_at(type a, type b, const char *file, int line) { \
+    static inline type Class##_sub_at(type a, type b, const char* file, int line) { \
         type difference = 0; \
         if (ckd_sub(&difference, a, b)) { \
             h_stop(file, line, "%s", "the result of `-` does not fit " named ", which holds " range, 0, 0, 0); \
         } \
         return difference; \
     } \
-    static inline type Class##_mul_at(type a, type b, const char *file, int line) { \
+    static inline type Class##_mul_at(type a, type b, const char* file, int line) { \
         type product = 0; \
         if (ckd_mul(&product, a, b)) { \
             h_stop(file, line, "%s", "the result of `*` does not fit " named ", which holds " range, 0, 0, 0); \
         } \
         return product; \
     } \
-    static inline type Class##_shl_at(type value, hilen_uint128 by, const char *file, int line) { \
+    static inline type Class##_shl_at(type value, hilen_uint128 by, const char* file, int line) { \
         if (by >= bits) { \
             h_stop(file, line, "%s", "a shift moves " named " by 0 to " last " bits", 0, 0, 0); \
         } \
         return (type)((uint64_t)value << by); \
     } \
-    static inline type Class##_from_double_at(double value, const char *file, int line) { \
+    static inline type Class##_from_double_at(double value, const char* file, int line) { \
         double cut = __builtin_trunc(value); \
         if (!(cut >= lowest && cut < past)) { \
             h_stop(file, line, "%s", "a number does not fit " named ", which holds " range, 0, 0, 0); \
         } \
         return (type)cut; \
     } \
-    static inline type Class##_from_int128_at(__int128 value, const char *file, int line) { \
+    static inline type Class##_from_int128_at(__int128 value, const char* file, int line) { \
         if (value < least || value > most) { \
             h_stop(file, line, "%s", "a number does not fit " named ", which holds " range, 0, 0, 0); \
         } \
         return (type)value; \
     } \
-    static inline type Class##_from_uint128_at(hilen_uint128 value, const char *file, int line) { \
+    static inline type Class##_from_uint128_at(hilen_uint128 value, const char* file, int line) { \
         if (value > most) { \
             h_stop(file, line, "%s", "a number does not fit " named ", which holds " range, 0, 0, 0); \
         } \
@@ -86,7 +86,7 @@ HILEN_CALL uint64_t uint128_hash(unsigned __int128 value);
 
 #define HILEN_SIGNED(Class, type, bits, last, named, range, least, most, lowest, past) \
     HILEN_CHECKED(Class, type, bits, last, named, range, least, most, lowest, past) \
-    static inline type Class##_div_at(type a, type b, const char *file, int line) { \
+    static inline type Class##_div_at(type a, type b, const char* file, int line) { \
         if (b == 0) { \
             h_stop(file, line, "%s", "division by 0", 0, 0, 0); \
         } \
@@ -95,13 +95,13 @@ HILEN_CALL uint64_t uint128_hash(unsigned __int128 value);
         } \
         return (type)(a / b); \
     } \
-    static inline type Class##_rem_at(type a, type b, const char *file, int line) { \
+    static inline type Class##_rem_at(type a, type b, const char* file, int line) { \
         if (b == 0) { \
             h_stop(file, line, "%s", "division by 0", 0, 0, 0); \
         } \
         return (type)(a % (b == -1 ? 1 : b)); \
     } \
-    static inline type Class##_shr_at(type value, hilen_uint128 by, const char *file, int line) { \
+    static inline type Class##_shr_at(type value, hilen_uint128 by, const char* file, int line) { \
         if (by >= bits) { \
             h_stop(file, line, "%s", "a shift moves " named " by 0 to " last " bits", 0, 0, 0); \
         } \
@@ -110,19 +110,19 @@ HILEN_CALL uint64_t uint128_hash(unsigned __int128 value);
 
 #define HILEN_UNSIGNED(Class, type, bits, last, named, range, most, past) \
     HILEN_CHECKED(Class, type, bits, last, named, range, 0, most, 0.0, past) \
-    static inline type Class##_div_at(type a, type b, const char *file, int line) { \
+    static inline type Class##_div_at(type a, type b, const char* file, int line) { \
         if (b == 0) { \
             h_stop(file, line, "%s", "division by 0", 0, 0, 0); \
         } \
         return (type)(a / b); \
     } \
-    static inline type Class##_rem_at(type a, type b, const char *file, int line) { \
+    static inline type Class##_rem_at(type a, type b, const char* file, int line) { \
         if (b == 0) { \
             h_stop(file, line, "%s", "division by 0", 0, 0, 0); \
         } \
         return (type)(a % b); \
     } \
-    static inline type Class##_shr_at(type value, hilen_uint128 by, const char *file, int line) { \
+    static inline type Class##_shr_at(type value, hilen_uint128 by, const char* file, int line) { \
         if (by >= bits) { \
             h_stop(file, line, "%s", "a shift moves " named " by 0 to " last " bits", 0, 0, 0); \
         } \
@@ -131,7 +131,7 @@ HILEN_CALL uint64_t uint128_hash(unsigned __int128 value);
 
 /* Squares the base while bits of the power are left. */
 #define HILEN_POWER(Class, type, named, range) \
-    static inline type Class##_pow_at(type base, type power, const char *file, int line) { \
+    static inline type Class##_pow_at(type base, type power, const char* file, int line) { \
         type result = 1; \
         if (power < 0) { \
             h_stop(file, line, "a whole number has no power below 0", "", 0, 0, 0); \
@@ -157,25 +157,25 @@ HILEN_UNSIGNED(uint64, uint64_t, 64, "63", "a `U64`", "0 to 18446744073709551615
 
 #define INT128_MIN ((__int128)INT64_MIN * ((__int128)1 << 64))
 
-static inline __int128 int128_add_at(__int128 a, __int128 b, const char *file, int line) {
+static inline __int128 int128_add_at(__int128 a, __int128 b, const char* file, int line) {
     __int128 result = 0;
     if (ckd_add(&result, a, b)) h_stop(file, line, "%s", "the result of `+` does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727", 0, 0, 0);
     return result;
 }
 
-static inline __int128 int128_sub_at(__int128 a, __int128 b, const char *file, int line) {
+static inline __int128 int128_sub_at(__int128 a, __int128 b, const char* file, int line) {
     __int128 result = 0;
     if (ckd_sub(&result, a, b)) h_stop(file, line, "%s", "the result of `-` does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727", 0, 0, 0);
     return result;
 }
 
-static inline __int128 int128_mul_at(__int128 a, __int128 b, const char *file, int line) {
+static inline __int128 int128_mul_at(__int128 a, __int128 b, const char* file, int line) {
     __int128 result = 0;
     if (ckd_mul(&result, a, b)) h_stop(file, line, "%s", "the result of `*` does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727", 0, 0, 0);
     return result;
 }
 
-static inline __int128 int128_div_at(__int128 a, __int128 b, const char *file, int line) {
+static inline __int128 int128_div_at(__int128 a, __int128 b, const char* file, int line) {
     if (b == 0) h_stop(file, line, "division by 0", "", 0, 0, 0);
     if (a == INT128_MIN && b == -1) h_stop(file, line, "%s", "the result of `/` does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727", 0, 0, 0);
     hilen_uint128 left = a < 0 ? -(hilen_uint128)a : (hilen_uint128)a;
@@ -185,7 +185,7 @@ static inline __int128 int128_div_at(__int128 a, __int128 b, const char *file, i
     return (__int128)((a < 0) != (b < 0) ? -result : result);
 }
 
-static inline __int128 int128_rem_at(__int128 a, __int128 b, const char *file, int line) {
+static inline __int128 int128_rem_at(__int128 a, __int128 b, const char* file, int line) {
     if (b == 0) h_stop(file, line, "division by 0", "", 0, 0, 0);
     hilen_uint128 left = a < 0 ? -(hilen_uint128)a : (hilen_uint128)a;
     hilen_uint128 right = b < 0 ? -(hilen_uint128)b : (hilen_uint128)b;
@@ -194,17 +194,17 @@ static inline __int128 int128_rem_at(__int128 a, __int128 b, const char *file, i
     return (__int128)(a < 0 ? -result : result);
 }
 
-static inline __int128 int128_shl_at(__int128 value, hilen_uint128 by, const char *file, int line) {
+static inline __int128 int128_shl_at(__int128 value, hilen_uint128 by, const char* file, int line) {
     if (by >= 128) h_stop(file, line, "%s", "a shift moves an `I128` by 0 to 127 bits", 0, 0, 0);
     return (__int128)((hilen_uint128)value << by);
 }
 
-static inline __int128 int128_shr_at(__int128 value, hilen_uint128 by, const char *file, int line) {
+static inline __int128 int128_shr_at(__int128 value, hilen_uint128 by, const char* file, int line) {
     if (by >= 128) h_stop(file, line, "%s", "a shift moves an `I128` by 0 to 127 bits", 0, 0, 0);
     return value >> by;
 }
 
-static inline __int128 int128_from_double_at(double value, const char *file, int line) {
+static inline __int128 int128_from_double_at(double value, const char* file, int line) {
     double cut = __builtin_trunc(value);
     if (!(cut >= -0x1p127 && cut < 0x1p127)) h_stop(file, line, "%s", "a number does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727", 0, 0, 0);
     hilen_uint128 magnitude = 0;
@@ -212,49 +212,49 @@ static inline __int128 int128_from_double_at(double value, const char *file, int
     return (__int128)(cut < 0 ? -magnitude : magnitude);
 }
 
-static inline hilen_uint128 uint128_add_at(hilen_uint128 a, hilen_uint128 b, const char *file, int line) {
+static inline hilen_uint128 uint128_add_at(hilen_uint128 a, hilen_uint128 b, const char* file, int line) {
     hilen_uint128 result = 0;
     if (ckd_add(&result, a, b)) h_stop(file, line, "%s", "the result of `+` does not fit a `U128`, which holds 0 to 340282366920938463463374607431768211455", 0, 0, 0);
     return result;
 }
 
-static inline hilen_uint128 uint128_sub_at(hilen_uint128 a, hilen_uint128 b, const char *file, int line) {
+static inline hilen_uint128 uint128_sub_at(hilen_uint128 a, hilen_uint128 b, const char* file, int line) {
     hilen_uint128 result = 0;
     if (ckd_sub(&result, a, b)) h_stop(file, line, "%s", "the result of `-` does not fit a `U128`, which holds 0 to 340282366920938463463374607431768211455", 0, 0, 0);
     return result;
 }
 
-static inline hilen_uint128 uint128_mul_at(hilen_uint128 a, hilen_uint128 b, const char *file, int line) {
+static inline hilen_uint128 uint128_mul_at(hilen_uint128 a, hilen_uint128 b, const char* file, int line) {
     hilen_uint128 result = 0;
     if (ckd_mul(&result, a, b)) h_stop(file, line, "%s", "the result of `*` does not fit a `U128`, which holds 0 to 340282366920938463463374607431768211455", 0, 0, 0);
     return result;
 }
 
-static inline hilen_uint128 uint128_div_at(hilen_uint128 a, hilen_uint128 b, const char *file, int line) {
+static inline hilen_uint128 uint128_div_at(hilen_uint128 a, hilen_uint128 b, const char* file, int line) {
     if (b == 0) h_stop(file, line, "division by 0", "", 0, 0, 0);
     hilen_uint128 result = 0;
     hl_wide_divide(&a, &b, &result, 0);
     return result;
 }
 
-static inline hilen_uint128 uint128_rem_at(hilen_uint128 a, hilen_uint128 b, const char *file, int line) {
+static inline hilen_uint128 uint128_rem_at(hilen_uint128 a, hilen_uint128 b, const char* file, int line) {
     if (b == 0) h_stop(file, line, "division by 0", "", 0, 0, 0);
     hilen_uint128 result = 0;
     hl_wide_divide(&a, &b, &result, 1);
     return result;
 }
 
-static inline hilen_uint128 uint128_shl_at(hilen_uint128 value, hilen_uint128 by, const char *file, int line) {
+static inline hilen_uint128 uint128_shl_at(hilen_uint128 value, hilen_uint128 by, const char* file, int line) {
     if (by >= 128) h_stop(file, line, "%s", "a shift moves a `U128` by 0 to 127 bits", 0, 0, 0);
     return (hilen_uint128)((hilen_uint128)value << by);
 }
 
-static inline hilen_uint128 uint128_shr_at(hilen_uint128 value, hilen_uint128 by, const char *file, int line) {
+static inline hilen_uint128 uint128_shr_at(hilen_uint128 value, hilen_uint128 by, const char* file, int line) {
     if (by >= 128) h_stop(file, line, "%s", "a shift moves a `U128` by 0 to 127 bits", 0, 0, 0);
     return value >> by;
 }
 
-static inline hilen_uint128 uint128_from_double_at(double value, const char *file, int line) {
+static inline hilen_uint128 uint128_from_double_at(double value, const char* file, int line) {
     double cut = __builtin_trunc(value);
     if (!(cut >= 0.0 && cut < 0x1p128)) h_stop(file, line, "%s", "a number does not fit a `U128`, which holds 0 to 340282366920938463463374607431768211455", 0, 0, 0);
     hilen_uint128 magnitude = 0;
@@ -262,12 +262,12 @@ static inline hilen_uint128 uint128_from_double_at(double value, const char *fil
     return (hilen_uint128)(cut < 0 ? -magnitude : magnitude);
 }
 
-static inline __int128 int128_from_uint128_at(hilen_uint128 value, const char *file, int line) {
+static inline __int128 int128_from_uint128_at(hilen_uint128 value, const char* file, int line) {
     if ((__int128)value < 0) h_stop(file, line, "%s", "a number does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727", 0, 0, 0);
     return (__int128)value;
 }
 
-static inline hilen_uint128 uint128_from_int128_at(__int128 value, const char *file, int line) {
+static inline hilen_uint128 uint128_from_int128_at(__int128 value, const char* file, int line) {
     if (value < 0) h_stop(file, line, "%s", "a number does not fit a `U128`, which holds 0 to 340282366920938463463374607431768211455", 0, 0, 0);
     return (hilen_uint128)value;
 }

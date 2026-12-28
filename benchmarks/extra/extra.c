@@ -51,35 +51,35 @@ static void pidigits(long n) {
     free(digits);
 }
 
-static const char *patterns[] = {"agggtaaa|tttaccct", "[cgt]gggtaaa|tttaccc[acg]", "a[act]ggtaaa|tttacc[agt]t", "ag[act]gtaaa|tttac[agt]ct", "agg[act]taaa|ttta[agt]cct", "aggg[acg]aaa|ttt[cgt]ccct", "agggt[cgt]aa|tt[acg]accct", "agggta[cgt]a|t[acg]taccct", "agggtaa[cgt]|[acg]ttaccct"};
-static const char *rules[] = {"tHa[Nt]", "aND|caN|Ha[DS]|WaS", "a[NSt]|BY", "<[^>]*>", "\\|[^|][^|]*\\|"};
-static const char *replacements[] = {"<4>", "<3>", "<2>", "|", "-"};
-static const char *queries[] = {"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"};
-static const char *letters = "ACGTUMRWSYKVHDBN";
-static const char *pairs = "TGCAAKYWSRMBDHVN";
+static const char* patterns[] = {"agggtaaa|tttaccct", "[cgt]gggtaaa|tttaccc[acg]", "a[act]ggtaaa|tttacc[agt]t", "ag[act]gtaaa|tttac[agt]ct", "agg[act]taaa|ttta[agt]cct", "aggg[acg]aaa|ttt[cgt]ccct", "agggt[cgt]aa|tt[acg]accct", "agggta[cgt]a|t[acg]taccct", "agggtaa[cgt]|[acg]ttaccct"};
+static const char* rules[] = {"tHa[Nt]", "aND|caN|Ha[DS]|WaS", "a[NSt]|BY", "<[^>]*>", "\\|[^|][^|]*\\|"};
+static const char* replacements[] = {"<4>", "<3>", "<2>", "|", "-"};
+static const char* queries[] = {"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"};
+static const char* letters = "ACGTUMRWSYKVHDBN";
+static const char* pairs = "TGCAAKYWSRMBDHVN";
 
-static char *read_input(const char *kind, long n) {
+static char* read_input(const char* kind, long n) {
     char path[80];
     snprintf(path, sizeof path, "target/%s-%ld", kind, n);
-    FILE *file = fopen(path, "rb");
+    FILE* file = fopen(path, "rb");
     if (!file) abort();
     fseek(file, 0, SEEK_END);
     long len = ftell(file);
     rewind(file);
-    char *text = malloc(len + 1);
+    char* text = malloc(len + 1);
     if (fread(text, 1, len, file) != (size_t)len) abort();
     text[len] = 0;
     fclose(file);
     return text;
 }
 
-static void regexredux(char *input) {
-    char *text = substitute_all(">[^\n]*\n|\n", "", input);
+static void regexredux(char* input) {
+    char* text = substitute_all(">[^\n]*\n|\n", "", input);
     size_t size = strlen(text);
     for (int i = 0; i < 9; i++)
         printf("%s %d\n", patterns[i], count_matches(patterns[i], text));
     for (int i = 0; i < 5; i++) {
-        char *next = substitute_all(rules[i], replacements[i], text);
+        char* next = substitute_all(rules[i], replacements[i], text);
         free(text);
         text = next;
     }
@@ -87,14 +87,14 @@ static void regexredux(char *input) {
     free(text);
 }
 
-static void revcomp(char *input) {
+static void revcomp(char* input) {
     char table[128] = {0};
     for (int i = 0; letters[i]; i++)
         table[(int)letters[i]] = table[tolower(letters[i])] = pairs[i];
     while (*input) {
-        char *seq = strchr(input, '\n') + 1;
+        char* seq = strchr(input, '\n') + 1;
         fwrite(input, 1, seq - input, stdout);
-        char *end = seq;
+        char* end = seq;
         input = seq;
         while (*input && *input != '>') {
             if (*input != '\n') *end++ = table[(int)*input];
@@ -109,30 +109,30 @@ static void revcomp(char *input) {
 }
 
 typedef struct Entry {
-    char *key;
+    char* key;
     long count;
 } Entry;
 
-static void increment(Entry *map, const char *key) {
+static void increment(Entry* map, const char* key) {
     unsigned hash = 5381;
-    for (const char *p = key; *p; p++) hash = hash * 33 + *p;
+    for (const char* p = key; *p; p++) hash = hash * 33 + *p;
     unsigned slot = hash % 8192;
     while (map[slot].key && strcmp(map[slot].key, key)) slot = (slot + 1) % 8192;
     if (!map[slot].key) map[slot].key = strdup(key);
     map[slot].count++;
 }
 
-static int by_key(const void *x, const void *y) {
-    return strcmp(((const Entry *)x)->key, ((const Entry *)y)->key);
+static int by_key(const void* x, const void* y) {
+    return strcmp(((const Entry*)x)->key, ((const Entry*)y)->key);
 }
 
-static void knucleotide(char *input) {
-    char *seq = strchr(strstr(input, ">THREE"), '\n') + 1;
+static void knucleotide(char* input) {
+    char* seq = strchr(strstr(input, ">THREE"), '\n') + 1;
     long len = 0;
-    for (char *p = seq; *p; p++)
+    for (char* p = seq; *p; p++)
         if (*p != '\n') seq[len++] = toupper(*p);
     for (int k = 1; k <= 2; k++) {
-        Entry *map = calloc(8192, sizeof(Entry));
+        Entry* map = calloc(8192, sizeof(Entry));
         char key[3] = {0};
         for (long i = 0; i <= len-k; i++) {
             memcpy(key, seq+i, k);
@@ -156,9 +156,9 @@ static void knucleotide(char *input) {
     }
 }
 
-static long words(char *input) {
-    Entry *map = calloc(8192, sizeof(Entry));
-    for (char *key = strtok(input, "\n"); key; key = strtok(NULL, "\n"))
+static long words(char* input) {
+    Entry* map = calloc(8192, sizeof(Entry));
+    for (char* key = strtok(input, "\n"); key; key = strtok(NULL, "\n"))
         increment(map, key);
     long total = 0;
     for (int i = 0; i < 8192; i++) {
@@ -171,7 +171,7 @@ static long words(char *input) {
 
 static long strings(long n) {
     size_t cap = 16, len = 0;
-    char *text = malloc(cap);
+    char* text = malloc(cap);
     for (long i = 0; i < n; i++) {
         size_t size = i % 2 ? 3 : 8;
         if (len + size > cap) text = realloc(text, cap *= 2);
@@ -199,14 +199,14 @@ static long lifetime(long n) {
     return total;
 }
 
-static long checksum(long *data, long n) {
+static long checksum(long* data, long n) {
     long total = 0;
     for (long i = 0; i < n; i++) total += data[i] * (i % 97 + 1);
     free(data);
     return total;
 }
 
-static long *values(long n) {
+static long* values(long n) {
     long cap = 8, *data = malloc(cap * sizeof(long));
     for (long i = 0; i < n; i++) {
         if (i == cap) data = realloc(data, (cap *= 2) * sizeof(long));
@@ -215,13 +215,13 @@ static long *values(long n) {
     return data;
 }
 
-static int compare(const void *x, const void *y) {
-    return *(const long *)x - *(const long *)y;
+static int compare(const void* x, const void* y) {
+    return *(const long*)x - *(const long*)y;
 }
 
 static long graph(long n) {
     long *edges = malloc(n * sizeof(long)), *queue = malloc(n * sizeof(long));
-    char *seen = calloc(n, 1);
+    char* seen = calloc(n, 1);
     for (long i = 0; i < n; i++) edges[i] = (i * 7919 + 17) % n;
     long size = 1;
     queue[0] = 0;
@@ -253,8 +253,8 @@ static long matrix(long n) {
     return checksum(out, n*n);
 }
 
-static long parse_json(char *text, long n) {
-    long *data = malloc(n * sizeof(long));
+static long parse_json(char* text, long n) {
+    long* data = malloc(n * sizeof(long));
     if (*text++ != '[') abort();
     for (long i = 0; i < n; i++) {
         if (!isdigit(*text)) abort();
@@ -265,8 +265,8 @@ static long parse_json(char *text, long n) {
     return checksum(data, n);
 }
 
-int main(int argc, char **argv) {
-    const char *name = argv[1];
+int main(int argc, char** argv) {
+    const char* name = argv[1];
     long n = atol(argv[2]);
     if (!strcmp(name, "mandelbrot")) mandelbrot(n);
     else if (!strcmp(name, "pidigits")) pidigits(n);
@@ -276,12 +276,12 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "matrix")) printf("%ld\n", matrix(n));
     else if (!strcmp(name, "graph")) printf("%ld\n", graph(n));
     else if (!strcmp(name, "growth") || !strcmp(name, "sorting")) {
-        long *data = values(n);
+        long* data = values(n);
         if (!strcmp(name, "sorting")) qsort(data, n, sizeof(long), compare);
         printf("%ld\n", checksum(data, n));
     } else {
-        const char *kind = !strcmp(name, "words") || !strcmp(name, "json") ? name : "dna";
-        char *input = read_input(kind, n);
+        const char* kind = !strcmp(name, "words") || !strcmp(name, "json") ? name : "dna";
+        char* input = read_input(kind, n);
         if (!strcmp(name, "words")) printf("%ld\n", words(input));
         else if (!strcmp(name, "json")) printf("%ld\n", parse_json(input, n));
         else if (!strcmp(name, "knucleotide")) knucleotide(input);

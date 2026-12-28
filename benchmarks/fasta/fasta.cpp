@@ -130,7 +130,7 @@ void make(const char* id, const char* desc, int n, F functor)
 
 } // end namespace
 
-int main(int argc, char *argv[])
+int main(int argc, char* argv[])
 {
    const int n = argc > 1 ? atoi(argv[1]) : 1;
 

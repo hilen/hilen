@@ -3,9 +3,9 @@
 #include "../../../std/memory.h"
 
 #ifdef __wasm__
-static_assert(sizeof(void *) == 4);
+static_assert(sizeof(void*) == 4);
 #else
-static_assert(sizeof(void *) == 8);
+static_assert(sizeof(void*) == 8);
 #endif
 
 static void report_lists(void) {

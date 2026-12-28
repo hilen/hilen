@@ -4,6 +4,11 @@
 fmt:
 	hl fmt
 
+.PHONY: clang-format-config
+clang-format-config:
+	git submodule update --init -- tooling
+	$(MAKE) -f tooling/clang-format.mk clang-format-config
+
 smoke:
 	hl build -O0 driver
 	HILEN_TEST_COMPILER=driver/target/driver driver/target/driver test tests/driver --filter smoke_

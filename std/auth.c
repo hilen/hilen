@@ -12,13 +12,13 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-static int hash_socket(const uint8_t *key, size_t length) {
+static int hash_socket(const uint8_t* key, size_t length) {
     int fd = socket(AF_ALG, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
     struct sockaddr_alg address = {.salg_family = AF_ALG, .salg_type = "hash"};
-    strcpy((char *)address.salg_name, length ? "hmac(sha256)" : "sha256");
+    strcpy((char*)address.salg_name, length ? "hmac(sha256)" : "sha256");
     int op = -1;
-    if (!bind(fd, (struct sockaddr *)&address, sizeof(address)) &&
+    if (!bind(fd, (struct sockaddr*)&address, sizeof(address)) &&
         (!length || !setsockopt(fd, SOL_ALG, ALG_SET_KEY, key, length))) {
         op = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
     }
@@ -26,13 +26,13 @@ static int hash_socket(const uint8_t *key, size_t length) {
     return op;
 }
 
-static bool digest(int fd, const uint8_t *input, size_t length, uint8_t *out) {
+static bool digest(int fd, const uint8_t* input, size_t length, uint8_t* out) {
     return send(fd, input, length, MSG_NOSIGNAL) == (ssize_t)length && read(fd, out, 32) == 32;
 }
 #endif
 
-HILEN_CALL bool hl_auth_digest(const uint8_t *key, size_t key_size, const uint8_t *data,
-                               size_t size, uint8_t *out, size_t length) {
+HILEN_CALL bool hl_auth_digest(const uint8_t* key, size_t key_size, const uint8_t* data,
+                               size_t size, uint8_t* out, size_t length) {
     if (length != 32 || key_size > UINT32_MAX || size > UINT32_MAX) return false;
 #if defined(__APPLE__)
     if (key_size) CCHmac(kCCHmacAlgSHA256, key, key_size, data, size, out);
@@ -49,12 +49,12 @@ HILEN_CALL bool hl_auth_digest(const uint8_t *key, size_t key_size, const uint8_
 #endif
 }
 
-HILEN_CALL bool hl_auth_derive(const uint8_t *password, size_t length, const uint8_t *salt,
-                               size_t size, int64_t iterations, uint8_t *out, size_t capacity) {
+HILEN_CALL bool hl_auth_derive(const uint8_t* password, size_t length, const uint8_t* salt,
+                               size_t size, int64_t iterations, uint8_t* out, size_t capacity) {
     if (!length || length > UINT32_MAX || !size || size > 1024 || capacity != 32 ||
         iterations < 1 || iterations > 1000000) return false;
 #if defined(__APPLE__)
-    return CCKeyDerivationPBKDF(kCCPBKDF2, (const char *)password, length, salt, size,
+    return CCKeyDerivationPBKDF(kCCPBKDF2, (const char*)password, length, salt, size,
                                kCCPRFHmacAlgSHA256, (uint32_t)iterations, out, capacity) == kCCSuccess;
 #elif defined(__linux__) && !defined(__ANDROID__)
     int fd = hash_socket(password, length);

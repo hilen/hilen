@@ -8,7 +8,7 @@
 // Keep platform diagnostics out of the program's output.
 static FILE *output, *errors;
 
-void hl_write(int32_t stream, const char *bytes, size_t count) {
+void hl_write(int32_t stream, const char* bytes, size_t count) {
     fwrite(bytes, 1, count, stream == HILEN_STREAM_ERRORS ? errors : output);
 }
 
@@ -16,7 +16,7 @@ void hl_flush(int32_t stream) {
     fflush(stream == HILEN_STREAM_ERRORS ? errors : output);
 }
 
-int hilen_mobile_run(const char *folder, int workers, int diagnostics) {
+int hilen_mobile_run(const char* folder, int workers, int diagnostics) {
     if (chdir(folder) || setenv("TMPDIR", folder, 1)) return -1;
     unlink("status");
     if (workers > 0) {
@@ -35,7 +35,7 @@ int hilen_mobile_run(const char *folder, int workers, int diagnostics) {
     if (diagnostics) fprintf(errors, "lists left: %lld\n", (long long)hilen_live);
     fflush(output);
     fflush(errors);
-    FILE *file = fopen("status.tmp", "w");
+    FILE* file = fopen("status.tmp", "w");
     if (!file) return -1;
     fprintf(file, "%d\n", status);
     if (fclose(file) || rename("status.tmp", "status")) return -1;

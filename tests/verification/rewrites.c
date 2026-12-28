@@ -60,7 +60,7 @@ static Text forward_after(Text word) {
     return h_copy_text(word);
 }
 
-static bool both_before(int *trace, bool left, bool right) {
+static bool both_before(int* trace, bool left, bool right) {
     bool t10 = first_test(trace, left);
     if (t10) {
         t10 = second_test(trace, right);
@@ -68,11 +68,11 @@ static bool both_before(int *trace, bool left, bool right) {
     return t10;
 }
 
-static bool both_after(int *trace, bool left, bool right) {
+static bool both_after(int* trace, bool left, bool right) {
     return first_test(trace, left) && second_test(trace, right);
 }
 
-static bool either_before(int *trace, bool left, bool right) {
+static bool either_before(int* trace, bool left, bool right) {
     bool t10 = first_test(trace, left);
     if (!t10) {
         t10 = second_test(trace, right);
@@ -80,11 +80,11 @@ static bool either_before(int *trace, bool left, bool right) {
     return t10;
 }
 
-static bool either_after(int *trace, bool left, bool right) {
+static bool either_after(int* trace, bool left, bool right) {
     return first_test(trace, left) || second_test(trace, right);
 }
 
-static void loop_before(Text word, int64_t *checks, int64_t limit, int64_t skip, int64_t stop) {
+static void loop_before(Text word, int64_t* checks, int64_t limit, int64_t skip, int64_t stop) {
     for (;;) {
         if (!more_steps(checks, limit)) break;
         h_retain_text(word);
@@ -94,7 +94,7 @@ static void loop_before(Text word, int64_t *checks, int64_t limit, int64_t skip,
     }
 }
 
-static void loop_after(Text word, int64_t *checks, int64_t limit, int64_t skip, int64_t stop) {
+static void loop_after(Text word, int64_t* checks, int64_t limit, int64_t skip, int64_t stop) {
     while (more_steps(checks, limit)) {
         h_retain_text(word);
         h_drop_text(word);
@@ -125,7 +125,7 @@ static HFunction plain_after(void) {
     return (HFunction){.invoke = h_invoke6};
 }
 
-static bool retry_before(int *trace, bool left, bool right) {
+static bool retry_before(int* trace, bool left, bool right) {
     bool t10 = first_test(trace, left);
     if (t10) {
         bool t11 = second_test(trace, right);
@@ -134,11 +134,11 @@ static bool retry_before(int *trace, bool left, bool right) {
     return t10;
 }
 
-static bool retry_after(int *trace, bool left, bool right) {
+static bool retry_after(int* trace, bool left, bool right) {
     return first_test(trace, left) && second_test(trace, right);
 }
 
-static void repeated_before(Text word, int64_t *checks, int64_t limit) {
+static void repeated_before(Text word, int64_t* checks, int64_t limit) {
     for (;;) {
         bool t9 = more_steps(checks, limit);
         if (!t9) break;
@@ -149,7 +149,7 @@ static void repeated_before(Text word, int64_t *checks, int64_t limit) {
     }
 }
 
-static void repeated_after(Text word, int64_t *checks, int64_t limit) {
+static void repeated_after(Text word, int64_t* checks, int64_t limit) {
     while (more_steps(checks, limit)) {
         h_byte(word, 0);
     }

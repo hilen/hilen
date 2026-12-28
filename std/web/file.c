@@ -6,12 +6,12 @@
 #include "file.h"
 #include "memory.h"
 
-static const char *const NO_FILES = "a browser has no files";
+static const char* const NO_FILES = "a browser has no files";
 
 __attribute__((import_module("hilen_file"), import_name("info")))
-double browser_file_info(const char *path, size_t length, bool modified);
+double browser_file_info(const char* path, size_t length, bool modified);
 __attribute__((import_module("hilen_file"), import_name("read")))
-int32_t browser_file_read(const char *path, size_t length, double offset, void *out, size_t count);
+int32_t browser_file_read(const char* path, size_t length, double offset, void* out, size_t count);
 
 static int64_t selected_size(TextView path) {
     const char prefix[] = "/selected/";
@@ -19,7 +19,7 @@ static int64_t selected_size(TextView path) {
     return (int64_t)browser_file_info(path.bytes, path.length, false);
 }
 
-static Text refusal(const char *verb, TextView path) {
+static Text refusal(const char* verb, TextView path) {
     Text reason = Text_of_c("cannot ");
     Text_add_assign_bytes(&reason, verb, (int64_t)strlen(verb));
     Text_add_assign_bytes(&reason, " ", 1);
@@ -29,7 +29,7 @@ static Text refusal(const char *verb, TextView path) {
     return reason;
 }
 
-static Result refused(const char *verb, TextView path) {
+static Result refused(const char* verb, TextView path) {
     if (selected_size(path) >= 0) {
         return (Result){ .tag = RESULT_ERR, .as.Err = { Text_of_c("selected files are read-only") } };
     }
@@ -51,7 +51,7 @@ Result_Text hilen_read_file(TextView path) {
     if (!size) return (Result_Text){ .tag = RESULT_OK, .as.Ok = { Text_with_length(0) } };
     Text text = Text_try_with_length(size);
     if (!text.bytes) return no_text(Text_of_c("file too large, use a stream"));
-    if (browser_file_read(path.bytes, path.length, 0, (char *)text.bytes, size) != size) {
+    if (browser_file_read(path.bytes, path.length, 0, (char*)text.bytes, size) != size) {
         Text_drop(text);
         return no_text(Text_of_c("cannot read selected file"));
     }
@@ -94,9 +94,9 @@ Result_FileInfo hilen_file_info(TextView path) {
 }
 
 Result hilen_write_file(TextView path, TextView text) { return refused("write", path); }
-Result hilen_write_bytes(TextView path, const Array *bytes) { return refused("write", path); }
+Result hilen_write_bytes(TextView path, const Array* bytes) { return refused("write", path); }
 Result hilen_append_file(TextView path, TextView text) { return refused("append to", path); }
-Result hilen_append_bytes(TextView path, const Array *bytes) { return refused("append to", path); }
+Result hilen_append_bytes(TextView path, const Array* bytes) { return refused("append to", path); }
 Result hilen_remove_file(TextView path) { return refused("remove", path); }
 Result hilen_copy_file(TextView from, TextView to) { return refused("copy", from); }
 Result hilen_rename(TextView from, TextView to) { return refused("rename", from); }
@@ -113,16 +113,16 @@ typedef struct HilenFile {
     bool closed;
 } HilenFile;
 
-static thread_local const char *problem = NULL;
-const char *hl_file_problem(void) { return problem ? problem : NO_FILES; }
-HilenFile *hl_file_open(const char *path, const char *mode) {
+static thread_local const char* problem = NULL;
+const char* hl_file_problem(void) { return problem ? problem : NO_FILES; }
+HilenFile* hl_file_open(const char* path, const char* mode) {
     TextView name = {path, strlen(path)};
     int64_t size = selected_size(name);
     if (size < 0 || strcmp(mode, "rb")) {
         problem = size < 0 ? NO_FILES : "selected files are read-only";
         return nullptr;
     }
-    HilenFile *file = calloc(1, sizeof *file);
+    HilenFile* file = calloc(1, sizeof *file);
     if (!file || pthread_mutex_init(&file->lock, nullptr)) {
         free(file);
         problem = "cannot open selected file";
@@ -133,20 +133,20 @@ HilenFile *hl_file_open(const char *path, const char *mode) {
     file->path = Text_clone(name);
     return file;
 }
-void hl_file_retain(HilenFile *file) { atomic_fetch_add(&file->refs, 1); }
-void hl_file_drop(HilenFile *file) {
+void hl_file_retain(HilenFile* file) { atomic_fetch_add(&file->refs, 1); }
+void hl_file_drop(HilenFile* file) {
     if (atomic_fetch_sub(&file->refs, 1) != 1) return;
     pthread_mutex_destroy(&file->lock);
     Text_drop(file->path);
     free(file);
 }
-int32_t hl_file_close(HilenFile *file) {
+int32_t hl_file_close(HilenFile* file) {
     pthread_mutex_lock(&file->lock);
     file->closed = true;
     pthread_mutex_unlock(&file->lock);
     return 0;
 }
-int64_t hl_file_read(HilenFile *file, uint8_t *data, size_t count) {
+int64_t hl_file_read(HilenFile* file, uint8_t* data, size_t count) {
     pthread_mutex_lock(&file->lock);
     int64_t n = -1;
     TextView path = file->path.view;
@@ -156,11 +156,11 @@ int64_t hl_file_read(HilenFile *file, uint8_t *data, size_t count) {
     pthread_mutex_unlock(&file->lock);
     return n;
 }
-int32_t hl_file_write(HilenFile *file, const uint8_t *data, size_t count) {
+int32_t hl_file_write(HilenFile* file, const uint8_t* data, size_t count) {
     problem = "selected files are read-only";
     return -1;
 }
-int64_t hl_file_seek(HilenFile *file, int64_t offset, int32_t origin) {
+int64_t hl_file_seek(HilenFile* file, int64_t offset, int32_t origin) {
     pthread_mutex_lock(&file->lock);
     int64_t base = origin == 0 ? 0 : origin == 1 ? file->at : file->size;
     int64_t at = -1;
@@ -170,46 +170,46 @@ int64_t hl_file_seek(HilenFile *file, int64_t offset, int32_t origin) {
     pthread_mutex_unlock(&file->lock);
     return at;
 }
-int32_t hl_file_flush(HilenFile *file) {
+int32_t hl_file_flush(HilenFile* file) {
     problem = "selected files are read-only";
     return -1;
 }
-int32_t hl_file_lock(HilenFile *file, int32_t release, int32_t wait) {
+int32_t hl_file_lock(HilenFile* file, int32_t release, int32_t wait) {
     problem = "cannot lock a browser file";
     return -1;
 }
-int32_t hl_file_permissions(const char *path, int64_t mode) {
+int32_t hl_file_permissions(const char* path, int64_t mode) {
     problem = "cannot change browser file permissions";
     return -1;
 }
-const char *hl_temp_path(int32_t folder) {
+const char* hl_temp_path(int32_t folder) {
     problem = NO_FILES;
     return "";
 }
 
-HilenFolder *hl_folder_open(const char *path) { problem = NO_FILES; return NULL; }
-void hl_folder_retain(HilenFolder *folder) {}
-void hl_folder_drop(HilenFolder *folder) {}
-const char *hl_folder_next(HilenFolder *folder) { return ""; }
+HilenFolder* hl_folder_open(const char* path) { problem = NO_FILES; return NULL; }
+void hl_folder_retain(HilenFolder* folder) {}
+void hl_folder_drop(HilenFolder* folder) {}
+const char* hl_folder_next(HilenFolder* folder) { return ""; }
 bool hl_folder_failed(void) { return true; }
-HilenEntry *hl_entry_info(const char *path) { problem = NO_FILES; return NULL; }
-void hl_entry_free(HilenEntry *entry) {}
+HilenEntry* hl_entry_info(const char* path) { problem = NO_FILES; return NULL; }
+void hl_entry_free(HilenEntry* entry) {}
 
-const char *hl_program_path(void) { problem = NO_FILES; return ""; }
-bool hl_can_replace(const char *path) { return false; }
-bool hl_replace_file(const char *path, const uint8_t *data, size_t count) { problem = NO_FILES; return false; }
+const char* hl_program_path(void) { problem = NO_FILES; return ""; }
+bool hl_can_replace(const char* path) { return false; }
+bool hl_replace_file(const char* path, const uint8_t* data, size_t count) { problem = NO_FILES; return false; }
 
-bool hl_remove_checked(const char *path, uint64_t device, uint64_t inode, int64_t stamp, bool folder) {
+bool hl_remove_checked(const char* path, uint64_t device, uint64_t inode, int64_t stamp, bool folder) {
     problem = NO_FILES;
     return false;
 }
 
-HilenWatch *hl_watch_open(const char *folder, const char *name) {
+HilenWatch* hl_watch_open(const char* folder, const char* name) {
     (void)folder;
     (void)name;
     return nullptr;
 }
 
-void hl_watch_retain(HilenWatch *watch) { (void)watch; }
-void hl_watch_drop(HilenWatch *watch) { (void)watch; }
-const char *hl_watch_next(HilenWatch *watch) { (void)watch; return ""; }
+void hl_watch_retain(HilenWatch* watch) { (void)watch; }
+void hl_watch_drop(HilenWatch* watch) { (void)watch; }
+const char* hl_watch_next(HilenWatch* watch) { (void)watch; return ""; }

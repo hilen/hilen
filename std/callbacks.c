@@ -5,14 +5,14 @@
 #include "text.h"
 
 #define ELEMENT(name, type, action) \
-    HILEN_CALL void name(void *ptr, const hilen_type *) { \
-        type *value = ptr; \
+    HILEN_CALL void name(void* ptr, const hilen_type*) { \
+        type* value = ptr; \
         action; \
     }
 
 #define NESTED(name, type, action) \
-    HILEN_CALL void name(void *ptr, const hilen_type *inner) { \
-        type *value = ptr; \
+    HILEN_CALL void name(void* ptr, const hilen_type* inner) { \
+        type* value = ptr; \
         action; \
     }
 
@@ -20,14 +20,14 @@ ELEMENT(Text_clone_callback, Text, *value = Text_clone(value->view))
 ELEMENT(Text_drop_callback, Text, Text_drop(*value))
 ELEMENT(hilen_write_text_callback, Text, hilen_print_quoted(value->view))
 
-HILEN_CALL int32_t Text_same_callback(const void *first, const void *second) {
-    const Text *one = first;
-    const Text *other = second;
+HILEN_CALL int32_t Text_same_callback(const void* first, const void* second) {
+    const Text* one = first;
+    const Text* other = second;
     return Text_eq(one->view, other->view);
 }
 
-HILEN_CALL uint64_t Text_hash_callback(const void *ptr) {
-    const Text *text = ptr;
+HILEN_CALL uint64_t Text_hash_callback(const void* ptr) {
+    const Text* text = ptr;
     return Text_hash(text->view);
 }
 

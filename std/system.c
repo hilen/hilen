@@ -11,26 +11,26 @@
 
 #ifndef _WIN32
 #include <unistd.h>
-extern char **environ;
+extern char** environ;
 int32_t hl_getpid(void) { return getpid(); }
 uint32_t hl_getuid(void) { return getuid(); }
 uint32_t hl_getgid(void) { return getgid(); }
-int32_t hl_setenv(const char *name, const char *value, int32_t replace) { return setenv(name, value, replace); }
-int32_t hl_unsetenv(const char *name) { return unsetenv(name); }
+int32_t hl_setenv(const char* name, const char* value, int32_t replace) { return setenv(name, value, replace); }
+int32_t hl_unsetenv(const char* name) { return unsetenv(name); }
 int32_t hl_isatty(int32_t fd) { return isatty(fd); }
 #endif
 
-HILEN_CALL const char *hl_env_at(int64_t index) {
+HILEN_CALL const char* hl_env_at(int64_t index) {
     if (index < 0) return "";
     for (int64_t i = 0; environ[i]; i++) if (i == index) return environ[i];
     return "";
 }
 
-HILEN_CALL void hilen_fail(const char *message) {
+HILEN_CALL void hilen_fail(const char* message) {
     hilen_stop(message);
 }
 
-HILEN_CALL void hilen_refuse_null(const void *address, const char *function) {
+HILEN_CALL void hilen_refuse_null(const void* address, const char* function) {
     if (address != nullptr) {
         return;
     }
@@ -52,7 +52,7 @@ HILEN_CALL Text hilen_env(TextView name) {
 
 HILEN_CALL Text hilen_read_line() {
     fflush(stdout);
-    char *bytes = nullptr;
+    char* bytes = nullptr;
 #ifdef _WIN32
     hilen_bytes line = {};
     int c = 0;
@@ -90,7 +90,7 @@ HILEN_CALL void hilen_fail_text(TextView text) {
     exit(1);
 }
 
-static int hilen_read_all(FILE *file, hilen_bytes *into) {
+static int hilen_read_all(FILE* file, hilen_bytes* into) {
     char chunk[65536] = {};
     size_t got = 0;
     while ((got = fread(chunk, 1, sizeof chunk, file)) > 0) {
@@ -109,10 +109,10 @@ HILEN_CALL Text hilen_read_input() {
 }
 
 static int64_t hilen_argc = 0;
-static char **hilen_argv = nullptr;
+static char** hilen_argv = nullptr;
 static int64_t hilen_skipped = 0;
 
-HILEN_CALL void hilen_keep_args(int64_t argc, char **argv, int64_t skip) {
+HILEN_CALL void hilen_keep_args(int64_t argc, char** argv, int64_t skip) {
     hilen_argc = argc;
     hilen_argv = argv;
     hilen_skipped = skip;
@@ -122,9 +122,9 @@ HILEN_CALL Text hilen_command_name() {
     if (hilen_argc == 0) {
         return Text_of_c("program");
     }
-    const char *path = hilen_argv[0];
-    const char *slash = strrchr(path, '/');
-    const char *name = slash == nullptr ? path : slash + 1;
+    const char* path = hilen_argv[0];
+    const char* slash = strrchr(path, '/');
+    const char* name = slash == nullptr ? path : slash + 1;
     size_t size = strlen(name);
     const size_t suffix = sizeof(".hl") - 1;
     if (size > suffix && strcmp(name + size - suffix, ".hl") == 0) {

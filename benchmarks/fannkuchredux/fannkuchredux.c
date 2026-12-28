@@ -70,7 +70,7 @@ void tk(int n)
    }
 }
 
-int main(int argc, char **v)
+int main(int argc, char** v)
 {
    int i;
 

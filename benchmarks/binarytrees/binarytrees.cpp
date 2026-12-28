@@ -13,7 +13,7 @@
 struct Node {
   Node *l, *r;
   Node() : l(0), r(0) {}
-  Node(Node *l2, Node *r2) : l(l2), r(r2) {}
+  Node(Node* l2, Node* r2) : l(l2), r(r2) {}
   ~Node() { delete l; delete r; }
   int check() const {
 	  if (l)
@@ -22,30 +22,30 @@ struct Node {
   }
 };
 
-Node *make(int d) {
+Node* make(int d) {
   if (d == 0) return new Node();
   return new Node(make(d-1), make(d-1));
 }
 
-int main(int argc, char *argv[]) {
+int main(int argc, char* argv[]) {
   int min_depth = 4,
     max_depth = std::max(min_depth+2,
 			 (argc == 2 ? atoi(argv[1]) : 10)),
     stretch_depth = max_depth+1;
 
   {
-    Node *c = make(stretch_depth);
+    Node* c = make(stretch_depth);
     std::cout << "stretch tree of depth " << stretch_depth << "\t "
       << "check: " << c->check() << std::endl;
     delete c;
   }
 
-  Node *long_lived_tree=make(max_depth);
+  Node* long_lived_tree=make(max_depth);
 
   for (int d=min_depth; d<=max_depth; d+=2) {
     int iterations = 1 << (max_depth - d + min_depth), c=0;
     for (int i=1; i<=iterations; ++i) {
-      Node *a = make(d);
+      Node* a = make(d);
       c += a->check();
       delete a;
     }

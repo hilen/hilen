@@ -7,9 +7,9 @@
     IMPORT(name) type browser_##name params; \
     type hl_##name params { return browser_##name args; }
 
-typedef void *Handle;
+typedef void* Handle;
 
-UI(Handle, video_open, (const char *path, int track), (path,track))
+UI(Handle, video_open, (const char* path, int track), (path,track))
 UI(void, video_retain, (Handle clip), (clip))
 UI(void, video_drop, (Handle clip), (clip))
 UI(double, video_info, (Handle clip, int field), (clip,field))
@@ -19,23 +19,23 @@ UI(void, playback_drop, (Handle sound), (sound))
 UI(bool, playback_append, (Handle sound, Handle clip, double start, double end), (sound,clip,start,end))
 UI(bool, playback_start, (Handle sound), (sound))
 UI(double, playback_time, (Handle sound), (sound))
-UI(void, media_set, (const char *title, const char *artist, const char *album, double duration), (title,artist,album,duration))
+UI(void, media_set, (const char* title, const char* artist, const char* album, double duration), (title,artist,album,duration))
 UI(void, media_playback, (bool playing, double position), (playing,position))
 UI(void, media_command, (int kind, double position), (kind,position))
 UI(int, media_next, (void), ())
 UI(double, media_take, (void), ())
-UI(bool, media_matches, (const char *title, double duration, double position, bool playing), (title,duration,position,playing))
+UI(bool, media_matches, (const char* title, double duration, double position, bool playing), (title,duration,position,playing))
 UI(void, media_clear, (void), ())
 UI(bool, media_empty, (void), ())
 UI(void, camera_drop, (Handle camera), (camera))
-IMPORT(camera_open) Handle browser_camera_open(char *error, size_t capacity);
-IMPORT(camera_next) Handle browser_camera_next(Handle camera, char *error, size_t capacity);
+IMPORT(camera_open) Handle browser_camera_open(char* error, size_t capacity);
+IMPORT(camera_next) Handle browser_camera_next(Handle camera, char* error, size_t capacity);
 
 static thread_local char camera_error[256] = {0};
 Handle hl_camera_open(void) { return browser_camera_open(camera_error, sizeof camera_error); }
 Handle hl_camera_next(Handle camera) { return browser_camera_next(camera, camera_error, sizeof camera_error); }
-const char *hl_camera_error(void) { return camera_error; }
-const char *hl_video_decoder(Handle clip) { return "HTMLVideoElement"; }
+const char* hl_camera_error(void) { return camera_error; }
+const char* hl_video_decoder(Handle clip) { return "HTMLVideoElement"; }
 bool hl_image_same(Handle first, Handle second) { return first == second; }
 
 UI(Handle, events_new, (Handle window), (window))
@@ -50,44 +50,44 @@ UI(void, screen_active, (bool active), (active))
 UI(bool, screen_acquire, (void), ())
 UI(void, screen_release, (void), ())
 UI(bool, screen_awake, (void), ())
-IMPORT(events_key) void browser_events_key(Handle events, bool physical, char *out, size_t size);
+IMPORT(events_key) void browser_events_key(Handle events, bool physical, char* out, size_t size);
 
-const char *hl_events_key(Handle events, bool physical) {
+const char* hl_events_key(Handle events, bool physical) {
     static thread_local char names[2][128] = {0};
     browser_events_key(events, physical, names[physical], sizeof names[0]);
     return names[physical];
 }
 
-IMPORT(events_file) void browser_events_file(Handle events, char *out, size_t size);
-IMPORT(events_pick) bool browser_events_pick(Handle events, char *out, size_t size, char *error, size_t capacity);
-IMPORT(events_copy) bool browser_events_copy(Handle events, const uint8_t *data, size_t count, bool image, char *error, size_t capacity);
+IMPORT(events_file) void browser_events_file(Handle events, char* out, size_t size);
+IMPORT(events_pick) bool browser_events_pick(Handle events, char* out, size_t size, char* error, size_t capacity);
+IMPORT(events_copy) bool browser_events_copy(Handle events, const uint8_t* data, size_t count, bool image, char* error, size_t capacity);
 
 static thread_local char event_error[256] = {0};
 static thread_local char event_path[4096] = {0};
 
-const char *hl_events_file(Handle events) {
+const char* hl_events_file(Handle events) {
     browser_events_file(events, event_path, sizeof event_path);
     return event_path;
 }
 
-const char *hl_events_pick(Handle events) {
+const char* hl_events_pick(Handle events) {
     if (!browser_events_pick(events, event_path, sizeof event_path, event_error, sizeof event_error)) return "";
     return event_path;
 }
 
-bool hl_events_copy(Handle events, const uint8_t *data, size_t count, bool image) {
+bool hl_events_copy(Handle events, const uint8_t* data, size_t count, bool image) {
     return browser_events_copy(events, data, count, image, event_error, sizeof event_error);
 }
 
-const char *hl_events_problem(void) { return event_error; }
+const char* hl_events_problem(void) { return event_error; }
 
-UI(bool, font_fallback, (const uint8_t *data, size_t count), (data,count))
+UI(bool, font_fallback, (const uint8_t* data, size_t count), (data,count))
 UI(void, system_fallback, (bool enabled), (enabled))
 UI(bool, emoji_fallback, (bool enabled), (enabled))
-IMPORT(font_info) void browser_font_info(const uint8_t *data, size_t count, const char *value, int64_t byte,
-    int field, char *out, size_t size);
+IMPORT(font_info) void browser_font_info(const uint8_t* data, size_t count, const char* value, int64_t byte,
+    int field, char* out, size_t size);
 
-const char *hl_font_info(const uint8_t *data, size_t count, const char *value, int64_t byte, int field) {
+const char* hl_font_info(const uint8_t* data, size_t count, const char* value, int64_t byte, int field) {
     static thread_local char info[512] = {0};
     browser_font_info(data, count, value, byte, field, info, sizeof info);
     return info;
@@ -128,8 +128,8 @@ UI(void, canvas_shadow, (Handle c, float w, float h, float radius, float x, floa
 UI(void, exclude_shadow, (Handle c, float x, float y, float w, float h, float radius, float blur, float a), (c,x,y,w,h,radius,blur,a))
 UI(void, canvas_blur, (Handle c, float radius), (c,radius))
 UI(void, canvas_blur_in_frame, (Handle c, float radius, float r, float g, float b), (c,radius,r,g,b))
-UI(Handle, image_new, (const uint8_t *data, size_t count), (data,count))
-UI(Handle, image_raw, (const uint8_t *data, size_t count, int w, int h), (data,count,w,h))
+UI(Handle, image_new, (const uint8_t* data, size_t count), (data,count))
+UI(Handle, image_raw, (const uint8_t* data, size_t count, int w, int h), (data,count,w,h))
 UI(void, image_retain, (Handle image), (image))
 UI(void, image_drop, (Handle image), (image))
 UI(int, image_dimension, (Handle image, bool y), (image,y))
@@ -137,17 +137,17 @@ UI(void, canvas_image, (Handle c, Handle image, float w, float h, bool fx, bool 
 UI(void, canvas_cut, (Handle c, Handle image, float w, float h, bool vertical, float start, float end,
     bool fx, bool fy, bool nearest), (c,image,w,h,vertical,start,end,fx,fy,nearest))
 UI(void, canvas_repeat, (Handle c, Handle image, float w, float h, float period), (c,image,w,h,period))
-UI(Handle, picture_unpack, (const uint8_t *data, size_t count, bool qoi), (data,count,qoi))
+UI(Handle, picture_unpack, (const uint8_t* data, size_t count, bool qoi), (data,count,qoi))
 UI(Handle, runs_new, (bool grid, bool boxes, float darkening, bool emoji), (grid,boxes,darkening,emoji))
 UI(void, runs_drop, (Handle runs), (runs))
-UI(void, runs_add, (Handle runs, int64_t start, int64_t end, const uint8_t *data, size_t count, float weight), (runs,start,end,data,count,weight))
+UI(void, runs_add, (Handle runs, int64_t start, int64_t end, const uint8_t* data, size_t count, float weight), (runs,start,end,data,count,weight))
 UI(void, runs_room, (Handle runs, int64_t start, int64_t end, float width, float above, float below), (runs,start,end,width,above,below))
 UI(void, runs_glyph, (Handle runs, int glyph), (runs,glyph))
-UI(float, text_metric, (const char *text, const uint8_t *data, size_t count, float w, float size, float inset,
+UI(float, text_metric, (const char* text, const uint8_t* data, size_t count, float w, float size, float inset,
     float tracking, float pitch, bool wrap, bool words, float weight, int metric, Handle runs, int64_t byte),
     (text,data,count,w,size,inset,tracking,pitch,wrap,words,weight,metric,runs,byte))
-UI(void, canvas_text, (Handle c, const char *text, float size, float w, float h, bool button), (c,text,size,w,h,button))
-UI(void, canvas_type, (Handle c, const char *text, const uint8_t *data, size_t count, float w, float h, float size, float inset,
+UI(void, canvas_text, (Handle c, const char* text, float size, float w, float h, bool button), (c,text,size,w,h,button))
+UI(void, canvas_type, (Handle c, const char* text, const uint8_t* data, size_t count, float w, float h, float size, float inset,
     float tracking, float pitch, int align, int color, bool top, bool wrap, bool words, float weight,
     int64_t start, int64_t end, Handle runs, int pass, float spread),
     (c,text,data,count,w,h,size,inset,tracking,pitch,align,color,top,wrap,words,weight,start,end,runs,pass,spread))
@@ -157,34 +157,34 @@ typedef struct Picture {
     uint8_t bytes[];
 } Picture;
 
-IMPORT(pack) Handle browser_pack(Handle canvas, int format, size_t *size);
-IMPORT(copy) void browser_copy(Handle data, uint8_t *bytes, size_t count);
-IMPORT(pixels) void browser_pixels(Handle canvas, uint8_t *bytes, size_t count);
+IMPORT(pack) Handle browser_pack(Handle canvas, int format, size_t* size);
+IMPORT(copy) void browser_copy(Handle data, uint8_t* bytes, size_t count);
+IMPORT(pixels) void browser_pixels(Handle canvas, uint8_t* bytes, size_t count);
 
 int hl_canvas_present(Handle canvas, HlSurface surface) {
     int w = hl_canvas_extent(canvas, false);
     int h = hl_canvas_extent(canvas, true);
     size_t size = (size_t)w * h * 4;
-    uint8_t *pixels = malloc(size);
+    uint8_t* pixels = malloc(size);
     if (pixels) browser_pixels(canvas, pixels, size);
     int status = hl_gpu_present_bgra(surface, pixels, size, w, h);
     free(pixels);
     return status;
 }
 
-static Picture *encode(Handle canvas, int format) {
+static Picture* encode(Handle canvas, int format) {
     size_t size = 0;
     Handle data = browser_pack(canvas, format, &size);
     if (!data) return NULL;
-    Picture *picture = malloc(sizeof(Picture) + size);
+    Picture* picture = malloc(sizeof(Picture) + size);
     if (picture) picture->count = size;
     browser_copy(data, picture ? picture->bytes : NULL, size);
     return picture;
 }
 
-Picture *hl_picture_pack(Handle canvas, bool qoi) { return encode(canvas, qoi ? 1 : 0); }
-Picture *hl_canvas_jpeg(Handle canvas) { return encode(canvas, 2); }
-Picture *hl_canvas_encode(Handle canvas) { return encode(canvas, 3); }
+Picture* hl_picture_pack(Handle canvas, bool qoi) { return encode(canvas, qoi ? 1 : 0); }
+Picture* hl_canvas_jpeg(Handle canvas) { return encode(canvas, 2); }
+Picture* hl_canvas_encode(Handle canvas) { return encode(canvas, 3); }
 
 typedef struct Rectangle {
     float x, y, w, h, r, g, b;
@@ -198,30 +198,30 @@ typedef struct Batch {
 int hl_batch_capacity(void) { return 16384 / sizeof(Rectangle); }
 bool hl_batch_supports(int samples) { return samples == 1; }
 
-Batch *hl_batch_new(int64_t count) {
+Batch* hl_batch_new(int64_t count) {
     if (count < 0 || count > (SIZE_MAX - sizeof(Batch)) / sizeof(Rectangle)) return NULL;
-    Batch *batch = calloc(1, sizeof(Batch) + count * sizeof(Rectangle));
+    Batch* batch = calloc(1, sizeof(Batch) + count * sizeof(Rectangle));
     if (batch) batch->count = count;
     return batch;
 }
 
-void hl_batch_rect(Batch *batch, int64_t index, float x, float y, float w, float h, float r, float g, float b) {
+void hl_batch_rect(Batch* batch, int64_t index, float x, float y, float w, float h, float r, float g, float b) {
     if ((uint64_t)index < batch->count) batch->rects[index] = (Rectangle){x, y, w, h, r, g, b};
 }
 
-IMPORT(batch) void browser_batch(Handle canvas, Rectangle *rects, size_t count, bool triangle,
+IMPORT(batch) void browser_batch(Handle canvas, Rectangle* rects, size_t count, bool triangle,
     float ax, float ay, float bx, float by, float cx, float cy, float r, float g, float b);
 
-bool hl_batch_finish(Batch *batch, Handle canvas, int samples, bool triangle, float ax, float ay, float bx, float by,
+bool hl_batch_finish(Batch* batch, Handle canvas, int samples, bool triangle, float ax, float ay, float bx, float by,
                      float cx, float cy, float r, float g, float b) {
     bool ok = hl_batch_supports(samples);
     if (ok) browser_batch(canvas, batch->rects, batch->count, triangle, ax, ay, bx, by, cx, cy, r, g, b);
     free(batch);
     return ok;
 }
-int64_t hl_png_size(Picture *picture) { return picture->count; }
-uint8_t hl_png_byte(Picture *picture, int64_t i) { return (uint64_t)i < picture->count ? picture->bytes[i] : 0; }
-void hl_png_drop(Picture *picture) { free(picture); }
+int64_t hl_png_size(Picture* picture) { return picture->count; }
+uint8_t hl_png_byte(Picture* picture, int64_t i) { return (uint64_t)i < picture->count ? picture->bytes[i] : 0; }
+void hl_png_drop(Picture* picture) { free(picture); }
 
 int32_t hl_color_difference(int32_t a, int32_t b) {
     return abs((a >> 16) - (b >> 16)) + abs(((a >> 8) & 255) - ((b >> 8) & 255)) + abs((a & 255) - (b & 255));
@@ -236,8 +236,8 @@ double hl_monotonic(void) {
     return hilen_clock();
 }
 
-bool hl_canvas_png(Handle c, const char *path, int x, int y) { return false; }
+bool hl_canvas_png(Handle c, const char* path, int x, int y) { return false; }
 bool hl_defer_failure(void) { return false; }
 bool hl_preview_probe(int x, int y, int color) { return false; }
-bool hl_preview(Handle c, const char *test, int w, int h, float x, float y, bool pause) { return false; }
-const char *hl_preview_error(void) { return "interactive test previews are unavailable in a browser"; }
+bool hl_preview(Handle c, const char* test, int w, int h, float x, float y, bool pause) { return false; }
+const char* hl_preview_error(void) { return "interactive test previews are unavailable in a browser"; }

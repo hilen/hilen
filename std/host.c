@@ -16,15 +16,15 @@
 #include <math.h>
 
 /* Portable objects can call the Linux spelling for paired sine and cosine. */
-void sincosf(float angle, float *sine, float *cosine) {
+void sincosf(float angle, float* sine, float* cosine) {
     __sincosf(angle, sine, cosine);
 }
 #endif
 
 Array hilen_stack_trace() {
-    void *addresses[64] = {};
+    void* addresses[64] = {};
     int count = backtrace(addresses, 64);
-    char **names = backtrace_symbols(addresses, count);
+    char** names = backtrace_symbols(addresses, count);
     Array result = hilen_texts_new();
     if (names) {
         for (int i = count - 1; i > 0; i--) {

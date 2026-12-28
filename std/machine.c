@@ -23,7 +23,7 @@
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 
-static bool platform_sample(MachineSample *s) {
+static bool platform_sample(MachineSample* s) {
     strcpy(s->os, "macOS");
     size_t size = sizeof s->version;
     if (sysctlbyname("kern.osproductversion", s->version, &size, NULL, 0)) return false;
@@ -54,7 +54,7 @@ static bool platform_sample(MachineSample *s) {
     return true;
 }
 #elif defined(__linux__)
-static void label(char *dest, char *line) {
+static void label(char* dest, char* line) {
     line += strspn(line, " \t\"");
     size_t length = strcspn(line, "\r\n\"");
     if (length > 255) length = 255;
@@ -62,9 +62,9 @@ static void label(char *dest, char *line) {
     dest[length] = 0;
 }
 
-static bool platform_sample(MachineSample *s) {
+static bool platform_sample(MachineSample* s) {
     char line[1024] = {};
-    FILE *f = fopen("/etc/os-release", "r");
+    FILE* f = fopen("/etc/os-release", "r");
     if (f) {
         while (fgets(line, sizeof line, f)) {
             if (!strncmp(line, "NAME=", 5)) label(s->os, line + 5);
@@ -95,9 +95,9 @@ static bool platform_sample(MachineSample *s) {
     f = fopen("/proc/cpuinfo", "r");
     if (f) {
         int package = 0, core = 0;
-        uint64_t *ids = calloc(s->logical, sizeof *ids);
+        uint64_t* ids = calloc(s->logical, sizeof *ids);
         while (fgets(line, sizeof line, f)) {
-            char *colon = strchr(line, ':');
+            char* colon = strchr(line, ':');
             if (!colon) continue;
             if (!strncmp(line, "model name", 10)) label(s->model, colon + 1);
             if (!strncmp(line, "physical id", 11)) package = atoi(colon + 1);
@@ -114,16 +114,16 @@ static bool platform_sample(MachineSample *s) {
     return true;
 }
 #else
-static bool platform_sample(MachineSample *s) { return false; }
+static bool platform_sample(MachineSample* s) { return false; }
 #endif
 
-void hl_sample_free(MachineSample *s) { free(s); }
+void hl_sample_free(MachineSample* s) { free(s); }
 
-MachineSample *hl_sample() {
+MachineSample* hl_sample() {
     struct utsname host = {};
     struct rusage usage = {};
     if (uname(&host) || getrusage(RUSAGE_SELF, &usage)) return NULL;
-    MachineSample *s = calloc(1, sizeof *s);
+    MachineSample* s = calloc(1, sizeof *s);
     if (!s) return NULL;
     s->sampled = hilen_clock();
     s->cpu = usage.ru_utime.tv_sec + usage.ru_stime.tv_sec +
@@ -185,12 +185,12 @@ void hl_restore_signals() {
 #include <sys/stat.h>
 #include <termios.h>
 
-bool hl_executable(const char *path) {
+bool hl_executable(const char* path) {
     struct stat status = {};
     return stat(path, &status) == 0 && S_ISREG(status.st_mode) && access(path, X_OK) == 0;
 }
 
-const char *hl_account(int32_t group) {
+const char* hl_account(int32_t group) {
     static thread_local char buf[16384] = {};
     if (group) {
         struct group item = {}, *found = NULL;
@@ -242,7 +242,7 @@ int32_t hl_key(int32_t timeout) {
     return byte;
 }
 
-const char *hl_background(int32_t timeout) {
+const char* hl_background(int32_t timeout) {
     static thread_local char reply[128] = {};
     reply[0] = 0;
     if (!isatty(1) || timeout < 1 || !hl_terminal_raw(true)) return reply;
@@ -279,8 +279,8 @@ struct HilenPty {
     int master, slave;
 };
 
-HilenPty *hl_pty_open(void) {
-    HilenPty *p = malloc(sizeof *p);
+HilenPty* hl_pty_open(void) {
+    HilenPty* p = malloc(sizeof *p);
     if (!p) return NULL;
     if (openpty(&p->master, &p->slave, NULL, NULL, NULL)) {
         free(p);
@@ -294,9 +294,9 @@ HilenPty *hl_pty_open(void) {
     return p;
 }
 
-void hl_pty_retain(HilenPty *p) { p->refs++; }
+void hl_pty_retain(HilenPty* p) { p->refs++; }
 
-void hl_pty_drop(HilenPty *p) {
+void hl_pty_drop(HilenPty* p) {
     if (--p->refs == 0) {
         close(p->master);
         close(p->slave);
@@ -304,22 +304,22 @@ void hl_pty_drop(HilenPty *p) {
     }
 }
 
-int32_t hl_pty_fd(HilenPty *p, int32_t slave) { return slave ? p->slave : p->master; }
+int32_t hl_pty_fd(HilenPty* p, int32_t slave) { return slave ? p->slave : p->master; }
 
-int64_t hl_pty_read(HilenPty *p, uint8_t *data, size_t count, int32_t timeout) {
+int64_t hl_pty_read(HilenPty* p, uint8_t* data, size_t count, int32_t timeout) {
     struct pollfd fd = { .fd = p->master, .events = POLLIN };
     int ready = poll(&fd, 1, timeout);
     return ready > 0 ? read(p->master, data, count) : ready;
 }
 
-int64_t hl_pty_write(HilenPty *p, const uint8_t *data, size_t count) {
+int64_t hl_pty_write(HilenPty* p, const uint8_t* data, size_t count) {
     return write(p->master, data, count);
 }
 
 #endif
 
-HILEN_CALL HilenVolume *hl_volume_next(HilenVolume *v) {
-    HilenVolume *next = v->next;
+HILEN_CALL HilenVolume* hl_volume_next(HilenVolume* v) {
+    HilenVolume* next = v->next;
     free(v->source);
     free(v->mount);
     free(v->format);
@@ -336,11 +336,11 @@ HILEN_CALL HilenVolume *hl_volume_next(HilenVolume *v) {
 #include <mntent.h>
 #endif
 
-static bool add_volume(HilenVolume **head, const char *source, const char *path, const char *format) {
+static bool add_volume(HilenVolume** head, const char* source, const char* path, const char* format) {
     struct stat id = {0};
     struct statvfs space = {0};
     if (stat(path, &id) || !S_ISDIR(id.st_mode) || statvfs(path, &space)) return true;
-    HilenVolume *v = calloc(1, sizeof *v);
+    HilenVolume* v = calloc(1, sizeof *v);
     if (!v) return false;
     v->source = strdup(source);
     v->mount = strdup(path);
@@ -359,22 +359,22 @@ static bool add_volume(HilenVolume **head, const char *source, const char *path,
     return true;
 }
 
-HILEN_CALL HilenVolume *hl_volumes(void) {
-    HilenVolume *head = NULL;
+HILEN_CALL HilenVolume* hl_volumes(void) {
+    HilenVolume* head = NULL;
     bool ok = true;
 #ifdef __APPLE__
     int count = getfsstat(NULL, 0, MNT_NOWAIT);
     if (count < 1) return NULL;
-    struct statfs *entries = calloc(count, sizeof *entries);
+    struct statfs* entries = calloc(count, sizeof *entries);
     if (!entries) return NULL;
     int read_count = getfsstat(entries, (int)(count * sizeof *entries), MNT_NOWAIT);
     for (int i = 0; ok && i < read_count && i < count; i++) {
-        struct statfs *m = &entries[i];
+        struct statfs* m = &entries[i];
         ok = add_volume(&head, m->f_mntfromname, m->f_mntonname, m->f_fstypename);
     }
     free(entries);
 #else
-    FILE *mounts = setmntent("/proc/self/mounts", "r");
+    FILE* mounts = setmntent("/proc/self/mounts", "r");
     if (!mounts) return NULL;
     struct mntent m = {0};
     char buffer[65536] = {0};
@@ -390,5 +390,5 @@ HILEN_CALL HilenVolume *hl_volumes(void) {
     return head;
 }
 #else
-HILEN_CALL HilenVolume *hl_volumes(void) { return NULL; }
+HILEN_CALL HilenVolume* hl_volumes(void) { return NULL; }
 #endif

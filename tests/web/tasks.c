@@ -22,15 +22,15 @@ static _Atomic(unsigned __int128) wide = 0;
 static int64_t box = 0;
 static int64_t numbers = 0;
 
-static void expect(bool good, const char *what) {
+static void expect(bool good, const char* what) {
     if (!good) {
         hilen_stop(what);
     }
 }
 
 // The values on the stack have to survive every wait of the task.
-static void slow_square(void *work, void *output) {
-    int64_t n = *(int64_t *)work;
+static void slow_square(void* work, void* output) {
+    int64_t n = *(int64_t*)work;
     volatile int64_t kept[64] = {};
     for (int i = 0; i < 64; i++) {
         kept[i] = n * 1000 + i;
@@ -41,39 +41,39 @@ static void slow_square(void *work, void *output) {
             expect(kept[i] == n * 1000 + i, "a task lost its stack");
         }
     }
-    *(int64_t *)output = n * n;
+    *(int64_t*)output = n * n;
 }
 
 // This task has no stack of its own at its first wait, so nothing but the
 // wait itself puts the pointer to the stack back.
-static void bare(void *work, void *output) {
+static void bare(void* work, void* output) {
     hilen_task_pause(0.001, true);
     slow_square(work, output);
 }
 
-static void nested(void *work, void *output) {
+static void nested(void* work, void* output) {
     int64_t inner = hilen_task_new(HILEN_SCOPED, &number, work, &number, slow_square);
     hilen_task_wait(inner, output, true);
     hilen_task_drop(inner);
 }
 
-static void receiver(void *work, void *output) {
+static void receiver(void* work, void* output) {
     int64_t sum = 0;
     int64_t value = 0;
     while (hilen_receive(numbers, &value, true)) {
         sum += value;
     }
-    *(int64_t *)output = sum;
+    *(int64_t*)output = sum;
 }
 
-static void sleeper(void *work, void *output) {
+static void sleeper(void* work, void* output) {
     hilen_sleep(60);
-    *(int64_t *)output = 0;
+    *(int64_t*)output = 0;
 }
 
-static void count_up(void *input, void *work, void *result) {
+static void count_up(void* input, void* work, void* result) {
     for (int i = 0; i < 20000; i++) {
-        (*(int64_t *)hilen_lock(box))++;
+        (*(int64_t*)hilen_lock(box))++;
         hilen_unlock(box);
         atomic_fetch_add(&wide, (unsigned __int128)1 << 64);
         Triple old = atomic_load(&triple);
@@ -81,7 +81,7 @@ static void count_up(void *input, void *work, void *result) {
         }
     }
     hilen_sleep(0.002);
-    *(int64_t *)result = *(int64_t *)input * 2;
+    *(int64_t*)result = *(int64_t*)input * 2;
 }
 
 static void check_tasks() {
@@ -151,11 +151,11 @@ static void check_threads() {
     printf("threads\n");
 }
 
-static TextView view(const char *text) {
+static TextView view(const char* text) {
     return (TextView){ text, (int64_t)strlen(text) };
 }
 
-static void expect_text(Text got, const char *wanted) {
+static void expect_text(Text got, const char* wanted) {
     if (!Text_eq(got.view, view(wanted))) {
         hilen_stop(got.view.bytes);
     }

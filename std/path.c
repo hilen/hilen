@@ -46,7 +46,7 @@ HILEN_CALL Text hilen_extension(TextView path) {
     return Text_of_c("");
 }
 
-HILEN_CALL bool hl_file_matches(const char *pattern, const char *path) {
+HILEN_CALL bool hl_file_matches(const char* pattern, const char* path) {
 #ifdef _WIN32
     return PathMatchSpecA(path, pattern);
 #else

@@ -5,7 +5,7 @@
 
 static int32_t sample(HlCanvas canvas, int32_t x, int32_t y) {
     if ((size_t)x >= CGBitmapContextGetWidth(canvas) || (size_t)y >= CGBitmapContextGetHeight(canvas)) return -1;
-    const uint8_t *pixels = CGBitmapContextGetData(canvas);
+    const uint8_t* pixels = CGBitmapContextGetData(canvas);
     return pixels[y * CGBitmapContextGetBytesPerRow(canvas) + x * 4 + 2];
 }
 

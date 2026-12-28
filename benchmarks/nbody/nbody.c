@@ -20,14 +20,14 @@ struct planet {
   double mass;
 };
 
-void advance(int nbodies, struct planet * bodies, double dt)
+void advance(int nbodies, struct planet* bodies, double dt)
 {
   int i, j;
 
   for (i = 0; i < nbodies; i++) {
-    struct planet * b = &(bodies[i]);
+    struct planet* b = &(bodies[i]);
     for (j = i + 1; j < nbodies; j++) {
-      struct planet * b2 = &(bodies[j]);
+      struct planet* b2 = &(bodies[j]);
       double dx = b->x - b2->x;
       double dy = b->y - b2->y;
       double dz = b->z - b2->z;
@@ -43,24 +43,24 @@ void advance(int nbodies, struct planet * bodies, double dt)
     }
   }
   for (i = 0; i < nbodies; i++) {
-    struct planet * b = &(bodies[i]);
+    struct planet* b = &(bodies[i]);
     b->x += dt * b->vx;
     b->y += dt * b->vy;
     b->z += dt * b->vz;
   }
 }
 
-double energy(int nbodies, struct planet * bodies)
+double energy(int nbodies, struct planet* bodies)
 {
   double e;
   int i, j;
 
   e = 0.0;
   for (i = 0; i < nbodies; i++) {
-    struct planet * b = &(bodies[i]);
+    struct planet* b = &(bodies[i]);
     e += 0.5 * b->mass * (b->vx * b->vx + b->vy * b->vy + b->vz * b->vz);
     for (j = i + 1; j < nbodies; j++) {
-      struct planet * b2 = &(bodies[j]);
+      struct planet* b2 = &(bodies[j]);
       double dx = b->x - b2->x;
       double dy = b->y - b2->y;
       double dz = b->z - b2->z;
@@ -71,7 +71,7 @@ double energy(int nbodies, struct planet * bodies)
   return e;
 }
 
-void offset_momentum(int nbodies, struct planet * bodies)
+void offset_momentum(int nbodies, struct planet* bodies)
 {
   double px = 0.0, py = 0.0, pz = 0.0;
   int i;
@@ -128,7 +128,7 @@ struct planet bodies[NBODIES] = {
   }
 };
 
-int main(int argc, char ** argv)
+int main(int argc, char** argv)
 {
   int n = atoi(argv[1]);
   int i;

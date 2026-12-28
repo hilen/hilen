@@ -61,7 +61,7 @@ static uint32_t seed = SEED;
 #define BUFLINES 100
 #endif
 
-static const char *alu =
+static const char* alu =
   "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG"
   "GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA"
   "CCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAAT"
@@ -70,7 +70,7 @@ static const char *alu =
   "AGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCC"
   "AGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA";
 
-static const char *iub = "acgtBDHKMNRSVWY";
+static const char* iub = "acgtBDHKMNRSVWY";
 static const float iub_p[] = {
   0.27,
   0.12,
@@ -88,7 +88,7 @@ static const float iub_p[] = {
   0.02,
   0.02 };
 
-static const char *homosapiens = "acgt";
+static const char* homosapiens = "acgt";
 static const float homosapiens_p[] = {
   0.3029549426680,
   0.1979883004921,
@@ -98,12 +98,12 @@ static const float homosapiens_p[] = {
 
 #define LINELEN 60
 
-static void repeat_fasta(const char *seq,
+static void repeat_fasta(const char* seq,
 			 const int n) {
   const int len = strlen(seq);
 
   int buflen1 = len + LINELEN;
-  char *buffer1 = malloc(buflen1);
+  char* buffer1 = malloc(buflen1);
   int i;
   if (LINELEN < len) {
     memcpy(buffer1,seq,len);
@@ -114,7 +114,7 @@ static void repeat_fasta(const char *seq,
   }
 
   int buflen2 = (LINELEN+1) * len;
-  char *buffer2 = malloc(buflen2);
+  char* buffer2 = malloc(buflen2);
   for (i=0; i<len; i++) {
     memcpy(buffer2+i*(LINELEN+1), buffer1+((i*LINELEN)%len), LINELEN);
     buffer2[(i+1)*(LINELEN+1)-1] = '\n';
@@ -132,9 +132,9 @@ static void repeat_fasta(const char *seq,
   if (n % LINELEN != 0) write(1, "\n", 1);
 }
 
-static char * build_hash(const char *symb,const float *probability) {
+static char* build_hash(const char* symb,const float* probability) {
   int i,j;
-  char *hash = malloc(IM);
+  char* hash = malloc(IM);
   if (!hash) exit(-1);
   float sum = 0.0;
   const int len = strlen(symb);
@@ -150,21 +150,21 @@ static char * build_hash(const char *symb,const float *probability) {
   return hash;
 }
 
-static char * buffer_with_linebreaks(const int lines) {
-  char *buffer = malloc((LINELEN+1)*lines);
+static char* buffer_with_linebreaks(const int lines) {
+  char* buffer = malloc((LINELEN+1)*lines);
   if (!buffer) exit(-1);
   for (int i=0; i<lines; i++) buffer[i*(LINELEN+1)+LINELEN] = '\n';
   return buffer;
 }
 
-static void random_fasta(const char *symb,
-			 const float *probability,
+static void random_fasta(const char* symb,
+			 const float* probability,
 			 const int n) {
   int i,j,k;
 
-  char *hash = build_hash(symb,probability);
+  char* hash = build_hash(symb,probability);
 
-  char *buffer = buffer_with_linebreaks(BUFLINES);
+  char* buffer = buffer_with_linebreaks(BUFLINES);
 
   /* fill whole buffers for bulk of data
    * skips over linebreaks
@@ -207,7 +207,7 @@ const char header1[] = ">ONE Homo sapiens alu\n";
 const char header2[] = ">TWO IUB ambiguity codes\n";
 const char header3[] = ">THREE Homo sapiens frequency\n";
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
   int n=1000;
   if (argc>1) n = atoi(argv[1]);
 

@@ -4,14 +4,14 @@
 
 #ifdef PROOF_POINTER
 static_assert(sizeof(int) == 4);
-static_assert(sizeof(void *) == PROOF_POINTER);
+static_assert(sizeof(void*) == PROOF_POINTER);
 static_assert(sizeof(size_t) == PROOF_POINTER);
 static_assert(sizeof(long) == PROOF_LONG);
 #endif
 
 typedef struct ArrayLayout {
-    Array *owner;
-    void *data;
+    Array* owner;
+    void* data;
     int64_t count;
     int64_t capacity;
     size_t refs;
@@ -29,7 +29,7 @@ static_assert(alignof(_Atomic size_t) == alignof(size_t));
 
 typedef struct TextLayout {
     TextView view;
-    HStorage *owner;
+    HStorage* owner;
 } TextLayout;
 
 typedef struct StorageLayout {
@@ -46,20 +46,20 @@ static_assert(alignof(Text) == alignof(TextLayout));
 static_assert(alignof(max_align_t) % alignof(Text) == 0);
 static_assert(sizeof(Text) % alignof(Text) == 0);
 static_assert(sizeof(int64_t) == 8);
-static_assert(sizeof(const char *) == sizeof(void *));
-static_assert(sizeof(HStorage *) == sizeof(void *));
-static_assert(alignof(const char *) == alignof(HStorage *));
-static_assert(alignof(max_align_t) % alignof(HStorage *) == 0);
+static_assert(sizeof(const char*) == sizeof(void*));
+static_assert(sizeof(HStorage*) == sizeof(void*));
+static_assert(alignof(const char*) == alignof(HStorage*));
+static_assert(alignof(max_align_t) % alignof(HStorage*) == 0);
 static_assert(alignof(max_align_t) % alignof(int64_t) == 0);
-static_assert(sizeof(Text) % alignof(HStorage *) == 0);
+static_assert(sizeof(Text) % alignof(HStorage*) == 0);
 static_assert(sizeof(Text) % alignof(int64_t) == 0);
 static_assert(offsetof(Text, bytes) == 0);
-static_assert(offsetof(Text, size) >= sizeof(void *));
+static_assert(offsetof(Text, size) >= sizeof(void*));
 static_assert(offsetof(Text, owner) >= offsetof(Text, size) + sizeof(int64_t));
-static_assert(offsetof(Text, owner) + sizeof(void *) <= sizeof(Text));
-static_assert(offsetof(Text, bytes) % alignof(const char *) == 0);
+static_assert(offsetof(Text, owner) + sizeof(void*) <= sizeof(Text));
+static_assert(offsetof(Text, bytes) % alignof(const char*) == 0);
 static_assert(offsetof(Text, size) % alignof(int64_t) == 0);
-static_assert(offsetof(Text, owner) % alignof(HStorage *) == 0);
+static_assert(offsetof(Text, owner) % alignof(HStorage*) == 0);
 static_assert(offsetof(HStorage, capacity) == offsetof(StorageLayout, capacity));
 static_assert(offsetof(HStorage, bytes) == sizeof(StorageLayout));
 static_assert(sizeof(HStorage) == sizeof(StorageLayout));

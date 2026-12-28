@@ -1,4 +1,4 @@
-struct tm *mbedtls_platform_gmtime_r(const int64_t *seconds, struct tm *out) {
+struct tm* mbedtls_platform_gmtime_r(const int64_t* seconds, struct tm* out) {
     int32_t parts[6];
     if (!hl_utc_parts(*seconds, parts)) return NULL;
     *out = (struct tm){ parts[0], parts[1], parts[2], parts[3], parts[4], parts[5] };
@@ -7,42 +7,42 @@ struct tm *mbedtls_platform_gmtime_r(const int64_t *seconds, struct tm *out) {
 
 int64_t mbedtls_ms_time(void) { return (int64_t)(hilen_clock() * 1000); }
 
-void mbedtls_platform_zeroize(void *data, size_t size) {
-    volatile uint8_t *p = data;
+void mbedtls_platform_zeroize(void* data, size_t size) {
+    volatile uint8_t* p = data;
     while (size--) *p++ = 0;
 }
 
-static int tls_random(void *unused, uint8_t *data, size_t size) {
-    return size <= INT_MAX && hl_disk_random((char *)data, (int)size) == (int)size ? 0 : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+static int tls_random(void* unused, uint8_t* data, size_t size) {
+    return size <= INT_MAX && hl_disk_random((char*)data, (int)size) == (int)size ? 0 : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 }
 
-psa_status_t mbedtls_psa_external_get_random(mbedtls_psa_external_random_context_t *context,
-                                             uint8_t *data, size_t size, size_t *written) {
+psa_status_t mbedtls_psa_external_get_random(mbedtls_psa_external_random_context_t* context,
+                                             uint8_t* data, size_t size, size_t* written) {
     *written = 0;
     if (tls_random(NULL, data, size)) return PSA_ERROR_INSUFFICIENT_ENTROPY;
     *written = size;
     return PSA_SUCCESS;
 }
 
-static void tls_mutex_init(void **mutex) { *mutex = hl_native_mutex(0); }
-static void tls_mutex_free(void **mutex) { if (*mutex) hl_native_mutex_free(*mutex); }
-static int tls_mutex_lock(void **mutex) {
+static void tls_mutex_init(void** mutex) { *mutex = hl_native_mutex(0); }
+static void tls_mutex_free(void** mutex) { if (*mutex) hl_native_mutex_free(*mutex); }
+static int tls_mutex_lock(void** mutex) {
     if (!*mutex) return MBEDTLS_ERR_THREADING_MUTEX_ERROR;
     hl_native_mutex_enter(*mutex);
     return 0;
 }
 
-static int tls_mutex_unlock(void **mutex) {
+static int tls_mutex_unlock(void** mutex) {
     if (!*mutex) return MBEDTLS_ERR_THREADING_MUTEX_ERROR;
     hl_native_mutex_leave(*mutex);
     return 0;
 }
 
-static _Atomic(void *) tls_gate;
-static void *tls_lock(void) {
-    void *gate = atomic_load(&tls_gate);
+static _Atomic(void*) tls_gate;
+static void* tls_lock(void) {
+    void* gate = atomic_load(&tls_gate);
     if (!gate) {
-        void *fresh = hl_native_mutex(0);
+        void* fresh = hl_native_mutex(0);
         if (!fresh) return NULL;
         if (atomic_compare_exchange_strong(&tls_gate, &gate, fresh)) gate = fresh;
         else hl_native_mutex_free(fresh);
@@ -53,7 +53,7 @@ static void *tls_lock(void) {
 
 static bool tls_init(void) {
     static bool ready;
-    void *gate = tls_lock();
+    void* gate = tls_lock();
     if (!gate) return false;
     if (!ready) {
         mbedtls_threading_set_alt(tls_mutex_init, tls_mutex_free, tls_mutex_lock, tls_mutex_unlock);
@@ -67,22 +67,22 @@ static bool tls_init(void) {
     return ready;
 }
 
-static void *tls_failed(const char *reason) {
+static void* tls_failed(const char* reason) {
     hilen_set_thread_error(reason);
     return NULL;
 }
 
-static char *tls_copy(const char *text, size_t size) {
-    char *result = hl_alloc(size + 1);
+static char* tls_copy(const char* text, size_t size) {
+    char* result = hl_alloc(size + 1);
     if (!result) return tls_failed("out of memory");
     memcpy(result, text, size);
     result[size] = 0;
     return result;
 }
 
-static char *tls_dup(const char *text) { return tls_copy(text, strlen(text)); }
-char *hl_tls_error(void) { return tls_dup(hilen_thread_error()); }
-void hl_tls_free(char *text) { hl_free(text); }
+static char* tls_dup(const char* text) { return tls_copy(text, strlen(text)); }
+char* hl_tls_error(void) { return tls_dup(hilen_thread_error()); }
+void hl_tls_free(char* text) { hl_free(text); }
 
 typedef struct TlsContext {
     atomic_int refs;
@@ -94,9 +94,9 @@ typedef struct TlsContext {
 
 typedef struct TlsChannel {
     atomic_int refs;
-    TlsContext *ctx;
+    TlsContext* ctx;
     mbedtls_ssl_context ssl;
-    HilenSocket *socket;
+    HilenSocket* socket;
     double end;
     bool eof, reusable, broken, ready;
     unsigned char partial[4];
@@ -107,12 +107,12 @@ typedef struct TlsChannel {
 } TlsChannel;
 
 void hl_tls_retain(TlsSettings settings) {
-    TlsContext *ctx = settings;
+    TlsContext* ctx = settings;
     atomic_fetch_add(&ctx->refs, 1);
 }
 
 void hl_tls_release(TlsSettings settings) {
-    TlsContext *ctx = settings;
+    TlsContext* ctx = settings;
     if (atomic_fetch_sub(&ctx->refs, 1) != 1) return;
     mbedtls_ssl_config_free(&ctx->config);
     mbedtls_x509_crt_free(&ctx->cert);
@@ -120,14 +120,14 @@ void hl_tls_release(TlsSettings settings) {
     hl_free(ctx);
 }
 
-static int tls_verify(void *unused, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
+static int tls_verify(void* unused, mbedtls_x509_crt* crt, int depth, uint32_t* flags) {
     if (!depth && !(crt->ext_types & MBEDTLS_X509_EXT_SUBJECT_ALT_NAME))
         *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
     return 0;
 }
 
-static bool tls_next_certificate(void **chain, const uint8_t **bytes, size_t *length) {
-    mbedtls_x509_crt *crt = *chain;
+static bool tls_next_certificate(void** chain, const uint8_t** bytes, size_t* length) {
+    mbedtls_x509_crt* crt = *chain;
     if (!crt) return false;
     *bytes = crt->raw.p;
     *length = crt->raw.len;
@@ -135,8 +135,8 @@ static bool tls_next_certificate(void **chain, const uint8_t **bytes, size_t *le
     return true;
 }
 
-static int tls_verify_system(void *handle, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
-    TlsChannel *s = handle;
+static int tls_verify_system(void* handle, mbedtls_x509_crt* crt, int depth, uint32_t* flags) {
+    TlsChannel* s = handle;
     tls_verify(NULL, crt, depth, flags);
     if (!depth && !hl_net_verify_server(s->ssl.hostname, crt, tls_next_certificate))
         *flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
@@ -145,10 +145,10 @@ static int tls_verify_system(void *handle, mbedtls_x509_crt *crt, int depth, uin
     return 0;
 }
 
-static TlsContext *tls_context(const char *cert, const char *key, bool http) {
-    static const char *protocols[] = {"http/1.1", NULL};
+static TlsContext* tls_context(const char* cert, const char* key, bool http) {
+    static const char* protocols[] = {"http/1.1", NULL};
     if (!tls_init()) return tls_failed("cannot initialize TLS");
-    TlsContext *ctx = hl_alloc_zero(1, sizeof *ctx);
+    TlsContext* ctx = hl_alloc_zero(1, sizeof *ctx);
     if (!ctx) return tls_failed("out of memory");
     ctx->refs = 1;
     mbedtls_ssl_config_init(&ctx->config);
@@ -161,14 +161,14 @@ static TlsContext *tls_context(const char *cert, const char *key, bool http) {
     if (http && mbedtls_ssl_conf_alpn_protocols(&ctx->config, protocols)) goto fail;
     ctx->system_trust = !key && !*cert && hl_net_use_system_trust();
     if (!ctx->system_trust) {
-        char *roots = !key && !*cert ? hl_net_roots() : NULL;
-        const char *pem = roots ? roots : cert;
-        int status = mbedtls_x509_crt_parse(&ctx->cert, (const uint8_t *)pem, strlen(pem) + 1);
+        char* roots = !key && !*cert ? hl_net_roots() : NULL;
+        const char* pem = roots ? roots : cert;
+        int status = mbedtls_x509_crt_parse(&ctx->cert, (const uint8_t*)pem, strlen(pem) + 1);
         hl_free(roots);
         if (status < 0 || (status && (key || *cert)) || !ctx->cert.raw.p) goto fail;
     }
     if (key) {
-        if (mbedtls_pk_parse_key(&ctx->key, (const uint8_t *)key, strlen(key) + 1, NULL, 0, tls_random, NULL)) goto fail;
+        if (mbedtls_pk_parse_key(&ctx->key, (const uint8_t*)key, strlen(key) + 1, NULL, 0, tls_random, NULL)) goto fail;
         if (mbedtls_pk_check_pair(&ctx->cert.pk, &ctx->key, tls_random, NULL)) {
             hl_tls_release(ctx);
             return tls_failed("key values mismatch");
@@ -185,23 +185,23 @@ fail:
     return tls_failed(key ? "invalid TLS certificate or private key" : "cannot load trusted certificates");
 }
 
-TlsSettings hl_tls_load(const char *cert, const char *key) { return tls_context(cert, key, true); }
+TlsSettings hl_tls_load(const char* cert, const char* key) { return tls_context(cert, key, true); }
 
-static int tls_send(void *handle, const uint8_t *data, size_t size) {
-    TlsChannel *s = handle;
+static int tls_send(void* handle, const uint8_t* data, size_t size) {
+    TlsChannel* s = handle;
     int64_t n = tcp_send_buffer(tcp_fd(s->socket), data, size, 0);
     if (n > 0) return (int)n;
     return n < 0 && hl_net_retry() ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 }
 
-static int tls_receive(void *handle, uint8_t *data, size_t size) {
-    TlsChannel *s = handle;
+static int tls_receive(void* handle, uint8_t* data, size_t size) {
+    TlsChannel* s = handle;
     int64_t n = tcp_read_buffer(tcp_fd(s->socket), data, size);
     if (n >= 0) return (int)n;
     return hl_net_retry() ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 }
 
-static void tls_destroy(TlsChannel *s) {
+static void tls_destroy(TlsChannel* s) {
     if (!s->broken && s->ready) mbedtls_ssl_close_notify(&s->ssl);
     mbedtls_ssl_free(&s->ssl);
     hl_tls_release(s->ctx);
@@ -212,8 +212,8 @@ static void tls_destroy(TlsChannel *s) {
     hl_free(s);
 }
 
-static TlsChannel *tls_stream(TlsContext *ctx, int fd) {
-    TlsChannel *s = hl_alloc_zero(1, sizeof *s);
+static TlsChannel* tls_stream(TlsContext* ctx, int fd) {
+    TlsChannel* s = hl_alloc_zero(1, sizeof *s);
     if (!s) return tls_failed("out of memory");
     s->refs = 1;
     s->ctx = ctx;
@@ -233,18 +233,18 @@ static TlsChannel *tls_stream(TlsContext *ctx, int fd) {
 TlsClient hl_tls_accept(TlsSettings settings, int32_t fd) { return tls_stream(settings, fd); }
 
 void hl_tls_clone(TlsClient client) {
-    TlsChannel *s = client;
+    TlsChannel* s = client;
     atomic_fetch_add(&s->refs, 1);
 }
 
 void hl_tls_close(TlsClient client) {
-    TlsChannel *s = client;
+    TlsChannel* s = client;
     if (atomic_fetch_sub(&s->refs, 1) == 1) tls_destroy(s);
 }
 
-void hl_tls_begin(TlsClient client) { ((TlsChannel *)client)->end = hilen_clock() + 10; }
+void hl_tls_begin(TlsClient client) { ((TlsChannel*)client)->end = hilen_clock() + 10; }
 
-static bool tls_retry(TlsChannel *s, int result, bool reading) {
+static bool tls_retry(TlsChannel* s, int result, bool reading) {
     if (result == MBEDTLS_ERR_SSL_WANT_READ || result == MBEDTLS_ERR_SSL_WANT_WRITE) {
         double seconds = s->end - hilen_clock();
         int n = seconds > 0 ? hilen_net_wait(tcp_fd(s->socket), result == MBEDTLS_ERR_SSL_WANT_WRITE, seconds) : 0;
@@ -267,7 +267,7 @@ static bool tls_retry(TlsChannel *s, int result, bool reading) {
     return false;
 }
 
-static int tls_handshake(TlsChannel *s) {
+static int tls_handshake(TlsChannel* s) {
     if (s->broken || s->eof) return -1;
     while (!s->ready) {
         int result = mbedtls_ssl_handshake(&s->ssl);
@@ -278,17 +278,17 @@ static int tls_handshake(TlsChannel *s) {
 }
 
 int32_t hl_handshake(TlsClient client, double seconds) {
-    TlsChannel *s = client;
+    TlsChannel* s = client;
     s->end = hilen_clock() + seconds;
     return tls_handshake(s);
 }
 
 int32_t hl_outbound_handshake(TlsOutbound handle, double seconds) { return hl_handshake(handle, seconds); }
 
-static int send_buffer(TlsChannel *s, const char *data, size_t size, size_t *sent, bool once) {
+static int send_buffer(TlsChannel* s, const char* data, size_t size, size_t* sent, bool once) {
     if (tls_handshake(s)) return -1;
     while (*sent < size) {
-        int n = mbedtls_ssl_write(&s->ssl, (const uint8_t *)data + *sent, size - *sent);
+        int n = mbedtls_ssl_write(&s->ssl, (const uint8_t*)data + *sent, size - *sent);
         if (n > 0) *sent += n;
         else if (!tls_retry(s, n, false)) return -1;
         else if (once) return 0;
@@ -296,16 +296,16 @@ static int send_buffer(TlsChannel *s, const char *data, size_t size, size_t *sen
     return 1;
 }
 
-int32_t hl_tls_write(TlsClient client, const char *data) {
+int32_t hl_tls_write(TlsClient client, const char* data) {
     size_t sent = 0;
     return send_buffer(client, data, strlen(data), &sent, false) == 1 ? 0 : -1;
 }
 
-TlsClient hl_tls_connect(int32_t fd, const char *host, const char *trust) {
+TlsClient hl_tls_connect(int32_t fd, const char* host, const char* trust) {
     if (!*host) return tls_failed("invalid server name");
-    TlsContext *ctx = tls_context(trust, NULL, false);
+    TlsContext* ctx = tls_context(trust, NULL, false);
     if (!ctx) return NULL;
-    TlsChannel *s = tls_stream(ctx, fd);
+    TlsChannel* s = tls_stream(ctx, fd);
     hl_tls_release(ctx);
     if (!s) return NULL;
     if (mbedtls_ssl_set_hostname(&s->ssl, host)) {
@@ -316,8 +316,8 @@ TlsClient hl_tls_connect(int32_t fd, const char *host, const char *trust) {
 }
 
 TlsClient hl_tls_reconnect(TlsClient original, int32_t fd) {
-    TlsChannel *source = original;
-    TlsChannel *s = tls_stream(source->ctx, fd);
+    TlsChannel* source = original;
+    TlsChannel* s = tls_stream(source->ctx, fd);
     if (!s) return NULL;
     if (!source->ssl.hostname || mbedtls_ssl_set_hostname(&s->ssl, source->ssl.hostname)) {
         tls_destroy(s);
@@ -326,14 +326,14 @@ TlsClient hl_tls_reconnect(TlsClient original, int32_t fd) {
     return s;
 }
 
-int32_t hl_tls_write_bytes(TlsClient client, const uint8_t *data, size_t count, double seconds) {
-    TlsChannel *s = client;
+int32_t hl_tls_write_bytes(TlsClient client, const uint8_t* data, size_t count, double seconds) {
+    TlsChannel* s = client;
     s->end = hilen_clock() + seconds;
     size_t sent = 0;
-    return send_buffer(s, (const char *)data, count, &sent, false) == 1 ? 0 : -1;
+    return send_buffer(s, (const char*)data, count, &sent, false) == 1 ? 0 : -1;
 }
 
-static int tls_read_step(TlsChannel *s, uint8_t *data, size_t count) {
+static int tls_read_step(TlsChannel* s, uint8_t* data, size_t count) {
     if (s->held) {
         size_t n = count < s->held ? count : s->held;
         memcpy(data, s->partial, n);
@@ -344,8 +344,8 @@ static int tls_read_step(TlsChannel *s, uint8_t *data, size_t count) {
     return mbedtls_ssl_read(&s->ssl, data, count);
 }
 
-int64_t hl_tls_read_into(TlsClient client, uint8_t *data, size_t count, double seconds) {
-    TlsChannel *s = client;
+int64_t hl_tls_read_into(TlsClient client, uint8_t* data, size_t count, double seconds) {
+    TlsChannel* s = client;
     if (!count || s->eof) return 0;
     if (s->held) return tls_read_step(s, data, count);
     if (hl_handshake(client, seconds)) return -1;
@@ -356,8 +356,8 @@ int64_t hl_tls_read_into(TlsClient client, uint8_t *data, size_t count, double s
     }
 }
 
-int64_t hl_tls_try_read_into(TlsClient client, uint8_t *data, size_t count) {
-    TlsChannel *s = client;
+int64_t hl_tls_try_read_into(TlsClient client, uint8_t* data, size_t count) {
+    TlsChannel* s = client;
     if (!count || s->eof) return 0;
     if (s->broken || !s->ready) {
         tls_failed("TLS stream is not ready");
@@ -372,10 +372,10 @@ int64_t hl_tls_try_read_into(TlsClient client, uint8_t *data, size_t count) {
 }
 
 int32_t hl_tls_descriptor(TlsClient client) {
-    return tcp_fd(((TlsChannel *)client)->socket);
+    return tcp_fd(((TlsChannel*)client)->socket);
 }
 
-static int complete(const unsigned char *data, int size) {
+static int complete(const unsigned char* data, int size) {
     int i = 0;
     while (i < size) {
         unsigned char first = data[i];
@@ -395,7 +395,7 @@ static int complete(const unsigned char *data, int size) {
     return size;
 }
 
-static char *receive(TlsChannel *s, bool once) {
+static char* receive(TlsChannel* s, bool once) {
     unsigned char data[16385];
     if (s->eof && !s->held) return tls_dup("");
     for (;;) {
@@ -412,19 +412,19 @@ static char *receive(TlsChannel *s, bool once) {
         if (end < 0) return tls_failed("invalid UTF-8 or zero byte");
         s->held = n - end;
         memcpy(s->partial, data + end, s->held);
-        if (end || once) return tls_copy((char *)data, end);
+        if (end || once) return tls_copy((char*)data, end);
     }
 }
 
-char *hl_tls_read(TlsClient client) { return receive(client, false); }
+char* hl_tls_read(TlsClient client) { return receive(client, false); }
 
-TlsOutbound hl_outbound(int32_t fd, const char *host, const char *trust, const char *request) {
+TlsOutbound hl_outbound(int32_t fd, const char* host, const char* trust, const char* request) {
     if (!*host) return tls_failed("invalid server name");
     int port = hl_net_peer_port(fd);
     if (port < 0) return tls_failed("expected an IP peer");
-    TlsContext *ctx = tls_context(trust, NULL, true);
+    TlsContext* ctx = tls_context(trust, NULL, true);
     if (!ctx) return NULL;
-    TlsChannel *s = tls_stream(ctx, fd);
+    TlsChannel* s = tls_stream(ctx, fd);
     hl_tls_release(ctx);
     if (!s) return NULL;
     if (mbedtls_ssl_set_hostname(&s->ssl, host)) {
@@ -441,57 +441,57 @@ TlsOutbound hl_outbound(int32_t fd, const char *host, const char *trust, const c
     }
     return s;
 }
-static int send_request(TlsChannel *s, double seconds) {
+static int send_request(TlsChannel* s, double seconds) {
     s->end = hilen_clock() + seconds;
     return send_buffer(s, s->request, strlen(s->request), &s->sent, true);
 }
 
-int64_t hl_outbound_poll_into(TlsOutbound handle, uint8_t *data, size_t count, double seconds) {
-    TlsChannel *s = handle;
+int64_t hl_outbound_poll_into(TlsOutbound handle, uint8_t* data, size_t count, double seconds) {
+    TlsChannel* s = handle;
     int status = send_request(s, seconds);
     if (status <= 0) return status;
     return hl_tls_read_into(s, data, count, s->end - hilen_clock());
 }
 
-char *hl_outbound_poll(TlsOutbound handle, double seconds) {
-    TlsChannel *s = handle;
+char* hl_outbound_poll(TlsOutbound handle, double seconds) {
+    TlsChannel* s = handle;
     int status = send_request(s, seconds);
     if (status < 0) return NULL;
     return status ? receive(s, true) : tls_dup("");
 }
 
-bool hl_outbound_eof(TlsOutbound handle) { return ((TlsChannel *)handle)->eof; }
-void hl_recycle(TlsOutbound handle) { ((TlsChannel *)handle)->reusable = true; }
+bool hl_outbound_eof(TlsOutbound handle) { return ((TlsChannel*)handle)->eof; }
+void hl_recycle(TlsOutbound handle) { ((TlsChannel*)handle)->reusable = true; }
 
-static TlsChannel *idle[16];
+static TlsChannel* idle[16];
 static int count;
 
-static bool clean(TlsChannel *s) {
+static bool clean(TlsChannel* s) {
     return s->ready && !s->broken && !s->eof && !s->held && !mbedtls_ssl_check_pending(&s->ssl) &&
            hl_net_idle(tcp_fd(s->socket));
 }
-static TlsChannel *take(int index) {
-    TlsChannel *s = idle[index];
+static TlsChannel* take(int index) {
+    TlsChannel* s = idle[index];
     count--;
     memmove(idle + index, idle + index + 1, (count - index) * sizeof *idle);
     return s;
 }
 
-static bool matches(TlsChannel *s, const char *host, int64_t port, const char *trust) {
+static bool matches(TlsChannel* s, const char* host, int64_t port, const char* trust) {
     return s->port == port && !strcmp(s->host, host) && !strcmp(s->trust, trust);
 }
 
-void hl_close_idle(const char *host, int64_t port, const char *trust) {
-    void *gate = tls_lock();
+void hl_close_idle(const char* host, int64_t port, const char* trust) {
+    void* gate = tls_lock();
     if (!gate) return;
     for (int i = count - 1; i >= 0; i--)
         if (matches(idle[i], host, port, trust)) tls_destroy(take(i));
     hl_native_mutex_leave(gate);
 }
 
-TlsOutbound hl_reuse(const char *host, int64_t port, const char *trust, const char *request) {
-    TlsChannel *s = NULL;
-    void *gate = tls_lock();
+TlsOutbound hl_reuse(const char* host, int64_t port, const char* trust, const char* request) {
+    TlsChannel* s = NULL;
+    void* gate = tls_lock();
     if (!gate) return NULL;
     for (int i = count - 1; i >= 0; i--) {
         if (idle[i]->end <= hilen_clock() || !clean(idle[i])) tls_destroy(take(i));
@@ -507,7 +507,7 @@ TlsOutbound hl_reuse(const char *host, int64_t port, const char *trust, const ch
 }
 
 void hl_outbound_drop(TlsOutbound handle) {
-    TlsChannel *s = handle;
+    TlsChannel* s = handle;
     if (!s->reusable || s->sent != strlen(s->request) || !clean(s)) {
         tls_destroy(s);
         return;
@@ -515,7 +515,7 @@ void hl_outbound_drop(TlsOutbound handle) {
     hl_free(s->request);
     s->request = NULL;
     s->end = hilen_clock() + 8;
-    void *gate = tls_lock();
+    void* gate = tls_lock();
     if (!gate) {
         tls_destroy(s);
         return;

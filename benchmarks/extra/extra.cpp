@@ -61,8 +61,8 @@ static constexpr array patterns = {"agggtaaa|tttaccct", "[cgt]gggtaaa|tttaccc[ac
 static constexpr array rules = {"tHa[Nt]", "aND|caN|Ha[DS]|WaS", "a[NSt]|BY", "<[^>]*>", "\\|[^|][^|]*\\|"};
 static constexpr array replacements = {"<4>", "<3>", "<2>", "|", "-"};
 static constexpr array queries = {"GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"};
-static const char *letters = "ACGTUMRWSYKVHDBN";
-static const char *pairs = "TGCAAKYWSRMBDHVN";
+static const char* letters = "ACGTUMRWSYKVHDBN";
+static const char* pairs = "TGCAAKYWSRMBDHVN";
 
 static string read_input(string kind, long n) {
     ifstream stream("target/" + kind + "-" + to_string(n), ios::binary | ios::ate);
@@ -211,7 +211,7 @@ static long parse_json(string_view text) {
     return checksum(data);
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
     ios::sync_with_stdio(false);
     string name = argv[1];
     long n = stol(argv[2]);

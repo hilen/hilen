@@ -10,7 +10,7 @@ typedef enum Option_Case : uint8_t {
 
 typedef struct Option {
     Option_Case tag;
-    void *value;
+    void* value;
 } Option;
 
 typedef struct Option_F64 {

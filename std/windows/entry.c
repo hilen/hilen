@@ -4,7 +4,7 @@
 #include "core.h"
 #include "entry.h"
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
     return hilen_app_main(argc, argv);
 }
 
@@ -26,7 +26,7 @@ HILEN_CALL void h_test_complete(void) {
     returned = true;
 }
 
-static void CALLBACK expired(void *data, BOOLEAN fired) {
+static void CALLBACK expired(void* data, BOOLEAN fired) {
     _exit(124);
 }
 

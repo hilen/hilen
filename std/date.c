@@ -7,7 +7,7 @@
 #include "hilen_machine.h"
 #include "time.h"
 
-static int digits(const char **at, int n) {
+static int digits(const char** at, int n) {
     int value = 0;
     while (n--) {
         if (!isdigit((unsigned char)**at)) return -1;
@@ -16,7 +16,7 @@ static int digits(const char **at, int n) {
     return value;
 }
 
-static bool split_date(const char *p, int64_t *stamp, int64_t *zone) {
+static bool split_date(const char* p, int64_t* stamp, int64_t* zone) {
     int year = digits(&p, 4);
     if (year < 1 || *p++ != '-') return false;
     int month = digits(&p, 2);
@@ -64,7 +64,7 @@ static bool split_date(const char *p, int64_t *stamp, int64_t *zone) {
     return true;
 }
 
-HILEN_CALL int64_t hl_date_part(const char *input, int32_t offset) {
+HILEN_CALL int64_t hl_date_part(const char* input, int32_t offset) {
     int64_t stamp = 0, zone = 0;
     if (!split_date(input, &stamp, &zone)) return INT64_MIN;
     return offset ? zone : stamp;
@@ -72,7 +72,7 @@ HILEN_CALL int64_t hl_date_part(const char *input, int32_t offset) {
 
 HILEN_CALL int64_t hl_local_zone(int64_t stamp) { return hilen_zone(stamp); }
 
-HILEN_CALL const char *hl_date_format(int64_t stamp, int64_t zone, const char *format) {
+HILEN_CALL const char* hl_date_format(int64_t stamp, int64_t zone, const char* format) {
     static thread_local char result[4096] = {};
     if (zone < -86400 || zone > 86400) return "";
     time_t seconds = stamp / 1000 - (stamp % 1000 < 0) + zone;

@@ -740,7 +740,7 @@ static bool hilen_divides_pow2(uint64_t value, uint32_t p) {
     return (value & ((1ull << p) - 1)) == 0;
 }
 
-static uint64_t hilen_mul_shift(uint64_t m, const uint64_t *mul, int32_t j) {
+static uint64_t hilen_mul_shift(uint64_t m, const uint64_t* mul, int32_t j) {
     hilen_uint128 low = (hilen_uint128)m * mul[0];
     hilen_uint128 high = (hilen_uint128)m * mul[1];
     return (uint64_t)(((low >> 64) + high) >> (j - 64));

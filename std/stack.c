@@ -15,7 +15,7 @@
 // Save the registers preserved by a normal C call. A fresh stack enters
 // through the third argument. A resumed stack returns to the caller.
 #if defined(__aarch64__) || defined(__x86_64__)
-typedef void *Stack;
+typedef void* Stack;
 
 #if defined(__aarch64__)
 #define SWITCH_STACK \
@@ -81,7 +81,7 @@ typedef void *Stack;
 
 #if defined(__aarch64__) && !defined(__clang__)
 // GCC ignores `naked` on Arm64, so the switch is assembly outside a C function.
-void hilen_switch_stack(Stack *save, Stack next, void (*entry)());
+void hilen_switch_stack(Stack* save, Stack next, void (*entry)());
 __asm__(".text\n"
         ".p2align 2\n"
         ".globl hilen_switch_stack\n"
@@ -90,7 +90,7 @@ __asm__(".text\n"
         "hilen_switch_stack:\n" SWITCH_STACK
         ".size hilen_switch_stack, .-hilen_switch_stack\n");
 #else
-__attribute__((naked)) static void hilen_switch_stack(Stack *save, Stack next, void (*entry)()) {
+__attribute__((naked)) static void hilen_switch_stack(Stack* save, Stack next, void (*entry)()) {
     __asm__ volatile(SWITCH_STACK);
 }
 #endif
@@ -103,20 +103,20 @@ typedef ucontext_t Stack;
 struct HilenStack {
     Stack context;
     Stack caller;
-    void *memory;
+    void* memory;
     void (*entry)();
     bool started;
 };
 
-static thread_local HilenStack *running = nullptr;
+static thread_local HilenStack* running = nullptr;
 
 static void begin() {
     running->entry();
     hilen_stack_leave();
 }
 
-HilenStack *hilen_stack_new(void (*entry)()) {
-    HilenStack *stack = calloc(1, sizeof *stack);
+HilenStack* hilen_stack_new(void (*entry)()) {
+    HilenStack* stack = calloc(1, sizeof *stack);
     if (!stack) {
         hilen_stop("out of memory");
     }
@@ -128,13 +128,13 @@ HilenStack *hilen_stack_new(void (*entry)()) {
     }
     stack->entry = entry;
 #if defined(__aarch64__) || defined(__x86_64__)
-    stack->context = (char *)stack->memory + STACK_SIZE;
+    stack->context = (char*)stack->memory + STACK_SIZE;
 #else
     if (getcontext(&stack->context)) {
         hilen_stop("task operation failed");
     }
     stack->context.uc_stack.ss_size = STACK_SIZE - guard;
-    stack->context.uc_stack.ss_sp = (char *)stack->memory + guard;
+    stack->context.uc_stack.ss_sp = (char*)stack->memory + guard;
     stack->context.uc_stack.ss_flags = 0;
     stack->context.uc_link = nullptr;
     makecontext(&stack->context, begin, 0);
@@ -142,8 +142,8 @@ HilenStack *hilen_stack_new(void (*entry)()) {
     return stack;
 }
 
-void hilen_stack_enter(HilenStack *stack) {
-    HilenStack *parent = running;
+void hilen_stack_enter(HilenStack* stack) {
+    HilenStack* parent = running;
     running = stack;
 #if defined(__aarch64__) || defined(__x86_64__)
     void (*first)() = stack->started ? nullptr : begin;
@@ -167,7 +167,7 @@ void hilen_stack_leave() {
 #endif
 }
 
-void hilen_stack_drop(HilenStack *stack) {
+void hilen_stack_drop(HilenStack* stack) {
     if (munmap(stack->memory, STACK_SIZE)) {
         hilen_stop("task operation failed");
     }

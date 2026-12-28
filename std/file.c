@@ -43,11 +43,11 @@ __asm__(".linker_option \"-framework\", \"CoreFoundation\"");
 typedef struct HilenFile {
     _Atomic int refs;
     pthread_mutex_t lock;
-    FILE *stream;
+    FILE* stream;
 } HilenFile;
 
-static Text hilen_reason(const char *verb, TextView path, const TextView *to,
-                        const char *reason) {
+static Text hilen_reason(const char* verb, TextView path, const TextView* to,
+                        const char* reason) {
     hilen_bytes message = {nullptr, 0, 0};
     hilen_add_bytes(&message, "cannot ", 7);
     hilen_add_bytes(&message, verb, strlen(verb));
@@ -68,7 +68,7 @@ static Text hilen_reason(const char *verb, TextView path, const TextView *to,
     return told;
 }
 
-static Text hilen_reason_of(const char *verb, TextView path, const TextView *to, int error) {
+static Text hilen_reason_of(const char* verb, TextView path, const TextView* to, int error) {
     return hilen_reason(verb, path, to, strerror(error));
 }
 
@@ -84,11 +84,11 @@ static int hilen_path_fits(TextView path) {
 }
 
 #ifdef _WIN32
-static wchar_t *windows_path(TextView path) {
+static wchar_t* windows_path(TextView path) {
     if (path.length <= 0 || path.length > INT_MAX || !hilen_path_fits(path)) return NULL;
     int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.bytes, (int)path.length, NULL, 0);
     if (!count) return NULL;
-    wchar_t *name = calloc(count + 1, sizeof *name);
+    wchar_t* name = calloc(count + 1, sizeof *name);
     if (!name) hilen_stop("out of memory");
     MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.bytes, (int)path.length, name, count);
     for (int i = 0; i < count; i++) if (name[i] == '/') name[i] = L'\\';
@@ -96,7 +96,7 @@ static wchar_t *windows_path(TextView path) {
 }
 #endif
 
-static const char *const HILEN_ZERO = "the path holds a 0 byte";
+static const char* const HILEN_ZERO = "the path holds a 0 byte";
 
 static mode_t hilen_kind(TextView path) {
     if (!hilen_path_fits(path)) {
@@ -117,8 +117,8 @@ HILEN_CALL bool hilen_folder_exists(TextView path) {
     return S_ISDIR(hilen_kind(path));
 }
 
-static FILE *hilen_open_read(TextView path, const char *verb, const TextView *to,
-                            Text *reason) {
+static FILE* hilen_open_read(TextView path, const char* verb, const TextView* to,
+                            Text* reason) {
     if (!hilen_path_fits(path)) {
         *reason = hilen_reason(verb, path, to, HILEN_ZERO);
         return nullptr;
@@ -128,7 +128,7 @@ static FILE *hilen_open_read(TextView path, const char *verb, const TextView *to
         return nullptr;
     }
     Text held = {};
-    FILE *file = fopen(hilen_terminated(path, &held), "rb");
+    FILE* file = fopen(hilen_terminated(path, &held), "rb");
     int error = errno;
     Text_drop(held);
     if (file == nullptr) {
@@ -137,7 +137,7 @@ static FILE *hilen_open_read(TextView path, const char *verb, const TextView *to
     return file;
 }
 
-static int hilen_read_all(FILE *file, hilen_bytes *into) {
+static int hilen_read_all(FILE* file, hilen_bytes* into) {
     char chunk[65536] = {};
     size_t got = 0;
     while ((got = fread(chunk, 1, sizeof chunk, file)) > 0) {
@@ -146,9 +146,9 @@ static int hilen_read_all(FILE *file, hilen_bytes *into) {
     return !ferror(file);
 }
 
-static Text hilen_read_content(TextView path, hilen_bytes *content) {
+static Text hilen_read_content(TextView path, hilen_bytes* content) {
     Text reason = {0};
-    FILE *file = hilen_open_read(path, "read", nullptr, &reason);
+    FILE* file = hilen_open_read(path, "read", nullptr, &reason);
     if (file == nullptr) {
         return reason;
     }
@@ -188,13 +188,13 @@ HILEN_CALL Result_U8_list hilen_read_bytes(TextView path) {
     return (Result_U8_list){ .tag = RESULT_OK, .as.Ok = { bytes } };
 }
 
-static Text hilen_put(TextView path, const char *bytes, size_t length, const char *mode,
-                      const char *verb) {
+static Text hilen_put(TextView path, const char* bytes, size_t length, const char* mode,
+                      const char* verb) {
     if (!hilen_path_fits(path)) {
         return hilen_reason(verb, path, nullptr, HILEN_ZERO);
     }
     Text held = {};
-    FILE *file = fopen(hilen_terminated(path, &held), mode);
+    FILE* file = fopen(hilen_terminated(path, &held), mode);
     int opened = errno;
     Text_drop(held);
     if (file == nullptr) {
@@ -221,12 +221,12 @@ HILEN_CALL Result hilen_append_file(TextView path, TextView text) {
     return hilen_done(hilen_put(path, text.bytes, (size_t)text.length, "ab", "append to"));
 }
 
-HILEN_CALL Result hilen_write_bytes(TextView path, const Array *bytes) {
-    return hilen_done(hilen_put(path, (const char *)bytes->data, (size_t)bytes->count, "wb", "write"));
+HILEN_CALL Result hilen_write_bytes(TextView path, const Array* bytes) {
+    return hilen_done(hilen_put(path, (const char*)bytes->data, (size_t)bytes->count, "wb", "write"));
 }
 
-HILEN_CALL Result hilen_append_bytes(TextView path, const Array *bytes) {
-    return hilen_done(hilen_put(path, (const char *)bytes->data, (size_t)bytes->count, "ab", "append to"));
+HILEN_CALL Result hilen_append_bytes(TextView path, const Array* bytes) {
+    return hilen_done(hilen_put(path, (const char*)bytes->data, (size_t)bytes->count, "ab", "append to"));
 }
 
 HILEN_CALL Result hilen_remove_file(TextView path) {
@@ -248,7 +248,7 @@ HILEN_CALL Result hilen_remove_file(TextView path) {
 
 HILEN_CALL Result hilen_copy_file(TextView from, TextView to) {
     Text reason = {0};
-    FILE *file = hilen_open_read(from, "copy", &to, &reason);
+    FILE* file = hilen_open_read(from, "copy", &to, &reason);
     if (file == nullptr) {
         return hilen_done(reason);
     }
@@ -296,10 +296,10 @@ HILEN_CALL Result hilen_make_folder(TextView path) {
     if (path.length == 0) {
         return hilen_done(hilen_reason_of("make", path, nullptr, ENOENT));
     }
-    char *copy = malloc((size_t)path.length + 1);
+    char* copy = malloc((size_t)path.length + 1);
     memcpy(copy, path.bytes, (size_t)path.length);
     copy[path.length] = 0;
-    for (char *at = copy + 1;; at++) {
+    for (char* at = copy + 1;; at++) {
         if (*at != '/' && *at != 0) {
             continue;
         }
@@ -341,8 +341,8 @@ HILEN_CALL Result hilen_remove_folder(TextView path) {
     return hilen_done((Text){0});
 }
 
-static int hilen_by_name(const void *first, const void *second) {
-    return strcmp(*(char *const *)first, *(char *const *)second);
+static int hilen_by_name(const void* first, const void* second) {
+    return strcmp(*(char* const*)first, *(char* const*)second);
 }
 
 HILEN_CALL Result_Text_list hilen_read_folder(TextView path) {
@@ -351,24 +351,24 @@ HILEN_CALL Result_Text_list hilen_read_folder(TextView path) {
         return (Result_Text_list){ .tag = RESULT_ERR, .as.Err = { reason } };
     }
     Text held = {};
-    DIR *folder = opendir(hilen_terminated(path, &held));
+    DIR* folder = opendir(hilen_terminated(path, &held));
     int error = errno;
     Text_drop(held);
     if (folder == nullptr) {
         Text reason = hilen_reason_of("read", path, nullptr, error);
         return (Result_Text_list){ .tag = RESULT_ERR, .as.Err = { reason } };
     }
-    char **names = nullptr;
+    char** names = nullptr;
     size_t count = 0;
     size_t capacity = 0;
-    struct dirent *entry = nullptr;
+    struct dirent* entry = nullptr;
     while ((entry = readdir(folder)) != nullptr) {
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
         }
         if (count == capacity) {
             capacity = capacity < 16 ? 16 : capacity * 2;
-            char **grown = realloc(names, capacity * sizeof *names);
+            char** grown = realloc(names, capacity * sizeof *names);
             if (grown == nullptr) {
                 hilen_stop("out of memory");
             }
@@ -396,7 +396,7 @@ static Result_Text hilen_path_error(Text reason) {
     return (Result_Text){ .tag = RESULT_ERR, .as.Err = { reason } };
 }
 
-static Result_Text hilen_path_result(char *path) {
+static Result_Text hilen_path_result(char* path) {
     Text text = Text_of_c(path);
     free(path);
     return (Result_Text){ .tag = RESULT_OK, .as.Ok = { text } };
@@ -408,10 +408,10 @@ HILEN_CALL Result_Text hilen_resolve_path(TextView path) {
     }
     Text held = {};
 #ifdef _WIN32
-    char *resolved = _fullpath(NULL, hilen_terminated(path, &held), 0);
-    if (resolved) for (char *p = resolved; *p; p++) if (*p == '\\') *p = '/';
+    char* resolved = _fullpath(NULL, hilen_terminated(path, &held), 0);
+    if (resolved) for (char* p = resolved; *p; p++) if (*p == '\\') *p = '/';
 #else
-    char *resolved = realpath(hilen_terminated(path, &held), nullptr);
+    char* resolved = realpath(hilen_terminated(path, &held), nullptr);
 #endif
     int error = errno;
     Text_drop(held);
@@ -422,7 +422,7 @@ HILEN_CALL Result_Text hilen_resolve_path(TextView path) {
 }
 
 HILEN_CALL Result_Text hilen_home() {
-    const char *home = getenv("HOME");
+    const char* home = getenv("HOME");
     if (home != nullptr && home[0] != 0) {
         return (Result_Text){ .tag = RESULT_OK, .as.Ok = { Text_of_c(home) } };
     }
@@ -432,10 +432,10 @@ HILEN_CALL Result_Text hilen_home() {
                   hilen_path_error(Text_of_c("cannot find the home folder"));
 #else
     struct passwd entry = {};
-    struct passwd *found = nullptr;
+    struct passwd* found = nullptr;
     size_t size = 1024;
     for (;;) {
-        char *data = malloc(size);
+        char* data = malloc(size);
         if (data == nullptr) {
             hilen_stop("out of memory");
         }
@@ -455,7 +455,7 @@ HILEN_CALL Result_Text hilen_home() {
 }
 
 HILEN_CALL Result_Text hilen_current_folder() {
-    char *folder = getcwd(nullptr, 0);
+    char* folder = getcwd(nullptr, 0);
     if (folder == nullptr) {
         return hilen_path_error(Text_of_c(strerror(errno)));
     }
@@ -511,7 +511,7 @@ HILEN_CALL bool hilen_is_symlink(TextView path) {
     Text held = {};
     struct stat info = {};
 #ifdef _WIN32
-    wchar_t *name = windows_path(path);
+    wchar_t* name = windows_path(path);
     DWORD attributes = name ? GetFileAttributesW(name) : INVALID_FILE_ATTRIBUTES;
     free(name);
     bool link = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT);
@@ -530,15 +530,15 @@ HILEN_CALL Result hilen_make_symlink(TextView target, TextView path) {
     Text second = {};
 #ifdef _WIN32
     DWORD flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
-    wchar_t *name = windows_path(path);
-    wchar_t *to = windows_path(target);
+    wchar_t* name = windows_path(path);
+    wchar_t* to = windows_path(target);
     if (!name || !to) {
         free(name);
         free(to);
         return hilen_done(hilen_reason_of("link", path, &target, EINVAL));
     }
-    wchar_t *relative = NULL;
-    wchar_t *slash = wcsrchr(name, L'\\');
+    wchar_t* relative = NULL;
+    wchar_t* slash = wcsrchr(name, L'\\');
     if (slash && to[0] != L'\\' && to[1] != L':') {
         size_t prefix = slash - name + 1;
         relative = calloc(prefix + wcslen(to) + 1, sizeof *relative);
@@ -568,14 +568,14 @@ HILEN_CALL Result hilen_make_symlink(TextView target, TextView path) {
 
 HILEN_CALL Result_Text hilen_read_symlink(TextView path) {
 #ifdef _WIN32
-    wchar_t *name = windows_path(path);
+    wchar_t* name = windows_path(path);
     if (!name) return hilen_path_error(Text_of_c("invalid link path"));
     HANDLE file = CreateFileW(name, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                               NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
     free(name);
     if (file == INVALID_HANDLE_VALUE) return hilen_path_error(hilen_reason("read link", path, NULL, "cannot open link"));
     alignas(REPARSE_DATA_BUFFER) unsigned char storage[MAXIMUM_REPARSE_DATA_BUFFER_SIZE] = {};
-    REPARSE_DATA_BUFFER *buffer = (REPARSE_DATA_BUFFER *)storage;
+    REPARSE_DATA_BUFFER* buffer = (REPARSE_DATA_BUFFER*)storage;
     DWORD size = 0;
     BOOL ok = DeviceIoControl(file, FSCTL_GET_REPARSE_POINT, NULL, 0, storage, sizeof storage, &size, NULL);
     CloseHandle(file);
@@ -600,12 +600,12 @@ HILEN_CALL Result_Text hilen_read_symlink(TextView path) {
     } else return hilen_path_error(Text_of_c("not a symbolic link"));
     if ((offset | length) % 2 || base + offset + length > size)
         return hilen_path_error(Text_of_c("invalid symbolic link"));
-    const wchar_t *target = (wchar_t *)(storage + base + offset);
+    const wchar_t* target = (wchar_t*)(storage + base + offset);
     int chars = length / 2;
     if (chars >= 4 && !wcsncmp(target, L"\\??\\", 4)) { target += 4; chars -= 4; }
     int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, target, chars, NULL, 0, NULL, NULL);
     if (!bytes) return hilen_path_error(Text_of_c("invalid symbolic link target"));
-    char *result = calloc(bytes + 1, 1);
+    char* result = calloc(bytes + 1, 1);
     if (!result) hilen_stop("out of memory");
     WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, target, chars, result, bytes, NULL, NULL);
     for (int i = 0; i < bytes; i++) if (result[i] == '\\') result[i] = '/';
@@ -615,10 +615,10 @@ HILEN_CALL Result_Text hilen_read_symlink(TextView path) {
         return hilen_path_error(hilen_reason("read link", path, nullptr, HILEN_ZERO));
     }
     Text held = {};
-    const char *name = hilen_terminated(path, &held);
+    const char* name = hilen_terminated(path, &held);
     size_t size = 128;
     for (;;) {
-        char *data = malloc(size);
+        char* data = malloc(size);
         if (data == nullptr) {
             hilen_stop("out of memory");
         }
@@ -641,14 +641,14 @@ HILEN_CALL Result_Text hilen_read_symlink(TextView path) {
 
 static thread_local int file_error = 0;
 
-HILEN_CALL const char *hl_file_problem(void) {
+HILEN_CALL const char* hl_file_problem(void) {
     return strerror(file_error);
 }
 
-HILEN_CALL HilenFile *hl_file_open(const char *path, const char *mode) {
-    FILE *stream = fopen(path, mode);
+HILEN_CALL HilenFile* hl_file_open(const char* path, const char* mode) {
+    FILE* stream = fopen(path, mode);
     if (!stream) { file_error = errno; return NULL; }
-    HilenFile *file = calloc(1, sizeof *file);
+    HilenFile* file = calloc(1, sizeof *file);
     if (!file || pthread_mutex_init(&file->lock, NULL)) {
         free(file);
         fclose(stream);
@@ -660,11 +660,11 @@ HILEN_CALL HilenFile *hl_file_open(const char *path, const char *mode) {
     return file;
 }
 
-HILEN_CALL void hl_file_retain(HilenFile *file) {
+HILEN_CALL void hl_file_retain(HilenFile* file) {
     atomic_fetch_add(&file->refs, 1);
 }
 
-HILEN_CALL int32_t hl_file_close(HilenFile *file) {
+HILEN_CALL int32_t hl_file_close(HilenFile* file) {
     pthread_mutex_lock(&file->lock);
     int status = file->stream ? fclose(file->stream) : 0;
     if (status) file_error = errno;
@@ -673,14 +673,14 @@ HILEN_CALL int32_t hl_file_close(HilenFile *file) {
     return status;
 }
 
-HILEN_CALL void hl_file_drop(HilenFile *file) {
+HILEN_CALL void hl_file_drop(HilenFile* file) {
     if (atomic_fetch_sub(&file->refs, 1) != 1) return;
     hl_file_close(file);
     pthread_mutex_destroy(&file->lock);
     free(file);
 }
 
-HILEN_CALL int64_t hl_file_read(HilenFile *file, uint8_t *data, size_t count) {
+HILEN_CALL int64_t hl_file_read(HilenFile* file, uint8_t* data, size_t count) {
     pthread_mutex_lock(&file->lock);
     int64_t n = -1;
     if (!file->stream) file_error = EBADF;
@@ -692,7 +692,7 @@ HILEN_CALL int64_t hl_file_read(HilenFile *file, uint8_t *data, size_t count) {
     return n;
 }
 
-HILEN_CALL int32_t hl_file_write(HilenFile *file, const uint8_t *data, size_t count) {
+HILEN_CALL int32_t hl_file_write(HilenFile* file, const uint8_t* data, size_t count) {
     pthread_mutex_lock(&file->lock);
     int status = -1;
     if (!file->stream) file_error = EBADF;
@@ -702,7 +702,7 @@ HILEN_CALL int32_t hl_file_write(HilenFile *file, const uint8_t *data, size_t co
     return status;
 }
 
-HILEN_CALL int64_t hl_file_seek(HilenFile *file, int64_t offset, int32_t origin) {
+HILEN_CALL int64_t hl_file_seek(HilenFile* file, int64_t offset, int32_t origin) {
     static const int origins[] = {SEEK_SET, SEEK_CUR, SEEK_END};
     if (origin < 0 || origin >= 3) {
         file_error = EINVAL;
@@ -719,7 +719,7 @@ HILEN_CALL int64_t hl_file_seek(HilenFile *file, int64_t offset, int32_t origin)
     return pos;
 }
 
-HILEN_CALL int32_t hl_file_flush(HilenFile *file) {
+HILEN_CALL int32_t hl_file_flush(HilenFile* file) {
     pthread_mutex_lock(&file->lock);
     int status = file->stream ? fflush(file->stream) : -1;
     if (status) file_error = file->stream ? errno : EBADF;
@@ -731,7 +731,7 @@ HILEN_CALL int32_t hl_file_flush(HilenFile *file) {
 #include <sys/file.h>
 #endif
 
-HILEN_CALL int32_t hl_file_lock(HilenFile *file, int32_t release, int32_t wait) {
+HILEN_CALL int32_t hl_file_lock(HilenFile* file, int32_t release, int32_t wait) {
     pthread_mutex_lock(&file->lock);
 #ifdef _WIN32
     OVERLAPPED position = {};
@@ -750,27 +750,27 @@ HILEN_CALL int32_t hl_file_lock(HilenFile *file, int32_t release, int32_t wait) 
 }
 
 
-HILEN_CALL int32_t hl_file_permissions(const char *path, int64_t mode) {
+HILEN_CALL int32_t hl_file_permissions(const char* path, int64_t mode) {
     if (mode < 0 || mode > 07777) { file_error = EINVAL; return -1; }
     int status = chmod(path, (mode_t)mode);
     if (status) file_error = errno;
     return status;
 }
 
-HILEN_CALL const char *hl_temp_path(int32_t folder) {
+HILEN_CALL const char* hl_temp_path(int32_t folder) {
     static thread_local char path[4096] = {};
 #ifdef _WIN32
     char root[MAX_PATH + 1] = {};
     DWORD size = GetTempPathA(sizeof root, root);
     if (size && size < sizeof root && GetTempFileNameA(root, "hil", 0, path)) {
         if (!folder || (DeleteFileA(path) && CreateDirectoryA(path, NULL))) {
-            for (char *p = path; *p; p++) if (*p == '\\') *p = '/';
+            for (char* p = path; *p; p++) if (*p == '\\') *p = '/';
             return path;
         }
     }
     file_error = EIO;
 #else
-    const char *root = getenv("TMPDIR");
+    const char* root = getenv("TMPDIR");
     int n = snprintf(path, sizeof path, "%s/hilen-XXXXXX", root && *root ? root : "/tmp");
     if (n < 0 || n >= (int)sizeof path) { file_error = ENAMETOOLONG; return ""; }
     if (folder) {
@@ -787,16 +787,16 @@ HILEN_CALL const char *hl_temp_path(int32_t folder) {
 typedef struct HilenFolder {
     _Atomic int refs;
     pthread_mutex_t lock;
-    DIR *dir;
+    DIR* dir;
 } HilenFolder;
 
-HILEN_CALL HilenFolder *hl_folder_open(const char *path) {
-    DIR *dir = opendir(path);
+HILEN_CALL HilenFolder* hl_folder_open(const char* path) {
+    DIR* dir = opendir(path);
     if (!dir) {
         file_error = errno;
         return NULL;
     }
-    HilenFolder *folder = malloc(sizeof *folder);
+    HilenFolder* folder = malloc(sizeof *folder);
     if (!folder) {
         closedir(dir);
         file_error = ENOMEM;
@@ -813,11 +813,11 @@ HILEN_CALL HilenFolder *hl_folder_open(const char *path) {
     return folder;
 }
 
-HILEN_CALL void hl_folder_retain(HilenFolder *folder) {
+HILEN_CALL void hl_folder_retain(HilenFolder* folder) {
     folder->refs++;
 }
 
-HILEN_CALL void hl_folder_drop(HilenFolder *folder) {
+HILEN_CALL void hl_folder_drop(HilenFolder* folder) {
     if (--folder->refs == 0) {
         closedir(folder->dir);
         pthread_mutex_destroy(&folder->lock);
@@ -825,13 +825,13 @@ HILEN_CALL void hl_folder_drop(HilenFolder *folder) {
     }
 }
 
-HILEN_CALL const char *hl_folder_next(HilenFolder *folder) {
+HILEN_CALL const char* hl_folder_next(HilenFolder* folder) {
     static thread_local char name[4096] = {0};
     pthread_mutex_lock(&folder->lock);
     name[0] = 0;
     for (;;) {
         errno = 0;
-        struct dirent *entry = readdir(folder->dir);
+        struct dirent* entry = readdir(folder->dir);
         if (!entry) {
             file_error = errno;
             break;
@@ -849,7 +849,7 @@ HILEN_CALL const char *hl_folder_next(HilenFolder *folder) {
 HILEN_CALL bool hl_folder_failed(void) { return file_error != 0; }
 
 #ifndef _WIN32
-static int64_t modified_ns(const struct stat *info) {
+static int64_t modified_ns(const struct stat* info) {
 #ifdef __APPLE__
     struct timespec value = info->st_mtimespec;
 #else
@@ -859,15 +859,15 @@ static int64_t modified_ns(const struct stat *info) {
 }
 #endif
 
-HILEN_CALL HilenEntry *hl_entry_info(const char *path) {
-    HilenEntry *entry = malloc(sizeof *entry);
+HILEN_CALL HilenEntry* hl_entry_info(const char* path) {
+    HilenEntry* entry = malloc(sizeof *entry);
     if (!entry) {
         file_error = ENOMEM;
         return NULL;
     }
 #ifdef _WIN32
     int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-    wchar_t *wide = length ? malloc(length * sizeof *wide) : NULL;
+    wchar_t* wide = length ? malloc(length * sizeof *wide) : NULL;
     HANDLE handle = INVALID_HANDLE_VALUE;
     if (wide && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, length)) {
         handle = CreateFileW(wide, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -911,13 +911,13 @@ HILEN_CALL HilenEntry *hl_entry_info(const char *path) {
     return entry;
 }
 
-HILEN_CALL void hl_entry_free(HilenEntry *entry) { free(entry); }
+HILEN_CALL void hl_entry_free(HilenEntry* entry) { free(entry); }
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
 
-HILEN_CALL const char *hl_program_path(void) {
+HILEN_CALL const char* hl_program_path(void) {
     static thread_local char path[4096] = {0};
 #ifdef __APPLE__
     uint32_t size = sizeof path;
@@ -937,7 +937,7 @@ HILEN_CALL const char *hl_program_path(void) {
 }
 
 #ifndef _WIN32
-static int replacement(const char *path, char *temp, size_t room, struct stat *info) {
+static int replacement(const char* path, char* temp, size_t room, struct stat* info) {
     if (lstat(path, info)) {
         file_error = errno;
         return -1;
@@ -957,7 +957,7 @@ static int replacement(const char *path, char *temp, size_t room, struct stat *i
 }
 #endif
 
-HILEN_CALL bool hl_can_replace(const char *path) {
+HILEN_CALL bool hl_can_replace(const char* path) {
 #ifdef _WIN32
     return false;
 #else
@@ -970,7 +970,7 @@ HILEN_CALL bool hl_can_replace(const char *path) {
 #endif
 }
 
-HILEN_CALL bool hl_replace_file(const char *path, const uint8_t *data, size_t count) {
+HILEN_CALL bool hl_replace_file(const char* path, const uint8_t* data, size_t count) {
 #ifdef _WIN32
     file_error = ENOSYS;
     return false;
@@ -999,7 +999,7 @@ HILEN_CALL bool hl_replace_file(const char *path, const uint8_t *data, size_t co
 #endif
 }
 
-HILEN_CALL bool hl_remove_checked(const char *path, uint64_t device, uint64_t inode, int64_t stamp, bool folder) {
+HILEN_CALL bool hl_remove_checked(const char* path, uint64_t device, uint64_t inode, int64_t stamp, bool folder) {
 #ifdef _WIN32
     file_error = ENOSYS;
     return false;
@@ -1008,7 +1008,7 @@ HILEN_CALL bool hl_remove_checked(const char *path, uint64_t device, uint64_t in
         file_error = EINVAL;
         return false;
     }
-    char *parts = strdup(path + 1);
+    char* parts = strdup(path + 1);
     if (!parts) {
         file_error = ENOMEM;
         return false;
@@ -1016,9 +1016,9 @@ HILEN_CALL bool hl_remove_checked(const char *path, uint64_t device, uint64_t in
     int flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
     int parent = open("/", flags);
     int error = parent < 0 ? errno : 0;
-    char *name = parts;
+    char* name = parts;
     while (!error) {
-        char *slash = strchr(name, '/');
+        char* slash = strchr(name, '/');
         if (slash) *slash = 0;
         if (!*name || !strcmp(name, ".") || !strcmp(name, "..")) {
             error = EINVAL;
@@ -1057,27 +1057,27 @@ typedef struct HilenWatch {
     pthread_mutex_t lock;
     FSEventStreamRef stream;
     dispatch_queue_t queue;
-    char *folder;
-    char *name;
-    char *events[WATCH_CAPACITY];
+    char* folder;
+    char* name;
+    char* events[WATCH_CAPACITY];
     size_t first, count;
     bool rescan;
 } HilenWatch;
 
-static void clear_watch(HilenWatch *watch) {
+static void clear_watch(HilenWatch* watch) {
     for (size_t i = 0; i < watch->count; i++)
         free(watch->events[(watch->first + i) % WATCH_CAPACITY]);
     watch->first = 0;
     watch->count = 0;
 }
 
-static void watch_events(ConstFSEventStreamRef stream, void *context, size_t count,
-                         void *paths, const FSEventStreamEventFlags *flags,
-                         const FSEventStreamEventId *ids) {
+static void watch_events(ConstFSEventStreamRef stream, void* context, size_t count,
+                         void* paths, const FSEventStreamEventFlags* flags,
+                         const FSEventStreamEventId* ids) {
     (void)stream;
     (void)ids;
-    HilenWatch *watch = context;
-    char **names = paths;
+    HilenWatch* watch = context;
+    char** names = paths;
     size_t root_length = strlen(watch->folder);
     uint32_t structural = kFSEventStreamEventFlagItemCreated |
         kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed |
@@ -1086,7 +1086,7 @@ static void watch_events(ConstFSEventStreamRef stream, void *context, size_t cou
         kFSEventStreamEventFlagItemInodeMetaMod | kFSEventStreamEventFlagItemCloned;
     pthread_mutex_lock(&watch->lock);
     for (size_t i = 0; i < count; i++) {
-        const char *path = names[i];
+        const char* path = names[i];
         if (flags[i] & kFSEventStreamEventFlagMustScanSubDirs) {
             clear_watch(watch);
             watch->rescan = true;
@@ -1099,14 +1099,14 @@ static void watch_events(ConstFSEventStreamRef stream, void *context, size_t cou
             break;
         }
         if (strncmp(path, watch->folder, root_length)) continue;
-        const char *relative = path + root_length;
+        const char* relative = path + root_length;
         if (root_length > 1) {
             if (*relative && *relative != '/') continue;
             if (*relative == '/') relative++;
         }
         if (*watch->name && strcmp(relative, watch->name)) continue;
         size_t length = strlen(path);
-        char *event = watch->count == WATCH_CAPACITY ? nullptr : malloc(length + 2);
+        char* event = watch->count == WATCH_CAPACITY ? nullptr : malloc(length + 2);
         if (!event) {
             clear_watch(watch);
             watch->rescan = true;
@@ -1119,9 +1119,9 @@ static void watch_events(ConstFSEventStreamRef stream, void *context, size_t cou
     pthread_mutex_unlock(&watch->lock);
 }
 
-static void watch_drained(void *context) { (void)context; }
+static void watch_drained(void* context) { (void)context; }
 
-HILEN_CALL void hl_watch_drop(HilenWatch *watch) {
+HILEN_CALL void hl_watch_drop(HilenWatch* watch) {
     if (atomic_fetch_sub(&watch->refs, 1) != 1) return;
     if (watch->stream) {
         FSEventStreamStop(watch->stream);
@@ -1137,8 +1137,8 @@ HILEN_CALL void hl_watch_drop(HilenWatch *watch) {
     free(watch);
 }
 
-HILEN_CALL HilenWatch *hl_watch_open(const char *folder, const char *name) {
-    HilenWatch *watch = calloc(1, sizeof *watch);
+HILEN_CALL HilenWatch* hl_watch_open(const char* folder, const char* name) {
+    HilenWatch* watch = calloc(1, sizeof *watch);
     file_error = watch ? pthread_mutex_init(&watch->lock, nullptr) : ENOMEM;
     if (file_error) {
         free(watch);
@@ -1155,7 +1155,7 @@ HILEN_CALL HilenWatch *hl_watch_open(const char *folder, const char *name) {
     }
     CFStringRef root = CFStringCreateWithFileSystemRepresentation(nullptr, folder);
     if (root) {
-        CFArrayRef roots = CFArrayCreate(nullptr, (const void **)&root, 1, &kCFTypeArrayCallBacks);
+        CFArrayRef roots = CFArrayCreate(nullptr, (const void**)&root, 1, &kCFTypeArrayCallBacks);
         if (roots) {
             FSEventStreamContext context = {.info = watch};
             watch->stream = FSEventStreamCreate(nullptr, watch_events, &context, roots,
@@ -1181,9 +1181,9 @@ HILEN_CALL HilenWatch *hl_watch_open(const char *folder, const char *name) {
     return nullptr;
 }
 
-HILEN_CALL void hl_watch_retain(HilenWatch *watch) { atomic_fetch_add(&watch->refs, 1); }
+HILEN_CALL void hl_watch_retain(HilenWatch* watch) { atomic_fetch_add(&watch->refs, 1); }
 
-HILEN_CALL const char *hl_watch_next(HilenWatch *watch) {
+HILEN_CALL const char* hl_watch_next(HilenWatch* watch) {
     static thread_local char value[PATH_MAX + 2];
     pthread_mutex_lock(&watch->lock);
     if (watch->rescan) {
@@ -1191,7 +1191,7 @@ HILEN_CALL const char *hl_watch_next(HilenWatch *watch) {
         pthread_mutex_unlock(&watch->lock);
         return "r";
     }
-    char *event = nullptr;
+    char* event = nullptr;
     if (watch->count) {
         event = watch->events[watch->first];
         watch->first = (watch->first + 1) % WATCH_CAPACITY;
@@ -1211,15 +1211,15 @@ HILEN_CALL const char *hl_watch_next(HilenWatch *watch) {
 
 #else
 
-HILEN_CALL HilenWatch *hl_watch_open(const char *folder, const char *name) {
+HILEN_CALL HilenWatch* hl_watch_open(const char* folder, const char* name) {
     (void)folder;
     (void)name;
     file_error = ENOTSUP;
     return nullptr;
 }
 
-HILEN_CALL void hl_watch_retain(HilenWatch *watch) { (void)watch; }
-HILEN_CALL void hl_watch_drop(HilenWatch *watch) { (void)watch; }
-HILEN_CALL const char *hl_watch_next(HilenWatch *watch) { (void)watch; return ""; }
+HILEN_CALL void hl_watch_retain(HilenWatch* watch) { (void)watch; }
+HILEN_CALL void hl_watch_drop(HilenWatch* watch) { (void)watch; }
+HILEN_CALL const char* hl_watch_next(HilenWatch* watch) { (void)watch; return ""; }
 
 #endif

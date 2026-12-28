@@ -20,7 +20,7 @@ HILEN_CALL int64_t hl_composition(int64_t first, int64_t second) {
     size_t lo = 0, hi = sizeof compositions / sizeof *compositions / 3;
     while (lo < hi) {
         size_t mid = (lo + hi) / 2;
-        const int32_t *pair = compositions + 3 * mid;
+        const int32_t* pair = compositions + 3 * mid;
         if (pair[0] == first && pair[1] == second) return pair[2];
         if (pair[0] < first || (pair[0] == first && pair[1] < second)) lo = mid + 1;
         else hi = mid;
@@ -28,7 +28,7 @@ HILEN_CALL int64_t hl_composition(int64_t first, int64_t second) {
     return -1;
 }
 
-HILEN_CALL int64_t hl_zone_id(const char *name) {
+HILEN_CALL int64_t hl_zone_id(const char* name) {
     size_t lo = 0, hi = sizeof zone_names / sizeof *zone_names;
     while (lo < hi) {
         size_t mid = (lo + hi) / 2;

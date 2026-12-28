@@ -17,14 +17,14 @@
 
 
 typedef struct tn {
-    struct tn*    left;
-    struct tn*    right;
+    struct tn* left;
+    struct tn* right;
 } treeNode;
 
 
 treeNode* NewTreeNode(treeNode* left, treeNode* right)
 {
-    treeNode*    new;
+    treeNode* new;
 
     new = (treeNode*)malloc(sizeof(treeNode));
 

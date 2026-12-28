@@ -9,7 +9,7 @@ static double seconds(struct timeval t) {
     return t.tv_sec + t.tv_usec * 1e-6;
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
     if (argc < 2) return 1;
 
     // A fork from Python counts the runner's resident pages in the child's peak.

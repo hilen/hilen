@@ -8,11 +8,11 @@
 #include "memory.h"
 
 /* Fills to with a message. Each %s takes name and each %d the next number. */
-[[maybe_unused]] static size_t h_message(char *to, size_t room, const char *message, const char *name, const int64_t *numbers) {
+[[maybe_unused]] static size_t h_message(char* to, size_t room, const char* message, const char* name, const int64_t* numbers) {
     size_t used = 0;
     for (; *message; message++) {
         char digits[24] = {0};
-        const char *part = message;
+        const char* part = message;
         size_t size = 1;
         if (*message == '%') {
             message++;
@@ -37,13 +37,13 @@
 }
 
 /* Stops the program with the place in the Hilen source that failed. */
-[[noreturn, maybe_unused]] static void h_stop(const char *file, int line, const char *message, const char *name, int64_t first, int64_t second, int64_t third) {
+[[noreturn, maybe_unused]] static void h_stop(const char* file, int line, const char* message, const char* name, int64_t first, int64_t second, int64_t third) {
     char text[1024] = {0};
     if (!file) {
         h_message(text, sizeof text - 1, message, name, (int64_t[]){first, second, third});
         hilen_stop(text);
     }
-    const char *folder = __builtin_strrchr(file, '/');
+    const char* folder = __builtin_strrchr(file, '/');
     size_t size = h_message(text, sizeof text, "%s:%d: ", folder ? folder + 1 : file, (int64_t[]){line});
     size_t whole = size + h_message(text + size, sizeof text - size - 1, message, name, (int64_t[]){first, second, third});
     hilen_report_failure(text + size, whole - size);

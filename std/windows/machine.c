@@ -17,8 +17,8 @@ static double file_seconds(FILETIME value) {
     return ticks.QuadPart / 1e7;
 }
 
-HILEN_CALL MachineSample *hl_sample(void) {
-    MachineSample *sample = calloc(1, sizeof *sample);
+HILEN_CALL MachineSample* hl_sample(void) {
+    MachineSample* sample = calloc(1, sizeof *sample);
     if (!sample) return NULL;
     MEMORYSTATUSEX memory = {.dwLength = sizeof memory};
     PROCESS_MEMORY_COUNTERS counters = {.cb = sizeof counters};
@@ -44,10 +44,10 @@ HILEN_CALL MachineSample *hl_sample(void) {
     sample->logical = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     size = 0;
     GetLogicalProcessorInformationEx(RelationProcessorCore, NULL, &size);
-    unsigned char *cores = malloc(size);
-    if (cores && GetLogicalProcessorInformationEx(RelationProcessorCore, (void *)cores, &size)) {
+    unsigned char* cores = malloc(size);
+    if (cores && GetLogicalProcessorInformationEx(RelationProcessorCore, (void*)cores, &size)) {
         for (DWORD pos = 0; pos < size;) {
-            SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *record = (void *)(cores + pos);
+            SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* record = (void*)(cores + pos);
             if (!record->Size || record->Size > size - pos) break;
             sample->physical++;
             pos += record->Size;
@@ -63,19 +63,19 @@ HILEN_CALL MachineSample *hl_sample(void) {
     return sample;
 }
 
-HILEN_CALL void hl_sample_free(MachineSample *sample) { free(sample); }
+HILEN_CALL void hl_sample_free(MachineSample* sample) { free(sample); }
 HILEN_CALL int32_t hl_getpid(void) { return GetCurrentProcessId(); }
 HILEN_CALL int32_t hl_isatty(int32_t fd) { return _isatty(fd) != 0; }
 
-static DWORD account(bool group, char *name, DWORD size) {
+static DWORD account(bool group, char* name, DWORD size) {
     HANDLE token = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
     TOKEN_INFORMATION_CLASS kind = group ? TokenPrimaryGroup : TokenUser;
     DWORD length = 0, id = 0;
     GetTokenInformation(token, kind, NULL, 0, &length);
-    void *info = malloc(length);
+    void* info = malloc(length);
     if (info && GetTokenInformation(token, kind, info, length, &length)) {
-        PSID sid = group ? ((TOKEN_PRIMARY_GROUP *)info)->PrimaryGroup : ((TOKEN_USER *)info)->User.Sid;
+        PSID sid = group ? ((TOKEN_PRIMARY_GROUP*)info)->PrimaryGroup : ((TOKEN_USER*)info)->User.Sid;
         BYTE count = *GetSidSubAuthorityCount(sid);
         if (count) id = *GetSidSubAuthority(sid, count - 1);
         if (name) {
@@ -92,21 +92,21 @@ static DWORD account(bool group, char *name, DWORD size) {
 
 HILEN_CALL uint32_t hl_getuid(void) { return account(false, NULL, 0); }
 HILEN_CALL uint32_t hl_getgid(void) { return account(true, NULL, 0); }
-HILEN_CALL const char *hl_account(int32_t group) {
+HILEN_CALL const char* hl_account(int32_t group) {
     static thread_local char name[512] = {};
     name[0] = 0;
     account(group, name, sizeof name);
     return name;
 }
 
-HILEN_CALL int32_t hl_setenv(const char *name, const char *value, int32_t replace) {
+HILEN_CALL int32_t hl_setenv(const char* name, const char* value, int32_t replace) {
     if (!*name || strchr(name, '=')) return -1;
     return !replace && getenv(name) ? 0 : _putenv_s(name, value);
 }
 
-HILEN_CALL int32_t hl_unsetenv(const char *name) { return hl_setenv(name, "", true); }
+HILEN_CALL int32_t hl_unsetenv(const char* name) { return hl_setenv(name, "", true); }
 
-HILEN_CALL bool hl_executable(const char *path) {
+HILEN_CALL bool hl_executable(const char* path) {
     DWORD type = 0;
     return GetBinaryTypeA(path, &type) != 0;
 }
@@ -183,7 +183,7 @@ HILEN_CALL int32_t hl_key(int32_t timeout) {
     }
 }
 
-HILEN_CALL const char *hl_background(int32_t timeout) {
+HILEN_CALL const char* hl_background(int32_t timeout) {
     static thread_local char rgb[32] = {};
     CONSOLE_SCREEN_BUFFER_INFOEX info = {.cbSize = sizeof info};
     if (!GetConsoleScreenBufferInfoEx(GetStdHandle(STD_OUTPUT_HANDLE), &info)) return "";
@@ -198,9 +198,9 @@ typedef struct HilenPty {
     int input, output;
 } HilenPty;
 
-HILEN_CALL HilenPty *hl_pty_open(void) {
+HILEN_CALL HilenPty* hl_pty_open(void) {
     HANDLE read_end = NULL, write_end = NULL, input = NULL, output = NULL;
-    HilenPty *pty = calloc(1, sizeof *pty);
+    HilenPty* pty = calloc(1, sizeof *pty);
     if (!pty) return NULL;
     pty->refs = 1;
     pty->input = pty->output = -1;
@@ -219,9 +219,9 @@ HILEN_CALL HilenPty *hl_pty_open(void) {
     return NULL;
 }
 
-HILEN_CALL void hl_pty_retain(HilenPty *pty) { pty->refs++; }
+HILEN_CALL void hl_pty_retain(HilenPty* pty) { pty->refs++; }
 
-HILEN_CALL void hl_pty_drop(HilenPty *pty) {
+HILEN_CALL void hl_pty_drop(HilenPty* pty) {
     if (pty->refs-- != 1) return;
     if (pty->input >= 0) _close(pty->input);
     if (pty->output >= 0) _close(pty->output);
@@ -229,12 +229,12 @@ HILEN_CALL void hl_pty_drop(HilenPty *pty) {
     free(pty);
 }
 
-HILEN_CALL int32_t hl_pty_fd(HilenPty *pty, int32_t slave) {
+HILEN_CALL int32_t hl_pty_fd(HilenPty* pty, int32_t slave) {
     // ConPTY exposes separate input and output pipes and no slave descriptor.
     return slave ? -1 : pty->output;
 }
 
-HILEN_CALL int64_t hl_pty_read(HilenPty *pty, uint8_t *data, size_t count, int32_t timeout) {
+HILEN_CALL int64_t hl_pty_read(HilenPty* pty, uint8_t* data, size_t count, int32_t timeout) {
     HANDLE pipe = (HANDLE)_get_osfhandle(pty->output);
     ULONGLONG start = GetTickCount64();
     for (;;) {
@@ -246,6 +246,6 @@ HILEN_CALL int64_t hl_pty_read(HilenPty *pty, uint8_t *data, size_t count, int32
     }
 }
 
-HILEN_CALL int64_t hl_pty_write(HilenPty *pty, const uint8_t *data, size_t count) {
+HILEN_CALL int64_t hl_pty_write(HilenPty* pty, const uint8_t* data, size_t count) {
     return _write(pty->input, data, count > INT_MAX ? INT_MAX : (unsigned)count);
 }

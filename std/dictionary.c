@@ -14,37 +14,37 @@ static int64_t hilen_states(int64_t capacity) {
     return (capacity + 7) / 8 * 8;
 }
 
-static size_t hilen_dictionary_bytes(int64_t capacity, const hilen_type *type) {
+static size_t hilen_dictionary_bytes(int64_t capacity, const hilen_type* type) {
     return (size_t)(hilen_states(capacity) + capacity * type->slot);
 }
 
-static unsigned char *hilen_slot(const Dictionary *list, const hilen_type *type, int64_t at) {
+static unsigned char* hilen_slot(const Dictionary* list, const hilen_type* type, int64_t at) {
     return list->data + hilen_states(list->capacity) + at * type->slot;
 }
 
-static unsigned char *hilen_slot_value(const Dictionary *list, const hilen_type *type, int64_t at) {
+static unsigned char* hilen_slot_value(const Dictionary* list, const hilen_type* type, int64_t at) {
     return hilen_slot(list, type, at) + type->value_offset;
 }
 
-static Dictionary hilen_make(int64_t capacity, const hilen_type *type) {
+static Dictionary hilen_make(int64_t capacity, const hilen_type* type) {
     if (capacity == 0) {
         return (Dictionary){hilen_empty_dictionary, 0, 0};
     }
     size_t bytes = hilen_dictionary_bytes(capacity, type);
-    unsigned char *data = malloc(bytes);
+    unsigned char* data = malloc(bytes);
     memset(data, 0, bytes);
     hilen_live++;
     return (Dictionary){data, 0, capacity};
 }
 
-static void hilen_free(Dictionary *list) {
+static void hilen_free(Dictionary* list) {
     if (list->capacity > 0) {
         free(list->data);
         hilen_live--;
     }
 }
 
-static void hilen_each_entry(const Dictionary *list, const hilen_type *type, int up) {
+static void hilen_each_entry(const Dictionary* list, const hilen_type* type, int up) {
     hilen_on_element value = up ? type->clone : type->release;
     hilen_on_element key = up ? type->key_clone : type->key_release;
     if (value == nullptr && key == nullptr) {
@@ -63,12 +63,12 @@ static void hilen_each_entry(const Dictionary *list, const hilen_type *type, int
     }
 }
 
-HILEN_CALL void Dictionary_drop(Dictionary list, const hilen_type *type) {
+HILEN_CALL void Dictionary_drop(Dictionary list, const hilen_type* type) {
     hilen_each_entry(&list, type, 0);
     hilen_free(&list);
 }
 
-HILEN_CALL void Dictionary_write(Dictionary list, const hilen_type *type) {
+HILEN_CALL void Dictionary_write(Dictionary list, const hilen_type* type) {
     hilen_print_hold();
     hilen_print_c(list.count == 0 ? "[:" : "[");
     bool first = true;
@@ -88,7 +88,7 @@ HILEN_CALL void Dictionary_write(Dictionary list, const hilen_type *type) {
     hilen_print_release();
 }
 
-HILEN_CALL Dictionary Dictionary_clone(const Dictionary *list, const hilen_type *type) {
+HILEN_CALL Dictionary Dictionary_clone(const Dictionary* list, const hilen_type* type) {
     if (list->data == nullptr) {
         return *list;
     }
@@ -102,11 +102,11 @@ HILEN_CALL Dictionary Dictionary_clone(const Dictionary *list, const hilen_type 
     return copy;
 }
 
-HILEN_CALL bool Dictionary_is_empty(const Dictionary *list) {
+HILEN_CALL bool Dictionary_is_empty(const Dictionary* list) {
     return list->count == 0;
 }
 
-HILEN_CALL int64_t Dictionary_count(const Dictionary *list) {
+HILEN_CALL int64_t Dictionary_count(const Dictionary* list) {
     return list->count;
 }
 
@@ -149,8 +149,8 @@ HILEN_CALL bool hilen_eq_bits(uint64_t first, uint64_t second) {
     return first == second;
 }
 
-static int64_t hilen_find_slot(const Dictionary *list, const void *key,
-                                 const hilen_type *type) {
+static int64_t hilen_find_slot(const Dictionary* list, const void* key,
+                                 const hilen_type* type) {
     if (list->capacity == 0) {
         return -1;
     }
@@ -167,7 +167,7 @@ static int64_t hilen_find_slot(const Dictionary *list, const void *key,
     return -1;
 }
 
-HILEN_CALL Dictionary Dictionary_new(int64_t count, const hilen_type *type) {
+HILEN_CALL Dictionary Dictionary_new(int64_t count, const hilen_type* type) {
     if (count == 0) {
         return hilen_make(0, type);
     }
@@ -178,14 +178,14 @@ HILEN_CALL Dictionary Dictionary_new(int64_t count, const hilen_type *type) {
     return hilen_make(capacity, type);
 }
 
-static void hilen_grow(Dictionary *list, const hilen_type *type) {
+static void hilen_grow(Dictionary* list, const hilen_type* type) {
     Dictionary grown = hilen_make(list->capacity == 0 ? 8 : list->capacity * 2, type);
     grown.count = list->count;
     for (int64_t slot = 0; slot < list->capacity; slot++) {
         if (list->data[slot] != SLOT_FULL) {
             continue;
         }
-        const unsigned char *from = hilen_slot(list, type, slot);
+        const unsigned char* from = hilen_slot(list, type, slot);
         int64_t at = (int64_t)(type->key_hash(from) % (uint64_t)grown.capacity);
         while (grown.data[at] == SLOT_FULL) {
             at = (at + 1) % grown.capacity;
@@ -197,7 +197,7 @@ static void hilen_grow(Dictionary *list, const hilen_type *type) {
     *list = grown;
 }
 
-HILEN_CALL void *Dictionary_index_mut(Dictionary *list, void *key, const hilen_type *type) {
+HILEN_CALL void* Dictionary_index_mut(Dictionary* list, void* key, const hilen_type* type) {
     int64_t found = hilen_find_slot(list, key, type);
     if (found >= 0) {
         if (type->key_release != nullptr) {
@@ -217,22 +217,22 @@ HILEN_CALL void *Dictionary_index_mut(Dictionary *list, void *key, const hilen_t
         at = (at + 1) % list->capacity;
     }
     list->data[at] = SLOT_FULL;
-    unsigned char *slot = hilen_slot(list, type, at);
+    unsigned char* slot = hilen_slot(list, type, at);
     memset(slot, 0, (size_t)type->slot);
     memcpy(slot, key, (size_t)type->key_size);
     list->count++;
     return slot + type->value_offset;
 }
 
-HILEN_CALL void Dictionary_put(Dictionary *list, void *key, const void *value, const hilen_type *type) {
-    unsigned char *slot = Dictionary_index_mut(list, key, type);
+HILEN_CALL void Dictionary_put(Dictionary* list, void* key, const void* value, const hilen_type* type) {
+    unsigned char* slot = Dictionary_index_mut(list, key, type);
     if (type->release != nullptr) {
         type->release(slot, type->inner);
     }
     memcpy(slot, value, (size_t)type->size);
 }
 
-HILEN_CALL Option Dictionary_get(const Dictionary *list, const void *key, const hilen_type *type) {
+HILEN_CALL Option Dictionary_get(const Dictionary* list, const void* key, const hilen_type* type) {
     int64_t at = hilen_find_slot(list, key, type);
     if (at < 0) {
         return (Option){.tag = OPTION_NONE};
@@ -240,11 +240,11 @@ HILEN_CALL Option Dictionary_get(const Dictionary *list, const void *key, const 
     return (Option){.tag = OPTION_SOME, .value = hilen_slot_value(list, type, at)};
 }
 
-HILEN_CALL bool Dictionary_contains(const Dictionary *list, const void *key, const hilen_type *type) {
+HILEN_CALL bool Dictionary_contains(const Dictionary* list, const void* key, const hilen_type* type) {
     return hilen_find_slot(list, key, type) >= 0;
 }
 
-HILEN_CALL void *Dictionary_index(const Dictionary *list, const void *key, const hilen_type *type) {
+HILEN_CALL void* Dictionary_index(const Dictionary* list, const void* key, const hilen_type* type) {
     int64_t at = hilen_find_slot(list, key, type);
     if (at < 0) {
         hilen_stop("the dictionary has no such key");
@@ -252,7 +252,7 @@ HILEN_CALL void *Dictionary_index(const Dictionary *list, const void *key, const
     return hilen_slot_value(list, type, at);
 }
 
-HILEN_CALL void Dictionary_remove(Dictionary *list, const void *key, const hilen_type *type) {
+HILEN_CALL void Dictionary_remove(Dictionary* list, const void* key, const hilen_type* type) {
     int64_t at = hilen_find_slot(list, key, type);
     if (at < 0) {
         return;
@@ -267,7 +267,7 @@ HILEN_CALL void Dictionary_remove(Dictionary *list, const void *key, const hilen
     list->count--;
 }
 
-HILEN_CALL Array Dictionary_keys(const Dictionary *list, const hilen_type *type) {
+HILEN_CALL Array Dictionary_keys(const Dictionary* list, const hilen_type* type) {
     hilen_type keys_type = {
         .size = type->key_size,
         .slot = type->key_size,
@@ -281,7 +281,7 @@ HILEN_CALL Array Dictionary_keys(const Dictionary *list, const hilen_type *type)
         if (list->data[slot] != SLOT_FULL) {
             continue;
         }
-        unsigned char *to = Array_slot(&keys, next, keys_type.size);
+        unsigned char* to = Array_slot(&keys, next, keys_type.size);
         memcpy(to, hilen_slot(list, type, slot), (size_t)type->key_size);
         if (keys_type.clone != nullptr) {
             keys_type.clone(to, keys_type.inner);

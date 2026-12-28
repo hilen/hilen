@@ -18,18 +18,18 @@
 
 typedef struct Watch {
     uint64_t id;
-    HilenSocket *listener;
+    HilenSocket* listener;
     _Atomic uint64_t ready;
-    struct Watch *next;
+    struct Watch* next;
 } Watch;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static int queue = -1;
 static uint64_t sequence = 0;
-static Watch *watches = nullptr;
+static Watch* watches = nullptr;
 
-static void *dispatch(void *unused) {
+static void* dispatch(void* unused) {
     (void)unused;
     for (;;) {
 #ifdef __linux__
@@ -42,7 +42,7 @@ static void *dispatch(void *unused) {
         if (count < 0 && errno == EINTR) continue;
         pthread_mutex_lock(&lock);
         if (count < 0) {
-            for (Watch *w = watches; w; w = w->next) w->ready = 2;
+            for (Watch* w = watches; w; w = w->next) w->ready = 2;
             close(queue);
             queue = -1;
         }
@@ -53,7 +53,7 @@ static void *dispatch(void *unused) {
             uint64_t id = (uintptr_t)events[i].udata;
 #endif
             // A queued event can outlive a cancelled wait and its file descriptor.
-            for (Watch *w = watches; w; w = w->next) {
+            for (Watch* w = watches; w; w = w->next) {
                 if (w->id == id) {
                     w->ready = 1;
                     break;
@@ -93,21 +93,21 @@ static bool subscribe(int fd, bool writing, uint64_t id) {
 #else
     struct kevent change = {};
     EV_SET(&change, fd, writing ? EVFILT_WRITE : EVFILT_READ, EV_ADD | EV_ONESHOT,
-           0, 0, (void *)(uintptr_t)id);
+           0, 0, (void*)(uintptr_t)id);
     return kevent(queue, &change, 1, nullptr, 0, nullptr) == 0;
 #endif
 }
 
-void tcp_wake_acceptors(HilenSocket *listener) {
+void tcp_wake_acceptors(HilenSocket* listener) {
     pthread_mutex_lock(&lock);
-    for (Watch *w = watches; w; w = w->next) {
+    for (Watch* w = watches; w; w = w->next) {
         if (w->listener == listener) w->ready = 2;
     }
     pthread_mutex_unlock(&lock);
     hilen_task_notify();
 }
 
-static int32_t wait_for(int32_t fd, bool writing, double seconds, HilenSocket *listener) {
+static int32_t wait_for(int32_t fd, bool writing, double seconds, HilenSocket* listener) {
     if (fd < 0) return -1;
     if (!(seconds > 0)) return 0;
     double end = hilen_clock() + seconds;
@@ -138,7 +138,7 @@ static int32_t wait_for(int32_t fd, bool writing, double seconds, HilenSocket *l
     if (__builtin_isinf(end)) hilen_task_park(&watch.ready, 0, true);
     else hilen_task_park_until(&watch.ready, end);
     pthread_mutex_lock(&lock);
-    Watch **link = &watches;
+    Watch** link = &watches;
     while (*link != &watch) link = &(*link)->next;
     *link = watch.next;
 #ifdef __linux__
@@ -154,6 +154,6 @@ int32_t hilen_net_wait(int32_t fd, int32_t writing, double seconds) {
     return wait_for(fd, writing, seconds, nullptr);
 }
 
-int32_t tcp_wait_accept(HilenSocket *s, double seconds) {
+int32_t tcp_wait_accept(HilenSocket* s, double seconds) {
     return wait_for(s->fd, false, seconds, s);
 }

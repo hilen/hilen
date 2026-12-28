@@ -18,7 +18,7 @@ static hilen_uint128 hilen_most(int64_t is_signed, int64_t bits) {
 }
 
 static hilen_uint128 hilen_power_wide(hilen_uint128 base, hilen_uint128 power, int64_t is_signed,
-                                       int64_t bits, const char *message) {
+                                       int64_t bits, const char* message) {
     int negative = is_signed && (__int128)base < 0;
     hilen_uint128 size = negative ? -base : base;
     int odd = (int)(power & 1);
@@ -45,7 +45,7 @@ static hilen_uint128 hilen_power_wide(hilen_uint128 base, hilen_uint128 power, i
 }
 
 HILEN_CALL int64_t hilen_power(int64_t base, int64_t power, int64_t is_signed, int64_t bits,
-                      const char *message) {
+                      const char* message) {
     if (is_signed && power < 0) {
         hilen_stop("a whole number has no power below 0");
     }
@@ -54,15 +54,15 @@ HILEN_CALL int64_t hilen_power(int64_t base, int64_t power, int64_t is_signed, i
                                        message);
 }
 
-static int hilen_times(hilen_uint128 first, hilen_uint128 second, hilen_uint128 *out) {
+static int hilen_times(hilen_uint128 first, hilen_uint128 second, hilen_uint128* out) {
     *out = first * second;
     return first != 0 && second > ~(hilen_uint128)0 / first;
 }
 
 enum { WIDE_ADD = 0, WIDE_SUBTRACT = 1, WIDE_MULTIPLY = 2, WIDE_DIVIDE = 3, WIDE_REST = 4, WIDE_POWER = 5 };
 
-HILEN_CALL void hilen_int128_operator(int64_t op, int64_t is_signed, const uint64_t *left, const uint64_t *right,
-                       uint64_t *out, const char *message) {
+HILEN_CALL void hilen_int128_operator(int64_t op, int64_t is_signed, const uint64_t* left, const uint64_t* right,
+                       uint64_t* out, const char* message) {
     hilen_uint128 first = ((hilen_uint128)left[1] << 64) | left[0];
     hilen_uint128 second = ((hilen_uint128)right[1] << 64) | right[0];
     hilen_uint128 result = 0;
@@ -134,8 +134,8 @@ HILEN_CALL void hilen_int128_operator(int64_t op, int64_t is_signed, const uint6
     out[1] = (uint64_t)(result >> 64);
 }
 
-HILEN_CALL void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t *value, const uint64_t *amount,
-                        uint64_t *out) {
+HILEN_CALL void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t* value, const uint64_t* amount,
+                        uint64_t* out) {
     hilen_uint128 by = ((hilen_uint128)amount[1] << 64) | amount[0];
     if (by >= 128) {
         hilen_stop(is_signed ? "a shift moves an `I128` by 0 to 127 bits"
@@ -158,7 +158,7 @@ HILEN_CALL double hilen_int128_to_double(uint64_t low, uint64_t high, int64_t is
     return is_signed ? (double)(__int128)value : (double)value;
 }
 
-HILEN_CALL void hilen_double_to_int128(double value, int64_t is_signed, uint64_t *out, const char *message) {
+HILEN_CALL void hilen_double_to_int128(double value, int64_t is_signed, uint64_t* out, const char* message) {
     double whole = trunc(value);
     double top = is_signed ? 0x1p127 : 0x1p128;
     double bottom = is_signed ? -0x1p127 : 0.0;

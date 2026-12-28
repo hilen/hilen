@@ -23,13 +23,13 @@
 #define regexec hl_tre_exec
 #define regfree hl_tre_free
 
-static bool wcschr(const int32_t *letters, uint32_t value) {
+static bool wcschr(const int32_t* letters, uint32_t value) {
     for (; *letters; letters++) if ((uint32_t)*letters == value) return true;
     return false;
 }
 
-static int mbtowc(int32_t *out, const char *input, size_t count) {
-    const uint8_t *s = (const uint8_t *)input;
+static int mbtowc(int32_t* out, const char* input, size_t count) {
+    const uint8_t* s = (const uint8_t*)input;
     if (!count) return -1;
     if (*s < 128) {
         *out = *s;
@@ -49,8 +49,8 @@ static int mbtowc(int32_t *out, const char *input, size_t count) {
 }
 
 #define CHARCLASS_NAME_MAX 14
-static void tre_sort(void *data, size_t count, size_t width, int (*less)(const void *, const void *)) {
-    uint8_t *base = data;
+static void tre_sort(void* data, size_t count, size_t width, int (*less)(const void*, const void*)) {
+    uint8_t* base = data;
     for (size_t gap = count / 2; gap; gap /= 2) {
         for (size_t i = gap; i < count; i++) {
             for (size_t j = i; j >= gap; j -= gap) {

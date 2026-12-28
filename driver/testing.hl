@@ -181,7 +181,7 @@ run_tests(project: Project, selection: TestSelection, flags: [Text], workspace: 
 }
 
 build_test_program(project: Project, program: compiler.TypedProgram, flags: [Text], tools: Toolchain, root: Text,
-        name: Text, key: Text, cases: [TestCase], inputs: Heap<compiler.TestInputs>) -> Result<Text> {
+    name: Text, key: Text, cases: [TestCase], inputs: Heap<compiler.TestInputs>) -> Result<Text> {
     project.prepare_links(program)?
     generated = compiler.generate_c(program)?
     build_metadata(generated, project)?
@@ -208,7 +208,7 @@ build_test_program(project: Project, program: compiler.TypedProgram, flags: [Tex
 }
 
 remember_tests(image: Text, key: Text, cases: [TestCase], libraries: [Text], external: Bool, flags: [Text],
-        tools: Toolchain, native: Text, inputs: Heap<compiler.TestInputs>) -> Result {
+    tools: Toolchain, native: Text, inputs: Heap<compiler.TestInputs>) -> Result {
     folder = parent_folder(image.clone())
     headers = if external {
         read_file(join_path(folder, "headers"))?

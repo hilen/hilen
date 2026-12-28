@@ -32,7 +32,7 @@ void eval_At_times_u(const vector<double> &u, vector<double> &Au)
 void eval_AtA_times_u(const vector<double> &u, vector<double> &AtAu)
 { vector<double> v(u.size()); eval_A_times_u(u, v); eval_At_times_u(v, AtAu); }
 
-int main(int argc, char *argv[])
+int main(int argc, char* argv[])
 {
   int N = ((argc == 2) ? atoi(argv[1]) : 2000);
   vector<double> u(N), v(N);

@@ -4,7 +4,7 @@
 #include "abi.h"
 #include "array.h"
 
-typedef void HILEN_CALL hilen_element_callback(void *, const hilen_type *);
+typedef void HILEN_CALL hilen_element_callback(void*, const hilen_type*);
 
 extern hilen_element_callback Text_clone_callback;
 extern hilen_element_callback Text_drop_callback;
@@ -29,7 +29,7 @@ extern hilen_element_callback hilen_write_double_callback;
 extern hilen_element_callback hilen_write_float_callback;
 extern hilen_element_callback hilen_write_bool_callback;
 
-HILEN_CALL int32_t Text_same_callback(const void *first, const void *second);
-HILEN_CALL uint64_t Text_hash_callback(const void *ptr);
+HILEN_CALL int32_t Text_same_callback(const void* first, const void* second);
+HILEN_CALL uint64_t Text_hash_callback(const void* ptr);
 
 #endif

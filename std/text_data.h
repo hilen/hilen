@@ -2042,7 +2042,7 @@ static const int32_t compositions[] = {
     90406, 90401, 90400, 90408, 90402, 90399, 90407, 90409, 90399, 90404, 93539, 93543, 93545, 93543, 93543, 93544,
     93545, 93543, 93546,
 };
-static const char *const zone_names[] = {
+static const char* const zone_names[] = {
     "Africa/Abidjan",
     "Africa/Accra",
     "Africa/Addis_Ababa",

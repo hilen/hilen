@@ -6,7 +6,7 @@
 #include "time.h"
 
 HILEN_CALL Array hilen_stack_trace(void) {
-    void *frames[64] = {};
+    void* frames[64] = {};
     // Unwind the native runtime before following the portable frame pointers.
     ULONG_PTR low, high;
     GetCurrentThreadStackLimits(&low, &high);
@@ -18,7 +18,7 @@ HILEN_CALL Array hilen_stack_trace(void) {
     DWORD64 pc = context.Rip;
 #endif
     DWORD64 image, frame_base;
-    void *handler = nullptr;
+    void* handler = nullptr;
     PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(pc, &image, NULL);
     if (entry) RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, pc, entry, &context, &handler, &frame_base, NULL);
 #ifdef __aarch64__
@@ -29,9 +29,9 @@ HILEN_CALL Array hilen_stack_trace(void) {
     unsigned count = 1;
     frames[0] = __builtin_return_address(0);
     if (!entry) current = 0;
-    while (count < 64 && current >= low && current <= high - 2 * sizeof(void *) &&
-           current % sizeof(void *) == 0) {
-        void **frame = (void **)current;
+    while (count < 64 && current >= low && current <= high - 2 * sizeof(void*) &&
+           current % sizeof(void*) == 0) {
+        void** frame = (void**)current;
         if (!frame[1]) break;
         frames[count++] = frame[1];
         uintptr_t next = (uintptr_t)frame[0];

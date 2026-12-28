@@ -36,6 +36,9 @@ Linux x86-64. The native implementations belong to the
   frame, disconnect, JPEG, GIF, a rectangle batch and offscreen presentation.
   The Linux library defines all 140 functions in the tested header. Each
   feature still needs its own behavior checks.
+- [x] macOS windows submit the shared UI draw list directly to the GPU.
+  The CodeLoom workspace checks text pixels at both display scales and
+  verifies linked scrolling between the source and generated panes.
 - [x] The compiler finds the installed libraries without extra linker flags.
   Moving the installation, removing the window library, restoring it and
   changing its contents exercise discovery, diagnostics and cache reuse.

@@ -39,7 +39,7 @@
 #define isnan __builtin_isnan
 #define isinf __builtin_isinf
 
-static size_t hl_bounded_length(const char *text, size_t max) {
+static size_t hl_bounded_length(const char* text, size_t max) {
     size_t n = 0;
     while (n < max && text[n]) n++;
     return n;

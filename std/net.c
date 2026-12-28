@@ -60,7 +60,7 @@ static int socket_error(void) { return errno; }
 
 static thread_local int failure = 0;
 
-static HilenSocket *failed(int fd) {
+static HilenSocket* failed(int fd) {
     failure = socket_error();
     if (fd >= 0) close(fd);
     return nullptr;
@@ -81,8 +81,8 @@ static bool configure(int fd) {
 #endif
 }
 
-static HilenSocket *owned(int fd) {
-    HilenSocket *s = malloc(sizeof *s);
+static HilenSocket* owned(int fd) {
+    HilenSocket* s = malloc(sizeof *s);
     if (!s) return failed(fd);
     s->refs = 1;
     s->stopped = false;
@@ -90,14 +90,14 @@ static HilenSocket *owned(int fd) {
     return s;
 }
 
-static socklen_t numeric(const char *address, int64_t port, struct sockaddr_storage *addr) {
+static socklen_t numeric(const char* address, int64_t port, struct sockaddr_storage* addr) {
 #ifdef _WIN32
     pthread_once(&startup, start_winsock);
     if (startup_error) return 0;
 #endif
     if (port < 0 || port > 65535) return 0;
-    struct sockaddr_in *v4 = (struct sockaddr_in *)addr;
-    struct sockaddr_in6 *v6 = (struct sockaddr_in6 *)addr;
+    struct sockaddr_in* v4 = (struct sockaddr_in*)addr;
+    struct sockaddr_in6* v6 = (struct sockaddr_in6*)addr;
     if (inet_pton(AF_INET, address, &v4->sin_addr) == 1) {
         v4->sin_family = AF_INET;
         v4->sin_port = htons(port);
@@ -111,7 +111,7 @@ static socklen_t numeric(const char *address, int64_t port, struct sockaddr_stor
     return 0;
 }
 
-HILEN_CALL HilenSocket *tcp_open(const char *address, int64_t port, int32_t server) {
+HILEN_CALL HilenSocket* tcp_open(const char* address, int64_t port, int32_t server) {
     struct sockaddr_storage addr = {};
     socklen_t size = numeric(address, port, &addr);
     if (!size) { failure = EINVAL; return nullptr; }
@@ -119,16 +119,16 @@ HILEN_CALL HilenSocket *tcp_open(const char *address, int64_t port, int32_t serv
     if (fd < 0 || !configure(fd)) return failed(fd);
     if (server) {
         int yes = 1;
-        if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&yes, sizeof yes) < 0 ||
-            bind(fd, (struct sockaddr *)&addr, size) < 0 || listen(fd, 128) < 0)
+        if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char*)&yes, sizeof yes) < 0 ||
+            bind(fd, (struct sockaddr*)&addr, size) < 0 || listen(fd, 128) < 0)
             return failed(fd);
-    } else if (connect(fd, (struct sockaddr *)&addr, size) < 0 && socket_error() != EINPROGRESS && socket_error() != EAGAIN) {
+    } else if (connect(fd, (struct sockaddr*)&addr, size) < 0 && socket_error() != EINPROGRESS && socket_error() != EAGAIN) {
         return failed(fd);
     }
     return owned(fd);
 }
 
-HILEN_CALL HilenSocket *tcp_take(HilenSocket *listener) {
+HILEN_CALL HilenSocket* tcp_take(HilenSocket* listener) {
     if (listener->stopped) {
         failure = ECANCELED;
         return nullptr;
@@ -138,43 +138,43 @@ HILEN_CALL HilenSocket *tcp_take(HilenSocket *listener) {
     return owned(fd);
 }
 
-HILEN_CALL bool tcp_stopped(HilenSocket *s) { return s->stopped; }
+HILEN_CALL bool tcp_stopped(HilenSocket* s) { return s->stopped; }
 
-HILEN_CALL void tcp_cancel(HilenSocket *s) {
+HILEN_CALL void tcp_cancel(HilenSocket* s) {
     s->stopped = true;
     shutdown(s->fd, SHUT_RDWR);
 }
 
-HILEN_CALL void tcp_stop(HilenSocket *s) {
+HILEN_CALL void tcp_stop(HilenSocket* s) {
     if (atomic_exchange(&s->stopped, true)) return;
     tcp_wake_acceptors(s);
     // A listening socket on macOS need not wake on shutdown.
     struct sockaddr_storage addr = {};
     socklen_t len = sizeof addr;
-    if (getsockname(s->fd, (struct sockaddr *)&addr, &len) == 0) {
-        struct sockaddr_in *v4 = (struct sockaddr_in *)&addr;
-        struct sockaddr_in6 *v6 = (struct sockaddr_in6 *)&addr;
+    if (getsockname(s->fd, (struct sockaddr*)&addr, &len) == 0) {
+        struct sockaddr_in* v4 = (struct sockaddr_in*)&addr;
+        struct sockaddr_in6* v6 = (struct sockaddr_in6*)&addr;
         if (addr.ss_family == AF_INET && v4->sin_addr.s_addr == INADDR_ANY) v4->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         if (addr.ss_family == AF_INET6 && IN6_IS_ADDR_UNSPECIFIED(&v6->sin6_addr)) v6->sin6_addr = in6addr_loopback;
         int fd = socket(addr.ss_family, SOCK_STREAM, 0);
         if (fd >= 0) {
-            if (configure(fd)) connect(fd, (struct sockaddr *)&addr, len);
+            if (configure(fd)) connect(fd, (struct sockaddr*)&addr, len);
             close(fd);
         }
     }
     shutdown(s->fd, SHUT_RDWR);
 }
 
-HILEN_CALL void tcp_retain(HilenSocket *s) { atomic_fetch_add(&s->refs, 1); }
-HILEN_CALL void tcp_release(HilenSocket *s) {
+HILEN_CALL void tcp_retain(HilenSocket* s) { atomic_fetch_add(&s->refs, 1); }
+HILEN_CALL void tcp_release(HilenSocket* s) {
     if (atomic_fetch_sub(&s->refs, 1) == 1) {
         close(s->fd);
         free(s);
     }
 }
-HILEN_CALL int32_t tcp_fd(HilenSocket *s) { return s->fd; }
+HILEN_CALL int32_t tcp_fd(HilenSocket* s) { return s->fd; }
 
-HILEN_CALL HilenSocket *hl_net_duplicate(int32_t fd) {
+HILEN_CALL HilenSocket* hl_net_duplicate(int32_t fd) {
 #ifdef _WIN32
     return nullptr;
 #else
@@ -186,9 +186,9 @@ HILEN_CALL HilenSocket *hl_net_duplicate(int32_t fd) {
 HILEN_CALL int32_t hl_net_peer_port(int32_t fd) {
     struct sockaddr_storage peer = {};
     socklen_t size = sizeof peer;
-    if (getpeername(fd, (struct sockaddr *)&peer, &size)) return -1;
-    if (peer.ss_family == AF_INET) return ntohs(((struct sockaddr_in *)&peer)->sin_port);
-    if (peer.ss_family == AF_INET6) return ntohs(((struct sockaddr_in6 *)&peer)->sin6_port);
+    if (getpeername(fd, (struct sockaddr*)&peer, &size)) return -1;
+    if (peer.ss_family == AF_INET) return ntohs(((struct sockaddr_in*)&peer)->sin_port);
+    if (peer.ss_family == AF_INET6) return ntohs(((struct sockaddr_in6*)&peer)->sin6_port);
     return -1;
 }
 
@@ -203,16 +203,16 @@ HILEN_CALL int32_t hl_net_idle(int32_t fd) {
     return error == EAGAIN || error == EWOULDBLOCK;
 }
 
-HILEN_CALL char *hl_net_roots(void) {
-    const char *path = getenv("SSL_CERT_FILE");
-    const char *paths[] = {"/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt",
+HILEN_CALL char* hl_net_roots(void) {
+    const char* path = getenv("SSL_CERT_FILE");
+    const char* paths[] = {"/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt",
                            "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-bundle.crt"};
-    FILE *file = NULL;
+    FILE* file = NULL;
     if (path && *path) file = fopen(path, "rb");
     else for (size_t i = 0; !file && i < sizeof paths / sizeof *paths; i++) file = fopen(paths[i], "rb");
     if (!file) return NULL;
     long length = fseek(file, 0, SEEK_END) ? -1 : ftell(file);
-    char *data = NULL;
+    char* data = NULL;
     if (length > 0 && length <= 16 * 1024 * 1024 && !fseek(file, 0, SEEK_SET)) {
         data = malloc((size_t)length + 1);
         if (data && fread(data, 1, length, file) == (size_t)length) data[length] = 0;
@@ -227,14 +227,14 @@ HILEN_CALL char *hl_net_roots(void) {
 
 HILEN_CALL bool hl_net_use_system_trust(void) {
 #if defined(__APPLE__) && TARGET_OS_IOS
-    const char *path = getenv("SSL_CERT_FILE");
+    const char* path = getenv("SSL_CERT_FILE");
     return !path || !*path;
 #else
     return false;
 #endif
 }
 
-HILEN_CALL bool hl_net_verify_server(const char *host, void *chain, HilenCertificateReader next) {
+HILEN_CALL bool hl_net_verify_server(const char* host, void* chain, HilenCertificateReader next) {
 #if defined(__APPLE__) && TARGET_OS_IOS
     if (!host || !*host) return false;
     CFStringRef name = CFStringCreateWithCString(NULL, host, kCFStringEncodingUTF8);
@@ -247,7 +247,7 @@ HILEN_CALL bool hl_net_verify_server(const char *host, void *chain, HilenCertifi
     SecTrustRef trust = NULL;
     bool valid = false;
     if (!certificates) goto done;
-    const uint8_t *bytes = NULL;
+    const uint8_t* bytes = NULL;
     size_t length = 0;
     while (next(&chain, &bytes, &length)) {
         if (!bytes || !length || length > LONG_MAX) goto done;
@@ -273,23 +273,23 @@ done:
 #endif
 }
 
-HILEN_CALL int64_t tcp_port(HilenSocket *s) {
+HILEN_CALL int64_t tcp_port(HilenSocket* s) {
     struct sockaddr_storage addr = {};
     socklen_t len = sizeof addr;
-    if (getsockname(s->fd, (struct sockaddr *)&addr, &len) < 0) {
+    if (getsockname(s->fd, (struct sockaddr*)&addr, &len) < 0) {
         failure = socket_error();
         return -1;
     }
-    return ntohs(addr.ss_family == AF_INET ? ((struct sockaddr_in *)&addr)->sin_port : ((struct sockaddr_in6 *)&addr)->sin6_port);
+    return ntohs(addr.ss_family == AF_INET ? ((struct sockaddr_in*)&addr)->sin_port : ((struct sockaddr_in6*)&addr)->sin6_port);
 }
 
-HILEN_CALL int64_t tcp_ready(HilenSocket *s) {
+HILEN_CALL int64_t tcp_ready(HilenSocket* s) {
     struct pollfd p = { .fd = s->fd, .events = POLLOUT };
     int ready = poll(&p, 1, 0);
     if (ready == 0 || (ready < 0 && errno == EINTR)) return 0;
     int error = 0;
     socklen_t len = sizeof error;
-    if (ready < 0 || getsockopt(s->fd, SOL_SOCKET, SO_ERROR, (char *)&error, &len) < 0)
+    if (ready < 0 || getsockopt(s->fd, SOL_SOCKET, SO_ERROR, (char*)&error, &len) < 0)
         error = socket_error();
     failure = error;
     return error ? -1 : 1;
@@ -324,20 +324,20 @@ HILEN_CALL int64_t hilen_tcp_send(int32_t fd, TextView data, int64_t offset) {
     return n;
 }
 
-HILEN_CALL int64_t tcp_read_buffer(int32_t fd, uint8_t *data, size_t count) {
+HILEN_CALL int64_t tcp_read_buffer(int32_t fd, uint8_t* data, size_t count) {
     if (!count) return 0;
-    ssize_t n = recv(fd, (char *)data, count, 0);
+    ssize_t n = recv(fd, (char*)data, count, 0);
     if (n < 0) failure = socket_error();
     return n;
 }
 
-HILEN_CALL int64_t tcp_send_buffer(int32_t fd, const uint8_t *data, size_t count, int64_t offset) {
-    return hilen_tcp_send(fd, (TextView){.bytes = (const char *)data, .length = (int64_t)count}, offset);
+HILEN_CALL int64_t tcp_send_buffer(int32_t fd, const uint8_t* data, size_t count, int64_t offset) {
+    return hilen_tcp_send(fd, (TextView){.bytes = (const char*)data, .length = (int64_t)count}, offset);
 }
 
 static thread_local char lookup_error[256] = {};
-HILEN_CALL const char *hl_net_lookup_error(void) { return lookup_error; }
-static void *lookup_failure(const char *reason) {
+HILEN_CALL const char* hl_net_lookup_error(void) { return lookup_error; }
+static void* lookup_failure(const char* reason) {
     snprintf(lookup_error, sizeof lookup_error, "%s", reason);
     return NULL;
 }
@@ -357,8 +357,8 @@ typedef struct Lookup {
 
 static atomic_int outstanding = 0;
 
-HILEN_CALL void hl_net_lookup_drop(void *handle) {
-    Lookup *query = handle;
+HILEN_CALL void hl_net_lookup_drop(void* handle) {
+    Lookup* query = handle;
     if (atomic_fetch_sub(&query->refs, 1) == 1) {
 #ifdef _WIN32
         CloseHandle(query->wake);
@@ -370,15 +370,15 @@ HILEN_CALL void hl_net_lookup_drop(void *handle) {
     }
 }
 
-static void *resolve(void *handle) {
-    Lookup *query = handle;
+static void* resolve(void* handle) {
+    Lookup* query = handle;
     struct addrinfo hints = { .ai_family = query->family, .ai_socktype = SOCK_STREAM };
-    struct addrinfo *answer = NULL;
+    struct addrinfo* answer = NULL;
     query->error = getaddrinfo(query->name, NULL, &hints, &answer);
     if (!query->error) {
-        struct addrinfo *selected = answer;
+        struct addrinfo* selected = answer;
         if (query->family == AF_UNSPEC) {
-            for (struct addrinfo *item = answer; item; item = item->ai_next) {
+            for (struct addrinfo* item = answer; item; item = item->ai_next) {
                 if (item->ai_family == AF_INET) { selected = item; break; }
             }
         }
@@ -397,9 +397,9 @@ static void *resolve(void *handle) {
     return NULL;
 }
 
-HILEN_CALL void *hl_net_lookup(const char *host, int32_t version) {
+HILEN_CALL void* hl_net_lookup(const char* host, int32_t version) {
     if (!*host || strlen(host) > 253) return lookup_failure("invalid server name");
-    Lookup *query = calloc(1, sizeof *query);
+    Lookup* query = calloc(1, sizeof *query);
     if (!query) return lookup_failure("out of memory");
 #ifdef _WIN32
     pthread_once(&startup, start_winsock);
@@ -440,8 +440,8 @@ HILEN_CALL void *hl_net_lookup(const char *host, int32_t version) {
     return query;
 }
 
-HILEN_CALL const char *hl_net_lookup_poll(void *handle, double seconds) {
-    Lookup *query = handle;
+HILEN_CALL const char* hl_net_lookup_poll(void* handle, double seconds) {
+    Lookup* query = handle;
 #ifdef _WIN32
     if (!atomic_load(&query->ready))
         return WaitForSingleObject(query->wake, (DWORD)(seconds * 1000)) == WAIT_OBJECT_0 ? "" : lookup_failure("lookup timed out");
@@ -452,11 +452,11 @@ HILEN_CALL const char *hl_net_lookup_poll(void *handle, double seconds) {
     return query->address;
 }
 
-HILEN_CALL const char *hl_address(HilenSocket *s, int32_t remote) {
+HILEN_CALL const char* hl_address(HilenSocket* s, int32_t remote) {
     static thread_local char result[128] = {};
     struct sockaddr_storage addr = {};
     socklen_t len = sizeof addr;
-    struct sockaddr *p = (struct sockaddr *)&addr;
+    struct sockaddr* p = (struct sockaddr*)&addr;
     if ((remote ? getpeername(s->fd, p, &len) : getsockname(s->fd, p, &len))) {
         failure = socket_error();
         return "";
@@ -465,20 +465,20 @@ HILEN_CALL const char *hl_address(HilenSocket *s, int32_t remote) {
     return result;
 }
 
-HILEN_CALL const char *hl_interface(int64_t index) {
+HILEN_CALL const char* hl_interface(int64_t index) {
     static thread_local char result[256] = {};
 #ifdef _WIN32
     ULONG size = 0;
     ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     if (GetAdaptersAddresses(AF_UNSPEC, flags, NULL, NULL, &size) != ERROR_BUFFER_OVERFLOW) return NULL;
-    IP_ADAPTER_ADDRESSES *list = malloc(size);
+    IP_ADAPTER_ADDRESSES* list = malloc(size);
     if (!list || GetAdaptersAddresses(AF_UNSPEC, flags, NULL, list, &size)) {
         free(list);
         return NULL;
     }
     result[0] = 0;
-    for (IP_ADAPTER_ADDRESSES *item = list; item; item = item->Next) {
-        for (IP_ADAPTER_UNICAST_ADDRESS *a = item->FirstUnicastAddress; a; a = a->Next) {
+    for (IP_ADAPTER_ADDRESSES* item = list; item; item = item->Next) {
+        for (IP_ADAPTER_UNICAST_ADDRESS* a = item->FirstUnicastAddress; a; a = a->Next) {
             if (index-- != 0) continue;
             char ip[128] = {};
             if (!getnameinfo(a->Address.lpSockaddr, a->Address.iSockaddrLength, ip, sizeof ip, NULL, 0, NI_NUMERICHOST))
@@ -487,11 +487,11 @@ HILEN_CALL const char *hl_interface(int64_t index) {
     }
     free(list);
 #else
-    struct ifaddrs *list = NULL;
+    struct ifaddrs* list = NULL;
     if (getifaddrs(&list)) { failure = socket_error(); return NULL; }
     result[0] = 0;
-    for (struct ifaddrs *i = list; i; i = i->ifa_next) {
-        struct sockaddr *a = i->ifa_addr;
+    for (struct ifaddrs* i = list; i; i = i->ifa_next) {
+        struct sockaddr* a = i->ifa_addr;
         if (!a || (a->sa_family != AF_INET && a->sa_family != AF_INET6)) continue;
         if (index-- != 0) continue;
         char ip[128] = {};
@@ -505,18 +505,18 @@ HILEN_CALL const char *hl_interface(int64_t index) {
     return result;
 }
 
-HILEN_CALL HilenSocket *hl_udp_open(const char *address, int64_t port, int32_t server) {
+HILEN_CALL HilenSocket* hl_udp_open(const char* address, int64_t port, int32_t server) {
     struct sockaddr_storage addr = {};
     socklen_t len = numeric(address, port, &addr);
     if (!len) { failure = EINVAL; return nullptr; }
     int fd = socket(addr.ss_family, SOCK_DGRAM, 0);
     if (fd < 0 || !configure(fd)) return failed(fd);
-    struct sockaddr *a = (struct sockaddr *)&addr;
+    struct sockaddr* a = (struct sockaddr*)&addr;
     if (server ? bind(fd, a, len) : connect(fd, a, len)) return failed(fd);
     return owned(fd);
 }
 
-HILEN_CALL HilenSocket *hl_unix_open(const char *path, int32_t server) {
+HILEN_CALL HilenSocket* hl_unix_open(const char* path, int32_t server) {
 #ifdef _WIN32
     pthread_once(&startup, start_winsock);
 #endif
@@ -529,8 +529,8 @@ HILEN_CALL HilenSocket *hl_unix_open(const char *path, int32_t server) {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0 || !configure(fd)) return failed(fd);
     if (server) {
-        if (bind(fd, (struct sockaddr *)&address, sizeof address) || listen(fd, 128))
+        if (bind(fd, (struct sockaddr*)&address, sizeof address) || listen(fd, 128))
             return failed(fd);
-    } else if (connect(fd, (struct sockaddr *)&address, sizeof address)) return failed(fd);
+    } else if (connect(fd, (struct sockaddr*)&address, sizeof address)) return failed(fd);
     return owned(fd);
 }

@@ -7,13 +7,13 @@
 #include "result.h"
 #include "text.h"
 
-[[noreturn]] HILEN_CALL void hilen_fail(const char *message);
+[[noreturn]] HILEN_CALL void hilen_fail(const char* message);
 [[noreturn]] HILEN_CALL void hilen_fail_text(TextView text);
-HILEN_CALL void hilen_refuse_null(const void *address, const char *function);
+HILEN_CALL void hilen_refuse_null(const void* address, const char* function);
 HILEN_CALL Text hilen_env(TextView name);
 HILEN_CALL Text hilen_read_line();
 HILEN_CALL Text hilen_read_input();
-HILEN_CALL void hilen_keep_args(int64_t argc, char **argv, int64_t skip);
+HILEN_CALL void hilen_keep_args(int64_t argc, char** argv, int64_t skip);
 HILEN_CALL Array hilen_args();
 HILEN_CALL Array hilen_stack_trace();
 HILEN_CALL Text hilen_command_name();

@@ -23,9 +23,9 @@
 // The full stack has no room for the handler, so it runs on this one.
 static constexpr size_t SPARE_SIZE = 128 * 1024;
 
-static thread_local void *spare = nullptr;
+static thread_local void* spare = nullptr;
 
-static uintptr_t stack_pointer(const ucontext_t *context) {
+static uintptr_t stack_pointer(const ucontext_t* context) {
 #if defined(__APPLE__) && defined(__aarch64__)
     return context->uc_mcontext->__ss.__sp;
 #elif defined(__APPLE__)
@@ -39,7 +39,7 @@ static uintptr_t stack_pointer(const ucontext_t *context) {
 #endif
 }
 
-static void broken_access(int code, siginfo_t *info, void *context) {
+static void broken_access(int code, siginfo_t* info, void* context) {
     uintptr_t top = stack_pointer(context);
     uintptr_t address = (uintptr_t)info->si_addr;
     // A call writes right below the stack pointer, and its values stand above it.
@@ -69,7 +69,7 @@ __attribute__((constructor)) static void watch_program() {
 void hilen_stack_watch() {
     stack_t known = {};
     if (sigaltstack(nullptr, &known) || !(known.ss_flags & SS_DISABLE)) return;
-    void *memory = mmap(nullptr, SPARE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void* memory = mmap(nullptr, SPARE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) return;
     stack_t next = {.ss_sp = memory, .ss_size = SPARE_SIZE};
     if (sigaltstack(&next, nullptr)) {

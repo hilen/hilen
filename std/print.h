@@ -18,7 +18,7 @@ HILEN_CALL hilen_decimal hilen_shortest_float(float value);
 HILEN_CALL void hilen_print_worker_end();
 HILEN_CALL void hilen_print_hold();
 HILEN_CALL void hilen_print_release();
-HILEN_CALL void hilen_print_c(const char *text);
+HILEN_CALL void hilen_print_c(const char* text);
 typedef union HilenPart {
     TextView text;
     int64_t whole;
@@ -29,8 +29,8 @@ typedef union HilenPart {
     int32_t truth;
 } HilenPart;
 
-HILEN_CALL void hilen_print_parts(const char *format, const HilenPart *parts, int64_t count);
-HILEN_CALL Text hilen_format_parts(const char *format, const HilenPart *parts, int64_t count);
+HILEN_CALL void hilen_print_parts(const char* format, const HilenPart* parts, int64_t count);
+HILEN_CALL Text hilen_format_parts(const char* format, const HilenPart* parts, int64_t count);
 HILEN_CALL void hilen_print_text(TextView text);
 HILEN_CALL void hilen_print_text_line(TextView text);
 HILEN_CALL void hilen_print_quoted(TextView text);
@@ -44,8 +44,8 @@ HILEN_CALL void hilen_print_uint64(uint64_t value);
 HILEN_CALL void hilen_print_uint64_line(uint64_t value);
 HILEN_CALL void hilen_print_bool(int32_t value);
 HILEN_CALL void hilen_print_bool_line(int32_t value);
-HILEN_CALL void Option_write(Option option, hilen_on_element write, const hilen_type *inner);
-HILEN_CALL void Result_write(int32_t ok, void *value, hilen_on_element write, const hilen_type *inner);
+HILEN_CALL void Option_write(Option option, hilen_on_element write, const hilen_type* inner);
+HILEN_CALL void Result_write(int32_t ok, void* value, hilen_on_element write, const hilen_type* inner);
 HILEN_CALL void hilen_print_begin();
 HILEN_CALL Text hilen_print_end();
 HILEN_CALL void hilen_print_pause();

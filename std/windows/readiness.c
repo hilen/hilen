@@ -4,7 +4,7 @@
 #include "thread.h"
 #include "time.h"
 
-static int32_t wait_socket(int fd, bool writing, double seconds, HilenSocket *listener) {
+static int32_t wait_socket(int fd, bool writing, double seconds, HilenSocket* listener) {
     double end = hilen_clock() + seconds;
     struct pollfd item = { .fd = fd, .events = writing ? POLLOUT : POLLIN };
     for (;;) {
@@ -23,11 +23,11 @@ HILEN_CALL int32_t hilen_net_wait(int32_t fd, int32_t writing, double seconds) {
     return wait_socket(fd, writing, seconds, NULL);
 }
 
-HILEN_CALL int32_t tcp_wait_accept(HilenSocket *listener, double seconds) {
+HILEN_CALL int32_t tcp_wait_accept(HilenSocket* listener, double seconds) {
     return wait_socket(listener->fd, false, seconds, listener);
 }
 
-HILEN_CALL void tcp_wake_acceptors(HilenSocket *listener) {
+HILEN_CALL void tcp_wake_acceptors(HilenSocket* listener) {
     (void)listener;
     hilen_task_notify();
 }
