@@ -115,3 +115,38 @@ test toml_rejects_bad_dates_strings_and_integers {
         print("done")
     }`, "done\n")
 }
+
+test toml_formats_whole_source {
+    source = #`# keep the first comment
+z= 2     # z comes first
+a . "a.b" = {b=1,a=[1,  2]}
+[ owner . "team" ]
+time = 1979-05-27 07:32:00Z
+text = """hello # there
+  second line"""
+many= [
+   1,  # first
+     2,
+   ]
+`#
+    formatted = format_toml(source)?
+    expect(formatted == #`# keep the first comment
+z = 2 # z comes first
+a."a.b" = { b = 1, a = [1, 2] }
+[owner."team"]
+time = 1979-05-27 07:32:00Z
+text = """hello # there
+  second line"""
+many = [
+  1, # first
+  2,
+]
+`#)
+    expect(format_toml(formatted)? == formatted)
+    crlf = letter(13) + "\n"
+    expect(format_toml("[[ package ]]" + crlf + "name='a'" + crlf, TomlFormatOptions { trailing_newline: false })? == "[[package]]" + crlf + "name = 'a'")
+    format_toml("bad = [") {
+        Ok(_) expect(false)
+        Err(why) expect(why.starts_with("1:"))
+    }
+}

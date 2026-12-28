@@ -145,9 +145,14 @@ child needs three explicit streams without pipes and survives handle release.
 
 Use `std.terminal` for raw input, timed reads and terminal size. Use `std.file`
 for temporary paths, directory trees, glob patterns and file locks.
+On macOS, `watch_folder` watches a directory recursively. `watch_file`
+watches its parent so it can also report atomic saves. Poll `try_next` for
+modifications, structural changes, and requests to rescan after missed
+events. Dropping the last handle stops the watch.
 `std.time` reads timestamps with offsets. `std.net` supports both IP versions
 and datagrams. Use `toml_document` in `std.toml` to edit keys and sections
-while preserving the surrounding source.
+while preserving the surrounding source. Use `format_toml` to format a
+whole document while keeping comments and key order.
 
 ## System scripts
 

@@ -59,6 +59,49 @@ json_array_elements(text: Text) -> Result<[Text]> {
     Ok(elements)
 }
 
+json_object_fields(text: Text) -> Result<[Text: Text]> {
+    reader = JsonReader { text: text.clone() at: 0 }
+    reader.space()
+    if reader.peek != '{' {
+        return Err("expected a JSON object")
+    }
+    reader.at++
+    reader.space()
+    fields: [Text: Text] = [:]
+    if reader.peek != '}' {
+        while true {
+            key = reader.quoted?
+            reader.space()
+            if reader.peek != ':' {
+                return Err("expected a colon after the JSON key")
+            }
+            reader.at++
+            reader.space()
+            start = reader.at
+            reader.skip?
+            if fields.contains(key) {
+                return Err("duplicate JSON key {key}")
+            }
+            fields[key] = text.part(start, reader.at - 1).clone()
+            reader.space()
+            if reader.peek == '}' {
+                break
+            }
+            if reader.peek != ',' {
+                return Err("expected a comma or the end of the JSON object")
+            }
+            reader.at++
+            reader.space()
+        }
+    }
+    reader.at++
+    reader.space()
+    if reader.at != text.size {
+        return Err("expected the end of the JSON text")
+    }
+    Ok(fields)
+}
+
 JsonWriter {
     out: Text
     pretty: Bool

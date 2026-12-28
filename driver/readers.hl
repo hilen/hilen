@@ -109,7 +109,7 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
         if name == "run" or name == "capture" {
             needed.insert("process_defaults");
         }
-        if ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info"].contains(name) or name == "temp_path" or name == "set_permissions" or name == "glob" or name == "walk_folder" or name == "copy_tree" or name == "remove_tree" or name == "open_file" or name == "FileStream" or name == "application_data_folder" {
+        if ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info" "FileWatch" "FileChange" "watch_folder" "watch_file"].contains(name) or name == "temp_path" or name == "set_permissions" or name == "glob" or name == "walk_folder" or name == "copy_tree" or name == "remove_tree" or name == "open_file" or name == "FileStream" or name == "application_data_folder" {
             needed.insert("file");
         }
         if name == "UdpSocket" or name == "udp_open" or name == "resolve_host" or name == "network_interfaces" or name == "TcpStream" or name == "TcpListener" or name == "tcp_connect" or name == "tcp_connect_for" or name == "tcp_connect_async" or name == "tcp_listen" {
@@ -124,14 +124,14 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
         if name == "json" or name == "from_json" or name == "pretty_json" {
             needed.insert("json_serialization");
         }
-        if name == "TomlDocument" or name == "toml_document" or name == "toml" or name == "pretty_toml" or name == "from_toml" {
+        if ["TomlDocument" "toml_document" "toml" "pretty_toml" "from_toml" "format_toml" "TomlFormatOptions"].contains(name) {
             needed.insert(name.clone());
         }
         if name == "TomlReader" or name == "TomlNode" or name == "JsonReader" or name == "toml_bare" or name == "json_plain" or name == "json_blank" {
             needed.insert(name.clone());
         }
-        if name == "json_array_elements" {
-            needed.insert("json_array_elements")
+        if name == "json_array_elements" or name == "json_object_fields" {
+            needed.insert(name.clone())
             needed.insert("JsonReader");
         }
     }
@@ -284,7 +284,7 @@ Project {
         if needed.contains("file") {
             stream = source_unit("std/stream.hl", STREAM_SOURCE)?
             stream.package = "std"
-            stream.exports = ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info" "FileStream" "open_file" "temp_path" "set_permissions" "glob" "walk_folder" "copy_tree" "remove_tree" "application_data_folder"]
+            stream.exports = ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info" "FileStream" "open_file" "temp_path" "set_permissions" "glob" "walk_folder" "copy_tree" "remove_tree" "application_data_folder" "FileWatch" "FileChange" "watch_folder" "watch_file"]
             files.append(stream)
         }
         if needed.contains("EmbeddedFile") {
@@ -341,6 +341,11 @@ Project {
         }
         toml: [Text] = []
         json: [Text] = []
+        if needed.contains("format_toml") or needed.contains("TomlFormatOptions") {
+            toml.append("format_toml")
+            toml.append("TomlFormatOptions")
+            needed.insert("TomlReader");
+        }
         edit = needed.contains("toml_document") or needed.contains("TomlDocument")
         if edit {
             needed.insert("TomlReader");
@@ -370,6 +375,9 @@ Project {
         if needed.contains("json_array_elements") {
             json.append("json_array_elements")
         }
+        if needed.contains("json_object_fields") {
+            json.append("json_object_fields")
+        }
         if needed.contains("TomlNode") {
             toml.append("TomlNode")
         }
@@ -388,7 +396,7 @@ Project {
         }
         if not toml.is_empty {
             methods = ["peek" "problem" "space" "lines" "need" "add" "digit" "radix" "digits" "clock_time"
-                "temporal" "newline" "escape" "string" "key" "table" "header" "pair" "value" "document" "field_name" "null_field" "open_record" "close_record" "open_list" "close_list" "next_item" "write"]
+                "temporal" "newline" "escape" "string" "key" "table" "header" "pair" "value" "read_value" "document" "field_name" "null_field" "open_record" "close_record" "open_list" "close_list" "next_item" "write"]
             if edit {
                 toml.append("TomlDocument")
                 toml.append("toml_document")

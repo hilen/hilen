@@ -203,3 +203,13 @@ bool hl_remove_checked(const char *path, uint64_t device, uint64_t inode, int64_
     problem = NO_FILES;
     return false;
 }
+
+HilenWatch *hl_watch_open(const char *folder, const char *name) {
+    (void)folder;
+    (void)name;
+    return nullptr;
+}
+
+void hl_watch_retain(HilenWatch *watch) { (void)watch; }
+void hl_watch_drop(HilenWatch *watch) { (void)watch; }
+const char *hl_watch_next(HilenWatch *watch) { (void)watch; return ""; }

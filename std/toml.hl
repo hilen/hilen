@@ -82,6 +82,7 @@ toml_value(data: T, pretty: Bool) -> Text = T.type {
 }
 
 TomlNode {
+    value_end: I64 = -1
     key_start: I64 = -1
     key_end: I64 = -1
     first: I64 = -1
@@ -498,6 +499,12 @@ TomlReader {
     }
 
     value -> Result<I64> {
+        index = read_value?
+        nodes[index].value_end = at
+        Ok(index)
+    }
+
+    read_value -> Result<I64> {
         start = at
         if peek == '[' {
             index = add("array", at)
@@ -926,4 +933,108 @@ TomlReader {
         }
         Ok(nodes[index].items.clone())
     }
+}
+
+TomlFormatOptions {
+    indent_string: Text = "  "
+    indent_arrays: Bool = true
+    compact_arrays: Bool = true
+    compact_inline_tables: Bool = false
+    trailing_newline: Bool = true
+}
+
+format_toml(text: Text, options: TomlFormatOptions = TomlFormatOptions {}) -> Result<Text> {
+    for ch in options.indent_string.characters {
+        if ch != " " and ch != "\t" {
+            return Err("TOML indentation must use spaces or tabs")
+        }
+    }
+    reader = TomlReader { text: text.clone() at: 0 nodes: [] }
+    reader.document?
+    scalars: [I64: I64] = [:]
+    for node in reader.nodes {
+        if node.value_end >= 0 and node.kind != "array" and node.kind != "inline" {
+            scalars[node.start] = node.value_end
+        }
+    }
+    reader.at = 0
+    source_newline = if text.contains(letter(13) + "\n") {
+        letter(13) + "\n"
+    } else {
+        "\n"
+    }
+    out = ""
+    brackets: [U8] = []
+    arrays = 0
+    line_start = true
+    previous: U8 = 0
+    breaks = 0
+    while reader.at < text.size {
+        reader.space()
+        if reader.at == text.size {
+            break
+        }
+        token = reader.peek
+        if token == '\n' or token == 13 {
+            reader.newline?
+            line_start = true
+            breaks++
+            continue
+        }
+        if line_start {
+            out += source_newline.repeat(breaks)
+            breaks = 0
+            if options.indent_arrays {
+                depth = if token == ']' and arrays > 0 {
+                    arrays - 1
+                } else {
+                    arrays
+                }
+                out += options.indent_string.repeat(depth)
+            }
+        } else if token == '#' {
+            out += " "
+        } else if token == '=' or previous == '=' or previous == ',' and token != ']' and token != '}' {
+            out += " "
+        } else if previous == '{' and token != '}' and not options.compact_inline_tables or token == '}' and previous != '{' and not options.compact_inline_tables {
+            out += " "
+        } else if previous == '[' and token != ']' and not options.compact_arrays and not brackets.is_empty and brackets[brackets.count - 1] == 'a' or token == ']' and previous != '[' and not options.compact_arrays and not brackets.is_empty and brackets[brackets.count - 1] == 'a' {
+            out += " "
+        }
+        start = reader.at
+        if scalars.contains(start) {
+            reader.at = scalars[start]
+            previous = 'v'
+        } else if token == '"' or token == 39 {
+            reader.string?
+            previous = 'v'
+        } else if token == '#' {
+            while reader.at < text.size and reader.peek != '\n' and reader.peek != 13 {
+                reader.at++
+            }
+            previous = '#'
+        } else {
+            reader.at++
+            if token == '[' {
+                if line_start and brackets.is_empty or not brackets.is_empty and brackets[brackets.count - 1] == 'h' {
+                    brackets.append('h')
+                } else {
+                    brackets.append('a')
+                    arrays++
+                }
+            } else if token == ']' {
+                if brackets[brackets.count - 1] == 'a' {
+                    arrays = arrays - 1
+                }
+                brackets.remove(brackets.count - 1)
+            }
+            previous = token
+        }
+        out += text.part(start, reader.at - 1)
+        line_start = false
+    }
+    if options.trailing_newline and not out.is_empty {
+        out += source_newline
+    }
+    Ok(out)
 }

@@ -4,6 +4,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -23,6 +24,18 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#define FileInfo AppleFinderFileInfo
+#include <CoreServices/CoreServices.h>
+#undef FileInfo
+#include <dispatch/dispatch.h>
+__asm__(".linker_option \"-framework\", \"CoreServices\"");
+__asm__(".linker_option \"-framework\", \"CoreFoundation\"");
+#endif
+#endif
 
 #include "file.h"
 #include "memory.h"
@@ -1034,3 +1047,179 @@ HILEN_CALL bool hl_remove_checked(const char *path, uint64_t device, uint64_t in
     return !error;
 #endif
 }
+
+#if defined(__APPLE__) && TARGET_OS_OSX
+
+enum { WATCH_CAPACITY = 4096 };
+
+typedef struct HilenWatch {
+    _Atomic int refs;
+    pthread_mutex_t lock;
+    FSEventStreamRef stream;
+    dispatch_queue_t queue;
+    char *folder;
+    char *name;
+    char *events[WATCH_CAPACITY];
+    size_t first, count;
+    bool rescan;
+} HilenWatch;
+
+static void clear_watch(HilenWatch *watch) {
+    for (size_t i = 0; i < watch->count; i++)
+        free(watch->events[(watch->first + i) % WATCH_CAPACITY]);
+    watch->first = 0;
+    watch->count = 0;
+}
+
+static void watch_events(ConstFSEventStreamRef stream, void *context, size_t count,
+                         void *paths, const FSEventStreamEventFlags *flags,
+                         const FSEventStreamEventId *ids) {
+    (void)stream;
+    (void)ids;
+    HilenWatch *watch = context;
+    char **names = paths;
+    size_t root_length = strlen(watch->folder);
+    uint32_t structural = kFSEventStreamEventFlagItemCreated |
+        kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed |
+        kFSEventStreamEventFlagRootChanged;
+    uint32_t content = kFSEventStreamEventFlagItemModified |
+        kFSEventStreamEventFlagItemInodeMetaMod | kFSEventStreamEventFlagItemCloned;
+    pthread_mutex_lock(&watch->lock);
+    for (size_t i = 0; i < count; i++) {
+        const char *path = names[i];
+        if (flags[i] & kFSEventStreamEventFlagMustScanSubDirs) {
+            clear_watch(watch);
+            watch->rescan = true;
+            break;
+        }
+        if (!(flags[i] & (structural | content))) continue;
+        if (flags[i] & kFSEventStreamEventFlagRootChanged) {
+            clear_watch(watch);
+            watch->rescan = true;
+            break;
+        }
+        if (strncmp(path, watch->folder, root_length)) continue;
+        const char *relative = path + root_length;
+        if (root_length > 1) {
+            if (*relative && *relative != '/') continue;
+            if (*relative == '/') relative++;
+        }
+        if (*watch->name && strcmp(relative, watch->name)) continue;
+        size_t length = strlen(path);
+        char *event = watch->count == WATCH_CAPACITY ? nullptr : malloc(length + 2);
+        if (!event) {
+            clear_watch(watch);
+            watch->rescan = true;
+            break;
+        }
+        event[0] = flags[i] & structural ? 's' : 'm';
+        memcpy(event + 1, path, length + 1);
+        watch->events[(watch->first + watch->count++) % WATCH_CAPACITY] = event;
+    }
+    pthread_mutex_unlock(&watch->lock);
+}
+
+static void watch_drained(void *context) { (void)context; }
+
+HILEN_CALL void hl_watch_drop(HilenWatch *watch) {
+    if (atomic_fetch_sub(&watch->refs, 1) != 1) return;
+    if (watch->stream) {
+        FSEventStreamStop(watch->stream);
+        FSEventStreamInvalidate(watch->stream);
+        dispatch_sync_f(watch->queue, nullptr, watch_drained);
+        FSEventStreamRelease(watch->stream);
+    }
+    if (watch->queue) dispatch_release(watch->queue);
+    clear_watch(watch);
+    pthread_mutex_destroy(&watch->lock);
+    free(watch->folder);
+    free(watch->name);
+    free(watch);
+}
+
+HILEN_CALL HilenWatch *hl_watch_open(const char *folder, const char *name) {
+    HilenWatch *watch = calloc(1, sizeof *watch);
+    file_error = watch ? pthread_mutex_init(&watch->lock, nullptr) : ENOMEM;
+    if (file_error) {
+        free(watch);
+        return nullptr;
+    }
+    watch->refs = 1;
+    watch->folder = strdup(folder);
+    watch->name = strdup(name);
+    watch->queue = dispatch_queue_create("dev.hilen.file-watch", DISPATCH_QUEUE_SERIAL);
+    if (!watch->folder || !watch->name || !watch->queue) {
+        file_error = ENOMEM;
+        hl_watch_drop(watch);
+        return nullptr;
+    }
+    CFStringRef root = CFStringCreateWithFileSystemRepresentation(nullptr, folder);
+    if (root) {
+        CFArrayRef roots = CFArrayCreate(nullptr, (const void **)&root, 1, &kCFTypeArrayCallBacks);
+        if (roots) {
+            FSEventStreamContext context = {.info = watch};
+            watch->stream = FSEventStreamCreate(nullptr, watch_events, &context, roots,
+                kFSEventStreamEventIdSinceNow, 0.05, kFSEventStreamCreateFlagFileEvents |
+                kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagNoDefer);
+            CFRelease(roots);
+        }
+        CFRelease(root);
+    }
+    if (watch->stream) {
+        FSEventStreamSetDispatchQueue(watch->stream, watch->queue);
+        if (FSEventStreamStart(watch->stream)) {
+            FSEventStreamFlushSync(watch->stream);
+            pthread_mutex_lock(&watch->lock);
+            clear_watch(watch);
+            watch->rescan = false;
+            pthread_mutex_unlock(&watch->lock);
+            return watch;
+        }
+    }
+    file_error = EIO;
+    hl_watch_drop(watch);
+    return nullptr;
+}
+
+HILEN_CALL void hl_watch_retain(HilenWatch *watch) { atomic_fetch_add(&watch->refs, 1); }
+
+HILEN_CALL const char *hl_watch_next(HilenWatch *watch) {
+    static thread_local char value[PATH_MAX + 2];
+    pthread_mutex_lock(&watch->lock);
+    if (watch->rescan) {
+        watch->rescan = false;
+        pthread_mutex_unlock(&watch->lock);
+        return "r";
+    }
+    char *event = nullptr;
+    if (watch->count) {
+        event = watch->events[watch->first];
+        watch->first = (watch->first + 1) % WATCH_CAPACITY;
+        watch->count--;
+    }
+    pthread_mutex_unlock(&watch->lock);
+    if (!event) return "";
+    size_t length = strlen(event);
+    if (length >= sizeof value) {
+        free(event);
+        return "r";
+    }
+    memcpy(value, event, length + 1);
+    free(event);
+    return value;
+}
+
+#else
+
+HILEN_CALL HilenWatch *hl_watch_open(const char *folder, const char *name) {
+    (void)folder;
+    (void)name;
+    file_error = ENOTSUP;
+    return nullptr;
+}
+
+HILEN_CALL void hl_watch_retain(HilenWatch *watch) { (void)watch; }
+HILEN_CALL void hl_watch_drop(HilenWatch *watch) { (void)watch; }
+HILEN_CALL const char *hl_watch_next(HilenWatch *watch) { (void)watch; return ""; }
+
+#endif

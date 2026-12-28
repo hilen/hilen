@@ -92,4 +92,10 @@ HILEN_CALL int32_t hl_file_lock(HilenFile *file, int32_t release, int32_t wait);
 HILEN_CALL bool hl_file_matches(const char *pattern, const char *path);
 HILEN_CALL int32_t hl_file_permissions(const char *path, int64_t mode);
 HILEN_CALL const char *hl_temp_path(int32_t folder);
+
+typedef struct HilenWatch HilenWatch;
+HILEN_CALL HilenWatch *hl_watch_open(const char *folder, const char *name);
+HILEN_CALL void hl_watch_retain(HilenWatch *watch);
+HILEN_CALL void hl_watch_drop(HilenWatch *watch);
+HILEN_CALL const char *hl_watch_next(HilenWatch *watch);
 #endif

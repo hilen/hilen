@@ -1,0 +1,47 @@
+import std { file text thread time }
+
+find_change(watch: FileWatch, path: Text, structure: Bool, seconds: F64) {
+    deadline = clock + seconds
+    while clock < deadline {
+        watch.try_next {
+            Some(change) change {
+                Structure(name) {
+                    if name == path {
+                        return true
+                    }
+                }
+                Modified(name) {
+                    if not structure and name == path {
+                        return true
+                    }
+                }
+                Rescan {}
+            }
+            None sleep(0.01).join
+        }
+    }
+    false
+}
+
+test filesystem_watch_reports_recursive_changes_and_atomic_saves {
+    root = resolve_path(temp_path(true)?)?
+    nested = join_path(root, "nested")
+    make_folder(nested)?
+    path = join_path(nested, "notes.txt")
+    write_file(path, "old")?
+    recursive = watch_folder(root)?
+    file = watch_file(path)?
+    _ = find_change(file, "", false, 0.4)
+    _ = find_change(recursive, "", false, 0.4)
+    write_file(join_path(nested, "unrelated.txt"), "")?
+    expect(not find_change(file, path, false, 0.3))
+    expect(read_file(path)? == "old")
+    expect(not find_change(file, path, false, 0.3))
+    replace_file(path, "saved".bytes)?
+    expect(find_change(file, path, false, 3))
+    expect(find_change(recursive, path, false, 3))
+    created = join_path(nested, "created.txt")
+    write_file(created, "new")?
+    expect(find_change(recursive, created, true, 3))
+    remove_tree(root)?
+}

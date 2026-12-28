@@ -339,3 +339,67 @@ remove_checked(path: Text, expected: EntryInfo) -> Result {
     }
     Ok
 }
+
+import C <hilen_file.h> {
+    WatchHandle = HilenWatch *
+        hl_watch_open(folder: Text, name: Text) -> WatchHandle?
+    hl_watch_retain WatchHandle
+    hl_watch_drop WatchHandle
+    hl_watch_next WatchHandle -> CText
+}
+
+FileChange {
+    Modified(Text)
+    Structure(Text)
+    Rescan
+}
+
+FileWatch {
+    handle: WatchHandle
+}
+
+FileWatch {
+    clone { hl_watch_retain(handle) }
+
+    drop { hl_watch_drop(handle) }
+
+    try_next -> FileChange? {
+        event = hl_watch_next(handle)
+        if event.is_empty {
+            return None
+        }
+        if event.byte(0) == 'r' {
+            return Some(FileChange.Rescan)
+        }
+        path = event.part(1, event.size - 1).clone()
+        if event.byte(0) == 's' {
+            return Some(FileChange.Structure(path))
+        }
+        Some(FileChange.Modified(path))
+    }
+}
+
+open_watch(folder: Text, name: Text) -> Result<FileWatch> {
+    root = resolve_path(folder)?
+    if not folder_exists(root) {
+        return Err("not a folder: {folder}")
+    }
+    hl_watch_open(root, name) {
+        Some(handle) Ok(FileWatch { handle: handle })
+        None Err("cannot watch {folder}: {hl_file_problem}")
+    }
+}
+
+watch_folder(path: Text) -> Result<FileWatch> = open_watch(path, "")
+
+watch_file(path: Text) -> Result<FileWatch> {
+    name = file_name(path)
+    if name.is_empty or name == "." or name == ".." or name.contains(letter(0)) {
+        return Err("invalid watched file name")
+    }
+    parent = parent_folder(path)
+    if parent.is_empty {
+        parent = "."
+    }
+    open_watch(parent, name)
+}
