@@ -10,6 +10,13 @@ Resolver {
         node = node_at(index)
         site = site_at(index)
         name = name_at(index)
+        if name == "default" and node.parts[0] >= 0 {
+            if node.parts[1] >= 0 and not node_at(node.parts[1]).parts.is_empty {
+                return Err(error_at(index, "`default` takes no arguments"))
+            }
+            ty = type_at_node(node.parts[0])?
+            return explicit_type_default(index, ty)
+        }
         if node.parts[0] < 0 and node.parts[1] >= 0 {
             symbol = imported(index, 2, NO_INDEX)?
             if symbol >= 0 and constant_functions.contains(symbol) {

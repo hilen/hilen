@@ -20,10 +20,24 @@ Resolver {
         implicit_default(slot.site, slot.ty, chain)
     }
 
-    implicit_default(site: SourceSite, ty: I64, chain: [I64]) -> Result<I64> {
+    implicit_default(site: SourceSite, ty: I64, chain: [I64], explicit: Bool = false) -> Result<I64> {
         item = program.types[ty].clone()
-        if item.fixed > 0 or property(Known { shape: "Type" owner: ty }, "no_default").number != 0 {
+        excluded = item.fixed > 0 or property(Known { shape: "Type" owner: ty }, "no_default").number != 0
+        if excluded and not explicit {
             return Ok(NO_INDEX)
+        }
+        owner = storage_record(ty)
+        if type_sites.contains(owner) or program.types[owner].record >= 0 {
+            target = method_id(site.node, owner, "default", true)?
+            if target >= 0 {
+                return call_type_default(site, ty, target)
+            }
+        }
+        if excluded {
+            return Ok(NO_INDEX)
+        }
+        if item.family == "Weak" {
+            return Ok(heap_node(site, WEAK_EMPTY, ty, NO_INDEX))
         }
         expr = ProgramExpr { kind: Fresh site: site ty: ty target: NO_INDEX args: [] fields: [] }
         if ty == TEXT_TYPE {
@@ -49,7 +63,7 @@ Resolver {
             if expr.target < 0 {
                 return Ok(NO_INDEX)
             }
-        } else if not (ty == BOOL_TYPE or integer_type(ty) or real_type(ty)) {
+        } else if not (ty == BOOL_TYPE or integer_type(ty) or real_type(ty) or item.family == "Channel") {
             if item.record < 0 and not type_sites.contains(ty) or not item.family.is_empty or item.heap >= 0 or item.container >= 0 or chain.contains(ty) {
                 return Ok(NO_INDEX)
             }
@@ -67,5 +81,21 @@ Resolver {
         id = program.expressions.count
         program.expressions.append(expr)
         Ok(id)
+    }
+
+    explicit_type_default(index: I64, ty: I64) -> Result<I64> {
+        value = implicit_default(site_at(index), ty, [], true)?
+        if value < 0 {
+            return Err(error_at(index, "`{program.types[ty].name}` has no default"))
+        }
+        Ok(value)
+    }
+
+    call_type_default(site: SourceSite, ty: I64, target: I64) -> Result<I64> {
+        if function_stack.contains(target) {
+            return Err(program.problem(site, "recursive type default"))
+        }
+        require_function(target)?
+        finish_value(Call, site, ty, target, [], [], [], [], [])
     }
 }

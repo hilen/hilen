@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -208,20 +209,19 @@ static int hilen_digits(const char **at) {
     return *at > start;
 }
 
-static Option_F64 hilen_parse_number(const char *start) {
-    Option_F64 none = {.tag = OPTION_NONE};
+static bool hilen_number_syntax(const char *start) {
     const char *at = start;
     if (*at == '+' || *at == '-') {
         at++;
     }
     if (strcmp(at, "inf") != 0 && strcmp(at, "nan") != 0) {
         if (!hilen_digits(&at)) {
-            return none;
+            return false;
         }
         if (*at == '.') {
             at++;
             if (!hilen_digits(&at)) {
-                return none;
+                return false;
             }
         }
         if (*at == 'e' || *at == 'E') {
@@ -230,14 +230,14 @@ static Option_F64 hilen_parse_number(const char *start) {
                 at++;
             }
             if (!hilen_digits(&at)) {
-                return none;
+                return false;
             }
         }
         if (*at != 0) {
-            return none;
+            return false;
         }
     }
-    return (Option_F64){.tag = OPTION_SOME, .as.Some.value_0 = strtod(start, nullptr)};
+    return true;
 }
 
 HILEN_CALL Option_F64 Text_number(TextView text) {
@@ -245,9 +245,56 @@ HILEN_CALL Option_F64 Text_number(TextView text) {
         return (Option_F64){.tag = OPTION_NONE};
     }
     Text held = {};
-    Option_F64 number = hilen_parse_number(hilen_terminated(text, &held));
+    const char *start = hilen_terminated(text, &held);
+    Option_F64 number = {.tag = OPTION_NONE};
+    if (hilen_number_syntax(start)) {
+        number = (Option_F64){.tag = OPTION_SOME, .as.Some.value_0 = strtod(start, nullptr)};
+    }
     Text_drop(held);
     return number;
+}
+
+HILEN_CALL bool Text_number_f32(TextView text, float *out) {
+    if (memchr(text.bytes, 0, (size_t)text.length) != nullptr) {
+        return false;
+    }
+    Text held = {};
+    const char *start = hilen_terminated(text, &held);
+    bool valid = hilen_number_syntax(start);
+    if (valid) {
+        *out = strtof(start, nullptr);
+        const char *digits = start + (*start == '+' || *start == '-');
+        valid = !isinf(*out) || strcmp(digits, "inf") == 0;
+    }
+    Text_drop(held);
+    return valid;
+}
+
+HILEN_CALL bool Text_number_integer(TextView text, int bits, bool signed_type, unsigned __int128 *out) {
+    if (!text.length) {
+        return false;
+    }
+    bool negative = text.bytes[0] == '-';
+    int64_t first = negative || text.bytes[0] == '+';
+    if (first == text.length || (negative && !signed_type)) {
+        return false;
+    }
+    unsigned __int128 limit = ~(unsigned __int128)0;
+    if (signed_type) {
+        limit = ((unsigned __int128)1 << (bits - 1)) - !negative;
+    } else if (bits < 128) {
+        limit = ((unsigned __int128)1 << bits) - 1;
+    }
+    unsigned __int128 value = 0;
+    for (int64_t at = first; at < text.length; ++at) {
+        unsigned digit = (unsigned char)text.bytes[at] - '0';
+        if (digit > 9 || value > (limit - digit) / 10) {
+            return false;
+        }
+        value = value * 10 + digit;
+    }
+    *out = negative ? -value : value;
+    return true;
 }
 
 static const hilen_type hilen_texts_type = {

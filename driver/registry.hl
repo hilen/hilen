@@ -653,7 +653,7 @@ edit_dependency(words: [Text]) -> Result<U8> {
         return Err("unknown dependency {name}")
     }
     reader = TomlReader { text: manifest.source.clone() at: 0 nodes: [] }
-    reader.document?
+    reader.manifest_document?
     lines = manifest.source.lines.clone()
     version = if action == "remove" {
         ""

@@ -247,8 +247,8 @@ HILEN_CALL bool hl_net_verify_server(const char *host, void *chain, HilenCertifi
     SecTrustRef trust = NULL;
     bool valid = false;
     if (!certificates) goto done;
-    const uint8_t *bytes;
-    size_t length;
+    const uint8_t *bytes = NULL;
+    size_t length = 0;
     while (next(&chain, &bytes, &length)) {
         if (!bytes || !length || length > LONG_MAX) goto done;
         CFDataRef der = CFDataCreate(NULL, bytes, (CFIndex)length);

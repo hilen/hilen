@@ -42,7 +42,7 @@ workspace_at(folder: Text, errors: [compiler.BuildError]) -> Result<Manifest?> {
     }
     text = read_file(path)?
     reader = TomlReader { text: text at: 0 nodes: [] }
-    reader.document {
+    reader.manifest_document {
         Err(_) {
             return Ok(None)
         }

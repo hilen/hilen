@@ -718,7 +718,12 @@ LifetimeCheck {
         Ok
     }
 
-    access(p: TypedProgram, id: I64, mode: AccessMode, binding: Bool) -> Result {
+    access(p: TypedProgram, id: I64, requested: AccessMode, binding: Bool) -> Result {
+        mode: AccessMode = if requested == AccessMode.Take and not binding and not plan.dropped.contains(id) and p.types[p.expressions[id].ty].family == "Weak" {
+            Read
+        } else {
+            requested
+        }
         place = plan.places[id]
         site = p.expressions[id].site
         local = place.local

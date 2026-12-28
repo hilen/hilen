@@ -1,0 +1,58 @@
+TomlReader {
+    manifest_document -> Result {
+        current = add("table", 0)
+        lines()
+        while at < text.size {
+            first = at
+            entry = current
+            if peek == '[' {
+                current = header?
+                entry = current
+                nodes[entry].key_start = first
+                nodes[entry].key_end = at
+                nodes[entry].end = at
+            } else if nodes[0].children.get("dependencies").value_or(-1) == current {
+                entry = manifest_dependency(current)?
+            } else {
+                entry = pair(current)?
+            }
+            while first > 0 and text.byte(first - 1) != 10 { first-- }
+            nodes[entry].first = first
+            after = at
+            while after < text.size and text.byte(after) != 10 { after++ }
+            if after < text.size {
+                after++
+            }
+            nodes[entry].after = after
+            space()
+            if at < text.size and peek != '#' and peek != '\n' and peek != 13 {
+                return Err(problem(at, "expected the end of the line"))
+            }
+            lines()
+        }
+        Ok
+    }
+
+    manifest_dependency(parent: I64) -> Result<I64> {
+        if not toml_bare(peek) {
+            return pair(parent)
+        }
+        start = at
+        name = key?
+        end = at
+        space()
+        if at < text.size and peek != '#' and peek != '\n' and peek != 13 {
+            at = start
+            return pair(parent)
+        }
+        if nodes[parent].children.contains(name) {
+            return Err(problem(start, "duplicate key {name}"))
+        }
+        index = add("workspace_dependency", start)
+        nodes[index].key_start = start
+        nodes[index].key_end = end
+        nodes[index].end = at
+        nodes[parent].children[name] = index
+        Ok(index)
+    }
+}

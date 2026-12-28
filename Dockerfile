@@ -8,7 +8,7 @@ COPY bootstrap/graphics.mk bootstrap/graphics.mk
 COPY compiler/ compiler/
 COPY driver/ driver/
 COPY std/ std/
-RUN seed/hl driver /out
+RUN seed/hl build driver /out
 
 FROM gcc:15.3.0
 RUN apt-get update && apt-get install -y --no-install-recommends clang && rm -rf /var/lib/apt/lists/*

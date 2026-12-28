@@ -64,6 +64,8 @@ HILEN_CALL Text Text_add(TextView first, TextView second);
 HILEN_CALL void Text_add_assign(Text *text, TextView piece);
 HILEN_CALL void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added);
 HILEN_CALL Option_F64 Text_number(TextView text);
+HILEN_CALL bool Text_number_f32(TextView text, float *out);
+HILEN_CALL bool Text_number_integer(TextView text, int bits, bool signed_type, unsigned __int128 *out);
 HILEN_CALL bool Text_next_line(TextView text, int64_t *at, TextView *piece);
 HILEN_CALL bool Text_next_word(TextView text, int64_t *at, TextView *piece);
 HILEN_CALL bool Text_next_part(TextView text, TextView separator, int64_t *at, TextView *piece);

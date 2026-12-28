@@ -15,7 +15,5 @@ CURRENT = Endpoint<Empty, Answer> { method: Method.Get path: "/current" }
 SAVE_RECORD = Endpoint<Ask, Empty, RecordPath> {
     method: Method.Put
     path: "/records/:id"
-    invalid_body: "invalid record"
-    empty_status: 200
     invalid_path: Failure.Public(400 "invalid record id")
 }

@@ -195,6 +195,9 @@ Resolver {
         if family == "Thread" and name_at(index) == "spawn" {
             return thread_spawn(index, inputs)
         }
+        if family == "Channel" and name_at(index) == "default" and inputs.is_empty and expected >= 0 and program.types[expected].family == "Channel" {
+            return implicit_default(site_at(index), expected, [])
+        }
         if name_at(index) != "new" {
             return Err(error_at(index, "expected {family}.new"))
         }

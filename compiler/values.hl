@@ -281,6 +281,17 @@ Resolver {
     }
 
     prepare_static_member(index: I64, node: SyntaxNode, name: Text, owner: I64, qualifier: I64, target: I64) -> Result<I64> {
+        if name == "default" {
+            if node.kind == SyntaxKind.MethodCall and (not node_at(node.parts[1]).parts.is_empty or not node_at(node.parts[2]).parts.is_empty) {
+                return Err(error_at(index, "`default` takes no arguments"))
+            }
+            ty = if program.types[owner].container >= 0 {
+                program.types[owner].container
+            } else {
+                owner
+            }
+            return explicit_type_default(index, ty)
+        }
         if integer_type(owner) and (name == "from_be_bytes" or name == "from_le_bytes") {
             return integer_bytes(index, owner)
         }

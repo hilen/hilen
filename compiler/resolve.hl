@@ -446,6 +446,10 @@ Resolver {
             }
             symbol = name.clone()
         }
+        type_default = node.kind == SyntaxKind.StaticMethod and name == "default"
+        if type_default and (node.parts[0] >= 0 or not node_at(node.parts[1]).parts.is_empty or not node_at(node.parts[2]).parts.is_empty) {
+            return Err(error_at(index, "`static default` must be synchronous and take no arguments"))
+        }
         if owner < 0 and specializing < 0 and register_known(index, symbol.clone()) {
             return Ok
         }
@@ -489,7 +493,21 @@ Resolver {
         if borrow_result and (node.parts[0] >= 0 or params.is_empty) {
             return Err(error_at(result_node, "a borrowed result needs a synchronous function with a parameter"))
         }
-        output = if borrow_result {
+        output = if type_default {
+            expected = if program.types[owner].container >= 0 {
+                program.types[owner].container
+            } else {
+                owner
+            }
+            if result_node >= 0 {
+                written = node_at(result_node)
+                self_type = written.kind == SyntaxKind.TypeName and name_at(result_node) == "Self" and written.parts[0] < 0 and written.parts[1] < 0 and node_at(written.parts[2]).parts.is_empty
+                if not self_type and annotation(result_node)? != expected {
+                    return Err(error_at(result_node, "`static default` must give `{program.types[expected].name}`"))
+                }
+            }
+            expected
+        } else if borrow_result {
             storage_type(result_node)?
         } else {
             annotation(result_node)?
@@ -547,7 +565,7 @@ Resolver {
             if node.parts[3] < 0 {
                 output = NO_INDEX
             }
-        } else if node.parts[3] < 0 and not parent_declaration {
+        } else if node.parts[3] < 0 and not parent_declaration and not type_default {
             output = NO_INDEX
         }
         if multiple {

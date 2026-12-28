@@ -1,3 +1,5 @@
+import std { file system toml }
+
 test workspace_builds_members_and_shares_a_lock {
     driver_case([
             "work/hilen.toml": embed_text("../sources/workspace/hilen.toml")
@@ -71,9 +73,31 @@ workspace_case(driver: Driver) -> Result {
 test workspace_refuses_a_dependency_without_a_root_source {
     driver_case([
             "hilen.toml": "[workspace]\nmembers = ['app']\n"
-            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nmissing = \{ workspace = true }\n"
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nmissing\n"
             "app/main.hl": "main \{}\n"
         ], workspace_missing_dependency)!
+}
+
+test bare_workspace_dependencies_are_limited_to_member_manifests {
+    expect(from_toml<[Text: [Text: Text]]>("[dependencies]\ndb\n") == Err("2:3: expected ="))
+    driver_case([
+            "standalone/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb\n"
+            "standalone/main.hl": "main \{}\n"
+            "duplicate/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb\ndb = '1.0.0'\n"
+            "duplicate/main.hl": "main \{}\n"
+            "nested/hilen.toml": "[package]\nname = 'app'\n[dependencies.db]\npath\n"
+            "nested/main.hl": "main \{}\n"
+        ], bare_workspace_dependency_errors)!
+}
+
+bare_workspace_dependency_errors(driver: Driver) -> Result {
+    standalone = package_run(driver, ["build" "standalone"])?
+    expect(standalone.code != 0 and standalone.errors.contains("workspace dependency outside a workspace member"))
+    duplicate = package_run(driver, ["build" "duplicate"])?
+    expect(duplicate.code != 0 and duplicate.errors.contains("duplicate key db"))
+    nested = package_run(driver, ["build" "nested"])?
+    expect(nested.code != 0 and nested.errors.contains("expected ="))
+    Ok
 }
 
 workspace_missing_dependency(driver: Driver) -> Result {

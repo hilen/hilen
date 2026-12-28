@@ -47,7 +47,7 @@ build = "1"
   message.
 
 Each member has its own `hilen.toml`. For example, `api/hilen.toml`
-uses `workspace = true` to take the `web` version from the root
+lists `web` by name to take its version from the root
 manifest.
 
 ```toml
@@ -55,8 +55,13 @@ manifest.
 name = "api"
 
 [dependencies]
-web = { workspace = true }
+web
 ```
+
+A type can define `static default -> Self`. An omitted struct field calls
+its type's default unless the field has its own initializer. Use
+`Type.default` to call it directly. `Weak<T>` defaults to an empty reference.
+Each defaulted `Channel<T>` field gets a fresh channel.
 
 Run the server from the workspace root.
 

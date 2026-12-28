@@ -24,7 +24,7 @@ FlyApp {
 fly_app(folder: Text) -> Result<FlyApp> {
     path = join_path(folder, "hilen.toml")
     reader = TomlReader { text: read_file(path)? at: 0 nodes: [] }
-    reader.document?
+    reader.manifest_document?
     root = reader.nodes[0].children
     if not root.contains("app-store") {
         return Err("{path}: add an [app-store] table")

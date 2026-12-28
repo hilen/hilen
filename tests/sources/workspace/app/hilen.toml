@@ -3,6 +3,6 @@ name = "app"
 display-name = "Workspace Example"
 
 [dependencies]
-base = { workspace = true }
-local = { workspace = true }
+base
+local
 utility = { path = "../utility" }

@@ -141,7 +141,9 @@ ui = { path = "../ui" }
 ```
 
 Declare each library source in the root. Paths in the root dependency
-table are relative to the root. Each member lists the libraries it uses.
+table are relative to the root. Each member lists the libraries it uses
+by name under `[dependencies]`. Use `{ workspace = true }` to add conditions
+to an inherited dependency.
 A member can point directly at another listed member with `path` and can
 put dependency conditions such as `test` or `os` on its own entries.
 
@@ -151,8 +153,8 @@ name = "app"
 display-name = "Example"
 
 [dependencies]
-geo = { workspace = true }
-ui = { workspace = true }
+geo
+ui
 api = { path = "../api" }
 ```
 
@@ -363,8 +365,7 @@ handler for unsuccessful HTTP responses. Use `web.Empty` as either type
 argument when there is no body. For an endpoint with no input, use
 `client.call(ENDPOINT).await?` or pass the typed path as the second argument.
 Calls with an explicit `web.Empty {}` also work. A successful endpoint with
-no output answers with an empty 204 response. Set `empty_status: 200` on
-the endpoint to send an empty 200 response. A successful endpoint with
+no output answers with an empty 204 response. A successful endpoint with
 output answers with JSON and status 200.
 
 Use `web.PublicRouter {}` for a service without caller lookup.
@@ -436,9 +437,8 @@ An unknown path gives 404. A matching path with no matching method gives
 
 An endpoint with a JSON input gives 415 when the content type differs
 from `application/json` and 422 when the body cannot decode to its
-input type. The default 422 message is `invalid JSON body`. Set
-`invalid_body: "invalid operations"` on the endpoint to send that text
-as the `error` field of the 422 response.
+input type. The 422 response includes the request method, path, and JSON
+decoder error in its `error` field.
 
 Use `web.serve_router(listener, router).await?` to serve either router over
 plain HTTP with one worker. Pass `web.ServeOptions { workers: 4 }` as the

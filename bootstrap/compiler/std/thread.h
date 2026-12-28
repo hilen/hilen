@@ -25,6 +25,10 @@ HILEN_CALL void hilen_guard_load(int64_t id, void *result);
 HILEN_CALL void hilen_guard_store(int64_t id, const void *value);
 HILEN_CALL int64_t hilen_channel(const hilen_type *type);
 HILEN_CALL bool hilen_send(int64_t id, const void *value);
+HILEN_CALL int64_t hilen_broadcast(const hilen_type *type);
+HILEN_CALL int64_t hilen_subscribe(int64_t id);
+HILEN_CALL bool hilen_broadcast_send(int64_t id, const void *value);
+HILEN_CALL void hilen_broadcast_close(int64_t id);
 typedef enum HChoiceKind : uint8_t {
     H_RECEIVE,
     H_SEND,

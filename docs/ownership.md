@@ -117,6 +117,8 @@ A declaration such as `View in Heap` puts every instance on the heap.
 Descendants such as `Button: View` inherit the storage rule. Each child
 field owns its own allocation. Moving an owner preserves weak references.
 Use `self.weak` inside a method to refer to the current instance.
+Assigning, passing, or capturing a `Weak<T>` copies the weak reference.
+The copies all expire with the owner. An omitted `Weak<T>` field is empty.
 
 A closure inside a heap method can read and change the fields of `self`
 and call its methods. The closure captures `self` weakly, even with an explicit

@@ -480,6 +480,11 @@ CEmitter {
         expr.kind {
             Atom { text = atom(token) }
             Fresh {
+                if program.types[expr.ty].family == "Channel" {
+                    source += line
+                    new_shared(id, expr)
+                    return Ok
+                }
                 text = "({ty})\{0}"
                 if program.types[expr.ty].family == "Option" {
                     text = "({ty})\{{empty_option(expr.ty)}}"

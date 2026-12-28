@@ -13,7 +13,7 @@ stdenv.mkDerivation {
     $CC -O0 -std=c23 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections \
       bootstrap/compiler/program.c bootstrap/compiler/std/*.c -lm -latomic -o seed-hl
     export NIX_CFLAGS_COMPILE="$NIX_CFLAGS_COMPILE -O0"
-    ./seed-hl driver target
+    ./seed-hl build driver target
   '';
   installPhase = ''
     install -Dm755 target/program "$out/bin/hl"

@@ -1,3 +1,38 @@
+test weak_references_copy_and_keep_the_same_expiry {
+    freed(`Counter in Heap { count: I64 = 0 }
+    Slot { counter: Weak<Counter> }
+
+    Counter {
+        bump { count++ }
+    }
+
+    keep(counter: Weak<Counter>) -> Weak<Counter> = counter
+
+    main {
+        owner = Counter {}
+        original = owner.weak
+        first = original
+        slot = Slot { counter: original }
+        second = keep(slot.counter)
+        links = [original original]
+        indexed = links[0]
+        capture: () -> Weak<Counter> = fn() -> Weak<Counter> {
+            copied = original
+            copied.bump()
+            copied
+        }
+        alive: () -> Bool = fn() -> Bool { original.alive }
+        third = capture()
+        fourth = capture()
+        first.drop()
+        print(second.count)
+        print(third.alive and fourth.alive and alive() and slot.counter.alive and links[0].alive)
+        owner.drop()
+        print(second.alive or third.alive or fourth.alive or alive() or slot.counter.alive or indexed.alive)
+    }
+    `, "2\ntrue\nfalse\n")
+}
+
 test heap_structs_inherit_storage {
     freed(`Label: View { title: Text }
     View in Heap { visible: Bool = true }

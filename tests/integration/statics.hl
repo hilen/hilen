@@ -1,3 +1,84 @@
+test a_type_default_initializes_omitted_fields {
+    prints(`Policy { attempts: I64 }
+    Policy {
+        static default -> Self = Policy { attempts: 3 }
+    }
+
+    Box { value: T }
+    Box {
+        static default -> Self = Box { value: T.default }
+    }
+
+    Counter in Heap { value: I64 }
+    Counter {
+        static default = Counter { value: 5 }
+    }
+
+    Settings {
+        policy: Policy
+        override: Policy = Policy { attempts: 7 }
+        generic: Box<Policy>
+        counter: Counter
+    }
+
+    main {
+        settings = Settings {}
+        print(settings.policy.attempts)
+        print(settings.override.attempts)
+        print(settings.generic.value.attempts)
+        print(settings.counter.value)
+        print(Policy.default.attempts)
+        print(I64.default)
+        print(Settings { policy: Policy { attempts: 9 } }.policy.attempts)
+        print(Box<Policy>.default.value.attempts)
+        print(Option<I64>.default == None and Array<I64>.default.is_empty)
+    }
+    `, "3\n7\n3\n5\n3\n0\n9\n3\ntrue\n")
+}
+
+test weak_and_channel_defaults_are_usable {
+    freed(`import std.thread
+
+    Target in Heap {}
+    Inbox {
+        target: Weak<Target>
+        first: Channel<I64>
+        second: Channel<I64>
+    }
+
+    main {
+        a = Inbox {}
+        b = Inbox {}
+        explicit: Weak<Target> = Weak.default
+        fresh: Channel<I64> = Channel.default
+        typed_weak = Weak<Target>.default
+        typed_channel = Channel<I64>.default
+        expect(not a.target.alive and not explicit.alive)
+        expect(not typed_weak.alive and typed_channel.try_receive == None)
+        expect(a.first.send(7))
+        expect(a.second.try_receive == None)
+        expect(b.first.try_receive == None)
+        expect(fresh.try_receive == None)
+        expect(a.first.try_receive == Some(7))
+    }
+    `, "")
+}
+
+test a_type_default_checks_its_signature {
+    rejects_with(`Policy { attempts: I64 }
+    Policy { static default -> I64 = 3 }
+    main {}
+    `, "`static default` must give `Policy`")
+    rejects_with(`Policy { attempts: I64 }
+    Policy { static default(attempts: I64) -> Policy = Policy { attempts: attempts } }
+    main {}
+    `, "`static default` must be synchronous and take no arguments")
+    rejects_with(`Policy { attempts: I64 }
+    Policy { static default = 3 }
+    main {}
+    `, "`Policy`")
+}
+
 test a_static_function_is_called_on_its_type {
     prints(`Point {
         x: F64

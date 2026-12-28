@@ -61,6 +61,9 @@ Resolver {
                 weak = heap_type("Weak", inner)
                 return Ok(heap_node(site, HEAP_WEAK, weak, arg))
             }
+            if name == "default" and inputs.is_empty and expected >= 0 and program.types[expected].family == "Weak" {
+                return implicit_default(site, expected, [])
+            }
             if name != "empty" or not inputs.is_empty or expected < 0 or program.types[expected].family != "Weak" {
                 return Err(error_at(index, "Weak.empty needs a Weak type"))
             }

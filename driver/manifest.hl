@@ -116,7 +116,7 @@ manifest_field(reader: TomlReader, index: I64, table: Text, field: Text) -> Resu
 
 parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
     reader = TomlReader { text: text at: 0 nodes: [] }
-    reader.document?
+    reader.manifest_document?
     entries = reader.nodes[0].children
     for key in entries.keys.sorted {
         if not ["package" "dependencies" "profile" "native" "targets" "features" "app-store" "apple" "mobile" "workspace"].contains(key.clone()) {
@@ -268,6 +268,13 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
         start = manifest_key(reader, at)
         if name == manifest.name {
             return Err(reader.problem(start, "`{name}` cannot use itself as a library"))
+        }
+        if reader.nodes[at].kind == "workspace_dependency" {
+            if not manifest.members.is_empty or not project_name(name.clone()) {
+                return Err(reader.problem(start, "expected a dependency name in a workspace member"))
+            }
+            manifest.inherited.append(name.clone())
+            continue
         }
         if reader.nodes[at].kind == "text" {
             if package_id(name.clone())? != name or file_name(name) == manifest.name {

@@ -3,8 +3,6 @@ import std { json thread }
 Endpoint<In, Out, Path = Empty> {
     method: Method
     path: Text
-    invalid_body: Text = "invalid JSON body"
-    empty_status: I64 = 204
     invalid_path: Failure = Failure.Public(404 "not found")
 }
 
@@ -265,21 +263,21 @@ RouterMatch<Caller> {
     identify: Request -> Result<Caller, Failure>
 }
 
-endpoint_input<In>(request: Request, invalid_body: Text) -> Result<In, Failure> {
+endpoint_input<In>(request: Request) -> Result<In, Failure> {
     if In.type == Empty.type {
         return Ok(Empty {})
     } else {
         request.decode<In>() {
             Ok(value) Ok(value)
-            Err(_) Err(Failure.Public(422 invalid_body))
+            Err(message) Err(Failure.Public(422 "{request.method.wire} {request.path}: {message}"))
         }
     }
 }
 
-endpoint_response<Out>(result: Result<Out, Failure>, empty_status: I64) -> Response = result {
+endpoint_response<Out>(result: Result<Out, Failure>) -> Response = result {
     Ok(value) {
         if Out.type == Empty.type {
-            Response { status: empty_status body: "" }
+            Response { status: 204 body: "" }
         } else {
             reply(200, value)
         }
@@ -347,9 +345,7 @@ Router<Caller> {
     endpoint_entry<In, Out, Path>(endpoint: Endpoint<In, Out, Path>, handle: (Caller, In, Path) -> Result<Out, Failure>) -> Result<RouterEntry<Caller>> {
         layout = check_endpoint_path(endpoint.path, path_fields<Path>())?
         positions = layout.positions.clone()
-        invalid_body = endpoint.invalid_body.clone()
         invalid_path = endpoint.invalid_path.clone()
-        empty_status = endpoint.empty_status
         run: RouterMatch<Caller> -> Response = fn(matched: RouterMatch<Caller>) -> Response {
             identify = matched.identify.clone()
             identified = identify(matched.request.clone())
@@ -369,11 +365,11 @@ Router<Caller> {
             path = read_endpoint_path<Path>(positions, decoded) else {
                 return invalid_path.clone().response
             }
-            input = endpoint_input<In>(matched.request, invalid_body.clone()) {
+            input = endpoint_input<In>(matched.request) {
                 Ok(value) value
                 Err(failure) { return failure.response }
             }
-            endpoint_response(handle(who, input, path), empty_status)
+            endpoint_response(handle(who, input, path))
         }
         Ok(RouterEntry<Caller>.Exact(endpoint.method layout.parts RouterAction.Typed(run)))
     }

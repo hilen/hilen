@@ -1,4 +1,4 @@
-import std { net thread }
+import std { json net thread }
 import api
 import db { Uuid }
 import web { Empty Endpoint Failure HttpsClient Method Problem Request Response Router }
@@ -57,6 +57,11 @@ check_problem(response: Response, status: I64, message: Text) -> Bool {
     response.status == status and body.error == message
 }
 
+check_decode_failure(response: Response, method: Method, path: Text, body: Text) -> Result = from_json<Ask>(body) {
+    Ok(_) Err("test body decoded successfully")
+    Err(message) check(check_problem(response, 422, "{method.wire} {path}: {message}"), "expected the request path and JSON decoder error")
+}
+
 check(passed: Bool, message: Text) -> Result {
     if not passed {
         return Err(message)
@@ -88,10 +93,11 @@ check_routes(guest: HttpsClient, count: Atomic<I64>) -> Result {
     }
     client.call(SAVE_RECORD, Ask { name: "Lee" }, RecordPath { id: uuid.clone() }).join?
     saved = client.send(Method.Put, "/records/{uuid.text}", `{"name":"Lee"}`).join?
-    check(saved.status == 200 and saved.body.is_empty, "expected empty 200 reply to SAVE_RECORD")?
+    check(saved.status == 204 and saved.body.is_empty, "expected empty 204 reply to SAVE_RECORD")?
     for body in [`{"name":12}` `{`] {
-        response = client.send(Method.Put, "/records/{uuid.text}", body).join?
-        check(check_problem(response, 422, "invalid record"), "expected the endpoint's JSON error")?
+        path = "/records/{uuid.text}"
+        response = client.send(Method.Put, path.clone(), body.clone()).join?
+        check_decode_failure(response, Method.Put, path, body)?
     }
     check(check_problem(client.send(Method.Put, "/records/no", `{`).join?, 400, "invalid record id"), "expected path refusal before body decoding")?
     check(check_problem(guest.send(Method.Put, "/records/no", `{`).join?, 401, "no session"), "expected caller refusal before path and body decoding")?
@@ -117,8 +123,10 @@ check_routes(guest: HttpsClient, count: Atomic<I64>) -> Result {
     plain.headers["content-type"] = "text/plain"
     check(check_problem(plain.send(Method.Post, "/ask", "hello").join?, 415, "expected JSON"), "expected media type mismatch")?
     check(check_problem(plain.send(Method.Put, "/records/no", "hello").join?, 415, "expected JSON"), "expected media type check before path conversion")?
-    check(check_problem(client.send(Method.Post, "/ask", `{"name":12}`).join?, 422, "invalid JSON body"), "expected body type mismatch")?
-    check(check_problem(client.send(Method.Post, "/ask", `{`).join?, 422, "invalid JSON body"), "expected malformed JSON rejection")?
+    for body in [`{"name":12}` `{`] {
+        response = client.send(Method.Post, "/ask", body.clone()).join?
+        check_decode_failure(response, Method.Post, "/ask", body)?
+    }
     check(count.load == 31, "caller ran {count.load} times")?
     Ok
 }

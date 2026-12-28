@@ -726,8 +726,13 @@ Resolver {
         prior_record = current_record
         current_record = -1
         self_id = program.functions[id].receiver
-        if self_id >= 0 and program.types[program.locals[self_id].ty].record >= 0 {
-            current_record = program.locals[self_id].ty
+        owner = if self_id >= 0 {
+            program.locals[self_id].ty
+        } else {
+            program.functions[id].static_owner
+        }
+        if owner >= 0 and program.types[owner].record >= 0 {
+            current_record = owner
         }
         previous_known = known.clone()
         previous_meta_loop = meta_loop
