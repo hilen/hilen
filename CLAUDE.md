@@ -1,6 +1,10 @@
 # Hilen
 
-Rules for an agent that works in this repo.
+## Platform scope
+
+Keep all Hilen work on macOS ARM64 unless the user explicitly requests another target. This includes planning, development, builds, tests, benchmarks, app checks, and deployments. An instruction like “everywhere” stays within that scope. A compiler rollout covers the macOS environments on m1, m5, and kotik. On m1, run builds and tests through `far`.
+
+## Repository rules
 
 - Every example must finish and exit on its own. It must not wait for
   user input, an external client or a manual stop.
@@ -20,7 +24,7 @@ Rules for an agent that works in this repo.
 - After a pull changes Hilen, verify the installed compiler before using the
   updated libraries. After a compiler, runtime, standard library or language
   server change passes its tests, install the same revision in every local
-  development environment and every eligible builder account that uses Hilen.
+  development environment and builder account within the platform scope above.
   Run `make install` on local build hosts and `far make install` for builders.
   Check which host and install path each call updates. Verify the compiler on
   the path used by every shell and by CodeLoom for Play, Run and the language

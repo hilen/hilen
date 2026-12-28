@@ -1,13 +1,16 @@
 # Roadmap
 
+Plan and verify current work on macOS ARM64 only unless another target is
+explicitly requested.
+
 ## Highest priority
 
 ### Portable graphics and libraries
 
 The [portable graphics tests](graphics.md#5-verify-browser-support) run
 in Chromium, Firefox and WebKit. Next, verify hardware WebGPU readback
-and presentation, then run Safari on macOS and iOS. Keep physical devices
-and permission prompts separate from automated browser tests.
+and presentation, then run Safari on macOS. Keep physical devices and
+permission prompts separate from automated browser tests.
 
 - [Graphics checks](graphics.md#what-runs) See what ran on macOS and Linux and what remains on each platform.
 - [Native dependencies](portable-libraries.md#native-dependencies) Track each library and its tests.

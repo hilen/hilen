@@ -1,5 +1,10 @@
 # Building Hilen with Hilen
 
+Hilen development, builds, tests, benchmarks, app checks, and deployments use
+macOS ARM64 only unless another target is explicitly requested. A deployment
+to “everywhere” follows the same scope. Compiler rollouts cover the macOS
+environments on m1, m5, and kotik. On m1, run builds and tests through `far`.
+
 The [compiler](../compiler/hilen.toml) checks Hilen and generates C.
 The [driver](../driver/hilen.toml) reads projects,
 invokes the system C compiler and runs tests.
