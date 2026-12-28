@@ -61,3 +61,21 @@ test generic_hover_matches_explicit_code_at_the_definition_and_calls {
     expect(editor.hover(MAIN_URI, 0, 1)! == markdown("fn double<T>(a: T) -> ?"))
     editor.end!
 }
+
+test hover_and_definition_on_a_named_callback {
+    editor = start_editor!
+    editor.clean(MAIN_URI, `twice I64 = a * 2
+
+    Handler { apply: I64 -> I64 }
+
+    main {
+        handler = Handler { apply: { a } }
+        handler.apply = twice
+    }
+    `)!
+    expect(editor.hover(MAIN_URI, 6, 21)! == markdown("fn twice(a: I64) -> I64"))
+    defined = editor.defined(MAIN_URI, 6, 21)!
+    expect(defined.at("uri").string == MAIN_URI)
+    expect(defined.at("range").is_range(0, 0, 5))
+    editor.end!
+}

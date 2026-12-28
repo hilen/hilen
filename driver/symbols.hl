@@ -131,6 +131,9 @@ editor_symbol_at(program: compiler.TypedProgram, file: I64, index: I64, uri: Tex
         if expr.kind == compiler.SyntaxKind.Call and expr.target >= 0 {
             function = expr.target
         }
+        if expr.kind == compiler.SyntaxKind.Lambda and expr.target >= 0 and program.functions[expr.target].name == name {
+            function = expr.target
+        }
         if expr.kind == compiler.SyntaxKind.Member or expr.kind == compiler.SyntaxKind.Variable {
             if expr.target >= 0 and program.locals[expr.target].name == name {
                 local = expr.target

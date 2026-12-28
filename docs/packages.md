@@ -97,6 +97,7 @@ name is marked in `export.hl`.
 An open tab for a deleted file does not add it back to the package.
 If the package fails to compile, Go to definition can still find names
 in the files the server can parse.
+Hover and Go to definition also resolve named functions used as callbacks.
 
 Run `hl add geo 1.0.0` in the project folder. Use `hl update geo 1.1.0`
 to select another exact version and `hl remove geo` to remove it.
