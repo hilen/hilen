@@ -1,9 +1,0 @@
-[package]
-name = "shorts_packages"
-
-[dependencies]
-crypto = { path = "../../../libraries/crypto" }
-jwt = { path = "../../../libraries/jwt" }
-otp = { path = "../../../libraries/otp" }
-regex = { path = "../../../libraries/regex" }
-xml = { path = "../../../libraries/xml" }

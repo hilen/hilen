@@ -526,9 +526,6 @@ CEmitter {
                     result += "#define {name} __builtin_{name}\n#define {name}f __builtin_{name}f\n"
                 }
             }
-            else if path == "hilen_auth.h" {
-                result += "#include \"std/auth.h\"\n"
-            }
             else if path == "hilen_net.h" {
                 result += "#include \"std/hilen_net.h\"\n"
             }

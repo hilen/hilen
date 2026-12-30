@@ -14,7 +14,7 @@ copy_inputs(root: Text, folder: Text) -> Result<I64> {
 
 copy_driver_inputs(root: Text) -> Result {
     copy_inputs(root, "tests/driver")?
-    copy_inputs(root, "tests/sources/database")?
+    copy_inputs(root, "../libs/sqlite/tests/database")?
     workspace = "tests/sources/workspace"
     for folder in ["" "/app" "/worker" "/utility" "/local" "/packages/base" "/packages/extra"] {
         copy_inputs(root, workspace + folder)?
@@ -108,7 +108,7 @@ build_generations(root: Text, compiler: Text) -> Result {
     final_compiler = join_path(root, "c/program")
     reference = env("HILEN_COMPARE_RUNTIME").value_or(compiler)
     compare_programs(root, reference, final_compiler.clone())?
-    for folder in ["libraries/tls" "libraries/tls/native" "libraries/crypto" "libraries/crypto/native" "libraries/db" "libraries/db/native" "libraries/postgres" "libraries/postgres/native" "target/release-db" "target/release-db/native" "target/release-sqlite" "target/release-sqlite/native"] {
+    for folder in ["../libs/tls" "../libs/tls/native" "../libs/crypto" "../libs/crypto/native" "../libs/db" "../libs/db/native" "../libs/postgres" "../libs/postgres/native" "target/release-db" "target/release-db/native" "target/release-sqlite" "target/release-sqlite/native"] {
         copy_inputs(root, folder.clone())?
     }
     copy_driver_inputs(root)?
@@ -142,7 +142,9 @@ self_host_case(check: (Text, Text) -> Result) {
     created = capture("mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])!
     expect(created.code == 0)
     root = created.output.trim
-    result = check(root.clone(), compiler)
+    project = join_path(root, "hilen")
+    make_folder(project.clone())!
+    result = check(project, compiler)
     removed = capture("rm", ["-rf" root.clone()])!
     expect(removed.code == 0)
     result!

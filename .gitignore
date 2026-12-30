@@ -3,10 +3,6 @@
 # What `hilen` builds in the examples: their programs in the `target`
 # folders, and the library file of their library.
 /examples/**/target
-/libraries/**/target
-/libraries/sqlite/native/engine.c
-/libraries/crypto/native/engine.c
-/libraries/tls/native/engine.c
 /driver/target
 /compiler/target
 /tests/*/target
@@ -20,10 +16,3 @@
 
 /tests/registry/**/target
 /tests/web/**/target
-
-/libraries/formats/node_modules/
-/libraries/formats/dist/
-
-/libraries/xml/native/engine.c
-/libraries/regex/native/engine.c
-/libraries/archive/native/engine.c

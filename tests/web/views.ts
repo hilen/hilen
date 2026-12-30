@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 
 const [root, engine = "chromium", ...apps] = process.argv.slice(2);
-const playwright = createRequire(import.meta.resolve("../../libraries/formats/package.json"))("playwright-core");
+const playwright = createRequire(import.meta.resolve("../../../libs/formats/package.json"))("playwright-core");
 const browser = await playwright[engine].launch(engine === "chromium" ? {
   args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-unsafe-swiftshader",
     "--use-angle=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--disable-vulkan-surface"],

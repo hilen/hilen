@@ -197,8 +197,8 @@ Run `make check-full` only for major compiler changes. It runs
 `make test-driver` and checks spelling.
 
 Run `make test-driver` to build the compiler, prepare TLS, crypto
-and SQLite and run the Hilen packages. The [TLS build](../libraries/tls/native/inputs.mk)
-uses the verified sources in the [crypto build](../libraries/crypto/native/inputs.mk).
+and SQLite and run the Hilen packages. The [TLS build](https://github.com/hilen/tls/blob/main/native/inputs.mk)
+uses the verified sources in the [crypto build](https://github.com/hilen/crypto/blob/main/native/inputs.mk).
 `make package-tls` also copies the license. See [programs in a browser](browser.md#tests)
 for the browser tests and [packages](packages.md#prepare-the-official-packages)
 for the separate library checks.

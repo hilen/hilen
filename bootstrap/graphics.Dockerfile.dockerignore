@@ -4,7 +4,6 @@
 !compiler/
 !driver/
 !std/
-!libraries/
 !tests/sources/*/packages.mk
 **/target/
 **/node_modules/

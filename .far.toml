@@ -1,4 +1,36 @@
-also = ["../libs/window", "../libs/gpu", "../libs/ui", "../libs/gm", "../libs/clipboard"]
+also = [
+  "../libs/apns",
+  "../libs/archive",
+  "../libs/clipboard",
+  "../libs/crypto",
+  "../libs/db",
+  "../libs/diff",
+  "../libs/formats",
+  "../libs/gm",
+  "../libs/gpu",
+  "../libs/html",
+  "../libs/images",
+  "../libs/jwt",
+  "../libs/log",
+  "../libs/mail",
+  "../libs/markdown",
+  "../libs/otp",
+  "../libs/pdf",
+  "../libs/plist",
+  "../libs/postgres",
+  "../libs/regex",
+  "../libs/sqlite",
+  "../libs/syntax",
+  "../libs/tls",
+  "../libs/tooling",
+  "../libs/typeset",
+  "../libs/ui",
+  "../libs/uuid",
+  "../libs/video",
+  "../libs/web",
+  "../libs/window",
+  "../libs/xml",
+]
 
 # Built per machine, so they must not travel.
 skip = [".venv", "__pycache__", ".ruff_cache"]

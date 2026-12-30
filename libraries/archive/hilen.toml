@@ -1,5 +1,0 @@
-[package]
-name = "archive"
-version = "0.1.0"
-
-portable-c = "engine.c"

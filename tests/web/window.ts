@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { serveProgram } from "./engine.ts";
 
 const [root, engine = "chromium"] = process.argv.slice(2);
-const playwright = createRequire(import.meta.resolve("../../libraries/formats/package.json"))("playwright-core");
+const playwright = createRequire(import.meta.resolve("../../../libs/formats/package.json"))("playwright-core");
 const browser = await playwright[engine].launch();
 
 async function check(name: string) {

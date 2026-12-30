@@ -43,8 +43,6 @@ RUNTIME_STD_H = `#ifndef HILEN_STD_H
 `
 
 RUNTIME_ABI_H = embed_text("../std/abi.h")
-RUNTIME_AUTH_H = embed_text("../std/auth.h")
-RUNTIME_AUTH_C = embed_text("../std/auth.c")
 RUNTIME_NET_C = embed_text("../std/net.c")
 RUNTIME_READY_C = embed_text("../std/readiness.c")
 RUNTIME_NET_H = embed_text("../std/hilen_net.h")
@@ -116,8 +114,6 @@ RuntimeFile {
 runtime_files -> [RuntimeFile] {
     [
         RuntimeFile { name: "abi.h" code: RUNTIME_ABI_H }
-        RuntimeFile { name: "auth.h" code: RUNTIME_AUTH_H }
-        RuntimeFile { name: "auth.c" code: RUNTIME_AUTH_C }
         RuntimeFile { name: "hilen_net.h" code: RUNTIME_NET_H }
         RuntimeFile { name: "net.c" code: RUNTIME_NET_C }
         RuntimeFile { name: "readiness.c" code: RUNTIME_READY_C }

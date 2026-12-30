@@ -1,9 +1,0 @@
-[package]
-name = "postgres"
-portable-c = "driver.c"
-version = "1.2.0"
-
-[dependencies]
-crypto = { path = "../crypto" }
-db = { path = "../db" }
-tls = { path = "../tls" }

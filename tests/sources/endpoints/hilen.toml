@@ -1,7 +1,0 @@
-[package]
-name = "endpoints"
-
-[dependencies]
-api = { path = "api" }
-web = { path = "../../../libraries/web" }
-db = { path = "../../../libraries/db" }

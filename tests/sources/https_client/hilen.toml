@@ -1,5 +1,0 @@
-[package]
-name = "client"
-
-[dependencies]
-web = { path = "../../../libraries/web" }

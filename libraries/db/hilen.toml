@@ -1,7 +1,0 @@
-[package]
-name = "db"
-portable-c = "database.c"
-version = "1.2.0"
-
-[dependencies]
-crypto = { path = "../crypto" }

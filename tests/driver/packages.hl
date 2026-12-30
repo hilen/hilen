@@ -205,7 +205,7 @@ test portable_c_rebuilds_from_the_source_release {
 
 native_package_case(driver: Driver) -> Result {
     repository = current_folder?
-    package_success(driver, ["publish" "--binary-only" "{repository}/libraries/tls"])?
+    package_success(driver, ["publish" "--binary-only" "{repository}/../libs/tls"])?
     package_success(driver, ["run" "app"])?
     linked = if platform == "macos" {
         capture("/usr/bin/otool", ["-L" driver.path("app/target/app")])?
@@ -220,7 +220,7 @@ native_package_case(driver: Driver) -> Result {
 
 database_package_case(driver: Driver) -> Result {
     repository = current_folder?
-    package_success(driver, ["publish" "--binary-only" "{repository}/libraries/crypto"])?
+    package_success(driver, ["publish" "--binary-only" "{repository}/../libs/crypto"])?
     package_success(driver, ["publish" "--binary-only" "{repository}/target/release-db"])?
     package_success(driver, ["publish" "--binary-only" "{repository}/target/release-sqlite"])?
     output = package_success(driver, ["run" "app"])?
@@ -238,7 +238,7 @@ test database_source_with_a_path_dependency_cannot_be_published {
 
 database_source_publish_case(driver: Driver) -> Result {
     repository = current_folder?
-    result = package_run(driver, ["publish" "--binary-only" "{repository}/libraries/db"])?
+    result = package_run(driver, ["publish" "--binary-only" "{repository}/../libs/db"])?
     expect(result.code != 0 and result.errors.contains("publish needs versioned dependencies"))
     Ok
 }
@@ -246,9 +246,9 @@ database_source_publish_case(driver: Driver) -> Result {
 test published_sqlite_runs_database_migrations_and_queries {
     driver_case([
             "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb = '1.2.0'\nsqlite = '1.1.0'\n"
-            "app/main.hl": embed_text("../sources/database/main.hl")
-            "app/builder.hl": embed_text("../sources/database/builder.hl")
-            "app/sqlite.hl": embed_text("../sources/database/sqlite.hl")
+            "app/main.hl": read_file("../libs/sqlite/tests/database/main.hl")!
+            "app/builder.hl": read_file("../libs/sqlite/tests/database/builder.hl")!
+            "app/sqlite.hl": read_file("../libs/sqlite/tests/database/sqlite.hl")!
         ], database_package_case)!
 }
 

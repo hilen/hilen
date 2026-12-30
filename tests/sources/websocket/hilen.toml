@@ -1,6 +1,0 @@
-[package]
-name = "websocket_tests"
-
-[dependencies]
-tls = { path = "../../../libraries/tls" }
-web = { path = "../../../libraries/web" }

@@ -13,7 +13,7 @@ const digest = (path: string) => createHash("sha256").update(readFileSync(path))
 
 function librarySources(name: string) {
   const folder = join(root, name);
-  const source = name === "log" ? "libraries/log" : join("tests/sources", name);
+  const source = name === "log" ? "../libs/log" : join("tests/sources", name);
   mkdirSync(folder, { recursive: true });
   for (const file of ["hilen.toml", "export.hl", name + ".hl"]) {
     copyFileSync(join(source, file), join(folder, file));

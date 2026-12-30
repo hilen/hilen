@@ -43,18 +43,15 @@ check_database_header -> Result {
     root = join_path(current_folder?, "target/portable-header")
     folder = join_path(root, "db")
     make_folder(join_path(folder, "native"))?
-    crypto = join_path(root, "crypto")
-    if not folder_exists(crypto) {
-        make_symlink(join_path(current_folder?, "libraries/crypto"), crypto)?
-    }
     write_file(join_path(root, "stdint.h"), "#error host stdint.h reached a portable object\n")?
-    for name in source_paths("libraries/db", true)? {
+    for name in source_paths("../libs/db", true)? {
         write_file(join_path(folder, file_name(name)), read_file(name)?)?
     }
-    write_file(join_path(folder, "hilen.toml"), read_file("libraries/db/hilen.toml")?)?
-    header = read_file("libraries/db/native/hilen_db.h")?
+    manifest = read_file("../libs/db/hilen.toml")?.split("../crypto").join(resolve_path("../libs/crypto")?)
+    write_file(join_path(folder, "hilen.toml"), manifest)?
+    header = read_file("../libs/db/native/hilen_db.h")?
     write_file(join_path(folder, "native/hilen_db.h"), header)?
-    write_file(join_path(folder, "native/database.c"), read_file("libraries/db/native/database.c")?)?
+    write_file(join_path(folder, "native/database.c"), read_file("../libs/db/native/database.c")?)?
     write_file(join_path(folder, "native/private.h"), "#error private header\n")?
     if compile(["-O2" "-I{root}" folder.clone()])? != 0 {
         return Err("cannot build database library")
@@ -172,7 +169,7 @@ check_archive_errors(archive: ObjectArchive) {
 
 check_portable_log -> Result {
     root = join_path(current_folder?, "target/portable-test")
-    check_portable_library(root.clone(), "log", "libraries/log")?
+    check_portable_library(root.clone(), "log", "../libs/log")?
     for name in ["relay" "measure" "pipeline" "service"] {
         check_portable_library(root.clone(), name.clone(), "tests/sources/{name}")?
     }

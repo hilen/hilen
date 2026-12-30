@@ -6,7 +6,7 @@ import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 
 const [hl, name] = process.argv.slice(2);
-const playwright = createRequire(import.meta.resolve("../../libraries/formats/package.json"))("playwright-core");
+const playwright = createRequire(import.meta.resolve("../../../libs/formats/package.json"))("playwright-core");
 const browser = await playwright[name].launch();
 
 const ask = (port: string, method: string, path: string, headers: Record<string, string>, body = "") =>

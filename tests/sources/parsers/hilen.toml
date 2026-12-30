@@ -1,6 +1,0 @@
-[package]
-name = "parsers"
-
-[dependencies]
-xml = { path = "../../../libraries/xml" }
-regex = { path = "../../../libraries/regex" }

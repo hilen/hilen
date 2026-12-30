@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const engines = createRequire(import.meta.resolve("../../libraries/formats/package.json"))("playwright-core");
+export const engines = createRequire(import.meta.resolve("../../../libs/formats/package.json"))("playwright-core");
 export const isolation = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
 
 export async function serveProgram(page, folder: string, name: string, extra?: string) {

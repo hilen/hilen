@@ -1,15 +1,13 @@
 # Tests of an unknown name misspell a name on purpose.
 [default.extend-identifiers]
 _O_WRONLY = "_O_WRONLY"
-flateStream = "flateStream"
 EVP_des_ede3_cbc = "EVP_des_ede3_cbc"
 ParmVarDecl = "ParmVarDecl"
-REG_ESPACE = "REG_ESPACE"
 aND = "aND"
 
-# Protocol identifiers, ownership traces and native regex symbols.
+# Protocol identifiers, ownership traces.
 [default]
-extend-ignore-re = ['"ot(u)?"', '"(trak|seeked)"', 'MIGH[A-Za-z0-9+/]{60}', '\b(hl_)?(tre|TRE)(_|\.|-)', 'Mexico/BajaSur']
+extend-ignore-re = ['"ot(u)?"', '"(trak|seeked)"', 'Mexico/BajaSur']
 
 [default.extend-words]
 feld = "feld"

@@ -19,7 +19,7 @@ model_ok(driver: Driver, words: [Text], variables: [Text: Text]) -> Result<Text>
 
 exercise_models(driver: Driver, variables: [Text: Text]) -> Result {
     repo = current_folder?
-    project = "[package]\nname = 'sample'\n[dependencies]\ndb = \{ path = '{repo}/libraries/db' }\npostgres = \{ path = '{repo}/libraries/postgres' }\n"
+    project = "[package]\nname = 'sample'\n[dependencies]\ndb = \{ path = '{repo}/../libs/db' }\npostgres = \{ path = '{repo}/../libs/postgres' }\n"
     driver.write("hilen.toml", project)?
     if model_ok(driver, ["db" "migrate"], variables)? != "applied 001_schema.sql\n" {
         return Err("missing migration output")
@@ -33,7 +33,7 @@ exercise_models(driver: Driver, variables: [Text: Text]) -> Result {
     if read_file(driver.path("models_generated.hl"))? != original {
         return Err("unstable output")
     }
-    source = model_ok(driver, ["run" "-I{repo}/libraries/db/native" "-I{repo}/libraries/postgres/native" "-I{repo}/libraries/tls/native" "."], variables)?
+    source = model_ok(driver, ["run" "-I{repo}/../libs/db/native" "-I{repo}/../libs/postgres/native" "-I{repo}/../libs/tls/native" "."], variables)?
     if source != "models passed\n" {
         return Err(source)
     }

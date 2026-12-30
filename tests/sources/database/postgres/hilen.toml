@@ -1,6 +1,0 @@
-[package]
-name = "postgres_fixture"
-
-[dependencies]
-db = { path = "../../../../libraries/db" }
-postgres = { path = "../../../../libraries/postgres" }

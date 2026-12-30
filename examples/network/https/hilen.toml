@@ -2,11 +2,11 @@
 name = "greetings"
 
 [dependencies]
-tls = { path = "../../../libraries/tls" }
-web = { path = "../../../libraries/web" }
+tls = { path = "../../../../libs/tls" }
+web = { path = "../../../../libs/web" }
 
 [profile.debug]
-flags = ["-Ilibraries/tls/native", "-Ltarget/native"]
+flags = ["-I../libs/tls/native", "-Ltarget/native"]
 
 [profile.release]
-flags = ["-Ilibraries/tls/native", "-Ltarget/native"]
+flags = ["-I../libs/tls/native", "-Ltarget/native"]

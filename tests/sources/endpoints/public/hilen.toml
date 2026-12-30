@@ -1,5 +1,0 @@
-[package]
-name = "public_endpoints"
-
-[dependencies]
-web = { path = "../../../../libraries/web" }

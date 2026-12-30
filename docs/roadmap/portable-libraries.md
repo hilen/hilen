@@ -46,7 +46,7 @@ It rejects other native link dependencies.
 
 - The [portable workload](../../tests/sources/portable) links `log` and
   four test libraries, `relay`, `measure`, `pipeline` and `service`.
-  Only `log` is one of the 18 libraries under [libraries](../../libraries).
+  The [log library](https://github.com/hilen/log) is a separate checkout.
 - Five archives built on Windows ran on Windows x86-64, macOS ARM64,
   Linux x86-64, the iOS ARM64 simulator and an Android ARM64 emulator.
   The copied archives had matching hashes. Mac-built archives also ran
@@ -128,36 +128,36 @@ Record its result for each target before marking that target complete.
   the portable interface from headers supplied by the build machine.
   Check the [project C build plan](c-build.md) and [C imports](import-c.md).
   Make a test fail if a host header changes a target's data layout.
-- [ ] **[db](../../libraries/db)**. Inspect ownership across
-  [database.c](../../libraries/db/native/database.c) and the
+- [ ] **[db](https://github.com/hilen/db)**. Inspect ownership across
+  [database.c](https://github.com/hilen/db/blob/main/native/database.c) and the
   [runtime synchronization interface](../../std/hilen_sync.h). Exercise
   binding, nulls, binary values, pool exhaustion, timeout, cancellation,
   rollback and reuse after a failed query. Count live handles after close.
-- [ ] **[sqlite](../../libraries/sqlite)**. The [configuration](../../libraries/sqlite/native/config.h)
+- [ ] **[sqlite](https://github.com/hilen/sqlite)**. The [configuration](https://github.com/hilen/sqlite/blob/main/native/config.h)
   sets `SQLITE_OS_OTHER` and omits write-ahead logging. Check the
-  [file implementation](../../libraries/sqlite/native/vfs.c) against
+  [file implementation](https://github.com/hilen/sqlite/blob/main/native/vfs.c) against
   [runtime storage](../../std/storage.c) on each target. Run the
-  [persistence fixtures](../../tests/sources/database/persistence) in
+  [persistence fixtures](https://github.com/hilen/sqlite/tree/main/tests/persistence) in
   separate processes. Check recovery after interruption, a read-only
   database, competing writers, temporary files, sync failures and locks
   released by process exit.
-- [ ] **[postgres](../../libraries/postgres)**. Check the Hilen
-  [startup](../../libraries/postgres/startup.hl), [wire protocol](../../libraries/postgres/wire.hl)
-  and [value conversions](../../libraries/postgres/values.hl) against
+- [ ] **[postgres](https://github.com/hilen/postgres)**. Check the Hilen
+  [startup](https://github.com/hilen/postgres/blob/main/startup.hl), [wire protocol](https://github.com/hilen/postgres/blob/main/wire.hl)
+  and [value conversions](https://github.com/hilen/postgres/blob/main/values.hl) against
   a disposable server. Cover authentication, encrypted transport,
   hostname checks, arrays, timestamps, JSON and error recovery. Drop a
   socket in a transaction, cancel a query and verify the next pool user
   receives a usable connection.
-- [ ] Run `make test-database-packages` and the [encrypted server checks](../../tests/sources/secure/packages.mk).
-  Verify that the [two-driver app](../../tests/sources/database/persistence/both.hl)
+- [ ] Run `make test-database-packages` and the [encrypted server checks](https://github.com/hilen/tls/blob/main/tests/secure/packages.mk).
+  Verify that the [two-driver app](https://github.com/hilen/sqlite/blob/main/tests/persistence/both.hl)
   reads different expected rows from SQLite and PostgreSQL. Inspect the
   link map for duplicate symbols and host SQLite or libpq dependencies.
 
 ### 2. Crypto, TLS and their consumers
 
-- [ ] **[crypto](../../libraries/crypto)** and **[tls](../../libraries/tls)**.
-  Review the pinned [Mbed TLS and Monocypher inputs](../../libraries/crypto/native/inputs.mk)
-  and [TLS build](../../libraries/tls/native/inputs.mk). Check licenses,
+- [ ] **[crypto](https://github.com/hilen/crypto)** and **[tls](https://github.com/hilen/tls)**.
+  Review the pinned [Mbed TLS and Monocypher inputs](https://github.com/hilen/crypto/blob/main/native/inputs.mk)
+  and [TLS build](https://github.com/hilen/tls/blob/main/native/inputs.mk). Check licenses,
   digest verification, reproducible preprocessing and the update procedure.
   Exercise entropy, clocks, threads, sockets, certificate stores and file
   access on each target. Keep the certificate tools used by the tests
@@ -170,22 +170,22 @@ Record its result for each target before marking that target complete.
   Cover an untrusted issuer, wrong host, expired certificate, timeout,
   partial reads and writes, connection reuse and shutdown. Check that the
   app does not load a host OpenSSL installation.
-- [ ] **[jwt](../../libraries/jwt)** and **[otp](../../libraries/otp)** depend
+- [ ] **[jwt](https://github.com/hilen/jwt)** and **[otp](https://github.com/hilen/otp)** depend
   on `crypto`. Verify token signing and validation, expiry, malformed input
   and fixed-time one-time password examples through the compiled dependency.
-- [ ] **[web](../../libraries/web)** depends on `tls`. Verify requests,
+- [ ] **[web](https://github.com/hilen/web)** depends on `tls`. Verify requests,
   response bodies, redirects, uploads, downloads, cancellation and reuse
   over HTTPS. The plain HTTP test in `service` does not cover this path.
 
 ### 3. XML, regular expressions and Unicode
 
-- [ ] **[xml](../../libraries/xml)**. Compare the [portable Expat build](../../libraries/xml/native/inputs.mk)
+- [ ] **[xml](https://github.com/hilen/xml)**. Compare the [portable Expat build](https://github.com/hilen/xml/blob/main/native/inputs.mk)
   with the expected event order for streamed and whole documents. Check
   escaping, serialization, malformed input, callback errors and cleanup.
-- [ ] **[regex](../../libraries/regex)**. The [build](../../libraries/regex/native/inputs.mk)
+- [ ] **[regex](https://github.com/hilen/regex)**. The [build](https://github.com/hilen/regex/blob/main/native/inputs.mk)
   uses musl sources. Check captures, byte offsets, empty matches,
   optional groups, invalid patterns and multibyte text on every target.
-  Run both parsers with the [parser fixture](../../tests/sources/parsers/main.hl).
+  Run both parsers with the [parser fixture](https://github.com/hilen/xml/blob/main/tests/parsers/main.hl).
 - [ ] **Unicode and time zones**. Regenerate the [tables](../../std/data/inputs.mk)
   from verified inputs. Check all four normalization forms, display width,
   unknown zones, transition boundaries, skipped and repeated local times.
@@ -194,10 +194,10 @@ Record its result for each target before marking that target complete.
 
 ### 4. File formats
 
-[formats](../../libraries/formats/formats.hl) sends requests to a child
+[formats](https://github.com/hilen/formats/blob/main/formats.hl) sends requests to a child
 process through the runtime. HTML, mail, PDF and plist use this service.
 Archive and diff have separate implementations. The
-[document package tests](../../tests/sources/documents/packages.mk)
+[document package tests](https://github.com/hilen/formats/blob/main/tests/documents/packages.mk)
 exercise both groups. Keep service availability and archive portability
 as separate results.
 
@@ -205,20 +205,20 @@ as separate results.
   Move the operations into portable code or a platform service. Test with
   Node, the helper, a browser executable and temporary storage unavailable.
   Check that failures leave no temporary files.
-- [ ] **[archive](../../libraries/archive)**. Pack and unpack a directory,
+- [ ] **[archive](https://github.com/hilen/archive)**. Pack and unpack a directory,
   round-trip gzip bytes and reject corrupt data and paths outside the destination.
-- [ ] **[diff](../../libraries/diff)**. Generate a unified diff, apply it
+- [ ] **[diff](https://github.com/hilen/diff)**. Generate a unified diff, apply it
   and compare the bytes. Check a mismatched input and missing final newline.
-- [ ] **[html](../../libraries/html)**. Render a document with fonts and
+- [ ] **[html](https://github.com/hilen/html)**. Render a document with fonts and
   images to PNG and PDF. Check dimensions, missing resources and whether
   the target needs a browser service.
-- [ ] **[mail](../../libraries/mail)**. Parse headers, multiple body parts,
+- [ ] **[mail](https://github.com/hilen/mail)**. Parse headers, multiple body parts,
   encoded text and attachments. Compare decoded bytes and filenames.
-- [ ] **[pdf](../../libraries/pdf)**. Create, reopen, count and edit pages.
+- [ ] **[pdf](https://github.com/hilen/pdf)**. Create, reopen, count and edit pages.
   Check a malformed document and verify the resulting page content.
-- [ ] **[plist](../../libraries/plist)**. Encode and decode nested values,
+- [ ] **[plist](https://github.com/hilen/plist)**. Encode and decode nested values,
   dates, bytes and Unicode. Check unsupported types and invalid input.
-- [ ] **[log](../../libraries/log)**. Keep the existing rotation test as a
+- [ ] **[log](https://github.com/hilen/log)**. Keep the existing rotation test as a
   control. Add a read-only destination, concurrent writes and shutdown
   with buffered entries. Check the declared behavior without file access.
 

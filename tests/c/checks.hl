@@ -125,7 +125,7 @@ copy_project(source: Text, destination: Text) -> Result {
 prepare_libraries(compiler: Text, root: Text) -> Result {
     for name in ["log" "relay" "measure" "pipeline" "service" "mathlib"] {
         source = if name == "log" {
-            "libraries/log"
+            "../libs/log"
         } else if name == "mathlib" {
             "tests/sources/debug_library/mathlib"
         } else {
@@ -143,14 +143,17 @@ prepare_libraries(compiler: Text, root: Text) -> Result {
 }
 
 prepare_postgres_fixture(root: Text) -> Result {
-    database = "tests/sources/database"
-    source = "{database}/postgres"
-    folder = join_path(root, source.clone())
+    database = "../libs/sqlite/tests/database"
+    source = "../libs/postgres/tests/postgres"
+    folder = join_path(root, "postgres")
     copy_project(source, folder.clone())?
     for file in ["main.hl" "builder.hl"] {
         copy_file(join_path(database, file.clone()), join_path(folder, file.clone()))?
     }
-    make_symlink(resolve_path("libraries")?, join_path(root, "libraries"))
+    manifest = join_path(folder, "hilen.toml")
+    libs = resolve_path("../libs")?
+    config = read_file(manifest)?.replace("../../../db", "{libs}/db").replace(`"../.."`, "\"{libs}/postgres\"")
+    write_file(manifest, config)
 }
 
 prepare_workspace_fixture(compiler: Text, root: Text, variables: [Text: Text]) -> Result {
@@ -189,11 +192,9 @@ fixture_source(root: Text, file: Text) -> Result<Text> {
         return Ok(folder)
     }
     libs: [Text] = []
-    if parent == "tests/sources/crypto" {
-        libs = ["crypto" "jwt" "otp"]
-    } else if parent == "tests/sources/format_checks" {
-        libs = ["archive" "diff" "formats" "html" "pdf" "plist"]
-    } else if parent == "tests/sources/database/login" or parent == "tests/sources/database/persistence" {
+    if parent == "../libs/crypto/tests/vectors" {
+        libs = ["crypto"]
+    } else if parent == "../libs/postgres/tests/login" or parent == "../libs/sqlite/tests/persistence" {
         libs = ["db" "sqlite" "postgres"]
     } else if parent == "tests/sources/graphics" {
         if file_name(file) == "roundtrip.hl" or file_name(file) == "geometry.hl" {
@@ -207,7 +208,7 @@ fixture_source(root: Text, file: Text) -> Result<Text> {
     } else {
         return resolve_path(file)
     }
-    folder = join_path(root, file)
+    folder = join_path(root, file.split("../libs/").join("packages/"))
     make_folder(folder)?
     copy_file(file, join_path(folder, "main.hl"))?
     if file == "tests/sources/graphics/typing.hl" {
@@ -229,7 +230,7 @@ fixture_source(root: Text, file: Text) -> Result<Text> {
             } else if lib == "gpu" {
                 "../gpu"
             } else {
-                "libraries/{lib}"
+                "../libs/{lib}"
             }
             manifest += "{lib} = \{ path = '{resolve_path(directory)?}' }\n"
         }
@@ -245,7 +246,7 @@ GeneratedPrograms {
 }
 
 check_generated(compiler: Text, root: Text, group: GeneratedPrograms) -> Result {
-    native = resolve_path("libraries/tls/native")?
+    native = resolve_path("../libs/tls/native")?
     variables = ["C_INCLUDE_PATH": native "XDG_CACHE_HOME": root.clone()]
     workspace_variables = variables.clone()
     workspace_variables["HILEN_REGISTRY"] = join_path(root, "registry")
@@ -255,7 +256,22 @@ check_generated(compiler: Text, root: Text, group: GeneratedPrograms) -> Result 
             prepare_libraries(compiler, root.clone())?
             prepare_postgres_fixture(root.clone())?
             prepare_workspace_fixture(compiler, root.clone(), workspace_variables)?
-            files_in("tests/sources", ["hl"], compiler)?.filter { not a.starts_with("tests/sources/graphics/") }
+            fixtures = files_in("tests/sources", ["hl"], compiler)?.filter { not a.starts_with("tests/sources/graphics/") }
+            for path in [
+                "crypto/tests/vectors" "crypto/tests/extensions" "crypto/tests/shorts"
+                "archive/tests/checks" "diff/tests/checks" "formats/tests/checks" "html/tests/checks"
+                "mail/tests/checks" "pdf/tests/checks" "plist/tests/checks" "jwt/tests/tokens"
+                "crypto/tests/signatures" "jwt/tests/shorts"
+                "log/tests/log_features" "log/tests/shorts" "otp/tests/shorts"
+                "postgres/tests/login" "postgres/tests/postgres" "regex/tests/shorts"
+                "sqlite/tests/persistence" "sqlite/tests/database" "tls/tests/secure" "tls/tests/ios_trust"
+                "web/tests/endpoints" "web/tests/https" "web/tests/https_client" "web/tests/session"
+                "web/tests/shorts_web" "web/tests/transfer" "web/tests/web_features" "web/tests/websocket"
+                "xml/tests/parsers" "xml/tests/shorts"
+            ] {
+                fixtures += files_in("../libs/{path}", ["hl"], compiler)?
+            }
+            fixtures
         }
         Graphics {
             copy_project("tests/sources/graphics/relay", relay.clone())?
@@ -272,7 +288,9 @@ check_generated(compiler: Text, root: Text, group: GeneratedPrograms) -> Result 
             files.append(join_path(relay, file_name(file)))
         } else if file.starts_with("tests/sources/debug_library/") or parent == "tests/sources/pipeline" or parent == "tests/sources/service" {
             files.append(join_path(root, "target/portable-test/{file_name(parent)}/{file_name(file)}"))
-        } else if file.starts_with("tests/sources/portable/") or file.starts_with("tests/sources/database/postgres/") or file.starts_with("tests/sources/workspace/") {
+        } else if parent == "../libs/postgres/tests/postgres" {
+            files.append(join_path(root, "postgres/{file_name(file)}"))
+        } else if file.starts_with("tests/sources/portable/") or file.starts_with("tests/sources/workspace/") {
             files.append(join_path(root, file.clone()))
         } else if parent != "examples/libraries/gm" {
             files.append(fixture_source(root, file)?)

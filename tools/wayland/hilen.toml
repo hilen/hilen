@@ -3,7 +3,7 @@ name = "wayland_bindings"
 platforms = ["linux"]
 
 [dependencies]
-xml = { path = "../../libraries/xml" }
+xml = { path = "../../../libs/xml" }
 
 [profile.debug]
-flags = ["-Ilibraries/xml/native", "-Ltarget", "-lwayland_xml"]
+flags = ["-I../libs/xml/native", "-Ltarget", "-lwayland_xml"]

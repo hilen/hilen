@@ -11,7 +11,7 @@ and WebKit. One window app rebuilds after an offline edit. See the
 
 - Complete the [graphics checks](graphics.md#browser-implementation-order)
   for hardware rendering, Safari, physical devices and unsupported view calls.
-- Implement the [web client](../../libraries/web) through `fetch`.
+- Implement the [web client](https://github.com/hilen/web) through `fetch`.
 - Verify that the [public registry](registry.md) installs a signed universal release
   into a browser project and reuses the locked object offline.
 - Define storage, reload and quota behavior for browser apps.

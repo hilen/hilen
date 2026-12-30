@@ -1,5 +1,0 @@
-[package]
-name = "shorts_web"
-
-[dependencies]
-web = { path = "../../../libraries/web" }

@@ -2,5 +2,5 @@
 name = "checker"
 
 [dependencies]
-regex = { path = "../../../../libraries/regex" }
-crypto = { path = "../../../../libraries/crypto" }
+regex = { path = "../../../../../libs/regex" }
+crypto = { path = "../../../../../libs/crypto" }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 const [root, engine = "chromium"] = process.argv.slice(2);
 assert.equal(engine, "chromium", "camera checks require the Chromium simulated device");
-const playwright = createRequire(import.meta.resolve("../../libraries/formats/package.json"))("playwright-core");
+const playwright = createRequire(import.meta.resolve("../../../libs/formats/package.json"))("playwright-core");
 const browser = await playwright.chromium.launch({ channel: "chromium", args: ["--use-fake-device-for-media-stream", "--mute-audio"] });
 const movie = join(root, "media/movie.mp4");
 const folder = join(root, "media/target/web");

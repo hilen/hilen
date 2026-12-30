@@ -7,7 +7,6 @@ COPY bootstrap/ bootstrap/
 COPY compiler/ compiler/
 COPY driver/ driver/
 COPY std/ std/
-COPY libraries/ libraries/
 COPY tests/sources/ tests/sources/
 RUN make driver
 COPY target/graphics-linux-x86_64/ target/graphics-linux-x86_64/
