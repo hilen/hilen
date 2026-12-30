@@ -36,24 +36,24 @@ temporary_postgres_stop_case(driver: Driver) -> Result {
     Ok
 }
 
-test postgres_stop_failure_goes_to_standard_error {
-    if platform == "macos" or platform == "linux" {
-        driver_case([
-                "main.hl": `import postgres
-                import std { file system }
+[os: macos linux]
 
-                main {
-                    if true {
-                        folder = current_folder?
-                        control = join_path(folder, "pg_ctl")
-                        set_permissions(control.clone(), 448)?
-                        server = TemporaryPostgres { folder: folder.clone() control: control port: 0 }
-                        _ = server.stop()
-                    }
-                    print("done")
-                }`
-                "data/postmaster.pid": ""
-                "pg_ctl": "#!/bin/sh\necho 'stop failed' >&2\nexit 1\n"
-            ], temporary_postgres_stop_case)!
-    }
+test postgres_stop_failure_goes_to_standard_error {
+    driver_case([
+            "main.hl": `import postgres
+            import std { file system }
+
+            main {
+                if true {
+                    folder = current_folder?
+                    control = join_path(folder, "pg_ctl")
+                    set_permissions(control.clone(), 448)?
+                    server = TemporaryPostgres { folder: folder.clone() control: control port: 0 }
+                    _ = server.stop()
+                }
+                print("done")
+            }`
+            "data/postmaster.pid": ""
+            "pg_ctl": "#!/bin/sh\necho 'stop failed' >&2\nexit 1\n"
+        ], temporary_postgres_stop_case)!
 }

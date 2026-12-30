@@ -383,23 +383,23 @@ test configured_inferred_errors {
     expect(runs[0].output.contains("6 passed, 5 failed"))
 }
 
+[not os: windows]
+
 test configured_timeout_owns_its_timer {
-    if platform != "windows" {
-        runs = project_runs([
-                "tests.hl": `import C <unistd.h> {
-                    alarm U32 -> U32
-                }
-                [timeout: 1, expect_error] test cancel {
-                    _ = alarm(0)
-                    sleep(2.0).join
-                    Err("too late")
-                }
-                [timeout: 1] test next { expect(true) }`
-            ], [["test" "tests.hl"]])!
-        print(runs[0].errors)
-        print(runs[0].output)
-        expect(runs[0].code == 1)
-        expect(runs[0].output.contains("failed cancel: timeout after 1 seconds"))
-        expect(runs[0].output.contains("1 passed, 1 failed"))
-    }
+    runs = project_runs([
+            "tests.hl": `import C <unistd.h> {
+                alarm U32 -> U32
+            }
+            [timeout: 1, expect_error] test cancel {
+                _ = alarm(0)
+                sleep(2.0).join
+                Err("too late")
+            }
+            [timeout: 1] test next { expect(true) }`
+        ], [["test" "tests.hl"]])!
+    print(runs[0].errors)
+    print(runs[0].output)
+    expect(runs[0].code == 1)
+    expect(runs[0].output.contains("failed cancel: timeout after 1 seconds"))
+    expect(runs[0].output.contains("1 passed, 1 failed"))
 }

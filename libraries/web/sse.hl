@@ -1,0 +1,39 @@
+import std.text
+
+EventStreamDecoder {
+    line: [U8]
+    data: [Text]
+    size: I64
+    max_size: I64 = 1048576
+}
+
+EventStreamDecoder {
+    push(bytes: [U8]) -> Result<[Text]> {
+        events: [Text] = []
+        for byte in bytes {
+            size++
+            if size > max_size {
+                return Err("The event stream frame is too large.")
+            }
+            if byte != 10 {
+                line.append(byte)
+                continue
+            }
+            raw = Text.from_bytes(line.clone())?
+            line = []
+            field = raw.clone().strip_suffix(letter(13)).value_or(raw)
+            if field.is_empty {
+                if not data.is_empty {
+                    events.append(data.join("\n"))
+                    data = []
+                }
+                size = 0
+            } else if field == "data" {
+                data.append("")
+            } else if field.strip_prefix("data:") is Some(value) {
+                data.append(value.clone().strip_prefix(" ").value_or(value))
+            }
+        }
+        Ok(events)
+    }
+}

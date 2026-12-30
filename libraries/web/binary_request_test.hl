@@ -1,0 +1,19 @@
+import std { net thread }
+
+test a_binary_http_request_keeps_its_bytes {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = client_from_origin("http://127.0.0.1:{listener.port?}")?
+    server = spawn serve_routes(listener.clone(), None, {
+            if a.path == "/json" {
+                return reply(200, ["kind": "binary"])
+            }
+            Response { status: 200 data: a.data.clone() }
+        }, 1, None, HttpLimits { keep_request_bytes: true body: 1100000 })
+    sample: [U8] = [255 0 128 10]
+    answer = client.send_bytes(Method.Post, "/upload", sample.clone()).join
+    json = client.send_bytes(Method.Post, "/json", sample.clone()).join
+    listener.stop()
+    server.join?
+    expect(answer?.status == 200 and answer?.data == sample)
+    expect(json?.decode<[Text: Text]>()? == ["kind": "binary"])
+}

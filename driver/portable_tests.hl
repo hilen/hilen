@@ -94,10 +94,10 @@ check_database_header -> Result {
     Ok
 }
 
+[os: linux macos]
+
 test portable_libraries_link_on_the_host {
-    if platform == "linux" or platform == "macos" {
-        check_portable_log()!
-    }
+    check_portable_log()!
 }
 
 check_portable_library(root: Text, name: Text, source: Text) -> Result {
@@ -203,10 +203,10 @@ check_portable_run(path: Text, workers: Text) -> Result {
     Ok
 }
 
+[os: macos linux]
+
 test portable_debug_library {
-    if platform == "macos" or platform == "linux" {
-        check_debug_library()!
-    }
+    check_debug_library()!
 }
 
 check_debug_library -> Result {

@@ -1,4 +1,4 @@
-import std.json
+import std { file json thread }
 import db { Uuid }
 
 test_pool -> Result<db.Pool> {
@@ -35,6 +35,32 @@ test sqlite_binds_uuid_values_as_text {
     rows = connection.mapped<UuidRow>("SELECT id FROM ids WHERE id = $1", [db.bind(id.clone())])?
     expect(rows.count == 1)
     expect(rows[0].id == id)
+}
+
+test sqlite_waits_for_another_writer_in_the_pool {
+    folder = temp_path(true)?
+    path = join_path(folder.clone(), "writers.db")
+    pool = sqlite.open_pool(path.clone(), 2, 100)?
+    writer = pool.acquire?
+    writer.run("CREATE TABLE changes (value INTEGER)", [])?
+    writer.run("BEGIN IMMEDIATE", [])?
+    writer.run("INSERT INTO changes VALUES (1)", [])?
+    next = pool.acquire?
+    ready: Channel<Bool> = Channel.new
+    ready_signal = ready.clone()
+    waiting = Thread.spawn(next) { connection in
+        ready_signal.send(true)
+        connection.run("INSERT INTO changes VALUES (2)", [])
+    }
+    expect(ready.receive.join == Some(true))
+    sleep(0.05).join
+    writer.run("COMMIT", [])?
+    result = waiting.join
+    rows = writer.query("SELECT value FROM changes ORDER BY value", [])?
+    remove_file(path)?
+    remove_folder(folder)?
+    result?
+    expect(rows.count == 2)
 }
 
 test database_round_trips_enum_labels {
@@ -82,6 +108,30 @@ test sqlite_folder_migrations_and_first_row {
     refused = db.migrate_folder(connection, empty, "migration_history")
     expect(refused { Err(reason) reason == "database contains a failed SQLx migration" Ok false })
     expect(db.migrate_folder(connection, empty, "invalid;name").is_err)
+}
+
+test sqlx_nontransactional_sqlite_migration_preserves_references {
+    connection = sqlite.open_database(":memory:")?
+    connection.run("PRAGMA foreign_keys = ON", [])?
+    connection.run("CREATE TABLE parents (id INTEGER PRIMARY KEY)", [])?
+    connection.run("CREATE TABLE children (parent INTEGER REFERENCES parents(id) ON DELETE CASCADE)", [])?
+    connection.run("INSERT INTO parents VALUES (1)", [])?
+    connection.run("INSERT INTO children VALUES (1)", [])?
+    files = [db.MigrationFile { name: "0001_rebuild_parents.sql" text: `-- no-transaction
+    PRAGMA foreign_keys = OFF;
+    BEGIN;
+    CREATE TABLE rebuilt (id INTEGER PRIMARY KEY, label TEXT);
+    INSERT INTO rebuilt (id) SELECT id FROM parents;
+    DROP TABLE parents;
+    ALTER TABLE rebuilt RENAME TO parents;
+    COMMIT;
+    PRAGMA foreign_keys = ON;
+    ` }]
+    db.migrate_folder(connection, files.clone(), "_sqlx_migrations")?
+    db.migrate_folder(connection, files, "_sqlx_migrations")?
+    expect(connection.query("SELECT parent FROM children", [])?.count == 1)
+    expect(connection.run("INSERT INTO children VALUES (2)", []).is_err)
+    expect(connection.query("SELECT version FROM _sqlx_migrations", [])?.count == 1)
 }
 
 write_change(connection: db.Database, value: I64) -> Result<I64> {

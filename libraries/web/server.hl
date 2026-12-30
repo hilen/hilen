@@ -10,8 +10,7 @@ respond(socket: TcpStream, config: tls.TlsConfig, route: Request -> Response) ->
     respond_on(socket, Some(config), route, None)
 }
 
-respond_on(socket: TcpStream, config: tls.TlsConfig?, route: Request -> Response, websocket: WebSocketDispatch?) -> Result {
-    limits = HttpLimits {}
+respond_on(socket: TcpStream, config: tls.TlsConfig?, route: Request -> Response, websocket: WebSocketDispatch?, limits: HttpLimits = HttpLimits {}) -> Result {
     stream = config {
         Some(settings) secure_stream(settings.accept(socket)?, limits)
         None plain_stream(socket.clone(), limits)
@@ -82,6 +81,7 @@ ServeOptions {
     tls: tls.TlsConfig? = None
     workers: I64 = 1
     websocket: WebSocketRoute? = None
+    limits: HttpLimits = HttpLimits {}
 }
 
 async serve_router<T>(listener: TcpListener, router: T) -> Result {
@@ -89,10 +89,10 @@ async serve_router<T>(listener: TcpListener, router: T) -> Result {
 }
 
 async serve_router<T>(listener: TcpListener, router: T, options: ServeOptions) -> Result {
-    serve_routes(listener, options.tls, { router.route(a) }, options.workers, options.websocket).await
+    serve_routes(listener, options.tls, { router.route(a) }, options.workers, options.websocket, options.limits).await
 }
 
-async serve_routes(listener: TcpListener, config: tls.TlsConfig?, route: Request -> Response, http_limit: I64, websocket: WebSocketRoute?) -> Result {
+async serve_routes(listener: TcpListener, config: tls.TlsConfig?, route: Request -> Response, http_limit: I64, websocket: WebSocketRoute?, limits: HttpLimits = HttpLimits {}) -> Result {
     websocket {
         Some(upgrade) {
             limit = upgrade.limit
@@ -101,7 +101,7 @@ async serve_routes(listener: TcpListener, config: tls.TlsConfig?, route: Request
             }
             slots = semaphore(limit)?
             dispatch = WebSocketDispatch { route: upgrade slots: slots.clone() }
-            result = serve_connections(listener, config, route, Some(dispatch), http_limit).await
+            result = serve_connections(listener, config, route, Some(dispatch), http_limit, limits).await
             // Hold each permit so shutdown waits for every WebSocket handler.
             permits: [Permit] = []
             for i = 0..limit {
@@ -109,7 +109,7 @@ async serve_routes(listener: TcpListener, config: tls.TlsConfig?, route: Request
             }
             result
         }
-        None serve_connections(listener, config, route, None, http_limit).await
+        None serve_connections(listener, config, route, None, http_limit, limits).await
     }
 }
 
@@ -145,13 +145,13 @@ async run_websocket(handle: (Request, WebSocket) -> Result, request: Request, so
     handle(request, socket)
 }
 
-async serve_connections(listener: TcpListener, config: tls.TlsConfig?, route: Request -> Response, websocket: WebSocketDispatch?, limit: I64) -> Result {
+async serve_connections(listener: TcpListener, config: tls.TlsConfig?, route: Request -> Response, websocket: WebSocketDispatch?, limit: I64, limits: HttpLimits) -> Result {
     if limit < 1 or limit > 256 {
         return Err("expected 1 to 256 connections")
     }
     if limit > 1 {
-        left = spawn serve_connections(listener, config, route, websocket, limit / 2)
-        serve_connections(listener, config, route, websocket, limit - limit / 2).await?
+        left = spawn serve_connections(listener, config, route, websocket, limit / 2, limits)
+        serve_connections(listener, config, route, websocket, limit - limit / 2, limits).await?
         left.await?
         return Ok
     }
@@ -161,7 +161,7 @@ async serve_connections(listener: TcpListener, config: tls.TlsConfig?, route: Re
                 if listener.stopped {
                     return Ok
                 }
-                respond_on(socket, config, route, websocket) {
+                respond_on(socket, config, route, websocket, limits) {
                     Ok {}
                     Err(_) {}
                 }

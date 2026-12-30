@@ -9,7 +9,8 @@ static void* connect_db(const char* url) {
         return NULL;
     }
     sqlite3* db = NULL;
-    if (sqlite3_open(url, &db) == SQLITE_OK) return db;
+    if (sqlite3_open(url, &db) == SQLITE_OK && sqlite3_busy_timeout(db, 5000) == SQLITE_OK)
+        return db;
     hilen_set_thread_error(sqlite3_errmsg(db));
     disconnect_db(db);
     return NULL;

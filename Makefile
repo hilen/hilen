@@ -124,6 +124,7 @@ package-tls: tls
 	cp $(TLS_INPUT)/$(MBED)/LICENSE target/package-tls/mbedtls.txt
 
 HL_BUILD = target/self-host
+HL_BUILD_ENV = env -i $(if $(MACOSX_DEPLOYMENT_TARGET),MACOSX_DEPLOYMENT_TARGET="$(MACOSX_DEPLOYMENT_TARGET)")
 HL_PACKAGES = tests/compiler driver tests/driver tests/sources/typed tests/sources/lifetimes tests/sources/emission tests/c tests/server tests/integration tests/self_host
 
 .PHONY: driver test-driver
@@ -131,9 +132,9 @@ driver: $(HL_BUILD)/seed/hl
 	$(eval work := $(shell mktemp -d "$(CURDIR)/$(HL_BUILD)/build.XXXXXXXX"))
 	test -n "$(work)"
 	mkdir "$(work)/home-a" "$(work)/home-b" "$(work)/home-c"
-	env -i HOME="$(work)/home-a" PATH="$(CURDIR)/$(HL_TOOLS)" "$(HL_BUILD)/seed/hl" build driver "$(work)/a"
-	env -i HOME="$(work)/home-b" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/a/program" build driver "$(work)/b"
-	env -i HOME="$(work)/home-c" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/b/program" build driver "$(work)/c"
+	$(HL_BUILD_ENV) HOME="$(work)/home-a" PATH="$(CURDIR)/$(HL_TOOLS)" "$(HL_BUILD)/seed/hl" build driver "$(work)/a"
+	$(HL_BUILD_ENV) HOME="$(work)/home-b" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/a/program" build driver "$(work)/b"
+	$(HL_BUILD_ENV) HOME="$(work)/home-c" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/b/program" build driver "$(work)/c"
 	cd "$(work)/b" && find . \( -name '*.c' -o -name '*.h' \) -type f | LC_ALL=C sort > ../first
 	cd "$(work)/c" && find . \( -name '*.c' -o -name '*.h' \) -type f | LC_ALL=C sort > ../second
 	cmp "$(work)/first" "$(work)/second"

@@ -1,4 +1,11 @@
+import C <parser_sdk.h> {
+    parser_sdk_is_present -> Bool
+}
+
 main {
+    if not parser_sdk_is_present {
+        exit(10)
+    }
     parser = xml.reader?
     events = parser.feed("<p:item xmlns:p='urn:test' value='&amp;'>ab".bytes, false)?
     for item in parser.feed("c</p:item>".bytes, true)? { events.append(item.clone()) }

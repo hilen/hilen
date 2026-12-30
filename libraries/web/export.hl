@@ -63,3 +63,6 @@ Cookie
 WebSocket
 WsMessage
 accept_websocket
+JsonRpcSocket
+JsonRpcMessage
+EventStreamDecoder

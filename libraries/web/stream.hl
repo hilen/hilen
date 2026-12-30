@@ -32,6 +32,7 @@ Transport {
 
 HttpLimits {
     body: I64 = 1048576
+    keep_request_bytes: Bool = false
     headers: I64 = 16384
     timeout: F64 = 10.0
 }

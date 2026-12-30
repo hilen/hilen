@@ -1,0 +1,17 @@
+import std { file net thread }
+
+test http_can_connect_over_a_unix_socket_without_a_tcp_listener {
+    folder = temp_path(true)?
+    path = join_path(folder.clone(), "http.sock")
+    listener = unix_listen(path.clone())?
+    server = spawn serve_routes(listener.clone(), None, { text(200, a.path) }, 1, None)
+    client = http("127.0.0.1")
+    client.unix_socket = Some(path.clone())
+    result = client.get("/local").join
+    listener.stop()
+    server.join?
+    remove_file(path)?
+    remove_folder(folder)?
+    response = result?
+    expect(response.status == 200 and response.body == "/local")
+}

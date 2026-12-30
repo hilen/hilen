@@ -43,10 +43,9 @@ test ios_push_capabilities_follow_the_selected_dependencies {
     remove_tree(root)?
 }
 
+[os: macos]
+
 test macos_bundle_can_replace_its_own_link {
-    if platform != "macos" {
-        return
-    }
     root = temp_path(true)?
     program = join_path(root.clone(), "program")
     write_file(program.clone(), "first")?

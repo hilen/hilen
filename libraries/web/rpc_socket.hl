@@ -1,0 +1,76 @@
+import std { json math time }
+
+JsonRpcMessage {
+    id: Text?
+    method: Text?
+    params: Text?
+    result: Text?
+    error: Text?
+}
+
+JsonRpcPacket<T> {
+    version: Text = "2.0" [rename: "jsonrpc"]
+    id: I64?
+    method: Text
+    params: T
+}
+
+JsonRpcSocket {
+    socket: WebSocket
+    sequence: I64
+    events: [JsonRpcMessage]
+}
+
+JsonRpcSocket {
+    notify<T>(method: Text, params: T) -> Result {
+        socket.send_text(json(JsonRpcPacket { method: method params: params }))
+    }
+
+    answer<T>(id: Text, value: T) -> Result {
+        socket.send_text(`{"jsonrpc":"2.0","id":` + id + `,"result":` + json(value) + "}")
+    }
+
+    request<T, P>(method: Text, params: P, timeout: F64 = 10) -> Result<T> {
+        sequence++
+        sent = sequence
+        socket.send_text(json(JsonRpcPacket { id: Some(sent) method: method.clone() params: params }))?
+        until = clock + timeout
+        while clock < until {
+            if read_message(min(F64(0.25), until - clock))? is Some(reply) {
+                if reply.method.is_none and reply.id == Some(json(sent)) {
+                    if reply.error is Some(reason) {
+                        fields = json_object_fields(reason).ok.value_or([:])
+                        words = fields.get("message").and_then({ from_json<Text>(a.clone()).ok })
+                        return Err(words.value_or("{method} failed."))
+                    }
+                    value = reply.result else { return Err("{method} returned no result.") }
+                    return from_json<T>(value)
+                }
+                events.append(reply)
+            }
+        }
+        Err("{method} timed out.")
+    }
+
+    event(timeout: F64 = 0) -> Result<JsonRpcMessage?> {
+        if not events.is_empty {
+            return Ok(Some(events.remove(0)))
+        }
+        read_message(timeout)
+    }
+
+    read_message(timeout: F64) -> Result<JsonRpcMessage?> {
+        socket.poll(timeout)? {
+            Message(text) {
+                fields = json_object_fields(text)?
+                method = fields.get("method").and_then({ from_json<Text>(a.clone()).ok })
+                Ok(Some(JsonRpcMessage {
+                            id: fields.get("id").clone() method: method params: fields.get("params").clone()
+                            result: fields.get("result").clone() error: fields.get("error").clone()
+                }))
+            }
+            Closed(_) Err("The JSON-RPC socket closed.")
+            _ Ok(None)
+        }
+    }
+}

@@ -6,6 +6,7 @@ HttpsClient {
     ip_version: I32 = 0
     proxy_host: Text = ""
     proxy_port: I64 = 8080
+    unix_socket: Text? = None
     host: Text
     port: I64
     trust: Text
@@ -21,6 +22,9 @@ https(host: Text) -> HttpsClient = HttpsClient { host: host port: 443 trust: "" 
 
 HttpsClient {
     validate -> Result {
+        if unix_socket.is_some and (secure or not proxy_host.is_empty) {
+            return Err("a Unix socket client needs plain HTTP without a proxy")
+        }
         if ip_version != 0 and ip_version != 4 and ip_version != 6 {
             return Err("invalid IP version")
         }
@@ -69,6 +73,9 @@ HttpsClient {
     }
 
     async dial(until: F64) -> Result<TcpStream> {
+        if unix_socket.clone() is Some(path) {
+            return unix_connect(path.clone())
+        }
         via = not proxy_host.is_empty
         destination = if via {
             proxy_host.clone()
@@ -317,7 +324,12 @@ HttpsClient {
 
 Response {
     decode<T> -> Result<T> {
-        decoded: T = from_json(body)?
+        text = if body.is_empty and not data.is_empty {
+            Text.from_bytes(data.clone())?
+        } else {
+            body.clone()
+        }
+        decoded: T = from_json(text)?
         Ok(decoded)
     }
 }

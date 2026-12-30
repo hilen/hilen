@@ -330,6 +330,11 @@ Handle `Closed` when the peer sends a close frame.
 The [WebSocket tests](../tests/sources/websocket/main.hl) cover plain
 and secure connections.
 
+Set `HttpsClient.unix_socket` on an HTTP client to use a filesystem socket.
+Use `JsonRpcSocket` for JSON-RPC requests and notifications over a
+WebSocket, and `EventStreamDecoder.push` to read complete events from
+chunks of a server-sent event stream.
+
 After the TLS handshake, `TlsStream.try_read_into` reads without waiting.
 It checks bytes already read by TLS before asking the caller to wait on
 the socket descriptor.

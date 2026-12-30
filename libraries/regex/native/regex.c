@@ -1,7 +1,7 @@
-typedef struct Pattern {
+typedef struct HlRegexPattern {
     atomic_int refs;
     regex_t compiled;
-} Pattern;
+} HlRegexPattern;
 
 const char* hl_regex_error(void) { return hilen_thread_error(); }
 
@@ -15,7 +15,7 @@ static void regex_error(int status) {
 }
 
 RegexHandle hl_regex_compile(const char* pattern) {
-    Pattern* p = calloc(1, sizeof *p);
+    HlRegexPattern* p = calloc(1, sizeof *p);
     if (!p) { regex_error(REG_ESPACE); return NULL; }
     int status = regcomp(&p->compiled, pattern, REG_EXTENDED);
     if (status) {
@@ -28,12 +28,12 @@ RegexHandle hl_regex_compile(const char* pattern) {
 }
 
 void hl_regex_retain(RegexHandle handle) {
-    Pattern* p = handle;
+    HlRegexPattern* p = handle;
     p->refs++;
 }
 
 void hl_regex_free(RegexHandle handle) {
-    Pattern* p = handle;
+    HlRegexPattern* p = handle;
     if (p->refs-- == 1) {
         regfree(&p->compiled);
         free(p);
@@ -41,12 +41,12 @@ void hl_regex_free(RegexHandle handle) {
 }
 
 int64_t hl_match_count(RegexHandle handle) {
-    Pattern* p = handle;
+    HlRegexPattern* p = handle;
     return p->compiled.re_nsub + 1;
 }
 
 MatchHandle hl_regex_find(RegexHandle handle, const char* input, int64_t start) {
-    Pattern* p = handle;
+    HlRegexPattern* p = handle;
     size_t count = hl_match_count(p);
     regmatch_t* values = calloc(count, sizeof *values);
     if (!values) { regex_error(REG_ESPACE); return NULL; }

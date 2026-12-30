@@ -129,6 +129,59 @@ test closures_capture_heap_self_weakly {
     `)
 }
 
+test a_repeated_callback_keeps_its_weak_capture_after_nested_calls {
+    freed(`Counter in Heap { value: I64 = 7 }
+    Callbacks in Heap { waiting: [() -> Void] = [] }
+
+    Callbacks {
+        add(callback: () -> Void) {
+            waiting.append(callback)
+        }
+
+        run {
+            next = waiting.clone()
+            waiting = []
+            for callback in next {
+                callback()
+            }
+        }
+    }
+
+    Counter {
+        read -> I64 = value
+
+        connect(queue: Weak<Callbacks>) -> Text -> Bool {
+            owner = self.weak
+            fn(name: Text) -> Bool {
+                pending = queue.clone()
+                pending.add {
+                    if owner.alive {
+                        counter = owner.clone()
+                        print("{name} {counter.read()}")
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    main {
+        counter = Counter {}
+        queue = Callbacks {}
+        callback = counter.connect(queue.weak)
+        callback("first")
+        queue.run()
+        callback("second")
+        queue.run()
+        callback("third")
+        queue.run()
+        counter.drop()
+        print(callback("gone"))
+        queue.run()
+    }
+    `, "first 7\nsecond 7\nthird 7\ntrue\n")
+}
+
 test closures_return_defaults_when_heap_self_is_gone {
     freed(`starting_title -> Text = "default"
     Settings { title: Text = starting_title() retries: I64 = 3 }

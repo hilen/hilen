@@ -7,6 +7,7 @@ Request {
     socket: TcpStream
     headers: [Text: Text] = [:]
     body: Text
+    data: [U8]
 }
 
 Response {
@@ -108,7 +109,7 @@ Head {
     keep: Bool
 }
 
-parse_head(text: Text) -> Result<Head> {
+parse_head(text: Text, body_limit: I64) -> Result<Head> {
     lines = text.split(letter(13) + "\n")
     if lines.count < 2 {
         return Err("missing headers")
@@ -161,16 +162,7 @@ parse_head(text: Text) -> Result<Head> {
                 return Err("invalid length")
             }
             sized = true
-            for j = 0..value.size {
-                digit = value.byte(j)
-                if digit < '0' or digit > '9' {
-                    return Err("invalid length")
-                }
-                length = length * 10 + I64(digit) - 48
-                if length > 1048576 {
-                    return Err("body too large")
-                }
-            }
+            length = content_length(value, body_limit)?
         }
     }
     if not host {
@@ -190,12 +182,21 @@ HttpStream {
             Some(value) value
             None { return Ok(None) }
         }
-        head = parse_head(raw)?
+        head = parse_head(raw, limits.body)?
         remaining = head.length
-        body = Text.from_bytes(read_body?)?
+        data: [U8] = if limits.keep_request_bytes {
+            read_body?
+        } else {
+            []
+        }
+        body = if limits.keep_request_bytes {
+            Text.from_bytes(data.clone()).ok.value_or("")
+        } else {
+            Text.from_bytes(read_body?)?
+        }
         target = parse_target(head.path)?
         keep = head.keep
-        request = Request { headers: head.headers method: head.method path: target.path query: target.query socket: socket.clone() body: body }
+        request = Request { headers: head.headers method: head.method path: target.path query: target.query socket: socket.clone() body: body data: data }
         Ok(Some(ServerRequest { request: request keep: keep }))
     }
 }

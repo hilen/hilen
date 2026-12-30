@@ -9,10 +9,9 @@ ios_sdk_only_case(driver: Driver) -> Result {
     Ok
 }
 
+[os: macos]
+
 test ios_sdk_only_app_builds_without_provisioning {
-    if platform != "macos" {
-        return
-    }
     sdk = capture("xcrun", ["--sdk" "iphonesimulator" "--show-sdk-path"])?
     if sdk.code != 0 {
         return

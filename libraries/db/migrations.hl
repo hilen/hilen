@@ -77,7 +77,7 @@ run_migration_script(connection: Database, sql: Text) -> Result {
     }
 }
 
-record_migration(connection: Database, file: MigrationFile, table: Text, sqlx: Bool) -> Result<Bool> {
+record_migration(connection: Database, file: MigrationFile, table: Text, sqlx: Bool, manual: Bool) -> Result<Bool> {
     key = if sqlx {
         bind(migration_version(file.name)?)
     } else {
@@ -101,7 +101,7 @@ record_migration(connection: Database, file: MigrationFile, table: Text, sqlx: B
         }
         return Ok(false)
     }
-    values = [key digest]
+    values = [key.clone() digest]
     insert = if sqlx {
         suffix = if file.name.ends_with(".up.sql") {
             7
@@ -115,13 +115,18 @@ record_migration(connection: Database, file: MigrationFile, table: Text, sqlx: B
             ""
         }
         values.append(bind(description))
-        "INSERT INTO {table}(version, checksum, description, success, execution_time) VALUES ($1, $2, $3, TRUE, 0)"
+        values.append(bind(not manual))
+        "INSERT INTO {table}(version, checksum, description, success, execution_time) VALUES ($1, $2, $3, $4, 0)"
     } else {
         "INSERT INTO {table}(name, digest) VALUES ($1, $2)"
     }
     record = start_query(connection.handle, insert, values, false)?
     record.result?
     run_migration_script(connection, file.text)?
+    if manual {
+        completed = start_query(connection.handle, "UPDATE {table} SET success = TRUE WHERE version = $1", [key], false)?
+        completed.result?
+    }
     Ok(true)
 }
 
@@ -173,7 +178,13 @@ apply_migration_files(connection: Database, files: [MigrationFile], history: Tex
         if migration.text.bytes.contains(0) {
             return Err("migration contains a zero byte: {file.name}")
         }
-        if transaction<Bool>(connection.clone(), { record_migration(a, migration, table, sqlx) })? {
+        manual = sqlx and migration.text.starts_with("-- no-transaction")
+        changed = if manual {
+            record_migration(connection.clone(), migration, table.clone(), sqlx, true)?
+        } else {
+            transaction<Bool>(connection.clone(), { record_migration(a, migration, table, sqlx, false) })?
+        }
+        if changed {
             applied(file.name.clone())
         }
     }
