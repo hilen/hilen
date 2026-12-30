@@ -990,6 +990,7 @@ check_output(tools: Tools) -> Result {
     trial.check_variant_layouts?
     trial.check_task_arguments?
     trial.check_map_helpers?
+    trial.check_positions?
     trial.check_coverage?
     trial.check_scalars?
     trial.check_weak_heap?
@@ -1530,7 +1531,8 @@ Trial {
                 continue
             }
             name = node.name.clone()
-            map = name.starts_with("h_put_") or name.starts_with("h_find_") or name.starts_with("h_keys_") or
+            map = name.ends_with("_map_position_2") or name.ends_with("_map_slot_2") or
+                name.starts_with("h_put_") or name.starts_with("h_find_") or name.starts_with("h_keys_") or
                 name.starts_with("h_hash_") or name.starts_with("h_same_")
             release = name.starts_with("h_drop_") and name.size > 7 and node.ty == "void (Array *)" and
                 (name.ends_with("_list_list") or analysis.unit.layouts.contains(name.part(7, name.size - 1) + "_pair") or

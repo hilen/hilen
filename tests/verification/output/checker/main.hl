@@ -21,6 +21,7 @@ Tools {
     verifier: Text
     profile: Text
     verified: Set<Text> = Set<Text>()
+    layouts: [Text] = ["ILP32" "Linux64" "LLP64"]
 }
 
 Tools {
@@ -179,6 +180,12 @@ run_checker -> Result {
         return check_proof_edits("comparison")
     }
     tools = Tools.load?
+    if args.count == 1 and args[0] == "verify-maps" {
+        tools.layouts = ["macOS"]
+        trial = Trial { tools: tools }
+        trial.check_map_helpers?
+        return trial.check_positions
+    }
     if args.count == 2 and args[0] == "records" {
         tools.check_records(args[1])?
         return Ok

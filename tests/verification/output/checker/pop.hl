@@ -52,7 +52,6 @@ Unit {
 Tools {
     prove_function(name: Text, kind: Text, program: Text) -> Result<FunctionProof> {
         key = digest(program)?
-        layouts = ["ILP32" "Linux64" "LLP64"]
         if not verified.contains(key) {
             path = "{OUTPUT}/{kind}-{key}.c"
             write_file(path, program)?
@@ -66,7 +65,7 @@ Tools {
             }
             verified.insert(key.clone());
         }
-        Ok(FunctionProof { function: name digest: key layouts: layouts })
+        Ok(FunctionProof { function: name digest: key layouts: layouts.clone() })
     }
 }
 

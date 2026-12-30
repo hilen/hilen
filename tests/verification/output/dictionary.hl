@@ -1,0 +1,12 @@
+Key { number: I64 name: Text }
+
+main {
+    numbers: [I64: I64] = [:]
+    rows: [Key: I64] = [:]
+    for i = 0..40 {
+        numbers[i] = i
+        rows[Key { number: i name: "row" }] = i
+    }
+    print(numbers[12])
+    print(rows[Key { number: 39 name: "row" }])
+}

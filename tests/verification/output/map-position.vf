@@ -1,0 +1,82 @@
+static int64_t map_position(Array *map, const void *key, size_t width, size_t key_size)
+    /*@ requires [?f]map->count |-> ?n &*& [?g]map->data |-> ?p &*& index_state(map, p, n, width) &*&
+        sizeof(HIndex) <= 64 &*& 0 <= n &*& n <= INT64_MAX &*& 0 < key_size &*& key_size <= width &*& n * width <= SIZE_MAX &*&
+        [?r]chars_(p, n * width, ?bytes) &*& search_keys(p, n, width, key, key_size); @*/
+    /*@ ensures [f]map->count |-> n &*& [g]map->data |-> p &*& [r]chars_(p, n * width, bytes) &*&
+        search_keys(p, n, width, key, key_size) &*& -1 <= result &*& result < n &*&
+        (n <= 8 || INT32_MAX <= n ? index_state(map, p, n, width) : ready_index(map, p, n, width, _)); @*/
+{
+    //@ chars__limits(p);
+    if (map->count <= 8 || map->count >= INT32_MAX) {
+        for (int64_t i = 0; i < map->count; i++)
+            /*@ invariant [f]map->count |-> n &*& [g]map->data |-> p &*& 0 <= i &*& i <= n &*&
+                search_keys(p, n, width, key, key_size) &*& index_state(map, p, n, width); @*/
+            //@ decreases n - i;
+        {
+            //@ pair_bounds(p, n, width, i);
+            void *pair = (char *)map->data + (size_t)i * width;
+            //@ close exists<int>(i);
+            bool hit = same(pair, key);
+            if (hit) {
+                return i;
+            }
+        }
+        return -1;
+    }
+    const HIndex *index = h_index_pairs(map, width, key_size);
+    //@ open ready_index(map, p, n, width, index);
+    //@ assert index->mask |-> ?mask &*& index->slots |-> ?slots;
+    //@ assert integers_(slots, 4, false, mask + 1, ?entries);
+    //@ open exists<nat>(?bits);
+    uint64_t code = hash(key);
+    //@ bitand_limits(code, mask, bits);
+    size_t at = (size_t)(code & index->mask);
+    while (true)
+        /*@ invariant [f]map->count |-> n &*& [g]map->data |-> p &*& search_keys(p, n, width, key, key_size) &*&
+            index->count |-> n &*& index->last |-> ?last &*& chars_((char *)last, 16, _) &*&
+            map->owner |-> (Array *)index &*& index_allocation(index) &*& [r]chars_(p, n * width, bytes) &*&
+            index->slots |-> slots &*& index->mask |-> mask &*& 0 <= at &*& at <= mask &*&
+            integers_(slots, 4, false, mask + 1, entries); @*/
+    {
+        //@ integers__inv();
+        //@ forall_mem(nth(at, entries), entries, (slot_valid)(n));
+        if (!index->slots[at]) break;
+        int64_t row = (int64_t)index->slots[at] - 1;
+        //@ int i = row;
+        //@ pair_bounds(p, n, width, i);
+        void *pair = (char *)map->data + (size_t)row * width;
+        //@ close exists<int>(i);
+        bool hit = same(pair, key);
+        if (hit) {
+            //@ close exists(bits);
+            //@ close ready_index(map, p, n, width, index);
+            return row;
+        }
+        //@ bitand_limits(at + 1, mask, bits);
+        at = (at + 1) & index->mask;
+    }
+    //@ close exists(bits);
+    //@ close ready_index(map, p, n, width, index);
+    return -1;
+}
+
+static inline void *find_row(Array *map, const void *key, size_t width, size_t key_size)
+    /*@ requires [?f]map->count |-> ?n &*& [?g]map->data |-> ?p &*& index_state(map, p, n, width) &*&
+        sizeof(HIndex) <= 64 &*& 0 <= n &*& n <= INT64_MAX &*& 0 < key_size &*& key_size <= width &*& n * width <= SIZE_MAX &*&
+        [?r]chars_(p, n * width, ?bytes) &*& search_keys(p, n, width, key, key_size); @*/
+    /*@ ensures [f]map->count |-> n &*& [g]map->data |-> p &*& [r]chars_(p, n * width, bytes) &*&
+        search_keys(p, n, width, key, key_size) &*& lookup_result(result, p, n, width) &*&
+        (n <= 8 || INT32_MAX <= n ? index_state(map, p, n, width) : ready_index(map, p, n, width, _)); @*/
+{
+    //@ chars__limits(p);
+    int64_t row = map_position(map, key, width, key_size);
+    if (row < 0) {
+        //@ close lookup_result(0, p, n, width);
+        return 0;
+    }
+    //@ pair_bounds(p, n, width, row);
+    void *result = (char *)map->data + (size_t)row * width;
+    //@ if (result != 0) { close exists<int>(row); }
+    //@ close lookup_result(result, p, n, width);
+    return result;
+}

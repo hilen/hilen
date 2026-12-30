@@ -29,6 +29,97 @@ Array {
         self.truncate(write)
     }
 
+    sorted -> [Element] {
+        count = self.count
+        result = self.clone()
+        if count < 2 {
+            return result
+        }
+        run = 16
+        base = 0
+        while base < count {
+            end = if count - base > run {
+                base + run
+            } else {
+                count
+            }
+            for i = base + 1..end {
+                value = result[i]
+                at = i
+                while at > base and value < result[at - 1] {
+                    result[at] = result[at - 1]
+                    at--
+                }
+                result[at] = value
+            }
+            base = end
+        }
+        if count <= run {
+            return result
+        }
+        spare: [Element] = []
+        spare.reserve(count)
+        while run < count {
+            base = 0
+            while base < count {
+                middle = if count - base > run {
+                    base + run
+                } else {
+                    count
+                }
+                end = if count - middle > run {
+                    middle + run
+                } else {
+                    count
+                }
+                left = base
+                right = middle
+                while left < middle or right < end {
+                    if right < end and (left == middle or result[right] < result[left]) {
+                        spare.append(result[right])
+                        right++
+                    } else {
+                        spare.append(result[left])
+                        left++
+                    }
+                }
+                base = end
+            }
+            old = result
+            result = spare
+            spare = old
+            spare.clear()
+            run *= 2
+        }
+        result
+    }
+
+    join(separator: Text) -> Text {
+        if self.is_empty {
+            return ""
+        }
+        total = (self.count - 1) * separator.size
+        for item in self {
+            total += item.size
+        }
+        result = "".with_capacity(total)
+        first = true
+        for item in self {
+            if not first {
+                result += separator
+            }
+            result += item
+            first = false
+        }
+        result
+    }
+
+    reversed {
+        result = self.clone()
+        result.reverse()
+        result
+    }
+
     reverse {
         for i = 0..self.count / 2 {
             self.swap(i, self.count - 1 - i)
@@ -99,6 +190,81 @@ Array {
 }
 
 Dictionary {
+    insert(key: Key, value: Value) -> Value? {
+        row = self.map_position(key)
+        if row < 0 {
+            self.index_append(key, value)
+            return None
+        }
+        Some(self.index_replace(row, value))
+    }
+
+    remove(key: Key) -> Value? {
+        row = self.map_position(key)
+        if row < 0 {
+            return None
+        }
+        value = self.index_take(row)
+        if self.count > 8 and self.index_mask() < self.count * 4 {
+            self.index_clear()
+        } else {
+            self.index_free()
+        }
+        Some(value)
+    }
+
+    map_position(wanted: Key) -> I64 {
+        count = self.count
+        if count <= 8 or count >= 2147483647 or not self.index_hashable() {
+            for row = 0..count {
+                if self.index_matches(row, wanted) {
+                    return row
+                }
+            }
+            return -1
+        }
+        known = self.index_known()
+        mask = self.index_mask()
+        if known != count and (known < 0 or count * 4 > (mask + 1) * 3) {
+            slots = 32
+            while slots < count * 2 {
+                slots *= 2
+            }
+            self.index_reset(slots)
+            mask = slots - 1
+            known = 0
+        }
+        if known < count {
+            for row = known..count {
+                slot = self.map_slot(self.index_seed(row, wanted), mask)
+                while self.index_read(slot) != 0 {
+                    slot = (slot + 1) and mask
+                }
+                self.index_write(slot, row + 1)
+            }
+            self.index_commit()
+        }
+        query = -1
+        slot = self.map_slot(self.index_seed(query, wanted), mask)
+        while true {
+            row = self.index_read(slot) - 1
+            if row < 0 or self.index_matches(row, wanted) {
+                return row
+            }
+            slot = (slot + 1) and mask
+        }
+        -1
+    }
+
+    map_slot(seed: U64, mask: I64) {
+        if self.index_prehashed() {
+            return I64(seed and U64(mask))
+        }
+        bits = (seed xor (seed shr 30)).wrapping_mul(0xbf58476d1ce4e5b9)
+        bits = (bits xor (bits shr 27)).wrapping_mul(0x94d049bb133111eb)
+        I64((bits xor (bits shr 31)) and U64(mask))
+    }
+
     values {
         result: [Value] = []
         for key in self.keys {
@@ -714,11 +880,121 @@ TextSplit {
 }
 
 Text {
-    replace(pattern: Text, replacement: Text, count: I64 = 9223372036854775807) -> Text { import C }
+    repeat(count: I64) -> Text {
+        if self.is_empty or count == 0 {
+            return ""
+        }
+        result = self.with_capacity(self.size * count)
+        bit = 1
+        while bit <= count / 2 {
+            bit *= 2
+        }
+        while bit > 1 {
+            bit = bit / 2
+            result += result
+            if (count and bit) != 0 {
+                result += self
+            }
+        }
+        result
+    }
 
-    index_of(part: Text, start: I64 = 0) -> I64? { import C }
+    replace(pattern: Text, replacement: Text, count: I64 = 9223372036854775807) -> Text {
+        if pattern.is_empty or count == 0 {
+            return self.cursor_view(0, self.size - 1)
+        }
+        start = 0
+        left = count
+        result = ""
+        while left > 0 {
+            at = self.find_bytes(pattern, start)
+            if at < 0 {
+                break
+            }
+            if at > start {
+                result += self.part(start, at - 1)
+            }
+            result += replacement
+            start = at + pattern.size
+            left--
+        }
+        if start == 0 {
+            return self.cursor_view(0, self.size - 1)
+        }
+        if start < self.size {
+            result += self.part(start, self.size - 1)
+        }
+        result
+    }
 
-    last_index_of(part: Text, start: I64 = self.size) -> I64? { import C }
+    contains(part: Text) = part.is_empty or self.find_bytes(part, 0) >= 0
+
+    index_of(part: Text, start: I64 = 0) -> I64? {
+        if not self.is_char_boundary(start) {
+            return None
+        }
+        if part.is_empty {
+            return Some(start)
+        }
+        at = self.find_bytes(part, start)
+        if at < 0 {
+            return None
+        }
+        Some(at)
+    }
+
+    last_index_of(part: Text, start: I64 = self.size) -> I64? {
+        if not self.is_char_boundary(start) {
+            return None
+        }
+        if part.is_empty {
+            return Some(start)
+        }
+        at = min(start, self.size - part.size)
+        first = part.byte(0)
+        while at >= 0 {
+            if self.byte(at) == first and self.matches_at(part, at) {
+                return Some(at)
+            }
+            at--
+        }
+        None
+    }
+
+    // A direct loop reads views from the input without making an intermediate array.
+    words -> [Text] {
+        parts: [Text] = []
+        for word in self.words {
+            parts.append(word)
+        }
+        parts
+    }
+
+    lines -> [Text] {
+        parts: [Text] = []
+        for line in self.lines {
+            parts.append(line)
+        }
+        parts
+    }
+
+    split(separator: Text) -> [Text] {
+        parts: [Text] = []
+        for piece in self.split(separator) {
+            parts.append(piece)
+        }
+        parts
+    }
+
+    split_once(separator: Text) -> TextSplit? {
+        at = self.index_of(separator)?
+        Some(TextSplit { before: self.cursor_view(0, at - 1) after: self.cursor_view(at + separator.size, self.size - 1) })
+    }
+
+    rsplit_once(separator: Text) -> TextSplit? {
+        at = self.last_index_of(separator)?
+        Some(TextSplit { before: self.cursor_view(0, at - 1) after: self.cursor_view(at + separator.size, self.size - 1) })
+    }
 
     is_char_boundary(at: I64) {
         at >= 0 and at <= self.size and (at == self.size or self.byte(at) < 128 or self.byte(at) >= 192)
@@ -738,26 +1014,115 @@ Text {
         None
     }
 
+    lowercase = self.change_case(false)
+
+    uppercase = self.change_case(true)
+
+    change_case(upper: Bool) -> Text {
+        if self.is_ascii {
+            return self.ascii_case(upper)
+        }
+        input = UnicodeScalars { text: self.cursor_view(0, self.size - 1) }
+        result = "".with_capacity(self.size)
+        cased = false
+        while input.at < self.size {
+            code = input.next_scalar
+            if 'a' <= (code or 32) <= 'z' {
+                cased = true
+                if upper {
+                    result += letter(code and 95)
+                } else {
+                    result += letter(code or 32)
+                }
+                continue
+            }
+            mapping = hl_case_mapping(code, upper)
+            delta = mapping shr 8
+            if not upper and code == 0x3a3 and cased and not input.followed_by_cased {
+                delta = 31
+            }
+            if (mapping and 16) == 0 {
+                cased = (mapping and 8) != 0
+            }
+            if delta < 0x110000 {
+                result += letter(code + delta)
+            } else {
+                for i = 0..3 {
+                    next = hl_case_letter(delta - 0x110000, i)
+                    if next == 0 {
+                        break
+                    }
+                    result += letter(next)
+                }
+            }
+        }
+        result
+    }
+
+    is_letter {
+        input = UnicodeScalars { text: self.cursor_view(0, self.size - 1) }
+        input.matches_flags(1)
+    }
+
+    is_digit {
+        input = UnicodeScalars { text: self.cursor_view(0, self.size - 1) }
+        input.matches_flags(2)
+    }
+
+    is_alphanumeric {
+        input = UnicodeScalars { text: self.cursor_view(0, self.size - 1) }
+        input.matches_flags(33)
+    }
+
+    is_whitespace {
+        input = UnicodeScalars { text: self.cursor_view(0, self.size - 1) }
+        input.matches_flags(4)
+    }
+
     trim_start {
         start = 0
-        for c in self.characters {
-            if not c.is_whitespace {
-                break
+        while start < self.size {
+            byte = self.byte(start)
+            if byte < 128 {
+                if byte != ' ' and (byte < 9 or byte > 13) {
+                    break
+                }
+                start++
+            } else {
+                end = start + 1
+                while not self.is_char_boundary(end) {
+                    end++
+                }
+                if not self.cursor_view(start, end - 1).is_whitespace {
+                    break
+                }
+                start = end
             }
-            start += c.size
         }
-        self.part(start, self.size - 1).clone()
+        self.cursor_view(start, self.size - 1)
     }
 
     trim_end {
         end = self.size
-        for c in self.characters.reversed {
-            if not c.is_whitespace {
-                break
+        while end > 0 {
+            byte = self.byte(end - 1)
+            if byte < 128 {
+                if byte != ' ' and (byte < 9 or byte > 13) {
+                    break
+                }
+                end--
+            } else {
+                start = end - 1
+                while not self.is_char_boundary(start) {
+                    start--
+                }
+                if not self.cursor_view(start, end - 1).is_whitespace {
+                    break
+                }
+                end = start
             }
-            end -= c.size
         }
-        self.part(0, end - 1).clone()
+        self.cursor_view(0, end - 1)
     }
 
     trim_matches(chars: Text) {

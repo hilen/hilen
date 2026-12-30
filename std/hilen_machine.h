@@ -66,7 +66,6 @@ HILEN_CALL bool hl_terminal_raw(int32_t enable);
 HILEN_CALL int32_t hl_key(int32_t timeout);
 HILEN_CALL const char* hl_background(int32_t timeout);
 
-HILEN_CALL int64_t hl_date_part(const char* input, int32_t offset);
 HILEN_CALL int64_t hl_char_properties(int64_t code);
 HILEN_CALL int64_t hl_decomposition(int64_t index);
 HILEN_CALL int64_t hl_composition(int64_t first, int64_t second);

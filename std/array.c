@@ -325,29 +325,3 @@ HILEN_CALL Array Array_sorted_by(const Array* list, hilen_less less, const void*
     hilen_order order = {type->size, nullptr, less, closure};
     return hilen_sort(list, &order, type);
 }
-
-HILEN_CALL Text Array_join(const Array* list, TextView separator) {
-    const Text* pieces = (const Text*)list->data;
-    int64_t length = 0;
-    for (int64_t at = 0; at < list->count; at++) {
-        if (pieces[at].size > INT64_MAX - length) hilen_stop("text too large");
-        length += pieces[at].size;
-    }
-    if (list->count > 1) {
-        if (separator.length > (INT64_MAX - length) / (list->count - 1)) hilen_stop("text too large");
-        length += (list->count - 1) * separator.length;
-    }
-    Text joined = Text_with_length(length);
-    char* to = (char*)joined.view.bytes;
-    for (int64_t at = 0; at < list->count; at++) {
-        if (at > 0 && separator.length > 0) {
-            memcpy(to, separator.bytes, (size_t)separator.length);
-            to += separator.length;
-        }
-        if (pieces[at].view.length > 0) {
-            memcpy(to, pieces[at].view.bytes, (size_t)pieces[at].view.length);
-            to += pieces[at].view.length;
-        }
-    }
-    return joined;
-}

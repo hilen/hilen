@@ -116,6 +116,12 @@ object_word(data: [U8], at: I64, width: I64) -> I64 {
 }
 
 library_object(target: Text, data: [U8]) -> Bool {
+    if target == MAC_LIBRARY {
+        return data.count >= 32 and object_word(data, 0, 4) == 4277009103 and
+            object_word(data, 4, 4) == 16777228 and object_word(data, 12, 4) == 1 and
+            object_word(data, 16, 4) > 0 and object_word(data, 16, 4) <= object_word(data, 20, 4) / 8 and
+            object_word(data, 20, 4) <= data.count - 32
+    }
     if target == "wasm32" {
         file = WasmCursor {}
         return file.wasm_object(data)
@@ -160,6 +166,12 @@ ObjectArchive {
     select_object(host: Text) -> Result<[U8]> {
         if identity != LIBRARY_ABI {
             return Err("{package}: incompatible library ABI, rebuild this library with the current hl")
+        }
+        if objects.contains(MAC_LIBRARY) {
+            if not host.starts_with("hl-1-arm64-apple-") {
+                return Err("{package}: this library requires macOS arm64")
+            }
+            return Ok(objects[MAC_LIBRARY].clone())
         }
         if host == mobile_identity("android") {
             return Ok(objects["arm64"].clone())

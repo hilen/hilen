@@ -60,6 +60,8 @@ Resolver {
     active: [I64]
     result: I64
     loops: I64
+    stream_input: I64 = -1
+    stream_file: I64 = -1
 }
 
 Resolver {

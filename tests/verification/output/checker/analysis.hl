@@ -380,6 +380,10 @@ Analysis {
         if function.starts_with("h_put_") and function.size > 6 {
             return map_put(id, tools)
         }
+        if function.ends_with("_map_position") or function.ends_with("_map_position_2") or
+            function.ends_with("_map_slot") or function.ends_with("_map_slot_2") {
+            return position_helper(id, tools)
+        }
         if function.starts_with("h_find_") and function.size > 7 {
             return map_lookup(id, tools)
         }

@@ -148,6 +148,10 @@ Use `checker headers driver` to check the expanded method names and
   in the [compiler proofs](../tests/verification/compiler.vf). It uses
   the generated compiler source. Its scope is limited to the routines
   selected by the [proof generator](../tests/verification/array.hl).
+  The [inference proof](../tests/verification/inference.vf) checks that
+  clearing a conditional binding reduces the outstanding borrow count
+  and requests another pass. A move from a heap field leaves the owner's
+  access mode unchanged.
 - The [direct call proof](../tests/verification/direct.vf) checks argument
   passing and cleanup given the receiver's stability. It rejects borrowing
   a consumed receiver or passing the wrong local. The stability decision
@@ -327,8 +331,12 @@ one thread. Native allocation, file descriptors and channels rely on contracts.
 
 The checker reads guarded programs one declaration at a time from a single
 Clang dump. It checks prototypes, task arguments, element widths and selected
-conversions. The [dictionary lookup proof](../tests/verification/output/map-find.vf)
-uses the [index construction proof](../tests/verification/output/map-index.vf)
+conversions. The [Hilen dictionary lookup proof](../tests/verification/output/map-position.vf)
+checks that the row is absent or in bounds before forming a pair pointer.
+The checker matches the generated lookup and slot functions for text,
+signed 64-bit integers and records with those fields. This proof and
+the [native lookup proof](../tests/verification/output/map-find.vf)
+use the [index construction proof](../tests/verification/output/map-index.vf)
 to bound slot writes and reads when reusing or growing an index. It assumes
 valid cached entries, callbacks that preserve keys and enough address space
 for the allocation. For an indexed table of `n` entries the model requires

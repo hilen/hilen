@@ -116,9 +116,10 @@ local binary. The driver checks the package name and dependency signatures,
 checks the library ABI before selecting a universal object, and links it with the app's runtime. Rebuild an incompatible archive with the current compiler. Native imports can
 still need separate headers and libraries for the target.
 
-The registry client prefers `universal.hllib`. It can also read older
-target-specific builds. When no matching binary is listed, Hilen needs
-the package source to build a local copy.
+On Apple silicon, the registry client reads `macos-arm64.hllib` and
+recognizes existing `universal.hllib` releases. The driver checks the
+library interface version before linking. An incompatible binary needs
+either verified sources or a new release built with the same compiler.
 Projects share the cache under `$XDG_CACHE_HOME/hilen` or `.cache/hilen`
 in your home directory. A cached project can build offline.
 Adding, changing or deleting a regular file read by
@@ -304,8 +305,9 @@ and updates. Projects that already locked it can still download it.
 Give the package a name and a version such as `1.0.0` in the `[package]`
 section of `hilen.toml`. List public names in `export.hl`. Use exact versions
 for dependencies. Run `hl publish geo` from the parent of the library folder.
-The release includes the manifest, `universal.hllib`, the sources and a
-signed index of SHA-256 checksums. The registry stores all sources in one
+On macOS arm64 the release includes the manifest, `macos-arm64.hllib`,
+the sources and a signed index of SHA-256 checksums. The archive embeds
+one arm64 Mach-O object and any interface headers. The registry stores all sources in one
 folder. Give each source file a unique name.
 
 Use `hl publish --source-only folder` for a library that needs system
@@ -328,9 +330,8 @@ Public generic definitions can still contain source code. Inspect the
 exported interface before publishing.
 
 An optional second folder supplies native headers, sources and static
-archives. This selects `macos-arm64.hllib` or `linux-x64.hllib` and cannot
-be combined with `--binary-only`. Publish the other target with the same
-manifest and Hilen sources. Each build has its own signed index. A
+archives. It cannot be combined with `--binary-only`. Each build has
+its own signed index. A
 published build cannot be replaced. Existing locks retain their checksums.
 
 ## Prepare the official packages

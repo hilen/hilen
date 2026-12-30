@@ -1,5 +1,4 @@
 import C <hilen_machine.h> {
-    hl_date_part(input: Text, offset: Bool) -> I64
     hl_zone_id(name: Text) -> I64
     hl_zone_field(id: I64, field: I64) -> I64
     hl_zone_change(index: I64) -> I64
@@ -8,12 +7,87 @@ import C <hilen_machine.h> {
     hl_date_format(stamp: I64, zone: I64, format: Text) -> CText
 }
 
+iso_digits(input: Text, at: I64, count: I64) {
+    value = 0
+    for i = at..at + count {
+        byte = input.byte(i)
+        if byte < '0' or byte > '9' {
+            return -1
+        }
+        value = value * 10 + I64(byte - '0')
+    }
+    value
+}
+
 parse_iso8601(input: Text) -> Result<Time> {
-    stamp = hl_date_part(input, false)
-    if input.contains(letter(0)) or stamp < -62135683200000 {
+    if input.size < 20 or input.byte(4) != '-' or input.byte(7) != '-' or
+        (input.byte(10) != 'T' and input.byte(10) != ' ') or input.byte(13) != ':' or input.byte(16) != ':' {
         return Err("invalid timestamp")
     }
-    Ok(Time { stamp: stamp zone: hl_date_part(input, true) })
+    year = iso_digits(input, 0, 4)
+    month = iso_digits(input, 5, 2)
+    day = iso_digits(input, 8, 2)
+    hour = iso_digits(input, 11, 2)
+    minute = iso_digits(input, 14, 2)
+    second = iso_digits(input, 17, 2)
+    if year < 1 or month < 1 or month > 12 or day < 1 or day > 31 or
+        hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59 {
+        return Err("invalid timestamp")
+    }
+    if month == 2 {
+        leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+        if day > 29 or day == 29 and not leap {
+            return Err("invalid timestamp")
+        }
+    } else if day == 31 and (month == 4 or month == 6 or month == 9 or month == 11) {
+        return Err("invalid timestamp")
+    }
+    at = 19
+    ms = 0
+    if input.byte(at) == '.' {
+        at++
+        scale = 100
+        while at < input.size {
+            byte = input.byte(at)
+            if byte < '0' or byte > '9' {
+                break
+            }
+            ms += I64(byte - '0') * scale
+            scale = scale / 10
+            at++
+        }
+        if at == 20 or at == input.size {
+            return Err("invalid timestamp")
+        }
+    }
+    zone = 0
+    sign = input.byte(at)
+    if sign == '+' or sign == '-' {
+        remaining = input.size - at
+        if remaining != 5 and (remaining != 6 or input.byte(at + 3) != ':') {
+            return Err("invalid timestamp")
+        }
+        hours = iso_digits(input, at + 1, 2)
+        minutes = iso_digits(input, input.size - 2, 2)
+        if hours < 0 or hours > 23 or minutes < 0 or minutes > 59 {
+            return Err("invalid timestamp")
+        }
+        zone = hours * 3600 + minutes * 60
+        if sign == '-' {
+            zone = -zone
+        }
+    } else if sign != 'Z' or at + 1 != input.size {
+        return Err("invalid timestamp")
+    }
+    // Count from March so the leap day ends the year, as in Time.year.
+    march = month - 3
+    if march < 0 {
+        march += 12
+        year--
+    }
+    days = year * 365 + year / 4 - year / 100 + year / 400 + (153 * march + 2) / 5 + day - 719469
+    seconds = days * 86400 + hour * 3600 + minute * 60 + second - zone
+    Ok(Time { stamp: seconds * 1000 + ms zone: zone })
 }
 
 parse_local_time(input: Text, zone: Text) -> Result<Time> {

@@ -1,7 +1,8 @@
 Resolver {
     text_call(index: I64, name: Text, parts: [I64], args: [I64], base: I64) -> Result<I64> {
         args.append(base)
-        range = name == "part" or name == "cursor_view" and program.files[file].package == "std" and program.files[file].path == "std/operations.hl"
+        internal = program.files[file].package == "std" and program.files[file].path == "std/operations.hl"
+        range = name == "part" or name == "cursor_view" and internal
         count = if range {
             2
         } else {
@@ -9,14 +10,35 @@ Resolver {
         }
         want = TEXT_TYPE
         ty = BOOL_TYPE
-        if range or name == "byte" {
+        if (name == "find_bytes" or name == "matches_at") and internal {
+            if parts.count != 2 {
+                return Err(error_at(index, "expected a pattern and byte offset"))
+            }
+            pattern = expected_value(parts[0], TEXT_TYPE)?
+            offset = expected_value(parts[1], INT_TYPE)?
+            require_type(parts[0], TEXT_TYPE, program.expressions[pattern].ty)?
+            require_type(parts[1], INT_TYPE, program.expressions[offset].ty)?
+            args.append(pattern)
+            args.append(offset)
+            if name == "find_bytes" {
+                return Ok(INT_TYPE)
+            }
+            return Ok(BOOL_TYPE)
+        }
+        if name == "ascii_case" and internal {
+            want = BOOL_TYPE
+            ty = TEXT_TYPE
+        } else if name == "with_capacity" and internal {
+            want = INT_TYPE
+            ty = TEXT_TYPE
+        } else if range or name == "byte" {
             want = INT_TYPE
             ty = if range {
                 TEXT_TYPE
             } else {
                 BYTE_TYPE
             }
-        } else if name != "starts_with" and name != "ends_with" and name != "contains" {
+        } else if name != "starts_with" and name != "ends_with" {
             return Err(error_at(index, "unsupported text method {name}"))
         }
         if parts.count != count {
@@ -53,50 +75,7 @@ Resolver {
         }
         ty = TEXT_TYPE
         texts = 0
-        size_default = false
-        fallback = NO_INDEX
-        if name == "replace" or name == "index_of" or name == "last_index_of" {
-            declaration = operations["Text.{name}"]
-            tree = program.files[declaration.file].tree
-            head = tree.nodes[declaration.node]
-            params = tree.nodes[head.parts[2]].parts.clone()
-            needed = required_parameters(tree, params)
-            if inputs.count < needed or inputs.count > params.count {
-                if name == "replace" {
-                    return Err(error_at(index, "replace takes a pattern, a replacement and an optional count"))
-                }
-                return Err(error_at(index, "{name} takes a text and an optional byte offset"))
-            }
-            if inputs.count < params.count {
-                default_value = tree.nodes[tree.nodes[params[inputs.count]].parts[3]]
-                token = tree.tokens[default_value.token].clone()
-                if default_value.kind == SyntaxKind.Member and token.value == "size" and tree.tokens[tree.nodes[default_value.parts[0]].token].kind == LexKind.SelfValue {
-                    size_default = true
-                } else if default_value.kind == SyntaxKind.Atom and token.kind == LexKind.Whole {
-                    fallback = constant_expr(index, fold_integer(I128(token.whole)))
-                } else {
-                    return Err(error_at(index, "unsupported default for Text.{name}"))
-                }
-            }
-            texts = needed
-            if name != "replace" {
-                ty = wrapped(index, "Option", INT_TYPE, UNIT_TYPE)
-            }
-        } else if name == "repeat" {
-            if inputs.count != 1 {
-                return Err(error_at(index, "repeat takes a count"))
-            }
-        } else if name == "split_once" or name == "rsplit_once" {
-            if inputs.count != 1 {
-                return Err(error_at(index, "{name} takes a separator"))
-            }
-            texts = 1
-            split = names.find(0, "std.TextSplit")
-            if split < 0 {
-                return Err(error_at(index, "missing TextSplit declaration"))
-            }
-            ty = wrapped(index, "Option", split, UNIT_TYPE)
-        } else if name == "split" {
+        if name == "split" {
             if inputs.count != 1 {
                 return Err(error_at(index, "`split` takes a value, so it is called with `()`"))
             }
@@ -115,12 +94,6 @@ Resolver {
             arg = expected_value(part, want)?
             require_type(part, want, program.expressions[arg].ty)?
             args.append(arg)
-        }
-        if fallback >= 0 {
-            args.append(fallback)
-        }
-        if name.starts_with("is_") {
-            ty = BOOL_TYPE
         }
         if name == "characters" {
             ty = array_type(TEXT_TYPE)
@@ -141,10 +114,17 @@ Resolver {
             if not integer_type(number) and not real_type(number) {
                 return Err(error_at(index, "Text.number needs a number type"))
             }
-            ty = wrapped(index, "Option", number, UNIT_TYPE)
+            template = names.find(-4, "std.parse_number")
+            if template < 0 {
+                return Err(error_at(index, "missing number parser"))
+            }
+            target = specialize(index, template, [number])?
+            id = program.expressions.count
+            program.expressions.append(ProgramExpr { kind: Call site: site ty: program.functions[target].result target: target args: args fields: [] })
+            return Ok(id)
         }
         id = program.expressions.count
-        program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: SYSTEM_CALL args: args fields: [] text_default_size: size_default })
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: SYSTEM_CALL args: args fields: [] })
         Ok(id)
     }
 }

@@ -4,9 +4,51 @@ import C <hilen_machine.h> {
     hl_composition(first: I64, second: I64) -> I64
 }
 
+import C <hilen_text.h> {
+    hl_unicode_flags I64 -> I64
+    hl_case_mapping(code: I64, upper: Bool) -> I64
+    hl_case_letter(index: I64, at: I64) -> I64
+}
+
 UnicodeScalars { text: Text at: I64 = 0 }
 
 UnicodeScalars {
+    followed_by_cased {
+        saved = at
+        found = false
+        while at < text.size {
+            flags = hl_unicode_flags(next_scalar)
+            if (flags and 16) == 0 {
+                found = (flags and 8) != 0
+                break
+            }
+        }
+        at = saved
+        found
+    }
+
+    matches_flags(mask: I64) {
+        while at < text.size {
+            code = next_scalar
+            if code < 128 {
+                if mask == 4 {
+                    if code != 32 and (code < 9 or code > 13) {
+                        return false
+                    }
+                } else if '0' <= code <= '9' {
+                    if mask == 1 {
+                        return false
+                    }
+                } else if mask == 2 or not ('A' <= code <= 'Z' or 'a' <= code <= 'z') {
+                    return false
+                }
+            } else if (hl_unicode_flags(code) and mask) == 0 {
+                return false
+            }
+        }
+        not text.is_empty
+    }
+
     next_scalar -> I64 {
         first = I64(text.byte(at))
         at++

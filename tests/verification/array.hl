@@ -828,9 +828,9 @@ resolve_source(source: Text, lines: [Text]) -> Result<Text> {
         methods[name] = aliases[0].words[1].clone()
     }
     members = definition(source, `typedef struct ProgramExpr_value {`, "} ProgramExpr_value;")?.lines
-    target = members[6].words.last!.replace(";", "")
-    args = members[7].words.last!.replace(";", "")
-    ty = members[5].words.last!.replace(";", "")
+    target = members[members.count - 3].words.last!.replace(";", "")
+    args = members[members.count - 2].words.last!.replace(";", "")
+    ty = members[members.count - 4].words.last!.replace(";", "")
     tag = ".{target} = -64, .{args} = "
     if lines.filter({ a.contains("h_push(ProgramExpr_value,") and a.contains(tag) }).count != 2 {
         return Err("check the constructors of a dynamic call")
@@ -916,7 +916,7 @@ invoke_source(source: Text, methods: [Text: Text], fields: [Text: Text]) -> Resu
     body = body.replace("{status}.tag == RESULT_ERR", "!prepared").replace(errors[0], "            return false;")
     body = body.replace(`h_push(Text, args_2, h_format("&t%d", (HilenPart[]){{.whole = arg_2}}));`, "use_push(args_2, arg_2);")
     body = body.replace(`Text base_2 = h_format("t%d", (HilenPart[]){{.whole = h_item(int64_t, inputs, 0)}});`, "int64_t base_2 = ((int64_t *)inputs->data)[0];")
-    body = body.replace(`Text list_2 = Array_join(args_2, h_view(h_text(", ")));`, "Array *list_2 = args_2;")
+    body = body.replace(`Text list_2 = Text_list_join_2(args_2, h_text(", "));`, "Array *list_2 = args_2;")
     body = body.replace("h_add(&self_2->source, line_2);", "callback_location(self_2, line_2);")
     body = body.replace(`Text dest_2 = h_text("NULL");`, "int64_t dest_2 = -1;")
     types = body.lines.filter { a.contains("Text ty_2 = {methods["type_name"]}(") and a.ends_with(", result_type);") }
@@ -932,14 +932,23 @@ invoke_source(source: Text, methods: [Text: Text], fields: [Text: Text]) -> Resu
     Ok("\nbool render_invoke(int self_2, Array *inputs, int64_t id_2, int64_t result_type, int64_t line_2) \{\n{body}\n}\n")
 }
 
+result_text_field(source: Text) -> Result<Text> {
+    fields = definition(source, "typedef struct Result_Text_2 \{", "} Result_Text_2;")?.lines.filter { a.trim.starts_with("Text ") }
+    if fields.count != 2 {
+        return Err("unsupported text result")
+    }
+    Ok(fields[0].words.last!.replace(";", ""))
+}
+
 check_argument_formats(source: Text, lines: [Text], methods: [Text: Text]) -> Result {
+    success = result_text_field(source)?
     for method in ["call" "invoke"] {
         heads = lines.filter { a.contains(" {methods[method]}(CEmitter_value *self_2,") and a.ends_with(" \{") }
         if heads.count != 1 {
             return Err("expected one argument emitter for {method}")
         }
         body = definition(source, heads[0], "}")?
-        if body.split(`Text list_2 = Array_join(args_2, h_view(h_text(", ")));`).count != 2 {
+        if body.split(`Text list_2 = Text_list_join_2(args_2, h_text(", "));`).count != 2 {
             return Err("unexpected argument separator in {method}")
         }
         addresses = body.lines.filter { a.contains(`h_format("&`) }
@@ -963,7 +972,7 @@ check_argument_formats(source: Text, lines: [Text], methods: [Text: Text]) -> Re
             for i = 0..2 {
                 local = ["arg_2" "arg_2_2"][i]
                 format = `h_push(Text, args_2, h_format("&%t%t", (HilenPart[]){{.text = h_view(` + local + `)}, {.text = h_view(projection_2)}}));`
-                if not body.contains("Text {local} = {places[i].words[1]}.f0;") or addresses[i + 1].trim != format {
+                if not body.contains("Text {local} = {places[i].words[1]}.{success};") or addresses[i + 1].trim != format {
                     return Err("unexpected projected address in {local}")
                 }
             }
@@ -980,14 +989,14 @@ direct_source(source: Text, methods: [Text: Text], fields: [Text: Text]) -> Resu
     }
     function = "h_item(ProgramFunction_value, self_2->program.functions, expr_2.target)"
     params = body.lines.filter { a.ends_with(" = {function}.params;") }
-    if params.count != 1 or not body.contains("Array *params_2 = h_copy_I64_list({params[0].words[1].replace("*", "")});") {
+    if params.count != 1 or not body.contains("Array *params_2 = h_copy_plain({params[0].words[1].replace("*", "")}, sizeof(int64_t));") {
         return Err("expected the direct callee parameters")
     }
     begin = body.split("    Array *args_2 = h_array();\n")
     if begin.count != 2 {
         return Err("expected the direct argument list")
     }
-    end = begin[1].split(`    Text list_2 = Array_join(args_2, h_view(h_text(", ")));`)
+    end = begin[1].split(`    Text list_2 = Text_list_join_2(args_2, h_text(", "));`)
     if end.count != 2 {
         return Err("expected the direct arguments to be joined")
     }
@@ -1086,7 +1095,7 @@ direct_source(source: Text, methods: [Text: Text], fields: [Text: Text]) -> Resu
             body = body.replace(row.clone(), row.replace("Text ", "bool "))
         }
     }
-    body = body.replace("Text ", "int64_t ").replace(".f0;", ".id;")
+    body = body.replace("Text ", "int64_t ").replace(".{result_text_field(source)?};", ".id;")
     takes = "self_2->program.ownership.takes"
     body = body.replace("{takes}->count", "take_size").replace("((int64_t*){takes}->data)[h_i]", "take_param(s, h_i)")
     for row in body.lines {
@@ -1217,7 +1226,7 @@ projection_source(source: Text, lines: [Text], fields: [Text: Text], infer: Text
     if start.count != 2 or not start[1].contains("\n    changed_2 = true;\n") {
         return Err("check the two inference passes")
     }
-    pass = start[1].split("\n    changed_2 = true;\n")[0].clone()
+    pass = start[1].split("\n    changed_2 = true;\n")[0].replace("id_2_2", "id_2")
     rows = pass.lines
     if rows.count != 10 or not rows[2].ends_with(" = p_2.functions->count;") or not rows[4].ends_with(" && {method}((*self_2), p_2, id_2)) \{") {
         return Err("check the projection pass")
@@ -1334,6 +1343,12 @@ use_writes(source: Text, expr: Bool) -> Result<Text> {
             }
             out += "    int64_t dest{writes} = {parts[0]};\n    write_use(uses, u, {limit}, dest{writes}, {parts[1]});\n"
             writes++
+        } else if row == "clear_bindings;" {
+            out += "    changed_2 = clear_bindings(elements, n, u, changed_2);\n"
+        } else if row == "bool condition_2 = hilen_fn_compiler_condition_match(p_2, step_2_2);" {
+            out += "    bool condition_2 = scan_test();\n"
+        } else if row == "if (condition_2) \{" {
+            out += "    {row}\n"
         } else if row.starts_with("if (") and row.ends_with(") \{") {
             out += "    if (scan_test()) \{\n"
         } else if row.contains("self_2->uses") or row.contains("uses[") {
@@ -1366,7 +1381,7 @@ use_writes(source: Text, expr: Bool) -> Result<Text> {
         return Err("check the statement use assignments")
     }
     out = out.replace("    for (int64_t binding =", "    int64_t groups = binding_count();\n    for (int64_t binding =")
-    Ok("\nvoid statement_uses(unsigned char *uses, int64_t u, int64_t m) \{\n{out}}\n")
+    Ok("\nbool statement_uses(unsigned char *uses, int64_t u, int64_t m, int64_t *elements, int64_t n) \{\n    bool changed_2 = false;\n{out}    return changed_2;\n}\n")
 }
 
 scan_source(body: Text, local_step: Text) -> Result<Text> {
@@ -1378,7 +1393,20 @@ scan_source(body: Text, local_step: Text) -> Result<Text> {
     if end.count < 2 or not end[0].starts_with("        changed_2 = false;\n") or not end[0].ends_with("\n        }") {
         return Err("check the lifetime scan boundaries")
     }
-    scan = end[0]
+    scan = end[0].replace("step_2_3", "step_2_2")
+    bindings = scan.lines.filter { a.contains(" < bindings_2_2->count; ") }
+    if bindings.count != 1 {
+        return Err("expected one conditional binding loop")
+    }
+    at = bindings[0].words[2]
+    clear = "                        for (int64_t {at} = 0; {at} < bindings_2_2->count; {at}++) \{\n                            int64_t local_2_2 = ((int64_t*)bindings_2_2->data)[{at}];\n                            if (local_2_2 >= 0 && h_item(int64_t, self_2->elements, local_2_2) >= 0) \{\n                                h_item(int64_t, self_2->elements, local_2_2) = -1;\n                                changed_2 = true;\n                            }\n                        }"
+    if not scan.contains(clear) {
+        return Err("check the conditional binding update")
+    }
+    scan = scan.replace(clear, "                        clear_bindings;")
+    clear = clear.replace(at, "j").replace("bindings_2_2->count", "count").replace("((int64_t*)bindings_2_2->data)[j]", "binding_local(j, n)")
+    clear = clear.replace("h_item(int64_t, self_2->elements, local_2_2)", "elements[local_2_2]")
+    clearing = "\nbool clear_bindings(int64_t *elements, int64_t n, int64_t u, bool changed_2) \{\n    int64_t count = binding_count();\n{clear}\n    return changed_2;\n}\n"
     sizes = scan.lines.filter { a.ends_with(" = self_2->elements->count;") }
     if sizes.count != 1 {
         return Err("expected one scan of borrowed elements")
@@ -1400,14 +1428,38 @@ scan_source(body: Text, local_step: Text) -> Result<Text> {
     loop = loop.replace("h_item(AccessMode_value, self_2->modes, local_2_2)", "modes[local_2_2]")
     loop = loop.replace("h_item(AccessMode_value, self_2->uses, arg_2_4)", "uses[arg_2_4]")
     loop = loop.replace("= AccessMode_value_TAKE;", "= (unsigned char)AccessMode_value_TAKE;")
-    statements = use_writes(first[0].replace("        changed_2 = false;\n", ""), false)?
+    guard = loop.split("                I64_Bool_map_pair *found")
+    if guard.count != 2 {
+        return Err("expected one field guard removal")
+    }
+    effects = guard[1].split("                changed_2 = true;")
+    number = guard[1].words[0]
+    expected = `id = h_find_I64_Bool_map(self_2->field_guards, local_2_2);
+    bool tid = foundid != NULL;
+    if (tid) {
+        I64_Bool_map_pair *h_end = (I64_Bool_map_pair*)self_2->field_guards->data + --self_2->field_guards->count;
+        __builtin_memmove(foundid, foundid + 1, (size_t)(h_end - foundid) * sizeof *h_end);
+        hl_free(self_2->field_guards->owner);
+        self_2->field_guards->owner = NULL;
+    }
+    if (tid) {
+        int64_t owner_2 = h_item(Place_value, self_2->places, arg_2_4).local;
+        if (h_item(LocalRole_value, self_2->roles, owner_2) == LocalRole_value_RECEIVER && !(h_find_I64_I64_map(self_2->guard_moves, owner_2) != NULL)) {
+            h_put_I64_I64_map(self_2->guard_moves, (I64_I64_map_pair){.key = owner_2, .value = arg_2_4});
+        }
+    }`.replace("id", number)
+    if effects.count != 2 or effects[0].words != expected.words {
+        return Err("check field guard effects")
+    }
+    loop = guard[0] + "                changed_2 = true;" + effects[1]
+    statements = clearing + use_writes(first[0].replace("        changed_2 = false;\n", ""), false)?
     child_rows = last[1].lines
     child_rows.pop!
     children = use_writes(child_rows.join("\n"), true)?
-    scan = scan.replace(first[0], "        changed_2 = false;\n        statement_uses(uses, u, m);")
+    scan = scan.replace(first[0], "        changed_2 = statement_uses(uses, u, m, elements, n);")
     scan = scan.replace(sizes[0] + middle[0], loop)
     prefix = middle[1].split(local_step)[0]
-    scan = scan.replace(prefix + local_step + last[1], "\n            ScanPlace place = scan_place(i_2, n);\n            changed_2 = infer_local(modes, uses, i_2, place.local, place.owning, place.heap, changed_2);\n            child_uses(uses, u, i_2, modes, n);\n        }")
+    scan = scan.replace(prefix + local_step + last[1], "\n            ScanPlace place = scan_place(i_2, n);\n            changed_2 = infer_local(modes, uses, i_2, place.local, place.owning, place.heap, place.field, changed_2);\n            child_uses(uses, u, i_2, modes, n);\n        }")
     Ok(statements + children + "\nvoid repeat_inference(int64_t n, int64_t u, int64_t m, int64_t *elements, unsigned char *modes, unsigned char *uses) \{\n    bool changed_2 = true;\n    while (changed_2) \{\n{scan}\n    }\n}\n")
 }
 
@@ -1421,6 +1473,7 @@ infer_source(source: Text, lines: [Text], fields: [Text: Text]) -> Result<Text> 
         body = body.replace("->{field}", "->{fields[field]}").replace(".{field}", ".{fields[field]}")
     }
     body = body.replace("h_item(AccessMode_value, self_2->uses, i_2)", "uses[i_2]")
+    body = body.replace("local_2_3", "local_2_2").replace("local_2_4", "local_2_3")
     rows = body.lines
     result = projection_source(source, lines, fields, body)? + order_source(source, fields)?
     local_step = ""
@@ -1438,17 +1491,22 @@ infer_source(source: Text, lines: [Text], fields: [Text: Text]) -> Result<Text> 
             result += "\nvoid infer_arguments(int64_t n, int64_t *params, int64_t *args, unsigned char *modes, unsigned char *uses, int64_t i_2, bool forward) \{\n{loop}\n}\n"
         }
         if rows[i].trim.starts_with("if (uses[i_2] == AccessMode_value_TAKE && !h_item(bool, self_2->owning,") {
-            if rows[i + 7].trim != "}" {
+            if rows[i + 12].trim != "}" {
                 return Err("check the local mode update in LifetimePlan.infer")
             }
-            local_step = rows.slice(i, i + 7).join("\n")
+            local_step = rows.slice(i, i + 12).join("\n")
             step = local_step.clone()
             step = step.replace("uses[i_2] = AccessMode_value_READ;", "uses[i_2] = (unsigned char)AccessMode_value_READ;")
             step = step.replace("h_item(bool, self_2->owning, expr_2.ty)", "owning")
             step = step.replace("h_item(Place_value, self_2->places, i_2).local", "local")
             step = step.replace("h_item(Place_value, self_2->places, i_2).through_heap", "through_heap")
             step = step.replace("h_item(AccessMode_value, self_2->modes, local_2_3)", "modes[local_2_3]")
-            result += "\nbool infer_local(unsigned char *modes, unsigned char *uses, int64_t i_2, int64_t local, bool owning, bool through_heap, bool changed_2) \{\n{step}\n    return changed_2;\n}\n"
+            heap = lines.filter { a.starts_with("#define h_fn") and a.ends_with(" h_method_8_compiler_12_LifetimePlan_heap_field") }
+            if heap.count != 1 {
+                return Err("expected one heap field method")
+            }
+            step = step.replace("{heap[0].words[1]}((*self_2), p_2, i_2)", "heap_field")
+            result += "\nbool infer_local(unsigned char *modes, unsigned char *uses, int64_t i_2, int64_t local, bool owning, bool through_heap, bool heap_field, bool changed_2) \{\n{step}\n    return changed_2;\n}\n"
         }
     }
     Ok(result + scan_source(body, local_step)?)
@@ -1481,7 +1539,7 @@ mode_source(source: Text, lines: [Text], fields: [Text: Text]) -> Result<Text> {
 
 emitter_source(source: Text, lines: [Text]) -> Result<Text> {
     methods: [Text: Text] = [:]
-    for name in ["hold" "finish" "release" "helper" "indexed" "emit_value" "heap_call" "call" "invoke" "place" "type_name" "call_argument" "propagate" "cleanup" "heap_value" "value" "changed" "local_symbol" "heap_base" "simple_real" "parent_path" "borrow_receiver" "variable"] {
+    for name in ["hold" "finish" "release" "helper" "indexed" "emit_value" "finish_value" "heap_call" "call" "invoke" "place" "type_name" "call_argument" "propagate" "cleanup" "heap_value" "value" "changed" "local_symbol" "heap_base" "simple_real" "parent_path" "borrow_receiver" "variable"] {
         aliases = lines.filter { a.starts_with("#define h_fn") and a.ends_with(" h_method_8_compiler_8_CEmitter_{name}") }
         if aliases.count != 1 {
             return Err("expected one CEmitter.{name}")
@@ -1505,7 +1563,7 @@ emitter_source(source: Text, lines: [Text]) -> Result<Text> {
         }
         for i = 0..members.count {
             field = declarations[i].words[0].replace(":", "")
-            if ["pending" "owning" "program" "expressions" "ty" "source" "id" "transfer" "ownership" "moves" "kind" "args" "target" "locals" "functions" "params" "receiver" "indirect" "symbols" "heap_writes" "takes" "ready" "plan" "modes" "info" "active" "changes" "uses" "places" "local" "through_heap" "forwards" "elements" "bindings" "statements" "result" "blocks" "body"].contains(field) {
+            if ["pending" "owning" "program" "expressions" "ty" "source" "id" "transfer" "ownership" "moves" "kind" "args" "target" "locals" "functions" "params" "receiver" "indirect" "symbols" "heap_writes" "takes" "ready" "plan" "modes" "info" "active" "changes" "uses" "places" "local" "through_heap" "forwards" "elements" "field_guards" "guard_moves" "roles" "bindings" "statements" "result" "blocks" "body"].contains(field) {
                 fields[members[i].words.last!.replace(";", "")] = field
             }
         }
@@ -1513,7 +1571,7 @@ emitter_source(source: Text, lines: [Text]) -> Result<Text> {
     option = definition(source, `typedef struct Option_CTemporary_value {`, "} Option_CTemporary_value;")?
     fields[option.words.last!.replace(";", "")] = "payload"
     result = resolve_source(source, lines)? + invoke_source(source, methods, fields)? + argument_source(source, methods, fields)? + direct_source(source, methods, fields)?
-    for name in ["hold" "finish" "release" "indexed" "emit_value"] {
+    for name in ["hold" "finish" "release" "indexed" "finish_value"] {
         receiver = if name == "indexed" {
             "CEmitter_value self_2"
         } else {
@@ -1525,7 +1583,7 @@ emitter_source(source: Text, lines: [Text]) -> Result<Text> {
         }
         body = definition(source, heads[0], "}")?
         head = heads[0].replace(methods[name], "emit_{name}")
-        if name == "emit_value" {
+        if name == "finish_value" {
             body = body.split("\n    } else \{\n").last!.clone()
             start = body.lines.filter { a.contains(`h_format("%t    %t t%d = %t;\n"`) }
             if start.count != 1 or not body.starts_with(start[0]) {
@@ -1625,7 +1683,7 @@ return_source(source: Text, methods: [Text: Text], table: Text) -> Result<Text> 
     body = body.replace(`h_format("%t = (", (HilenPart[]){{.text = h_view(origin)}})`, "origin")
     body = body.replace("h_compare(", "compare_return(").replace("h_starts_with(", "starts_clear(")
     body = body.replace(`h_ends_with(body_2, h_text("){0};"))`, "ends_clear(body_2)")
-    body = body.replace(`h_contains(origin, h_text("."))`, "has_member(origin)")
+    body = body.replace(`text_contains_2(origin, h_text("."))`, "has_member(origin)")
     body = body.replace("h_copy_text(temp)", "temp").replace("h_copy_text(origin)", "origin")
     body = body.replace(methods["changes"], "changes_at").replace(methods["exposed"], "tidy_exposed")
     body = body.replace("CTidy_value ", "int ").replace(" = (*self_2);", " = self_2;")
@@ -1702,8 +1760,8 @@ forward_source(source: Text, methods: [Text: Text], table: Text) -> Result<Text>
         body = body.replace("{item}.{fields[0].words.last!.replace(";", "")}", at).replace(item, at)
     }
     body = body.replace("h_trim(last_2)", "last_2").replace("word_2.{word}", "word_2")
-    body = body.replace(`h_contains(raw, h_text("("))`, "fwd_parens(raw)")
-    body = body.replace(`h_contains(value_2, h_text("{"))`, "fwd_brace(value_2)")
+    body = body.replace(`text_contains_2(raw, h_text("("))`, "fwd_parens(raw)")
+    body = body.replace(`text_contains_2(value_2, h_text("{"))`, "fwd_brace(value_2)")
     body = body.replace(`h_starts_with(value_2, h_text("atomic_"))`, "fwd_atomic(value_2)")
     body = body.replace(`, h_text("case "))`, ")").replace("h_starts_with(", "fwd_case(")
     for line in body.lines {
@@ -1711,7 +1769,7 @@ forward_source(source: Text, methods: [Text: Text], table: Text) -> Result<Text>
         address = line.contains(`h_format("&%t", (HilenPart[]){{.text = h_view(word_2)}})`)
         if size or address {
             token = line.words[1]
-            tests = body.lines.filter { a.contains("h_contains(") and a.ends_with(", {token});") }
+            tests = body.lines.filter { a.contains("text_contains_2(") and a.ends_with(", {token});") }
             if tests.count != 1 {
                 return Err("expected one use of {token}")
             }
@@ -1726,7 +1784,7 @@ forward_source(source: Text, methods: [Text: Text], table: Text) -> Result<Text>
                 "word_2"
             }
             body = body.replace(line.clone(), "int64_t {token} = {arg};")
-            body = body.replace(tests[0].clone(), tests[0].replace("h_contains", test))
+            body = body.replace(tests[0].clone(), tests[0].replace("text_contains_2", test))
         }
         if line.trim.starts_with("Array *") and line.ends_with(" = used_2;") {
             alias = line.words[1].replace("*", "")
@@ -1828,15 +1886,15 @@ lists_source(source: Text, methods: [Text: Text], table: Text, gone: Text) -> Re
     body = body.replace(`h_starts_with(body_2, h_text("h_push("))`, "push_line(body_2)")
     body = body.replace("h_Text_part_view(body_2, 7, int64_sub((int64_t)body_2.size, 3))", "body_2")
     for line in body.lines {
-        if line.contains("Array *parts_2 = h_share_texts(") {
-            token = line.split("h_view(")[1].split(")")[0]
-            body = body.replace("h_share_texts(Text_split_views(h_view({token}), h_view(h_text(\", \"))), {token})", token.clone())
+        if line.contains("Array *parts_2 = text_split_2(") {
+            token = line.split("text_split_2(")[1].split(",")[0]
+            body = body.replace("text_split_2({token}, h_text(\", \"))", token.clone())
         } else if line.contains(`h_format("    Array *%t = h_list(%t, %t);"`) {
             call = line.replace(`h_format("    Array *%t = h_list(%t, %t);", (HilenPart[]){{.text = h_view(`, "render_list(")
             call = call.replace(")}, \{.text = h_view(", ", ").replace(")}});", ");")
             body = body.replace(line.clone(), call.replace("Text ", "Array *"))
-        } else if line.contains(`Array_join(values_2, h_view(h_text(", ")))`) {
-            body = body.replace(line.clone(), line.replace("Text ", "Array *").replace(`Array_join(values_2, h_view(h_text(", ")))`, "values_2"))
+        } else if line.contains(`Text_list_join_2(values_2, h_text(", "))`) {
+            body = body.replace(line.clone(), line.replace("Text ", "Array *").replace(`Text_list_join_2(values_2, h_text(", "))`, "values_2"))
         } else if line.trim.starts_with("h_item(CLine_value, self_2->{table}, ") {
             write = line.trim.replace("h_item(CLine_value, self_2->{table}, ", "")
             if write.ends_with(").{gone} = true;") {
@@ -2217,7 +2275,7 @@ store_source(source: Text, methods: [Text: Text], table: Text, text: Text) -> Re
     stores = stores.replace("Text head_2 = h_Text_part_view(text_2, 0, at_2);", "int64_t head_2 = at_2;")
     markers = ["->" "*" "(" "["]
     for i = 0..markers.count {
-        stores = stores.replace("h_contains(head_2, h_text(\"{markers[i]}\"))", "store_marker(text_2, head_2, {i})")
+        stores = stores.replace("text_contains_2(head_2, h_text(\"{markers[i]}\"))", "store_marker(text_2, head_2, {i})")
     }
     Ok("\nint64_t lex_assigned_at(int text_2, int64_t size) \{\n{assigned}\n}\n" +
         "\nint32_t lex_stores(int text_2, int64_t size, bool declares) \{\n{stores}\n}\n")
@@ -2271,7 +2329,7 @@ helper_source(source: Text, template: Text) -> Result<[Text]> {
             body = body.replace(declaration, "").replace(loop, "int64_t {at} = helper_index({i}, {key});")
         }
         if method == "quiet" {
-            parts = body.lines.filter { a.ends_with(` = h_share_texts(Text_split_views(h_view(name_2), h_view(h_text("_"))), name_2);`) }
+            parts = body.lines.filter { a.ends_with(` = text_split_2(name_2, h_text("_"));`) }
             if parts.count != 1 {
                 return Err("expected the integer class split")
             }
@@ -2305,7 +2363,7 @@ compact_source(body: Text, input: Text, separators: [Text]) -> Result<Text> {
     lines = body.lines
     starts: [I64] = []
     for i = 0..lines.count {
-        if lines[i].contains(" = h_share_texts(Text_split_views(") {
+        if lines[i].contains(" = text_split_2(") {
             starts.append(i)
         }
     }
@@ -2321,8 +2379,8 @@ compact_source(body: Text, input: Text, separators: [Text]) -> Result<Text> {
         }
         parts = lines[at].words[1].replace("*", "")
         next = lines[at + 1].words[1]
-        if lines[at] != "    Array *{parts} = h_share_texts(Text_split_views(h_view({last}), h_view(h_text(\"{separators[i]}\"))), {last});" or
-            lines[at + 1] != "    Text {next} = Array_join({parts}, h_view(h_text(\"\")));" {
+        if lines[at] != "    Array *{parts} = text_split_2({last}, h_text(\"{separators[i]}\"));" or
+            lines[at + 1] != "    Text {next} = Text_list_join_2({parts}, h_text(\"\"));" {
             return Err("unexpected normalization step {i}")
         }
         last = next.clone()
@@ -2366,8 +2424,8 @@ classification_source(source: Text, methods: [Text: Text], text: Text, words: Te
             if method == "wild" {
                 body = compact_source(body, "self_2.{text}", [" "])?
             }
-            body = body.replace(`h_contains(compact_2, h_text(")("))`, "computed_call(s, true)")
-            body = body.replace(`h_contains(compact_2, h_text("]("))`, "computed_call(s, false)")
+            body = body.replace(`text_contains_2(compact_2, h_text(")("))`, "computed_call(s, true)")
+            body = body.replace(`text_contains_2(compact_2, h_text("]("))`, "computed_call(s, false)")
         }
         result += "\n{kind} lex_{method}(int s, Array *tokens, int64_t size, int64_t n{arg.replace("Text ", "int64_t ")}) \{\n{body}\n}\n"
     }
@@ -2552,7 +2610,7 @@ address_source(source: Text, methods: [Text: Text]) -> Result<Text> {
     first = "h_item(CWord_value, {words}, 0).{spelling}"
     body = definition(source, "int32_t {methods["saves_address"]}(CLine_value self_2, Text name_2) \{", "}")?
     body = body.lines.filter { not a.trim.starts_with("h_drop_") and not a.trim.starts_with("h_retain_") }.join("\n")
-    body = body.replace("h_contains({text}, " + `h_text("&"))`, "has_amp(self_2)")
+    body = body.replace("text_contains_2({text}, " + `h_text("&"))`, "has_amp(self_2)")
     body = body.replace("Text body_2 = h_trim({text});", "bool body_2 = false;")
     body = body.replace("!({words}->count == 0)", "has_words(self_2)")
     body = body.replace("h_starts_with({first}, " + `h_text("drop_"))`, "address_drop_helper(self_2)")
@@ -2570,7 +2628,7 @@ address_source(source: Text, methods: [Text: Text]) -> Result<Text> {
     body = body.replace(view[0], "").replace(copied[0], "").replace("body_2 = {copied[0].words[1]};", "body_2 = true;")
     body = compact_source(body, "body_2", [" " "&&" "("])?
     body = body.replace(`h_format("&%t", (HilenPart[]){{.text = h_view(name_2)}})`, "name_2")
-    body = body.replace("h_contains(compact_2, ", "compact_address(self_2, body_2, ").replace("Text ", "int64_t ")
+    body = body.replace("text_contains_2(compact_2, ", "compact_address(self_2, body_2, ").replace("Text ", "int64_t ")
     Ok("\nbool saved_address(int64_t self_2, int64_t name_2) \{\n{body}\n}\n")
 }
 
@@ -2681,6 +2739,7 @@ generate_compiler -> Result {
     key_field = fields.lines[0].words.last!.replace(";", "")
     template = read_file("tests/verification/compiler.vf")?
     template = template.replace("SUMMARY_FIELDS", fields).replace("KEY_FIELD", key_field)
+    template = template.replace("OTHER_FIELD", fields.lines[1].words.last!.replace(";", ""))
     for name in ["LocalRole" "MoveRule" "AccessMode"] {
         cases = definition(source, "typedef enum {name}_value : uint8_t \{", "} {name}_value;")?
         template = template.replace("{name}_CASES", cases)
@@ -2692,10 +2751,10 @@ generate_compiler -> Result {
     source = source.replace(overlap[0].words[1], "place_overlaps")
     place = definition(source, `typedef struct Place_value {`, "} Place_value;")?
     step = definition(source, `typedef struct PlaceStep_value {`, "} PlaceStep_value;")?
-    if place.lines.count != 4 or step.lines.count != 2 {
+    if place.lines.count != 5 or step.lines.count != 2 {
         return Err("unsupported place layout")
     }
-    path = place.lines[2].words.last!.replace(";", "")
+    path = place.lines[3].words.last!.replace(";", "")
     head = "int32_t place_overlaps(Place_value self_2, Place_value other_2) \{"
     original = definition(source, head, "}")?
     body = original.replace("h_item(PlaceStep_value, self_2.{path}, i_2)", "left_step")
@@ -2707,7 +2766,7 @@ generate_compiler -> Result {
     reads = "PlaceStep_value left_step = read_step(self_2.{path}, i_2);\n        PlaceStep_value right_step = read_step(other_2.{path}, i_2);"
     source = source.replace(original, body.replace(anchor, "{reads}\n        {anchor}"))
     paths = read_file("tests/verification/places.vf")?.replace("STEP_FIELDS", step).replace("PLACE_FIELDS", place)
-    paths = paths.replace(".LOCAL", "." + place.lines[0].words.last!.replace(";", "")).replace(".PATH", "." + place.lines[2].words.last!.replace(";", ""))
+    paths = paths.replace(".LOCAL", "." + place.lines[0].words.last!.replace(";", "")).replace(".PATH", "." + path)
     template += paths.replace(".FIELD", "." + step.lines[0].words.last!.replace(";", "")).replace(".INDEX", "." + step.lines[1].words.last!.replace(";", ""))
     emitted = emitter_source(source, lines)?
     template += read_file("tests/verification/emitter.vf")?

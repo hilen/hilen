@@ -136,7 +136,7 @@ Tools {
             if not header.contains("#define int64_{op}(a, b) int64_{op}_at(a, b, __FILE__, __LINE__)\n") {
                 return Err("changed integer macro {op}")
             }
-            head = "static inline int64_t int64_{op}_at(int64_t a, int64_t b, const char *file, int line)"
+            head = "static inline int64_t int64_{op}_at(int64_t a, int64_t b, const char* file, int line)"
             body = between(expanded, head + " \{ ", " } static inline ")?
             if not body.contains("__builtin_{op}_overflow") or body.contains("#") {
                 return Err("unsupported overflow check {op}")

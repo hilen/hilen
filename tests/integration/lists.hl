@@ -536,7 +536,9 @@ test record_keys_use_field_values_across_growth_and_replacement {
         print(items.keys[17].unit)
     }`
     c = check_fixture(source, "128\n900\nfalse\nfalse\n17\n", FixtureChecks { lists: true inspect: true })
-    expect(c.contains("sizeof key, h_hash_Key, h_same_Key)"))
+    expect(c.contains("Key_I64_map_map_position(map, key)"))
+    expect(c.contains("h_hash_Key("))
+    expect(not c.contains("h_find_pair("))
 }
 
 test record_keys_include_the_high_half_of_wide_integers {
@@ -569,6 +571,53 @@ test record_keys_respect_custom_equality_without_a_hash {
     }`
     c = check_fixture(source, "40\n99\n", FixtureChecks { lists: true inspect: true })
     expect(not c.contains("h_hash_Key("))
+    expect(c.contains("Key_I64_map_map_position(map, key)"))
+}
+
+test dictionary_record_keys_share_slots_and_keep_the_original_key {
+    source = `Key { id: I64 label: Text }
+    Key {
+        == Key = id == a.id
+        hash -> U64 = U64(id % 3)
+    }
+    main {
+        items: [Key: [I64]] = [:]
+        for i = 0..65 {
+            expect(items.insert(Key { id: i label: "first-{i}" }, [i]).is_none)
+        }
+        other = Key { id: 33 label: "other" }
+        expect(items.insert(other.clone(), [90])! == [33])
+        expect(items.keys[33].label == "first-33")
+        expect(items.remove(other.clone())! == [90])
+        expect(not items.contains(other))
+        expect(items.keys[33].id == 34)
+        expect(items[Key { id: 63 label: "last" }] == [63])
+        print(items.count)
+    }`
+    c = check_fixture(source, "64\n", FixtureChecks { lists: true inspect: true })
+    expect(c.contains("_map_map_position(map, key)"))
+    expect(not c.contains("h_find_pair("))
+}
+
+test dictionary_index_operations_are_private {
+    for call in ["map_position(1)" "map_slot(U64(0), 31)" "index_read(0)" "index_reset(32)" "index_clear()" "index_free()"] {
+        rejects_with("main \{ items = [1: 2]\n items.{call}\n}", "no method")
+    }
+}
+
+test dictionary_edits_borrow_the_map_for_lookup {
+    source = `main {
+        items: [I64: I64] = [:]
+        for i = 0..65 {
+            expect(items.insert(i, i).is_none)
+        }
+        for i = 0..65 {
+            expect(items.remove(i)! == i)
+        }
+        print(items.count)
+    }`
+    c = check_fixture(source, "0\n", FixtureChecks { lists: true inspect: true })
+    expect(c.contains("I64_I64_map_map_position((*self), key)"))
 }
 
 test text_keys_use_the_hash_of_std {
@@ -582,7 +631,7 @@ test text_keys_use_the_hash_of_std {
     c = check_fixture(source, `10
     true
     `, FixtureChecks { inspect: true })
-    expect(c.contains(`sizeof key, h_hash_text, h_same_text);`))
+    expect(c.contains(`Text_I64_map_map_position(map, key)`))
     expect(not c.contains(`h_same_Text`))
     expect(not c.contains(`h_hash_Text`))
 }
@@ -679,4 +728,38 @@ test cloned_dictionary_keys_survive_replacement_and_growth {
     end
     `, FixtureChecks { lists: true inspect: true })
     expect(c.contains("h_put_copy_Text_Text_map("))
+}
+
+test dictionary_index_survives_growth_deletion_and_reuse {
+    freed(`main {
+        rows: [Text: [I64]] = [:]
+        wide: [U128: I64] = [:]
+        signed: [I64: Text] = [:]
+        for i = 0..257 {
+            expect(rows.insert("name-{i}", [i]).is_none)
+            wide[U128(i) shl 80] = i
+            signed[-i] = "value-{i}"
+        }
+        expect(rows.insert("name-8", [700])! == [8])
+        for i = 0..129 {
+            expect(rows.remove("name-{2 * i}")!.count == 1)
+            expect(rows.remove("name-{2 * i}").is_none)
+            expect(wide.remove(U128(i) shl 80)! == i)
+            expect(signed.remove(-i)! == "value-{i}")
+        }
+        for i = 0..128 {
+            expect(rows["name-{2 * i + 1}"][0] == 2 * i + 1)
+            expect(wide[U128(i + 129) shl 80] == i + 129)
+            expect(signed[-i - 129] == "value-{i + 129}")
+        }
+        expect(rows.keys[0] == "name-1")
+        expect(rows.keys.last! == "name-255")
+        rows.clear()
+        for i = 0..33 {
+            rows["again-{i}"] = [i]
+        }
+        expect(rows["again-32"] == [32])
+        print("passed")
+    }
+    `, "passed\n")
 }

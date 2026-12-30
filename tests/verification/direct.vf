@@ -538,13 +538,13 @@ fixpoint int stronger_mode(int prior, int use) {
 }
 @*/
 
-@@bool infer_local(unsigned char *modes, unsigned char *uses, int64_t i_2, int64_t local, bool owning, bool through_heap, bool changed_2)
+@@bool infer_local(unsigned char *modes, unsigned char *uses, int64_t i_2, int64_t local, bool owning, bool through_heap, bool heap_field, bool changed_2)
     /*@ requires uchars(modes, ?m, ?ms) &*& uchars(uses, ?n, ?us) &*&
         0 <= i_2 &*& i_2 < n &*& local < m &*&
         legal_mode(nth(i_2, us)) == true &*&
         (local < 0 || legal_mode(nth(local, ms))); @*/
     /*@ ensures uchars(uses, n, update(i_2, effective_use(nth(i_2, us), owning), us)) &*&
-        uchars(modes, m, ?after) &*& (local < 0 || through_heap ?
+        uchars(modes, m, ?after) &*& (local < 0 || through_heap || (heap_field && effective_use(nth(i_2, us), owning) == AccessMode_value_TAKE) ?
             after == ms : after == update(local, stronger_mode(nth(local, ms), effective_use(nth(i_2, us), owning)), ms)) &*&
         result == (changed_2 || after != ms); @*/
 before modes[local_2_3] = uses => if (nth(local, ms) != AccessMode_value_READ) { assert nth(local, ms) == AccessMode_value_CHANGE; assert nth(i_2, us) == AccessMode_value_TAKE; }

@@ -69,6 +69,28 @@ CEmitter {
         if stmt.compound {
             return compound_update(stmt, index, line)
         }
+        if stmt.kind == SyntaxKind.Declare and not stmt.args.is_empty {
+            input = program.expressions[stmt.args[0]]
+            if input.target == -10 and input.kind == SyntaxKind.MethodCall and program.token(input.site).value == "with_capacity" {
+                reserved_texts.insert(stmt.local);
+            }
+        }
+        if stmt.kind == SyntaxKind.Update and stmt.destination < 0 and stmt.local >= 0 and not stmt.args.is_empty and program.locals[stmt.local].ty == TEXT_TYPE {
+            input = program.expressions[stmt.args[0]]
+            if input.kind == SyntaxKind.Call and input.target == SYSTEM_CALL and program.token(input.site).value == "letter" and reserved_texts.contains(stmt.local) {
+                code = input.args[0]
+                value(code)?
+                cleanup(program.ownership.exits[index].clone())
+                source += "{line}    Text_add_letter(&{variable(stmt.local)}, t{code});\n"
+                return Ok
+            }
+            if input.kind == SyntaxKind.Variable and input.target == stmt.local {
+                local = variable(stmt.local)
+                cleanup(program.ownership.exits[index].clone())
+                source += "{line}    h_append_reserved(&{local}, {local});\n"
+                return Ok
+            }
+        }
         if stmt.kind == SyntaxKind.Assign and stmt.destination < 0 and not loops.is_empty and program.locals[stmt.local].ty == TEXT_TYPE {
             input = program.expressions[stmt.args[0]]
             if input.kind == SyntaxKind.Atom and program.token(input.site).kind == LexKind.Text and program.token(input.site).value.is_empty {
@@ -253,7 +275,11 @@ CEmitter {
             source += "        h_append({dest}, &h_next, sizeof h_next);\n    }\n"
             release(stmt.args[0])
         } else if dest_type == TEXT_TYPE {
-            source += "    h_add(&{dest}, {arg});\n"
+            if stmt.destination < 0 and reserved_texts.contains(stmt.local) {
+                source += "    h_append_reserved(&{dest}, {arg});\n"
+            } else {
+                source += "    h_add(&{dest}, {arg});\n"
+            }
             release(stmt.args[0])
         } else if integer_type(dest_type) {
             source += "    {dest} = {checked(dest_type, op, dest, arg)};\n"

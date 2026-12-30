@@ -51,5 +51,6 @@ main {
         Err(why) print(why)
     }
     print(file_exists("notes.txt"))
+    expect(file_name("notes/day.txt") == "day.txt")
     print(extension("notes.txt"))
 }

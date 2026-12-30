@@ -14,11 +14,19 @@ package_case(driver: Driver) -> Result {
     package_success(driver, ["publish" "base"])?
     package_success(driver, ["publish" "geo"])?
     release = driver.path("registry/geo/1.0.0")
+    if file_exists(join_path(release, "hilen.lock")) {
+        return Err("unlisted lock in published library")
+    }
     if not file_exists(join_path(release, "export.hl")) {
         return Err("missing source")
     }
-    if not file_exists(join_path(release, "universal.hllib")) {
-        return Err("missing universal binary")
+    binary = if platform == "macos" {
+        "macos-arm64.hllib"
+    } else {
+        "universal.hllib"
+    }
+    if not file_exists(join_path(release, binary)) {
+        return Err("missing library binary")
     }
     output = package_success(driver, ["run" "app"])?
     if output != "42\n" {
@@ -54,6 +62,19 @@ package_case(driver: Driver) -> Result {
         return Err("invalid lock accepted")
     }
     Ok
+}
+
+test published_library_uses_the_cube_root_from_math {
+    driver_case([
+            "base/hilen.toml": "[package]\nname = 'base'\nversion = '1.0.0'\n"
+            "base/export.hl": "value\n"
+            "base/base.hl": "import C <math.h> \{ cbrt F64 -> F64 }\nvalue -> I64 = I64(cbrt(64000))\n"
+            "geo/hilen.toml": "[package]\nname = 'geo'\nversion = '1.0.0'\n[dependencies]\nbase = '1.0.0'\n"
+            "geo/export.hl": "answer\n"
+            "geo/geo.hl": "answer -> I64 = base.value() + 2\n"
+            "app/hilen.toml": "[package]\nname = 'demo'\nversion = '1.0.0'\n[dependencies]\ngeo = '1.0.0'\n"
+            "app/main.hl": "main \{ print(geo.answer()) }\n"
+        ], package_case)!
 }
 
 test versioned_packages_link_offline_after_an_edit {
@@ -141,11 +162,16 @@ binary_only_case(driver: Driver) -> Result {
             return Err("source in binary release: {item}")
         }
     }
-    if not file_exists(join_path(release, "universal.hllib")) {
-        return Err("missing universal binary")
+    binary = if platform == "macos" {
+        "macos-arm64.hllib"
+    } else {
+        "universal.hllib"
+    }
+    if not file_exists(join_path(release, binary)) {
+        return Err("missing library binary")
     }
     if package_run(driver, ["publish" "calc"])?.code == 0 {
-        return Err("universal release overwritten")
+        return Err("release overwritten")
     }
     result = package_run(driver, ["run" "app"])?
     if result.code != 0 or result.output != "7\n" or result.errors.contains("building calc") {

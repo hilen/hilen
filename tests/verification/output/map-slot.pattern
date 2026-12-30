@@ -1,0 +1,20 @@
+static int64_t @name@_map_slot(Array *self, uint64_t seed, int64_t mask) {
+    if (@prehashed@) {
+        uint64_t t91 = uint64_from_int128(mask);
+        uint64_t t92 = (uint64_t)(seed & t91);
+        return int64_from_int128(t92);
+    }
+    uint64_t bits = 0;
+    (void)__builtin_mul_overflow((uint64_t)(seed ^ uint64_shr(seed, 30)), UINT64_C(13787848793156543929), &bits);
+    uint64_t t101 = bits;
+    uint64_t t102 = bits;
+    uint64_t t107 = 0;
+    (void)__builtin_mul_overflow((uint64_t)(t101 ^ uint64_shr(t102, 27)), UINT64_C(10723151780598845931), &t107);
+    bits = t107;
+    uint64_t t108 = bits;
+    uint64_t t109 = bits;
+    uint64_t t114 = uint64_from_int128(mask);
+    uint64_t t115 = (uint64_t)((uint64_t)(t108 ^ uint64_shr(t109, 31)) & t114);
+    int64_t t116 = int64_from_int128(t115);
+    return t116;
+}

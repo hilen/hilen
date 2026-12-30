@@ -19,7 +19,7 @@ test shared_storage_survives_moves_between_std_and_generated_code {
     xbc d
     `, FixtureChecks { lists: true inspect: true })
     expect(code.contains("h_take_array(Text_bytes("))
-    expect(code.contains("Array_join("))
+    expect(code.contains("Text_list_join("))
     expect(not code.contains("h_import_"))
 }
 
@@ -343,7 +343,7 @@ test a_list_of_lists_takes_the_functions_of_the_standard_library {
     5
     `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`h_drop_list(((Array **)value->data)[i]);`))
-    expect(c.contains(`return h_find_pair(map, &key, sizeof(Text_I64_list_map_pair), sizeof key, h_hash_text, h_same_text);`))
+    expect(c.contains(`Text_I64_list_map_map_position(map, key)`))
     expect(c.contains(`h_drop_Heap_Node_list(nodes);`))
     expect(not c.contains(`h_drop_I64_list(`))
     expect(not c.contains(`h_drop_Text(`))
@@ -394,8 +394,28 @@ test stable_sort_preserves_equal_items_and_source {
     row1
     [1 2 3 4 5]
     `, FixtureChecks { lists: true inspect: true })
-    expect(code.contains("Array_sorted("))
+    expect(not code.contains("Array_sorted("))
     expect(code.contains("Array_sorted_by("))
+}
+
+test integer_sort_merges_incomplete_runs {
+    freed(`main {
+        for count in [0 1 15 16 17 31 32 33 63 64 65 177 256 257] {
+            values: [I64] = []
+            for i = 0..count {
+                values.append(17 - i * 31 % 37)
+            }
+            sorted = values.sorted
+            expected = values.sorted_by { a < b }
+            expect(sorted == expected)
+            expect(values.reversed.reversed == values)
+            if count > 0 {
+                expect(values[0] == 17)
+            }
+        }
+        print("passed")
+    }
+    `, "passed\n")
 }
 
 test byte_sort_keeps_the_input_and_repeated_values {

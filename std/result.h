@@ -53,6 +53,5 @@ typedef struct Result_U8_list {
     } as;
 } Result_U8_list;
 
-HILEN_CALL Result_Text Text_from_bytes(const Array* bytes);
 
 #endif

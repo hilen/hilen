@@ -41,6 +41,53 @@ Resolver {
         Ok(id)
     }
 
+    map_index_call(index: I64, name: Text, parts: [I64], args: [I64], base: I64) -> Result<I64> {
+        owner = program.expressions[base].ty
+        params: [I64] = []
+        output = INT_TYPE
+        if name == "index_append" {
+            params = [program.types[owner].key program.types[owner].mapped]
+            output = UNIT_TYPE
+        } else if name == "index_replace" {
+            params = [INT_TYPE program.types[owner].mapped]
+            output = program.types[owner].mapped
+        } else if name == "index_take" {
+            params = [INT_TYPE]
+            output = program.types[owner].mapped
+        } else if name == "index_hashable" or name == "index_prehashed" {
+            output = BOOL_TYPE
+        } else if name == "index_matches" or name == "index_seed" {
+            params = [INT_TYPE program.types[owner].key]
+            output = if name == "index_matches" {
+                BOOL_TYPE
+            } else {
+                UNSIGNED_TYPE
+            }
+        } else if name == "index_read" {
+            params = [INT_TYPE]
+        } else if name == "index_reset" {
+            params = [INT_TYPE]
+            output = UNIT_TYPE
+        } else if name == "index_write" {
+            params = [INT_TYPE INT_TYPE]
+            output = UNIT_TYPE
+        } else if name == "index_commit" or name == "index_clear" or name == "index_free" {
+            output = UNIT_TYPE
+        } else if name != "index_mask" and name != "index_known" {
+            return Err(error_at(index, "unknown dictionary index operation"))
+        }
+        if parts.count != params.count {
+            return Err(error_at(index, "wrong argument count for {name}"))
+        }
+        args.append(base)
+        for i = 0..parts.count {
+            arg = expected_value(parts[i], params[i])?
+            require_type(parts[i], params[i], program.expressions[arg].ty)?
+            args.append(arg)
+        }
+        Ok(output)
+    }
+
     array_call(index: I64, name: Text, parts: [I64], args: [I64], base: I64) -> Result<I64> {
         owner = program.expressions[base].ty
         element = program.types[owner].element
@@ -49,8 +96,6 @@ Resolver {
         args.append(base)
         if name == "set" {
             output = make_set(index, element)?
-        } else if name == "reversed" {
-            output = owner
         } else if name == "reserve" {
             params.append(INT_TYPE)
         } else if name == "sorted" {
@@ -66,6 +111,13 @@ Resolver {
                 return Err(error_at(index, "`sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `{program.types[owner].name}`. Say the order with `sorted_by`, like `xs.sorted_by \{ a.size < b.size }`"))
             }
             output = owner
+        } else if element == BYTE_TYPE and program.files[file].package == "std" and program.files[file].path == "std/utf8.hl" and (name == "skip_ascii" or name == "utf8_copy") {
+            if name == "skip_ascii" {
+                params.append(INT_TYPE)
+                output = INT_TYPE
+            } else {
+                output = TEXT_TYPE
+            }
         } else if name == "cursor_item" and program.files[file].package == "std" and program.files[file].path == "std/operations.hl" {
             params.append(INT_TYPE)
             output = wrapped(index, "Option", element, UNIT_TYPE)
@@ -85,11 +137,7 @@ Resolver {
                 output = wrapped(index, "Option", INT_TYPE, UNIT_TYPE)
             }
         } else if name == "join" {
-            if element != TEXT_TYPE {
-                return Err(error_at(index, "`join` is a method of `[Text]`, but this is a `{program.types[owner].name}`"))
-            }
-            params.append(TEXT_TYPE)
-            output = TEXT_TYPE
+            return Err(error_at(index, "`join` is a method of `[Text]`, but this is a `{program.types[owner].name}`"))
         } else if name == "swap" {
             params = [INT_TYPE INT_TYPE]
         } else if name == "slice" or name == "cursor_view" and program.files[file].package == "std" and program.files[file].path == "std/operations.hl" {

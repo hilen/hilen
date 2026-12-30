@@ -2,54 +2,77 @@ import std.file
 
 Tools {
     lookup_proof -> Result<FunctionProof> {
+        prove_function("h_find_pair", "map-find", lookup_model(false)?)
+    }
+
+    lookup_model(position: Bool) -> Result<Text> {
         header = read_file("{directory}/std/values.h")?
         if header != read_file("std/values.h")? {
             return Err("different map runtime header")
         }
-        signature = "static inline void *h_find_pair(Array *map, const void *key, size_t width, size_t key_size, HHash hash, HSame same)"
+        signature = "static inline void* h_find_pair(Array* map, const void* key, size_t width, size_t key_size, HHash hash, HSame same)"
         code = between(header, "\n{signature} \{\n", "\n}\n")?.lines
-        if code.count != 13 or code[1] != "        for (int64_t i = 0; i < map->count; i++) \{" or
+        if code.count != 13 or code[0].trim != "if (map->count <= 8 || map->count >= INT32_MAX) \{" or code[1] != "        for (int64_t i = 0; i < map->count; i++) \{" or
             code[3].trim != "if (same(pair, key)) return pair;" or code[4].trim != "}" or code[5].trim != "return NULL;" or
-            code[6].trim != "}" or code[7].trim != "const HIndex *index = h_index_pairs(map, width, key_size, hash);" or
+            code[6].trim != "}" or code[7].trim != "const HIndex* index = h_index_pairs(map, width, key_size, hash);" or
             code[8].trim != "for (size_t at = hash(key) & index->mask; index->slots[at]; at = (at + 1) & index->mask) \{" or
             code[10].trim != code[3].trim or code[11].trim != "}" or code[12].trim != "return NULL;" {
             return Err("unsupported map lookup loop")
         }
         template = read_file("{ROOT}/map-find.vf")?.replace("@array@", array_fields(directory)?)
-        build = between(header, "static HIndex *h_index_pairs(Array *map, size_t width, size_t key_size, HHash hash) \{\n", "\n}\n")?.lines
-        knows = between(header, "static inline bool h_index_knows(const HIndex *index, const Array *map, size_t width, size_t key_size) \{\n", "\n}\n")?.lines
+        build = between(header, "[[maybe_unused]] static HIndex* h_index_pairs(Array* map, size_t width, size_t key_size, HHash hash) \{\n", "\n}\n")?.lines
+        knows = between(header, "static inline bool h_index_knows(const HIndex* index, const Array* map, size_t width, size_t key_size) \{\n", "\n}\n")?.lines
         if knows.count != 4 or knows[0].trim != "if (!index || index->count > map->count) return false;" or
             knows[1].trim != "if (!index->count) return true;" or
             knows[2].trim != "size_t size = key_size < sizeof index->last ? key_size : sizeof index->last;" or
-            knows[3].trim != "return !__builtin_memcmp(index->last, (const char *)map->data + (index->count - 1) * width, size);" {
+            knows[3].trim != "return !__builtin_memcmp(index->last, (const char*)map->data + (index->count - 1) * width, size);" {
             return Err("unsupported map index reuse")
         }
-        if build.count != 19 or build[0].trim != "HIndex *index = (HIndex *)map->owner;" or
+        if build.count != 19 or build[0].trim != "HIndex* index = (HIndex*)map->owner;" or
             build[1].trim != "if (!h_index_knows(index, map, width, key_size) || (size_t)map->count * 4 > (index->mask + 1) * 3) \{" or
             build[2].trim != "size_t slots = 32;" or build[3].trim != "while (slots < (size_t)map->count * 2) slots *= 2;" or
             build[4].trim != "hl_free(index);" or build[5].trim != "index = hl_alloc_zero(1, sizeof *index + slots * sizeof index->slots[0]);" or
             build[6].trim != `if (!index) hilen_stop("out of memory");` or build[7].trim != "index->mask = slots - 1;" or
-            build[8].trim != "map->owner = (Array *)index;" or build[9].trim != "}" or build[10].trim != "if (index->count == map->count) return index;" or
+            build[8].trim != "map->owner = (Array*)index;" or build[9].trim != "}" or build[10].trim != "if (index->count == map->count) return index;" or
             build[11].trim != "for (; index->count < map->count; index->count++) \{" or
-            build[12].trim != "size_t at = hash((const char *)map->data + index->count * width) & index->mask;" or
+            build[12].trim != "size_t at = hash((const char*)map->data + index->count * width) & index->mask;" or
             build[13].trim != "while (index->slots[at]) at = (at + 1) & index->mask;" or build[15].trim != "}" or
             build[16].trim != "size_t size = key_size < sizeof index->last ? key_size : sizeof index->last;" or
-            build[17].trim != "__builtin_memcpy(index->last, (const char *)map->data + (index->count - 1) * width, size);" or
+            build[17].trim != "__builtin_memcpy(index->last, (const char*)map->data + (index->count - 1) * width, size);" or
             build[18].trim != "return index;" or not header.contains("    unsigned char last[16];\n    uint32_t slots[];") {
             return Err("unsupported map index construction")
         }
-        index = read_file("{ROOT}/map-index.vf")?.replace("@store_slot@", build[14])
+        index = read_file("{ROOT}/map-index.vf")?
+        capacity = "(size_t)map->count * 4 <= (index->mask + 1) * 3"
+        if position {
+            index = index.replace("@reuse@", "index->count == map->count || {capacity}")
+            index = index.replace("@loop@", "for (int64_t i = index->count; i < map->count; i++)")
+            index = index.replace("@progress@", "index->count |-> _").replace("@row@", "i")
+            index = index.replace("@store_slot@", "        index->slots[at] = (uint32_t)(i + 1);")
+            index = index.replace("@commit@", "    index->count = map->count;")
+        } else {
+            index = index.replace("@reuse@", capacity).replace("@loop@", "for (; index->count < map->count; index->count++)")
+            index = index.replace("@progress@", "index->count |-> ?i").replace("@row@", "index->count")
+            index = index.replace("@store_slot@", build[14]).replace("@commit@", "")
+        }
         template = template.replace("@build_index@", index)
+        if position {
+            prelude = template.split("static inline void *h_find_pair(")
+            if prelude.count != 2 {
+                return Err("missing index proof")
+            }
+            return Ok(prelude[0] + read_file("{ROOT}/map-position.vf")?)
+        }
         linear = code[0] + "\n" + code[1].part(0, code[1].size - 3)
         proof = template.replace("@linear@", linear).replace("@pair@", code[2].replace("i * width", "(size_t)i * width"))
-        prove_function("h_find_pair", "map-find", proof.replace("@indexed@", code[9]))
+        Ok(proof.replace("@indexed@", code[9]))
     }
 }
 
 Analysis {
     map_lookup(id: I64, tools: Tools) -> Result {
         node = unit.nodes[id].clone()
-        name = function.part(7, function.size - 1)
+        name = function.part(7, function.size - 1).clone()
         pair = "{name}_pair"
         key = unit.declarations.members.get("{pair}.key")
         if key == None or not unit.declarations.members.contains("{pair}.value") or
@@ -57,6 +80,9 @@ Analysis {
             return Err("missing pair declaration for {function}")
         }
         ty = key!.ty
+        if unit.line(id).contains("int64_t row = ") {
+            return position_lookup(id, tools, name, ty)
+        }
         suffix = if ty == "Text" {
             "text"
         } else if ty == "int64_t" {
@@ -274,7 +300,11 @@ Analysis {
         }
         same = "static inline bool h_same_{suffix}(const void *one, const void *two)"
         hash = "static inline uint64_t h_hash_{suffix}(const void *key)"
-        template = annotate(unit.source, read_file("{ROOT}/map-callback.vf")?, "SAME", same)?
+        template = read_file("{ROOT}/map-callback.vf")?
+        inline_equal = not unit.source.contains("\n{same} \{\n") and suffix != "I64"
+        if not inline_equal {
+            template = annotate(unit.source, template, "SAME", same)?
+        }
         template = annotate(unit.source, template, "HASH", hash)?
         same_calls: [Text] = []
         hash_calls: [Text] = []
@@ -325,6 +355,9 @@ Analysis {
                 hash_calls.append("h_hash_bits")
             }
             steps.append("return bits;")
+            if inline_equal {
+                template = template.replace("SAME_HEAD", same).replace("SAME_BODY", "    return {tests.join(" && ")};")
+            }
             if function.starts_with("h_same_") {
                 if unit.line(id) != "{same} \{ return {tests.join(" && ")}; }" {
                     return Err("incorrect comparison fields in {ty}")

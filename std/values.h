@@ -169,8 +169,52 @@ static inline bool h_ends_with(Text text, Text part) {
     return Text_ends_with(text.view, part.view);
 }
 
-static inline bool h_contains(Text text, Text part) {
-    return Text_contains(text.view, part.view);
+static inline void h_append_reserved(Text* dest, Text part) {
+    if (!part.size) return;
+    HStorage* storage = dest->owner;
+    if (storage && storage->refs == 1 && dest->bytes == storage->bytes &&
+        part.size <= INT64_MAX - dest->size && (uint64_t)(dest->size + part.size) <= storage->capacity) {
+        __builtin_memmove(storage->bytes + dest->size, part.bytes, (size_t)part.size);
+        dest->size += part.size;
+        storage->bytes[dest->size] = 0;
+    } else {
+        Text_add_assign(dest, part.view);
+    }
+}
+
+static inline int64_t h_skip_ascii(const Array* bytes, int64_t at) {
+    if (at < 0 || at >= bytes->count) return bytes->count;
+    const uint8_t* data = bytes->data;
+    while (bytes->count - at >= 8) {
+        uint64_t word;
+        __builtin_memcpy(&word, data + at, sizeof word);
+        if (word & UINT64_C(0x8080808080808080)) break;
+        at += 8;
+    }
+    while (at < bytes->count && data[at] < 128) at++;
+    return at;
+}
+
+static inline Text h_ascii_case(Text text, bool upper) {
+    return Text_ascii_case(text.view, upper);
+}
+
+static inline Text h_with_capacity(Text text, int64_t capacity) {
+    if (capacity < text.size) hilen_stop("text too large");
+    Text result = Text_with_length(capacity);
+    if (text.size) __builtin_memcpy((char*)result.bytes, text.bytes, (size_t)text.size);
+    result.size = text.size;
+    if (capacity > text.size) result.owner->bytes[text.size] = 0;
+    return result;
+}
+
+static inline int64_t h_find_bytes(Text text, Text part, int64_t at) {
+    return hilen_match(text.view, part.view, at);
+}
+
+static inline bool h_matches_at(Text text, Text part, int64_t at) {
+    return at >= 0 && at <= text.size - part.size &&
+        (!part.size || !__builtin_memcmp(text.bytes + at, part.bytes, (size_t)part.size));
 }
 
 [[maybe_unused]] static void h_quote(HWriter stream, Text text) {
@@ -479,6 +523,12 @@ static inline Text h_trim(Text text) {
     return list;
 }
 
+static inline Array* h_copy_plain(const Array* list, size_t width) {
+    if (!list) return nullptr;
+    if (list->data) hilen_clones++;
+    return list->count ? h_list_of(list->data, (size_t)list->count, width) : h_array();
+}
+
 /* The places of the keys of a dictionary by their hash. The pairs stay in the
    order they came in. A compiled library can change the pairs without the
    index, so the index keeps the bytes of the last key it knows. */
@@ -497,6 +547,28 @@ static inline bool h_index_knows(const HIndex* index, const Array* map, size_t w
     if (!index->count) return true;
     size_t size = key_size < sizeof index->last ? key_size : sizeof index->last;
     return !__builtin_memcmp(index->last, (const char*)map->data + (index->count - 1) * width, size);
+}
+
+static inline void h_reset_index(Array* map, size_t slots) {
+    hl_free(map->owner);
+    HIndex* index = hl_alloc_zero(1, sizeof *index + slots * sizeof index->slots[0]);
+    if (!index) hilen_stop("out of memory");
+    index->mask = slots - 1;
+    map->owner = (Array*)index;
+}
+
+static inline void h_clear_index(Array* map) {
+    HIndex* index = (HIndex*)map->owner;
+    if (!index) return;
+    index->count = 0;
+    __builtin_memset(index->slots, 0, (index->mask + 1) * sizeof index->slots[0]);
+}
+
+static inline void h_commit_index(Array* map, size_t width, size_t key_size) {
+    HIndex* index = (HIndex*)map->owner;
+    index->count = map->count;
+    size_t size = key_size < sizeof index->last ? key_size : sizeof index->last;
+    __builtin_memcpy(index->last, (const char*)map->data + (map->count - 1) * width, size);
 }
 
 [[maybe_unused]] static HIndex* h_index_pairs(Array* map, size_t width, size_t key_size, HHash hash) {
@@ -543,8 +615,7 @@ static inline uint64_t h_hash_bits(uint64_t bits) {
     return bits ^ bits >> 31;
 }
 
-[[maybe_unused]] static uint64_t h_hash_text(const void* key) {
-    const Text* text = key;
+static inline uint64_t h_text_seed(const Text* text) {
     uint64_t hash = 0x9e3779b97f4a7c15u ^ text->size;
     size_t i = 0;
     for (; i + 8 <= text->size; i += 8) {
@@ -554,7 +625,11 @@ static inline uint64_t h_hash_bits(uint64_t bits) {
         hash ^= hash >> 29;
     }
     for (; i < text->size; i++) hash = (hash ^ (unsigned char)text->bytes[i]) * 0x100000001b3u;
-    return h_hash_bits(hash);
+    return hash;
+}
+
+[[maybe_unused]] static uint64_t h_hash_text(const void* key) {
+    return h_hash_bits(h_text_seed(key));
 }
 
 [[maybe_unused]] static bool h_same_text(const void* key, const void* other) {

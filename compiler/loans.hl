@@ -11,9 +11,12 @@ array_edge(p: TypedProgram, expr: ProgramExpr) -> Bool {
 }
 
 slice_call(p: TypedProgram, expr: ProgramExpr) -> Bool {
-    if expr.kind == SyntaxKind.Call and expr.target == SYSTEM_CALL {
+    if expr.target >= 0 and (expr.kind == SyntaxKind.Call or expr.kind == SyntaxKind.MethodCall) and
+        not expr.args.is_empty and p.expressions[expr.args[0]].ty == TEXT_TYPE {
         name = p.token(expr.site).value
-        return name == "split_once" or name == "rsplit_once"
+        if name == "split_once" or name == "rsplit_once" {
+            return p.files[p.functions[expr.target].site.file].path == "std/operations.hl"
+        }
     }
     if expr.kind != SyntaxKind.MethodCall {
         return false
@@ -197,7 +200,7 @@ LifetimePlan {
             if expr.kind == SyntaxKind.MethodCall and (expr.target == NO_INDEX or expr.target == ARRAY_CHANGE) and
                 not expr.args.is_empty and p.expressions[expr.args[0]].kind == SyntaxKind.Variable {
                 name = p.token(expr.site).value
-                if name == "append" or name == "insert" {
+                if name == "append" or name == "insert" or name == "index_append" or name == "index_replace" {
                     key = if expr.args.count == 3 and p.types[p.expressions[expr.args[0]].ty].mapped >= 0 {
                         expr.args[1]
                     } else {

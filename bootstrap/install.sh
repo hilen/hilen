@@ -155,6 +155,9 @@ tools)
     tools "$2"
     ;;
 install)
+    if [ "$(uname -sm)" = "Darwin arm64" ] && [ -e "$3" ]; then
+        fail "use make install to replace an installed compiler"
+    fi
     install_hl "$2" "$3" "$4" "${5:-}"
     ;;
 *)

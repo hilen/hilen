@@ -72,14 +72,81 @@ CEmitter {
             type_name(element)
         }
         base = place(expr.args[0])?
+        if name.starts_with("index_") and element < 0 and expr.target == ARRAY_READ {
+            inputs: [Text] = []
+            for i = 1..expr.args.count {
+                inputs.append(place(expr.args[i])?)
+            }
+            source += line
+            pair = pair_name(owner)
+            index = "((HIndex*){base}->owner)"
+            key_type = program.types[owner].key
+            if name == "index_hashable" {
+                source += "    bool t{id} = {not prehashed_key(key_type) or hashed_keys.contains(key_type)};\n"
+            } else if name == "index_prehashed" {
+                source += "    bool t{id} = {prehashed_key(key_type)};\n"
+            } else if name == "index_known" {
+                source += "    int64_t t{id} = h_index_knows({index}, {base}, sizeof({pair}), sizeof({type_name(program.types[owner].key)})) ? {index}->count : -1;\n"
+            } else if name == "index_mask" {
+                source += "    int64_t t{id} = {index} ? (int64_t){index}->mask : 0;\n"
+            } else if name == "index_reset" {
+                source += "    h_reset_index({base}, {inputs[0]});\n"
+            } else if name == "index_read" {
+                source += "    int64_t t{id} = {index}->slots[{inputs[0]}];\n"
+            } else if name == "index_write" {
+                source += "    {index}->slots[{inputs[0]}] = (uint32_t){inputs[1]};\n"
+            } else if name == "index_commit" {
+                source += "    h_commit_index({base}, sizeof({pair}), sizeof({type_name(program.types[owner].key)}));\n"
+            } else if name == "index_clear" {
+                source += "    h_clear_index({base});\n"
+            } else if name == "index_free" {
+                source += "    hl_free({base}->owner);\n    {base}->owner = NULL;\n"
+            } else {
+                row = inputs[0]
+                key = inputs[1]
+                stored = "(({pair}*){base}->data)[{row}].key"
+                if name == "index_matches" {
+                    source += "    bool t{id} = {same_key(program.types[owner].key, stored, key)};\n"
+                } else if prehashed_key(key_type) {
+                    if not hashed_keys.contains(key_type) {
+                        source += "    uint64_t t{id} = 0;\n"
+                    } else {
+                        source += "    uint64_t t{id} = {helper("hash", key_type)}({row} < 0 ? &{key} : &{stored});\n"
+                    }
+                } else if key_type == TEXT_TYPE {
+                    source += "    uint64_t t{id} = h_text_seed({row} < 0 ? &{key} : &{stored});\n"
+                } else if program.types[owner].key == WIDE_TYPE or program.types[owner].key == WIDE_UNSIGNED_TYPE {
+                    source += "    unsigned __int128 bits{id} = (unsigned __int128)({row} < 0 ? {key} : {stored});\n"
+                    source += "    uint64_t t{id} = (uint64_t)bits{id} ^ (uint64_t)(bits{id} >> 64);\n"
+                } else {
+                    source += "    uint64_t t{id} = (uint64_t)({row} < 0 ? {key} : {stored});\n"
+                }
+            }
+            return Ok
+        }
         for i = 1..expr.args.count {
             arg = expr.args[i]
             value(arg)?
-            hold(arg, name == "insert" and (i == 2 or element < 0))
+            hold(arg, name == "index_append" or name == "index_replace" or name == "insert" and (i == 2 or element < 0))
         }
         source += line
         items = "(({item}*){base}->data)"
-        if name == "set" {
+        if name == "index_append" {
+            pair = pair_name(owner)
+            source += "    h_append({base}, &({pair})\{.key = t{expr.args[1]}, .value = t{expr.args[2]}}, sizeof({pair}));\n"
+        } else if name == "index_replace" or name == "index_take" {
+            pair = pair_name(owner)
+            source += "    {pair} *entry{id} = &h_item({pair}, {base}, t{expr.args[1]});\n"
+            source += "    {type_name(expr.ty)} t{id} = entry{id}->value;\n"
+            if name == "index_replace" {
+                source += "    entry{id}->value = t{expr.args[2]};\n"
+            } else {
+                if owning.contains(program.types[owner].key) {
+                    source += "    {helper("drop", program.types[owner].key)}(entry{id}->key);\n"
+                }
+                source += "    Array_remove_at({base}, t{expr.args[1]}, sizeof({pair}));\n"
+            }
+        } else if name == "set" {
             source += "    Array *t{id} = h_array();\n"
             source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) \{\n"
             if owning.contains(element) {
@@ -96,11 +163,6 @@ CEmitter {
                 source += "    for (int64_t h_i = 0; h_i < {base}->count; h_i++) {helper("drop", mapped)}((({pair_name(owner)}*){base}->data)[h_i].value);\n"
             }
             source += "    hl_free({base}->owner);\n    {base}->owner = NULL;\n    {base}->count = 0;\n"
-        } else if name == "reversed" {
-            source += "    Array *t{id} = {helper("copy", owner)}({base});\n"
-            source += "    for (int64_t h_i = 0; h_i < t{id}->count / 2; h_i++) \{\n"
-            source += "        {item} *h_data = t{id}->data; int64_t h_j = t{id}->count - 1 - h_i;\n"
-            source += "        {item} h_tmp = h_data[h_i]; h_data[h_i] = h_data[h_j]; h_data[h_j] = h_tmp;\n    }\n"
         } else if name == "capacity" {
             source += "    int64_t t{id} = {base}->capacity;\n"
         } else if name == "shrink_to_fit" {
@@ -116,6 +178,10 @@ CEmitter {
             source += "        t{id}.f{field} = {items}[{base}->count];\n    }\n"
         } else if name == "pop" {
             array_option(id, expr.ty, "{base}->count > 0", "{items}[--{base}->count]")
+        } else if name == "skip_ascii" {
+            source += "    int64_t t{id} = h_skip_ascii({base}, t{expr.args[1]});\n"
+        } else if name == "utf8_copy" {
+            source += "    Text t{id} = Text_new({base}->data, {base}->count);\n"
         } else if name == "cursor_item" {
             at = "t{expr.args[1]}"
             found = "{at} >= 0 && {at} < {base}->count"
@@ -146,9 +212,6 @@ CEmitter {
             } else {
                 array_option(id, expr.ty, "at{id} >= 0", "at{id}")
             }
-        } else if name == "join" {
-            separator = "t{expr.args[1]}"
-            source += "    Text t{id} = Array_join({base}, h_view({separator}));\n"
         } else if name == "swap" {
             first = "t{expr.args[1]}"
             second = "t{expr.args[2]}"

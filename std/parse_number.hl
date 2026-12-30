@@ -1,0 +1,144 @@
+import C <hilen_text.h> {
+    hl_decimal64 Text -> F64
+    hl_decimal32 Text -> F32
+}
+
+decimal_digits(text: Text, start: I64) {
+    at = start
+    while at < text.size {
+        byte = text.byte(at)
+        if byte < '0' or byte > '9' {
+            break
+        }
+        at++
+    }
+    at
+}
+
+decimal_syntax(text: Text, start: I64) {
+    at = decimal_digits(text, start)
+    if at == start {
+        return text.size - start == 3 and (text.ends_with("inf") or text.ends_with("nan"))
+    }
+    if at < text.size and text.byte(at) == '.' {
+        first = at + 1
+        at = decimal_digits(text, first)
+        if at == first {
+            return false
+        }
+    }
+    if at < text.size and (text.byte(at) == 'e' or text.byte(at) == 'E') {
+        at++
+        if at < text.size and (text.byte(at) == '+' or text.byte(at) == '-') {
+            at++
+        }
+        return at < text.size and decimal_digits(text, at) == text.size
+    }
+    at == text.size
+}
+
+decimal_magnitude<T: Integer>(text: Text, first: I64) -> T? {
+    size: T = 0
+    for at = first..text.size {
+        byte = text.byte(at)
+        if byte < '0' or byte > '9' {
+            return None
+        }
+        size = size.checked_mul(10)?.checked_add(byte - '0')?
+    }
+    Some(size)
+}
+
+parse_number<T: Number>(text: Text) -> T? {
+    if text.is_empty {
+        return None
+    }
+    negative = text.byte(0) == '-'
+    first = if negative or text.byte(0) == '+' {
+        1
+    } else {
+        0
+    }
+    if first == text.size {
+        return None
+    }
+    T.type {
+        Number(kind) {
+            if kind.real {
+                if not decimal_syntax(text, first) {
+                    return None
+                }
+                if T.type == F32.type {
+                    value = hl_decimal32(text)
+                    if abs(F64(value)) > 3.4028234663852886e38 and not text.ends_with("inf") {
+                        return None
+                    }
+                    Some(value)
+                } else {
+                    Some(hl_decimal64(text))
+                }
+            } else {
+                if negative and not kind.signed {
+                    return None
+                }
+                limit = (not U128(0)) shr (128 - kind.bits)
+                if kind.signed {
+                    limit = limit shr 1
+                    if negative {
+                        limit++
+                    }
+                }
+                size: U128 = 0
+                if kind.bits == 128 {
+                    size = decimal_magnitude<U128>(text, first)?
+                } else {
+                    size = U128(decimal_magnitude<U64>(text, first)?)
+                }
+                if size > limit {
+                    return None
+                }
+                value: T = whole_number(size, negative)
+                Some(value)
+            }
+        }
+        _ refuse("Text.number needs a number type")
+    }
+}
+
+whole_number(size: U128, negative: Bool) -> T {
+    if T.type == U8.type {
+        U8(size)
+    } else if T.type == U16.type {
+        U16(size)
+    } else if T.type == U32.type {
+        U32(size)
+    } else if T.type == U64.type {
+        U64(size)
+    } else if T.type == U128.type {
+        size
+    } else if not negative or size == 0 {
+        if T.type == I8.type {
+            I8(size)
+        } else if T.type == I16.type {
+            I16(size)
+        } else if T.type == I32.type {
+            I32(size)
+        } else if T.type == I64.type {
+            I64(size)
+        } else {
+            I128(size)
+        }
+    } else {
+        if T.type == I8.type {
+            -I8(size - 1) - 1
+        } else if T.type == I16.type {
+            -I16(size - 1) - 1
+        } else if T.type == I32.type {
+            -I32(size - 1) - 1
+        } else if T.type == I64.type {
+            -I64(size - 1) - 1
+        } else {
+            -I128(size - 1) - 1
+        }
+    }
+}

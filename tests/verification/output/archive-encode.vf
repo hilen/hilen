@@ -22,7 +22,7 @@ predicate borrowed_bytes(Array *a);
 Array *Text_bytes(Text t);
     //@ requires t == 0 ? true : text(t);
     //@ ensures (t == 0 ? true : text(t)) &*& result != 0 &*& bytes(result);
-Text Array_join(Array *words, Text separator);
+Text Text_list_join_2(Array *words, Text separator);
     //@ requires sequence(words);
     //@ ensures sequence(words) &*& result != 0 &*& text(result);
 void h_drop_text(Text t);

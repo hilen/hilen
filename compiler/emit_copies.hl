@@ -101,7 +101,11 @@ CEmitter {
             }
             source += "{line}    {symbol_name(method)}({argument});\n"
         }
-        if owning.contains(expr.ty) {
+        element = program.types[expr.ty].element
+        if element >= 0 and (integer_type(element) or real_type(element) or element == BOOL_TYPE) {
+            source += "{line}    {ty} {name} = h_copy_plain(t{arg}, sizeof({type_name(element)}));\n"
+            release(arg)
+        } else if owning.contains(expr.ty) {
             copy = if expr.ty == TEXT_TYPE {
                 "h_copy_text"
             } else {

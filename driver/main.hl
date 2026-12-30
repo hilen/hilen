@@ -369,7 +369,8 @@ compile(words: [Text]) -> Result<U8> {
             return Err("a library builds in its own project folder")
         }
         native = join_path(project.folder, "native")
-        return build_library(project, options.arguments, native)
+        mac = project.mac_archive
+        return build_library(project, options.arguments, native, mac)
     }
     if execute and start != "main" and has_test(project, start)? {
         if web {

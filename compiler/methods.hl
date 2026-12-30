@@ -76,6 +76,13 @@ Resolver {
     bind_operation(owner: I64, name: Text) -> Result {
         family = program.types[owner].family.clone()
         if program.types[owner].element >= 0 {
+            element = program.types[owner].element
+            if name == "join" and element != TEXT_TYPE {
+                return Ok
+            }
+            if name == "sorted" and (element == BYTE_TYPE or not integer_type(element)) {
+                return Ok
+            }
             family = "Array"
         } else if program.types[owner].mapped >= 0 and family != "Set" {
             family = "Dictionary"
@@ -165,6 +172,9 @@ Resolver {
     }
 
     method_id(index: I64, owner: I64, name: Text, is_static: Bool) -> Result<I64> {
+        if (name == "map_slot" or name == "map_position") and program.types[owner].key >= 0 and (program.files[file].package != "std" or program.files[file].path != "std/operations.hl") {
+            return Ok(NO_INDEX)
+        }
         bind_collection(owner)?
         family = 3 + owner * 2
         if is_static {

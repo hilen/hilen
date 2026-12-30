@@ -635,7 +635,7 @@ JsonReader {
                     at = start
                     return Err("expected a number that fits in {T.type}, found {written}")
                 }
-                Ok(json_whole(size, negative))
+                Ok(whole_number(size, negative))
             }
         }
         _ refuse("number reads only a number type")
@@ -924,44 +924,6 @@ json_real F64 -> T = if T.type == F32.type {
     F32(a)
 } else {
     a
-}
-
-json_whole(size: U128, negative: Bool) -> T {
-    if T.type == U8.type {
-        U8(size)
-    } else if T.type == U16.type {
-        U16(size)
-    } else if T.type == U32.type {
-        U32(size)
-    } else if T.type == U64.type {
-        U64(size)
-    } else if T.type == U128.type {
-        size
-    } else if not negative or size == 0 {
-        if T.type == I8.type {
-            I8(size)
-        } else if T.type == I16.type {
-            I16(size)
-        } else if T.type == I32.type {
-            I32(size)
-        } else if T.type == I64.type {
-            I64(size)
-        } else {
-            I128(size)
-        }
-    } else {
-        if T.type == I8.type {
-            -I8(size - 1) - 1
-        } else if T.type == I16.type {
-            -I16(size - 1) - 1
-        } else if T.type == I32.type {
-            -I32(size - 1) - 1
-        } else if T.type == I64.type {
-            -I64(size - 1) - 1
-        } else {
-            -I128(size - 1) - 1
-        }
-    }
 }
 
 json_error(text: Text, at: I64, why: Text) -> Text {

@@ -4,8 +4,8 @@
 
 The publisher runs `hl publish` in the library project. Hilen compiles the
 library on the publisher's machine. The [publisher](../../driver/registry.hl)
-selects `universal.hllib` for packages without a native folder. With a native
-folder it selects a target-specific build. The release includes the manifest,
+builds `macos-arm64.hllib` on Apple silicon. The registry accepts one
+macOS arm64 object per binary release. The release includes the manifest,
 public interface, dependency versions, checksums and compiled library.
 `--binary-only` omits separate source files. Public generic definitions
 can still include code.

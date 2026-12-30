@@ -22,7 +22,8 @@ diffutils and the C library headers. On macOS the compiler comes with the Xcode 
 tools. The script links the compiler, `as`, `ld` and `cat` into
 `target/tools`.
 
-Library builds also need Clang with ARM64, x86-64 and WebAssembly targets.
+Universal library builds need Clang with ARM64, x86-64 and WebAssembly targets.
+Publishing on Apple silicon uses the native compiler for one arm64 object.
 Set `HILEN_CLANG` to its executable to choose a specific installation.
 Use `-g` to keep source locations in the archive and `-g0` to omit them.
 On macOS the driver links the debug bundle beside the app executable.
@@ -36,6 +37,18 @@ The final two builds must produce the same file names and identical bytes
 for every C file and header. Each build has a separate home folder.
 Its search path contains only `target/tools`.
 The verified executable is `target/self-host/hl`.
+
+On macOS, `make stage` checks the compiler and builds the edit hook
+from its sources in an isolated folder. Set `HL_EDIT_HOOK` to the hook
+project if it lives outside the default checkout. Prepare the local regex
+dependency with its package Makefile when the manifest uses a path.
+The check requires both an allowed command and a rejected edit.
+For m1, set `HL_CHECK_RECEIPT` on the builder and on m1 to bind the
+check to the hook inputs and both compiler files.
+
+The installer saves the previous executable beside the live one and
+switches files by rename. It restores the backup if a live check fails.
+`make rollback` restores the backup without starting either compiler.
 
 The `tests/self_host` harness also copies the driver test inputs into its
 isolated tree. Keep embedded workspace manifests, member sources and local

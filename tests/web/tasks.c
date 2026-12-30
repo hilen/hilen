@@ -164,7 +164,6 @@ static void expect_text(Text got, const char* wanted) {
 
 static void check_refusals() {
     expect_text(hilen_platform(), "web");
-    expect_text(hilen_file_name(view("notes/day.txt")), "day.txt");
     expect(!hilen_file_exists(view("day.txt")), "a browser has a file");
     Result_Text text = hilen_read_file(view("day.txt"));
     expect(text.tag == RESULT_ERR, "a browser read a file");

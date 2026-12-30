@@ -143,11 +143,9 @@ Resolver {
         } else if name == "is_symlink" or name == "file_exists" or name == "folder_exists" {
             params.append(TEXT_TYPE)
             output = BOOL_TYPE
-        } else if name == "file_name" or name == "parent_folder" or name == "extension" or name == "join_path" {
+        } else if name == "join_path" {
             params.append(TEXT_TYPE)
-            if name == "join_path" {
-                params.append(TEXT_TYPE)
-            }
+            params.append(TEXT_TYPE)
             output = TEXT_TYPE
         } else if name == "read_symlink" or name == "resolve_path" or name == "read_file" or name == "read_bytes" or name == "read_folder" {
             params.append(TEXT_TYPE)
@@ -204,8 +202,16 @@ Resolver {
         if name == "net_wait" {
             return Ok(async_op(index, output, args, []))
         }
+        target = SYSTEM_CALL
+        if name == "from_bytes" {
+            target = names.find(1, "std.decode_utf8")
+            if target < 0 {
+                return Err(error_at(index, "missing UTF-8 decoder"))
+            }
+            resolve_use(index, target)?
+        }
         id = program.expressions.count
-        program.expressions.append(ProgramExpr { kind: Call site: site ty: output target: SYSTEM_CALL args: args fields: [] })
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: output target: target args: args fields: [] })
         Ok(id)
     }
 }

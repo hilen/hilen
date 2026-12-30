@@ -1,0 +1,19 @@
+import std { file time }
+
+main {
+    paths = ["lib/notes/day.txt".clone() "/one//two/" ".hidden" "/home/user/photos/archive.tar.gz".clone()]
+    dates = ["1970-01-01T00:00:00Z" "2000-02-29 12:34:56.123456+0230" "1969-12-31T23:59:59.9Z" "2026-12-31T19:00:00-05:00"]
+    total = 0
+    start = clock
+    for i = 0..1000000 {
+        path = paths[i % 4]
+        total += file_name(path).size + parent_folder(path).size + extension(path).size
+    }
+    middle = clock
+    for i = 0..1000000 {
+        date = parse_iso8601(dates[i % 4])?
+        total += date.stamp + date.zone
+    }
+    end = clock
+    print("{middle - start} {end - middle} {total}")
+}

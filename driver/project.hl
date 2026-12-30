@@ -28,6 +28,7 @@ Project {
     buffers: [Text: Text] = [:]
     interfaces: [Text: Text] = [:]
     bundled_headers: [Text: Text] = [:]
+    mac_archive: Bool = false
     requirements: [Requirement] = []
     links: [Text] = []
     objects: [Text: [U8]] = [:]

@@ -15,8 +15,6 @@ Array {
 
     sorted -> [T] { import C }
 
-    reversed -> [T] { import C }
-
     first -> T? { import C }
 
     last -> T? { import C }
@@ -97,8 +95,4 @@ Array {
     [] I64 -> T { import C }
 
     []= I64 -> T { import C }
-}
-
-Array<Text> {
-    join(separator: Text) -> Text { import C }
 }

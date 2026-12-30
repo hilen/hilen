@@ -41,11 +41,50 @@ join_path(folder: Text, name: Text) -> Text {
     "{folder}/{name}"
 }
 
-file_name(path: Text) -> Text { import C }
+path_end(path: Text, limit: I64) {
+    end = limit
+    while end > 1 and path.byte(end - 1) == '/' {
+        end--
+    }
+    end
+}
 
-parent_folder(path: Text) -> Text { import C }
+name_start(path: Text, limit: I64) {
+    end = limit
+    while end > 0 and path.byte(end - 1) != '/' {
+        end--
+    }
+    end
+}
 
-extension(path: Text) -> Text { import C }
+file_name(path: Text) {
+    end = path_end(path, path.size)
+    path.part(name_start(path, end), end - 1).clone()
+}
+
+parent_folder(path: Text) {
+    start = name_start(path, path_end(path, path.size))
+    if start == 0 {
+        return "."
+    }
+    path.part(0, path_end(path, start) - 1).clone()
+}
+
+extension(path: Text) {
+    end = path_end(path, path.size)
+    at = end
+    while at > 1 {
+        at--
+        byte = path.byte(at)
+        if byte == '/' {
+            break
+        }
+        if byte == '.' and path.byte(at - 1) != '/' {
+            return path.part(at + 1, end - 1).clone()
+        }
+    }
+    ""
+}
 
 resolve_path(path: Text) -> Result<Text> { import C }
 

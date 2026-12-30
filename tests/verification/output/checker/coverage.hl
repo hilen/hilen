@@ -461,6 +461,21 @@ Coverage {
                 node.ty.clone()
             } else if scope == "json reader" and node.kind == "BinaryOperator" and node.operator == ">=" {
                 node.operator.clone()
+            } else if scope == "map position" and node.kind == "BinaryOperator" and ["<=" ">=" "+" "&" "^"].contains(node.operator) {
+                node.operator.clone()
+            } else if scope == "map position" and (node.kind == "WhileStmt" or node.kind == "ConditionalOperator" and node.children.count == 3) {
+                node.ty.clone()
+            } else if scope == "map position" and node.kind == "CallExpr" and node.children.count == 4 and
+                unit.nodes[node.children[0]].cast == "BuiltinFnToFnPtr" and unit.nodes[node.children[0]].children.count == 1 and
+                unit.nodes[unit.nodes[node.children[0]].children[0]].reference == "__builtin_mul_overflow" {
+                "__builtin_mul_overflow"
+            } else if scope == "map position" and node.children.count == 1 and
+                (node.cast == "BitCast" and node.ty == "HIndex *" and unit.nodes[node.children[0]].ty == "struct Array *" or
+                node.cast == "NoOp" and ["const HIndex *" "const Text *"].contains(node.ty) and node.ty == "const {unit.nodes[node.children[0]].ty}" or
+                    node.cast == "ToVoid" and node.ty == "void" or node.cast == "BuiltinFnToFnPtr" and unit.nodes[node.children[0]].reference == "__builtin_mul_overflow" or
+                    node.cast == "ArrayToPointerDecay" and node.ty == "uint32_t *" and unit.nodes[node.children[0]].ty == "uint32_t[]" or
+                    node.cast == "IntegralCast" and node.ty == "hilen_uint128" and integer_operand(unit.nodes[node.children[0]].ty)) {
+                "{node.cast} {node.ty}"
             } else if scope == "map callback" and node.cast == "LValueToRValue" and node.children.count == 1 and
                 ["int64_t" "Text"].contains(node.ty) and unit.nodes[node.children[0]].ty == "const {node.ty}" {
                 "LValueToRValue {node.ty}"

@@ -133,7 +133,7 @@ ArchiveProof {
             if line.contains("h_text(") and groups(line, `[^"]*h_text\("[^"\\]*"\)[^"]*`)?.is_empty {
                 return Err("unsupported archive literal")
             }
-            if not line.starts_with("return ") and line.contains(" = h_text(") and not ["HILENST2" "HILENST3" "HILENST4"].any({ line.ends_with("h_text(\"{a}\");") }) {
+            if not line.starts_with("return ") and line.contains(" = h_text(") and not ["HILENST2" "HILENST3" "HILENST4" "HILENST5" "macos-arm64"].any({ line.ends_with("h_text(\"{a}\");") }) {
                 return Err("unexpected library magic")
             }
             if line.contains(" != h_byte(") {
@@ -202,9 +202,9 @@ ArchiveProof {
                 output.append("add_requirement({push[1]}, {args.join(", ")});")
                 continue
             }
-            if line.contains("h_share_texts(") {
-                share = groups(line, `Array \*([[:alnum:]_]+) = h_share_texts\(Text_lines_views\(h_view\(([[:alnum:]_]+)\)\), ([[:alnum:]_]+)\);`)?
-                if share.is_empty or share[2] != share[3] {
+            if line.contains("text_lines_2(") {
+                share = groups(line, `Array \*([[:alnum:]_]+) = text_lines_2\(([[:alnum:]_]+)\);`)?
+                if share.is_empty {
                     return Err("wrong line owner")
                 }
                 output.append("Array *{share[1]} = share_lines({share[2]});")

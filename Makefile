@@ -101,9 +101,24 @@ HL_TOOLS = target/tools
 
 include bootstrap/graphics.mk
 
+ifeq ($(shell uname -sm),Darwin arm64)
+HL_EDIT_HOOK ?= $(if $(wildcard ../thing/shell/hilen/edit-hook/hilen.lock),$(abspath ../thing/shell/hilen/edit-hook),$(HOME)/dev/thing/shell/hilen/edit-hook)
+export HL_EDIT_HOOK
+.PHONY: stage rollback
+stage install: driver graphics-runtime
+	@set -eu; stage=$$(mktemp -d "$(CURDIR)/target/stage.XXXXXXXX"); \
+	sh bootstrap/install.sh install "$(HL_BUILD)/hl" "$$stage/bin/hl" "$(HL_TOOLS)" "$(GRAPHICS_RUNTIME)"; \
+	echo "Staged $$stage/bin/hl"; \
+	sh bootstrap/rollout.sh $(if $(filter stage,$@),check,install) "$$stage/bin/hl" "$(HL_INSTALL)"
+
+rollback:
+	sh bootstrap/rollout.sh rollback "$(HL_INSTALL)"
+else
 install: driver graphics-runtime
 	sh bootstrap/install.sh install "$(HL_BUILD)/hl" "$(HL_INSTALL)" "$(HL_TOOLS)" "$(GRAPHICS_RUNTIME)"
 	"$(HL_INSTALL)" prepare-std
+
+endif
 
 .PHONY: tools test-install
 tools:
@@ -113,7 +128,7 @@ test-install:
 	sh tests/install/run.sh
 
 LIBS = ../libs
-ifneq ($(filter-out driver install tools test-install fmt smoke check graphics-runtime,$(MAKECMDGOALS)),)
+ifneq ($(filter-out driver install stage rollback tools test-install fmt smoke check graphics-runtime,$(MAKECMDGOALS)),)
 -include $(LIBS)/tooling/packages.mk
 endif
 

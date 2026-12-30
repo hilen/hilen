@@ -94,7 +94,7 @@ release_index(path: Text) -> Result<[Text: Text]> {
         }
         entries[fields[1].clone()] = fields[0].clone()
     }
-    if not entries.contains("hilen.toml") or (not entries.contains("export.hl") and not entries.contains(UNIVERSAL_FILE)) {
+    if not entries.contains("hilen.toml") or (not entries.contains("export.hl") and not entries.contains(UNIVERSAL_FILE) and not entries.contains("macos-arm64.hllib")) {
         return Err("{path}: missing package sources")
     }
     Ok(entries)
@@ -161,9 +161,11 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool, s
         return Err("--source-only cannot include binary options or portable C")
     }
     if binary_only and not native.is_empty {
-        return Err("binary-only publishing needs a universal library")
+        return Err("binary-only publishing cannot include a native folder")
     }
-    target = if native.is_empty {
+    target = if platform == "macos" {
+        binary_target(object_identity?)
+    } else if native.is_empty {
         "universal"
     } else {
         binary_target(object_identity?)
@@ -278,7 +280,7 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool, s
         program = compiler.check_entry(project.files.clone(), "")?
         project.prepare_links(program)?
     } else {
-        status = build_library(project, ["-O2" "-I{resolve_path(work)?}"], join_path(folder, "native"))?
+        status = build_library(project, ["-O2" "-I{resolve_path(work)?}"], join_path(folder, "native"), target == MAC_LIBRARY)?
         if status != 0 {
             return Ok(status)
         }
@@ -307,6 +309,10 @@ publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool, s
         }
         index += "{digest_file(path)?} {target}.hllib\n"
         remove_cache_folder(join_path(work, "target"))?
+    }
+    lock = join_path(work, "hilen.lock")
+    if file_exists(lock) {
+        remove_file(lock)?
     }
     write_file(join_path(work, "index"), index.clone())?
     if not main_index.is_empty {
@@ -491,11 +497,14 @@ Resolution {
             }
         }
         if entries.contains(binary) {
+            if binary == "macos-arm64.hllib" and not data.native.is_empty {
+                native_flags += ios_native_flags(ios_target(identity.clone()), data.native.clone())?
+            }
             fetch_release(root, folder, binary, entries[binary].clone())?
             path = join_path(folder, binary.clone())
             file = LibraryFile { data: read_bytes(path)? at: 0 }
             archive = file.native?
-            if binary == UNIVERSAL_FILE and archive.objects.keys.is_empty {
+            if binary == UNIVERSAL_FILE and (archive.objects.keys.is_empty or archive.objects.contains(MAC_LIBRARY)) {
                 return Err("{key}: expected a universal library")
             }
             if (not archive.objects.keys.is_empty and archive.identity == LIBRARY_ABI) or archive.identity == identity {
@@ -518,7 +527,7 @@ Resolution {
             }
             project = project_for_target(source.clone(), identity.clone(), "")?
             project.add_readers?
-            if build_library(project, ["-O2" "-I{resolve_path(source)?}"], source)? != 0 {
+            if build_library(project, ["-O2" "-I{resolve_path(source)?}"], source, target == MAC_LIBRARY)? != 0 {
                 return Err("cannot build {key}")
             }
         }

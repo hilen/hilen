@@ -1,0 +1,40 @@
+import std.time
+
+main {
+    strings = ["Hello123" "Straße" "Žąsis" "ABC" "123" " " "ΣΟΣ" "ᄀ"]
+    numbers: [I64] = []
+    for i = 0..256 {
+        numbers.append(i * 83 % 101)
+    }
+    total = 0
+    start = clock
+    for i = 0..100000 {
+        total += strings[i % 8].repeat(10).size
+    }
+    join = clock
+    for i = 0..100000 {
+        total += strings.join(" ").size
+    }
+    letters = clock
+    for i = 0..100000 {
+        text = strings[i % 8]
+        if text.is_letter or text.is_digit or text.is_whitespace or text.is_alphanumeric {
+            total++
+        }
+    }
+    change = clock
+    for i = 0..100000 {
+        text = strings[i % 8]
+        total += text.uppercase.size + text.lowercase.size
+    }
+    reverse = clock
+    for i = 0..10000 {
+        total += numbers.reversed[i % 256]
+    }
+    sort = clock
+    for i = 0..1000 {
+        total += numbers.sorted[i % 256]
+    }
+    end = clock
+    print("{join - start} {letters - join} {change - letters} {reverse - change} {sort - reverse} {end - sort} {total}")
+}

@@ -118,7 +118,7 @@ Unit {
             return Err("wrong frame bounds")
         }
         lines = raw(unique_definition(text)?).lines.filter { not a.starts_with("#line ") }.map { a.trim.clone() }
-        if lines.count != 23 {
+        if lines.count != 16 {
             return Err("unsupported text decoder")
         }
         result = lines[1].words[1]
@@ -129,8 +129,7 @@ Unit {
             return Err("missing frame view")
         }
         part = slice[1]
-        native = lines[12].words[1]
-        reply = lines[13].words[1]
+        reply = lines[12].words[1]
         expected = ["static Result_Text_2 {text}({name} *{self_name}) \{"
             "Result_I64 {result} = {frame}(&(*{self_name}));" "if ({result}.tag == RESULT_ERR) \{"
             "return (Result_Text_2)\{.tag = RESULT_ERR, .{texts[1]} = {result}.{numbers[1]}};" "}"
@@ -138,9 +137,7 @@ Unit {
             "return (Result_Text_2)\{.tag = RESULT_OK, .{texts[0]} = h_text(\"\")};" "}"
             "int64_t {start} = {cursor};" "{cursor} = int64_add({cursor}, {size});"
             "Array *{part} = h_Array_slice_view({list}, {start}, int64_sub({cursor}, 1), sizeof(uint8_t));"
-            "Result_Text {native} = Text_from_bytes({part});" "Result_Text_2 {reply} = \{.tag = RESULT_OK};"
-            "if ({native}.tag == RESULT_ERR) \{" "{reply}.tag = RESULT_ERR;"
-            "{reply}.{texts[1]} = {native}.as.Err.value_0;" "} else \{" "{reply}.{texts[0]} = {native}.as.Ok.value_0;" "}"
+            "Result_Text_2 {reply} = decode_utf8_2({part});"
             "h_drop_list({part});" "return {reply};" "}"]
         if lines.join("\n") != expected.join("\n") {
             return Err("wrong frame slice or text result")
@@ -182,7 +179,7 @@ Analysis {
         } else if function == "{ty}_frame_2" {
             ["{ty}_number_2" "int64_sub_at"]
         } else {
-            ["{ty}_frame_2" "int64_add_at" "int64_sub_at" "h_Array_slice_at" "Text_from_bytes" "h_drop_list"]
+            ["{ty}_frame_2" "int64_add_at" "int64_sub_at" "h_Array_slice_at" "decode_utf8_2" "h_drop_list"]
         }
         scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
         scan.leaf(unit, id, "library reader", calls)?

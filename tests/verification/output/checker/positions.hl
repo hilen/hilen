@@ -1,0 +1,206 @@
+import std.file
+
+Tools {
+    position_proof -> Result<FunctionProof> {
+        header = read_file("{directory}/std/values.h")?
+        reset = between(header, "static inline void h_reset_index(Array* map, size_t slots) \{\n", "\n}\n")?
+        commit = between(header, "static inline void h_commit_index(Array* map, size_t width, size_t key_size) \{\n", "\n}\n")?
+        if reset.words.join(" ") != `hl_free(map->owner);
+        HIndex* index = hl_alloc_zero(1, sizeof *index + slots * sizeof index->slots[0]);
+        if (!index) hilen_stop("out of memory");
+        index->mask = slots - 1;
+        map->owner = (Array*)index;`.words.join(" ") or
+            commit.words.join(" ") != `HIndex* index = (HIndex*)map->owner;
+            index->count = map->count;
+            size_t size = key_size < sizeof index->last ? key_size : sizeof index->last;
+            __builtin_memcpy(index->last, (const char*)map->data + (map->count - 1) * width, size);`.words.join(" ") {
+            return Err("unsupported dictionary index storage")
+        }
+        prove_function("map_position", "map-position", lookup_model(true)?)
+    }
+}
+
+map_names(source: Text, suffix: Text) -> Result<Text> {
+    names: [Text: Text] = [:]
+    if not suffix.is_empty {
+        for word in ["self" "seed" "bits" "mask" "wanted" "row" "slot" "slots" "query" "count" "known"] {
+            names["{word}_2"] = word.clone()
+        }
+        names["row_2_2"] = "row_2"
+        names["row_2_3"] = "row_3"
+        names["slot_2_2"] = "slot_2"
+    }
+    temps = regex.compile(`\bt[0-9]+\b`)?
+    next = 0
+    for hit in temps.find_all(source)? {
+        token = hit.groups[0]!
+        if not names.contains(token) {
+            names[token.clone()] = "temp_{next}"
+            next++
+        }
+    }
+    rename_algorithm(source, names)
+}
+
+Unit {
+    position_pattern(name: Text, ty: Text, suffix: Text, slot: Bool) -> Result<Text> {
+        method = "{name}_map_slot{suffix}"
+        if slot {
+            pattern = read_file("{ROOT}/map-slot.pattern")?
+            return Ok(pattern.replace("@name@_map_slot", method).replace("@prehashed@", "{records.contains(ty)}"))
+        }
+        pattern = read_file("{ROOT}/map-position.pattern")?.replace("@name@_map_position", "{name}_map_position{suffix}")
+        pattern = pattern.replace("@name@", name).replace("@key@", ty)
+        stored = "(({name}_pair*)self->data)[row].key"
+        if ty == "int64_t" {
+            pattern = pattern.replace("@linear@", "if ({stored} == wanted)")
+            pattern = pattern.replace("@match@", "if (row_3 < 0 || {stored.replace("[row]", "[row_3]")} == wanted)")
+            for row in ["row_2" "query"] {
+                key = stored.replace("[row]", "[{row}]")
+                call = "{method}(self, (uint64_t)({row} < 0 ? wanted : {key}), mask);"
+                if row == "row_2" {
+                    pattern = pattern.replace("@insert@", "int64_t slot = {call}")
+                } else {
+                    pattern = pattern.replace("@search@", "int64_t slot_2 = {call}")
+                }
+            }
+            return Ok(pattern)
+        }
+        hash = "h_text_seed"
+        equal = "h_compare({stored}, wanted) == 0"
+        if ty != "Text" {
+            shape = records.get(ty) else {
+                return Err("unsupported map key {ty}")
+            }
+            hash = "h_hash_{ty}"
+            fields: [Text] = []
+            for field in shape.declaration_order {
+                if shape.members[field] == "int64_t" {
+                    fields.append("{stored}.{field} == wanted.{field}")
+                } else if shape.members[field] == "Text" {
+                    fields.append("h_compare({stored}.{field}, wanted.{field}) == 0")
+                } else {
+                    return Err("unsupported map field {field}")
+                }
+            }
+            equal = fields.join(" && ")
+        }
+        pattern = pattern.replace("@linear@", "bool t40 = {equal}; if (t40)")
+        pattern = pattern.replace("@match@", "bool t163 = row_3 < 0; if (!t163) \{ bool t162 = {equal.replace("[row]", "[row_3]")}; t163 = t162; } if (t163)")
+        pattern = pattern.replace("@insert@", "uint64_t t120 = {hash}(row_2 < 0 ? &wanted : &{stored.replace("[row]", "[row_2]")}); int64_t slot = {method}(self, t120, mask);")
+        Ok(pattern.replace("@search@", "uint64_t t147 = {hash}(query < 0 ? &wanted : &{stored.replace("[row]", "[query]")}); int64_t slot_2 = {method}(self, t147, mask);"))
+    }
+}
+
+Analysis {
+    position_helper(id: I64, tools: Tools) -> Result {
+        node = unit.nodes[id].clone()
+        suffix = if function.ends_with("_2") {
+            "_2"
+        } else {
+            ""
+        }
+        slot = function.ends_with("_map_slot{suffix}")
+        end = if slot {
+            "_map_slot"
+        } else {
+            "_map_position"
+        }
+        name = function.part(0, function.size - end.size - suffix.size - 1)
+        key = unit.declarations.members.get("{name}_pair.key") else {
+            return Err("missing map key for {name}")
+        }
+        pattern = unit.position_pattern(name, key.ty, suffix, slot)?
+        expected = pattern.lines.map { a.trim.clone() }.join(" ").trim.clone()
+        if map_names(unit.line(id), suffix)? != map_names(expected, "")? {
+            return Err("unexpected dictionary algorithm {function}")
+        }
+        inputs = if slot {
+            ["Array *" "uint64_t" "int64_t"]
+        } else {
+            ["Array *" key.ty.clone()]
+        }
+        parameters(id, Signature { inputs: inputs borrow: true })?
+        checked = tools.position_proof?
+        checked.function = function.clone()
+        proof.records.append(checked)
+        scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+        scan.tree(unit, id, "map position")
+    }
+
+    position_lookup(id: I64, tools: Tools, name: Text, ty: Text) -> Result {
+        node = unit.nodes[id].clone()
+        pair = "{name}_pair"
+        head = "static inline {pair} *{function}(Array *map, {ty} key)"
+        for suffix in ["" "_2"] {
+            call = "{name}_map_position{suffix}"
+            if unit.line(id) != "{head} \{ int64_t row = {call}(map, key); return row < 0 ? NULL : ({pair} *)map->data + row; }" {
+                continue
+            }
+            for target in [call.clone() "{name}_map_slot{suffix}"] {
+                bodies = unit.nodes[unit.root].children.filter {
+                    unit.nodes[a].kind == "FunctionDecl" and unit.nodes[a].name == target and not unit.nodes[a].children.is_empty and
+                        unit.nodes[unit.nodes[a].children.last!].kind == "CompoundStmt"
+                }
+                if bodies.count != 1 {
+                    return Err("missing or ambiguous {target}")
+                }
+            }
+            if unit.nodes[node.children[0]].ty != "Array *" or unit.nodes[node.children[1]].ty != ty or unit.nodes[unit.layouts[pair]].ty != "struct {pair}" {
+                return Err("wrong map lookup bindings")
+            }
+            checked = tools.position_proof?
+            checked.function = function.clone()
+            proof.records.append(checked)
+            scan.span(unit.source, node.begin.offset, node.end.offset + node.end.size)?
+            return scan.leaf(unit, id, "map position", [call])
+        }
+        Err("unexpected dictionary wrapper {function}")
+    }
+}
+
+Trial {
+    check_positions -> Result {
+        checked = tools.position_proof?
+        reject_proof("map-position", checked.clone(), "return row;", "return row + 1;", "error:")?
+        reject_proof("map-position", checked.clone(), "if (!index->slots[at]) break;", "if (index->slots[at]) break;", "error:")?
+        insert = checked.clone()
+        insert.function = "h_index_pairs"
+        reject_proof("map-position", insert.clone(), "(uint32_t)(i + 1)", "(uint32_t)(i + 2)", "error:")?
+        reject_proof("map-position", insert, "index->count = map->count;", "index->count = 0;", "error:")?
+        checked.function = "find_row"
+        reject_proof("map-position", checked, "if (row < 0)", "if (row < -1)", "error:")?
+        input = tools.ownership_input("examples/basics/containers/dictionary.hl")?
+        source = ownership_parts(input)?[1].clone()
+        cert = tools.check_ownership(input)?
+        if not cert.records.any({ a.function == "h_find_Text_I64_map" }) {
+            return Err("missing dictionary lookup proof")
+        }
+        reject_source(source.clone(), "row < 0 ? NULL", "row <= 0 ? NULL", "unexpected dictionary wrapper")?
+        reject_source(source.clone(), "int64_add(row_2, 1)", "int64_add(row_2, 2)", "unexpected dictionary algorithm")?
+        reject_source(source, "seed &", "seed |", "unexpected dictionary algorithm")?
+        unit = tools.inspect(tools.generate("{ROOT}/dictionary.hl")?)?
+        unit.structure?
+        evidence = Certificate { source: digest(unit.source)? profile: tools.profile.clone() trusted: unit.trusted.clone() }
+        analysis = Analysis { unit: unit proof: evidence }
+        top = analysis.unit.nodes[analysis.unit.root].children.clone()
+        for id in top {
+            node = analysis.unit.nodes[id].clone()
+            if node.kind != "FunctionDecl" or node.children.is_empty or analysis.unit.nodes[node.children.last!].kind != "CompoundStmt" {
+                continue
+            }
+            name = node.name.clone()
+            if name.ends_with("_map_position") or name.ends_with("_map_slot") or name.starts_with("h_find_") or name == "h_hash_Key" {
+                analysis.scan = Coverage { next: node.begin.offset }
+                analysis.function = name.clone()
+                analysis.check_function(id, tools)?
+            }
+        }
+        for name in ["h_hash_Key" "h_find_Key_I64_map" "h_find_I64_I64_map" "Key_I64_map_map_position" "Key_I64_map_map_slot" "I64_I64_map_map_position" "I64_I64_map_map_slot"] {
+            if not analysis.proof.records.any({ a.function == name }) {
+                return Err("missing lookup proof for {name}")
+            }
+        }
+        Ok
+    }
+}

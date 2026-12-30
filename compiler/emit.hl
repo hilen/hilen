@@ -43,9 +43,11 @@ CEmitter {
     indirect: Set<I64> = Set<I64>()
     places: [I64: Text] = [:]
     ready: Set<I64> = Set<I64>()
+    reserved_texts: Set<I64> = Set<I64>()
     ordered: I64 = 0
     hashes: Set<I64> = Set<I64>()
     hashed_keys: Set<I64> = Set<I64>()
+    compared_keys: Set<I64> = Set<I64>()
     orders: Set<I64> = Set<I64>()
     equalities: Set<I64> = Set<I64>()
     unused: Set<I64> = Set<I64>()
@@ -537,6 +539,9 @@ CEmitter {
             }
             else if path == "hilen_machine.h" {
                 result += "#include \"std/hilen_machine.h\"\n"
+            }
+            else if path == "hilen_text.h" {
+                result += "#include \"std/text.h\"\n"
             }
             else if path == "hilen_file.h" {
                 result += "#include \"std/file.h\"\n"

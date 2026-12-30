@@ -83,7 +83,7 @@ duplicate-index-entry use_read /^void use_read(/,/^}/ { s/position >= 0/position
 missed-index-entry use_read /^void use_read(/,/^}/ { /index_append(self_2, key, id_2);/d; }
 wrong-field hilen_fn_compiler_heap_key s/field_2), 1);/field_2), 0);/
 missing-field-marker summary_change /^void summary_change(/,/^}/s/, 4294967295);/, 0);/
-missed-overlap summary_reaches s/key_2 == whole_2/key_2 != whole_2/
+missed-overlap hilen_fn_compiler_heap_keys_reach s/key_2 == whole_2/key_2 != whole_2/
 borrowed-move hilen_fn_compiler_move_rule s/return MoveRule_value_BORROWED;/return MoveRule_value_ALLOW;/
 wrong-loop-scope hilen_fn_compiler_loop_move s/local_2 < outer_2/local_2 <= outer_2/
 wrong-transfer emit_hold s/pending, id_2, transfer_2);/pending, id_2, !transfer_2);/
@@ -158,12 +158,14 @@ scan-no-clear repeat_inference /^void repeat_inference(/,/^}/ { /elements\[local
 scan-no-retry repeat_inference /^void repeat_inference(/,/^}/ { s/^                changed_2 = true;/                changed_2 = false;/; }
 scan-ignored-write repeat_inference /^void repeat_inference(/,/^}/ { s/modes\[local_2_2\] != AccessMode_value_READ/modes[local_2_2] == AccessMode_value_TAKE/; }
 scan-skipped-first repeat_inference /^void repeat_inference(/,/^}/ { s/while (i_2 > 0)/while (i_2 > 1)/; }
-scan-lost-retry repeat_inference /^void repeat_inference(/,/^}/ { s/place.heap, changed_2);/place.heap, false);/; }
+scan-lost-retry repeat_inference /^void repeat_inference(/,/^}/ { s/place.heap, place.field, changed_2);/place.heap, place.field, false);/; }
 input-negative hilen_fn_compiler_valid_inputs /^int32_t hilen_fn_compiler_valid_inputs(/,/^}/ { s/input_2 < 0 || //; }
 input-self hilen_fn_compiler_valid_inputs /^int32_t hilen_fn_compiler_valid_inputs(/,/^}/ { s/input_2 >= limit_2/input_2 > limit_2/; }
 input-later ordered_inputs /^bool ordered_inputs(/,/^}/ { s/valid_inputs(expr_inputs, i_2)/valid_inputs(expr_inputs, u)/; }
 input-statement ordered_inputs /^bool ordered_inputs(/,/^}/ { s/valid_inputs(stmt_inputs, u)/valid_inputs(stmt_inputs, m)/; }
-input-invalid-mode statement_uses /^void statement_uses(/,/^}/ { s/dest1, AccessMode_value_TAKE/dest1, 3/; }
+binding-lost-retry clear_bindings /^bool clear_bindings(/,/^}/ { s/changed_2 = true;/changed_2 = false;/; }
+binding-invalid clear_bindings /^bool clear_bindings(/,/^}/ { s/elements\[local_2_2\] = -1;/elements[local_2_2] = u;/; }
+input-invalid-mode statement_uses /^bool statement_uses(/,/^}/ { s/dest1, AccessMode_value_TAKE/dest1, 3/; }
 input-overwrite-parent child_uses /^void child_uses(/,/^}/ { s/dest3 = child_id(i_2, at_2)/dest3 = i_2/; }
 input-overwrite-key child_uses /^void child_uses(/,/^}/ { s/dest9 = child_id(i_2, 1)/dest9 = i_2/; }
 input-overwrite-call child_uses /^void child_uses(/,/^}/ { s/dest13 = child_id(i_2, at_2_2)/dest13 = i_2/; }

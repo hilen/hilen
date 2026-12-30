@@ -69,6 +69,7 @@ SourceSite {
 }
 
 ProgramType {
+    position_method: I64 = -1
     container: I64 = -1
     parent: I64 = -1
     inputs: [I64] = []
@@ -148,7 +149,6 @@ ProgramFunction {
 
 ProgramExpr {
     error_case: I64 = -1
-    text_default_size: Bool = false
     bound: Bool = false
     expired_result: I64 = -1
     tags: [I64] = []

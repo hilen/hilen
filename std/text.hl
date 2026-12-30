@@ -3,55 +3,23 @@ letter(code: I64) -> Text { import C }
 Text {
     utf16_length -> I64 { import C }
 
-    lowercase -> Text { import C }
-
-    uppercase -> Text { import C }
-
-    replace(pattern: Text, replacement: Text, count: I64 = 9223372036854775807) -> Text { import C }
-
-    repeat(count: I64) -> Text { import C }
-
-    is_letter -> Bool { import C }
-
-    is_digit -> Bool { import C }
-
-    is_alphanumeric -> Bool { import C }
-
-    is_whitespace -> Bool { import C }
-
     characters -> [Text] { import C }
 
     bytes -> [U8] { import C }
 
     static from_bytes_lossy(bytes: [U8]) -> Text { import C }
 
-    static from_bytes(bytes: [U8]) -> Result<Text> { import C }
+    static from_bytes(bytes: [U8]) -> Result<Text> = decode_utf8(bytes)
 
     count -> I64 { import C }
 
     is_empty -> Bool { import C }
 
-    number<T: Number = F64> -> T? { import C }
-
-    lines -> [Text] { import C }
-
-    words -> [Text] { import C }
+    number<T: Number = F64> -> T? = parse_number<T>(self)
 
     trim -> Text { import C }
 
     size -> I64 { import C }
-
-    split_once(separator: Text) -> TextSplit? { import C }
-
-    rsplit_once(separator: Text) -> TextSplit? { import C }
-
-    split(separator: Text) -> [Text] { import C }
-
-    contains(part: Text) -> Bool { import C }
-
-    index_of(part: Text, start: I64 = 0) -> I64? { import C }
-
-    last_index_of(part: Text, start: I64 = self.size) -> I64? { import C }
 
     starts_with(part: Text) -> Bool { import C }
 

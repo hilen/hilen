@@ -1,0 +1,37 @@
+import std.time
+
+main {
+    samples = ["  ab cd  ".clone() "abc" "    " "žą abc def" "  a longer line of text with a few blank spaces  " "\t\nabc" + letter(13) "　ab　" ""]
+    total = 0
+    start = clock
+    for i = 0..1000000 {
+        total += samples[i % 8].trim.size
+    }
+    left = clock
+    for i = 0..100000 {
+        total += samples[i % 8].trim_start.size
+    }
+    right = clock
+    for i = 0..100000 {
+        total += samples[i % 8].trim_end.size
+    }
+    search = clock
+    for i = 0..1000000 {
+        text = samples[i % 8]
+        total += text.index_of("ab").value_or(-1) + text.last_index_of("ab").value_or(-1)
+        if text.contains("cd") {
+            total++
+        }
+    }
+    replace = clock
+    for i = 0..100000 {
+        total += samples[i % 8].replace("ab", "xyz").size
+    }
+    parts = clock
+    for i = 0..100000 {
+        text = samples[i % 8]
+        total += text.split(" ").count + text.lines.count + text.words.count
+    }
+    end = clock
+    print("{left - start} {right - left} {search - right} {replace - search} {parts - replace} {end - parts} {total}")
+}

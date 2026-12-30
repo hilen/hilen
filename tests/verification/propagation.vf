@@ -68,17 +68,6 @@ void write_use(unsigned char *uses, int64_t u, int64_t limit, int64_t dest, int 
     uses[dest] = (unsigned char)mode;
 }
 
-@@void statement_uses(unsigned char *uses, int64_t u, int64_t m)
-    /*@ requires uchars(uses, u, ?us) &*& forall(us, legal_mode) == true &*& exists<list<int> >(?ss) &*&
-        length(ss) == m &*& checked_rows(false, u, ss) == true; @*/
-    //@ ensures uchars(uses, u, ?out) &*& forall(out, legal_mode) == true;
-before for (int64_t stmt => open exists(ss);
-after stmt++) => invariant uchars(uses, u, ?current) &*& forall(current, legal_mode) == true &*& 0 <= stmt &*& stmt <= m;
-after stmt++) => @*/ /*@ decreases m - stmt;
-before int64_t dest0 => checked_row(false, u, ss, stmt);
-before int64_t subject_2 => checked_row(false, u, ss, stmt);
-after binding++) => invariant uchars(uses, u, ?prior) &*& forall(prior, legal_mode) == true &*& 0 <= binding &*& binding <= groups;
-after binding++) => @*/ /*@ decreases groups - binding;
 
 @@void child_uses(unsigned char *uses, int64_t u, int64_t i_2, unsigned char *modes, int64_t n)
     /*@ requires uchars(modes, n, ?ms) &*& forall(ms, legal_mode) == true &*&

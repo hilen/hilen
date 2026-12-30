@@ -148,7 +148,10 @@ CEmitter {
         id = expr.args[0]
         input = program.expressions[id]
         if input.kind != SyntaxKind.Variable or input.ty != program.locals[params[0]].ty or
-            not owning.contains(input.ty) or program.types[input.ty].fields.is_empty or not changed(input.target) {
+            not owning.contains(input.ty) or not changed(input.target) {
+            return false
+        }
+        if program.types[input.ty].fields.is_empty and program.types[input.ty].position_method < 0 {
             return false
         }
         // Reading the receiver at the call must not cross a change in a later argument.
@@ -256,6 +259,16 @@ CEmitter {
             source += parent_retain
         }
         list = args.join(", ")
+        if ((args.count == 4 and program.functions[expr.target].name == "replace") or
+            (args.count == 2 and program.functions[expr.target].name == "repeat")) and
+            program.expressions[expr.args[0]].ty == TEXT_TYPE and program.files[program.functions[expr.target].site.file].path == "std/operations.hl" {
+            operation = program.functions[expr.target].name.clone()
+            count = args.last!
+            source += "{line}    if ({count} < 0) h_stop(__FILE__, __LINE__, \"`{operation}` takes a count from 0 on, not %d\", \"\", {count}, 0, 0);\n"
+            if operation == "repeat" {
+                source += "{line}    if ({args[0]}.size && {count} > INT64_MAX / {args[0]}.size) h_stop(__FILE__, __LINE__, \"text too large\", \"\", 0, 0, 0);\n"
+            }
+        }
         Ok("{symbol_name(expr.target)}({list})")
     }
 

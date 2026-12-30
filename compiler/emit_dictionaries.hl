@@ -82,6 +82,8 @@ CEmitter {
         record_hash(ty)
     }
 
+    prehashed_key(key: I64) = key != TEXT_TYPE and key != BOOL_TYPE and not integer_type(key)
+
     dictionary_helpers(ty: I64) {
         key = program.types[ty].key
         mapped = program.types[ty].mapped
@@ -91,7 +93,14 @@ CEmitter {
         header += "typedef struct {pair} \{\n    {key_type} key;\n    {value_type} value;\n} {pair};\n"
         find = "{pair} *{helper("find", ty)}(Array *map, {key_type} key)"
         hash = key_hash(key)
-        if key != TEXT_TYPE and hash.is_empty {
+        position = program.types[ty].position_method
+        if not hash.is_empty and (position < 0 or prehashed_key(key)) and hashed_keys.insert(key) {
+            source += "static inline uint64_t {helper("hash", key)}(const void *key) \{\n{hash}\n}\n\n"
+        }
+        if position >= 0 {
+            source += "static inline {find} \{\n    int64_t row = {symbol_name(position)}(map, key);\n"
+            source += "    return row < 0 ? NULL : ({pair} *)map->data + row;\n}\n\n"
+        } else if key != TEXT_TYPE and hash.is_empty {
             compare = same_key(key, "pairs[i].key", "key")
             source += "static {find} \{\n    {pair} *pairs = map->data;\n"
             source += "    for (int64_t i = 0; i < map->count; i++) \{\n        if ({compare}) return &pairs[i];\n    }\n    return NULL;\n}\n\n"
@@ -99,10 +108,9 @@ CEmitter {
             same = "h_same_text"
             if key != TEXT_TYPE {
                 same = helper("same", key)
-                if hashed_keys.insert(key) {
+                if compared_keys.insert(key) {
                     test = same_key(key, "(*(const {key_type} *)one)", "(*(const {key_type} *)two)")
                     source += "static inline bool {same}(const void *one, const void *two) \{\n    return {test};\n}\n\n"
-                    source += "static inline uint64_t {helper("hash", key)}(const void *key) \{\n{hash}\n}\n\n"
                 }
             }
             source += "static inline {find} \{\n"

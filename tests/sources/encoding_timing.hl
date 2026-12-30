@@ -1,0 +1,19 @@
+main {
+    ascii = "alpha beta 0123456789".repeat(128).bytes
+    mixed = "word č 字 🌿 ".repeat(128).bytes
+    total = 0
+    start = clock
+    for i = 0..50000 {
+        total += Text.from_bytes(ascii)?.size
+    }
+    middle = clock
+    for i = 0..50000 {
+        total += Text.from_bytes(mixed)?.size
+    }
+    upper = clock
+    for i = 0..50000 {
+        total += "Straße ΛΟΣ".uppercase.size + "AB ΣΟΣ".lowercase.size
+    }
+    end = clock
+    print("{middle - start} {upper - middle} {end - upper} {total}")
+}

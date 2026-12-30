@@ -1,4 +1,3 @@
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,51 +16,6 @@ HILEN_CALL Array Text_bytes(TextView text) {
         memcpy(bytes.data, text.bytes, (size_t)text.length);
     }
     return bytes;
-}
-
-static bool hilen_valid_utf8(const Array* bytes) {
-    const uint8_t* data = bytes->data;
-    int64_t at = 0;
-    while (at < bytes->count) {
-        if (bytes->count - at >= 8) {
-            uint64_t word = 0;
-            memcpy(&word, data + at, sizeof word);
-            if (!(word & UINT64_C(0x8080808080808080))) {
-                at += 8;
-                continue;
-            }
-        }
-        uint8_t first = data[at++];
-        if (first < 0x80) {
-            continue;
-        }
-        if (first < 0xc2 || first > 0xf4) {
-            return false;
-        }
-        int extra = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
-        if (bytes->count - at < extra) {
-            return false;
-        }
-        uint8_t second = data[at];
-        if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
-            (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) {
-            return false;
-        }
-        for (int i = 0; i < extra; i++) {
-            if ((data[at++] & 0xc0) != 0x80) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-HILEN_CALL Result_Text Text_from_bytes(const Array* bytes) {
-    if (!hilen_valid_utf8(bytes)) {
-        return (Result_Text){ .tag = RESULT_ERR, .as.Err = { Text_of_c("invalid UTF-8") } };
-    }
-    Text text = Text_new((const char*)bytes->data, bytes->count);
-    return (Result_Text){ .tag = RESULT_OK, .as.Ok = { text } };
 }
 
 static HStorage* hilen_text_storage(uint64_t capacity) {
@@ -201,100 +155,12 @@ HILEN_CALL Text Text_add(TextView first, TextView second) {
     return text;
 }
 
-static int hilen_digits(const char** at) {
-    const char* start = *at;
-    while (**at >= '0' && **at <= '9') {
-        (*at)++;
-    }
-    return *at > start;
+HILEN_CALL double hl_decimal64(const char* text) {
+    return strtod(text, nullptr);
 }
 
-static bool hilen_number_syntax(const char* start) {
-    const char* at = start;
-    if (*at == '+' || *at == '-') {
-        at++;
-    }
-    if (strcmp(at, "inf") != 0 && strcmp(at, "nan") != 0) {
-        if (!hilen_digits(&at)) {
-            return false;
-        }
-        if (*at == '.') {
-            at++;
-            if (!hilen_digits(&at)) {
-                return false;
-            }
-        }
-        if (*at == 'e' || *at == 'E') {
-            at++;
-            if (*at == '+' || *at == '-') {
-                at++;
-            }
-            if (!hilen_digits(&at)) {
-                return false;
-            }
-        }
-        if (*at != 0) {
-            return false;
-        }
-    }
-    return true;
-}
-
-HILEN_CALL Option_F64 Text_number(TextView text) {
-    if (memchr(text.bytes, 0, (size_t)text.length) != nullptr) {
-        return (Option_F64){.tag = OPTION_NONE};
-    }
-    Text held = {};
-    const char* start = hilen_terminated(text, &held);
-    Option_F64 number = {.tag = OPTION_NONE};
-    if (hilen_number_syntax(start)) {
-        number = (Option_F64){.tag = OPTION_SOME, .as.Some.value_0 = strtod(start, nullptr)};
-    }
-    Text_drop(held);
-    return number;
-}
-
-HILEN_CALL bool Text_number_f32(TextView text, float* out) {
-    if (memchr(text.bytes, 0, (size_t)text.length) != nullptr) {
-        return false;
-    }
-    Text held = {};
-    const char* start = hilen_terminated(text, &held);
-    bool valid = hilen_number_syntax(start);
-    if (valid) {
-        *out = strtof(start, nullptr);
-        const char* digits = start + (*start == '+' || *start == '-');
-        valid = !isinf(*out) || strcmp(digits, "inf") == 0;
-    }
-    Text_drop(held);
-    return valid;
-}
-
-HILEN_CALL bool Text_number_integer(TextView text, int bits, bool signed_type, unsigned __int128* out) {
-    if (!text.length) {
-        return false;
-    }
-    bool negative = text.bytes[0] == '-';
-    int64_t first = negative || text.bytes[0] == '+';
-    if (first == text.length || (negative && !signed_type)) {
-        return false;
-    }
-    unsigned __int128 limit = ~(unsigned __int128)0;
-    if (signed_type) {
-        limit = ((unsigned __int128)1 << (bits - 1)) - !negative;
-    } else if (bits < 128) {
-        limit = ((unsigned __int128)1 << bits) - 1;
-    }
-    unsigned __int128 value = 0;
-    for (int64_t at = first; at < text.length; ++at) {
-        unsigned digit = (unsigned char)text.bytes[at] - '0';
-        if (digit > 9 || value > (limit - digit) / 10) {
-            return false;
-        }
-        value = value * 10 + digit;
-    }
-    *out = negative ? -value : value;
-    return true;
+HILEN_CALL float hl_decimal32(const char* text) {
+    return strtof(text, nullptr);
 }
 
 static const hilen_type hilen_texts_type = {
@@ -311,15 +177,6 @@ HILEN_CALL Array hilen_texts_new() {
 HILEN_CALL void hilen_texts_add(Array* list, const char* bytes, int64_t length) {
     Text text = Text_new(bytes, length);
     Array_append(list, &hilen_texts_type, &text);
-}
-
-static void hilen_piece_add(Array* list, const char* bytes, int64_t length, bool views) {
-    if (!views) {
-        hilen_texts_add(list, bytes, length);
-        return;
-    }
-    Text piece = {.view = {bytes, length}};
-    Array_append(list, &hilen_texts_type, &piece);
 }
 
 static int hilen_blank(char c) {
@@ -349,24 +206,6 @@ HILEN_CALL bool Text_next_line(TextView text, int64_t* at, TextView* piece) {
     return true;
 }
 
-static Array hilen_lines(TextView text, bool views) {
-    Array lines = hilen_texts_new();
-    TextView piece = {0};
-    int64_t at = 0;
-    while (Text_next_line(text, &at, &piece)) {
-        hilen_piece_add(&lines, piece.bytes, piece.length, views);
-    }
-    return lines;
-}
-
-HILEN_CALL Array Text_lines(TextView text) {
-    return hilen_lines(text, false);
-}
-
-HILEN_CALL Array Text_lines_views(TextView text) {
-    return hilen_lines(text, true);
-}
-
 HILEN_CALL bool Text_next_word(TextView text, int64_t* at, TextView* piece) {
     int64_t start = *at;
     while (start < text.length && hilen_blank(text.bytes[start])) start++;
@@ -378,25 +217,8 @@ HILEN_CALL bool Text_next_word(TextView text, int64_t* at, TextView* piece) {
     return true;
 }
 
-static Array hilen_words(TextView text, bool views) {
-    Array words = hilen_texts_new();
-    TextView piece = {0};
-    int64_t at = 0;
-    while (Text_next_word(text, &at, &piece)) {
-        hilen_piece_add(&words, piece.bytes, piece.length, views);
-    }
-    return words;
-}
-
-HILEN_CALL Array Text_words(TextView text) {
-    return hilen_words(text, false);
-}
-
-HILEN_CALL Array Text_words_views(TextView text) {
-    return hilen_words(text, true);
-}
-
-static int64_t hilen_match(TextView text, TextView pattern, int64_t start) {
+HILEN_CALL int64_t hilen_match(TextView text, TextView pattern, int64_t start) {
+    if (start < 0 || !pattern.length) return -1;
     int64_t last = text.length - pattern.length;
     while (start <= last) {
         int64_t match = hilen_find_byte(text, pattern.bytes[0], start, last + 1);
@@ -430,24 +252,6 @@ HILEN_CALL bool Text_next_part(TextView text, TextView separator, int64_t* at, T
     return true;
 }
 
-static Array hilen_split(TextView text, TextView separator, bool views) {
-    Array pieces = hilen_texts_new();
-    TextView piece = {0};
-    int64_t at = 0;
-    while (Text_next_part(text, separator, &at, &piece)) {
-        hilen_piece_add(&pieces, piece.bytes, piece.length, views);
-    }
-    return pieces;
-}
-
-HILEN_CALL Array Text_split(TextView text, TextView separator) {
-    return hilen_split(text, separator, false);
-}
-
-HILEN_CALL Array Text_split_views(TextView text, TextView separator) {
-    return hilen_split(text, separator, true);
-}
-
 HILEN_CALL TextView Text_trim_view(TextView text) {
     int64_t start = 0;
     int64_t end = text.length;
@@ -463,10 +267,6 @@ HILEN_CALL TextView Text_trim_view(TextView text) {
 HILEN_CALL Text Text_trim(TextView text) {
     TextView trimmed = Text_trim_view(text);
     return Text_new(trimmed.bytes, trimmed.length);
-}
-
-HILEN_CALL bool Text_contains(TextView text, TextView part) {
-    return !part.length || hilen_match(text, part, 0) >= 0;
 }
 
 HILEN_CALL bool Text_starts_with(TextView text, TextView part) {
@@ -491,26 +291,6 @@ HILEN_CALL int64_t Text_byte(TextView text, int64_t at) {
 
 static int hilen_inside_letter(TextView text, int64_t at) {
     return at < text.length && ((unsigned char)text.bytes[at] & 0xC0) == 0x80;
-}
-
-HILEN_CALL Option_I64 Text_index_of(TextView text, TextView part, int64_t start) {
-    if (start < 0 || start > text.length || hilen_inside_letter(text, start))
-        return (Option_I64){.tag = OPTION_NONE};
-    int64_t at = part.length ? hilen_match(text, part, start) : start;
-    if (at < 0) return (Option_I64){.tag = OPTION_NONE};
-    return (Option_I64){.tag = OPTION_SOME, .as.Some.value_0 = at};
-}
-
-HILEN_CALL Option_I64 Text_last_index_of(TextView text, TextView part, int64_t start) {
-    if (start < 0 || start > text.length || hilen_inside_letter(text, start))
-        return (Option_I64){.tag = OPTION_NONE};
-    if (!part.length) return (Option_I64){.tag = OPTION_SOME, .as.Some.value_0 = start};
-    int64_t last = text.length - part.length;
-    for (int64_t at = start < last ? start : last; at >= 0; at--) {
-        if (text.bytes[at] == part.bytes[0] && !memcmp(text.bytes + at, part.bytes, (size_t)part.length))
-            return (Option_I64){.tag = OPTION_SOME, .as.Some.value_0 = at};
-    }
-    return (Option_I64){.tag = OPTION_NONE};
 }
 
 HILEN_CALL TextView Text_range(TextView text, int64_t from, int64_t to, const char* file, int line) {
@@ -589,8 +369,6 @@ HILEN_CALL uint64_t Text_hash(TextView text) {
     return hilen_hash_text(HILEN_HASH_START, text);
 }
 
-enum : uint8_t { LETTER = 1, DIGIT = 2, SPACE = 4, CASED = 8, IGNORABLE = 16, NUMBER = 32 };
-
 static uint32_t next_letter(TextView text, int64_t* at) {
     uint8_t first = text.bytes[(*at)++];
     if (first < 128) return first;
@@ -615,17 +393,9 @@ static UnicodeRange properties(uint32_t code) {
     return (UnicodeRange){};
 }
 
-static bool all_match(TextView text, uint8_t flags) {
-    for (int64_t at = 0; at < text.length;) {
-        if (!(properties(next_letter(text, &at)).flags & flags)) return false;
-    }
-    return text.length != 0;
+HILEN_CALL int64_t hl_unicode_flags(int64_t code) {
+    return properties((uint32_t)code).flags;
 }
-
-HILEN_CALL bool Text_is_letter(TextView text) { return all_match(text, LETTER); }
-HILEN_CALL bool Text_is_digit(TextView text) { return all_match(text, DIGIT); }
-HILEN_CALL bool Text_is_alphanumeric(TextView text) { return all_match(text, LETTER | NUMBER); }
-HILEN_CALL bool Text_is_whitespace(TextView text) { return all_match(text, SPACE); }
 
 HILEN_CALL Array Text_characters(TextView text) {
     Array result = hilen_texts_new();
@@ -637,87 +407,32 @@ HILEN_CALL Array Text_characters(TextView text) {
     return result;
 }
 
-static bool followed_by_cased(TextView text, int64_t at) {
-    while (at < text.length) {
-        uint8_t flags = properties(next_letter(text, &at)).flags;
-        if (!(flags & IGNORABLE)) return flags & CASED;
-    }
-    return false;
+HILEN_CALL int64_t hl_case_mapping(int64_t code, int32_t upper) {
+    UnicodeRange range = properties((uint32_t)code);
+    int64_t delta = upper ? range.upper : range.lower;
+    return delta * 256 + range.flags;
 }
 
-static Text change_case(TextView text, bool upper) {
-    int64_t ascii = 0;
-    while (ascii < text.length && (unsigned char)text.bytes[ascii] < 128) ascii++;
-    if (ascii == text.length) {
-        Text result = Text_with_length(text.length);
-        char* out = (char*)result.bytes;
-        unsigned char first = upper ? 'a' : 'A';
-        for (int64_t i = 0; i < text.length; i++) {
-            unsigned char c = text.bytes[i];
-            out[i] = (unsigned)(c - first) < 26 ? c ^ 32 : c;
-        }
-        return result;
-    }
-    Text result = Text_new("", 0);
-    bool cased = false;
-    for (int64_t at = 0; at < text.length;) {
-        uint32_t code = next_letter(text, &at);
-        UnicodeRange r = properties(code);
-        int32_t delta = upper ? r.upper : r.lower;
-        if (!upper && code == 0x3a3 && cased && !followed_by_cased(text, at)) delta = 31;
-        if (!(r.flags & IGNORABLE)) cased = r.flags & CASED;
-        char bytes[4] = {};
-        if (delta >= 0x110000) {
-            const uint32_t* letters = expansions[delta - 0x110000];
-            for (int i = 0; i < 3 && letters[i]; i++) {
-                Text_add_assign_bytes(&result, bytes, encode_letter(letters[i], bytes));
-            }
-        } else {
-            Text_add_assign_bytes(&result, bytes, encode_letter(code + delta, bytes));
-        }
+HILEN_CALL int64_t hl_case_letter(int64_t index, int64_t at) {
+    if ((uint64_t)index >= sizeof expansions / sizeof *expansions || (uint64_t)at >= 3) return 0;
+    return expansions[index][at];
+}
+
+HILEN_CALL Text Text_ascii_case(TextView text, bool upper) {
+    Text result = Text_with_length(text.length);
+    char* out = (char*)result.bytes;
+    unsigned char first = upper ? 'a' : 'A';
+    for (int64_t i = 0; i < text.length; i++) {
+        unsigned char c = text.bytes[i];
+        out[i] = (unsigned)(c - first) < 26 ? c ^ 32 : c;
     }
     return result;
 }
 
-HILEN_CALL Text Text_lowercase(TextView text) { return change_case(text, false); }
-HILEN_CALL Text Text_uppercase(TextView text) { return change_case(text, true); }
-
-HILEN_CALL Text Text_replace(TextView text, TextView pattern, TextView replacement) {
-    return Text_replace_limited(text, pattern, replacement, INT64_MAX, nullptr, 0);
-}
-
-HILEN_CALL Text Text_replace_limited(TextView text, TextView pattern, TextView replacement,
-                                     int64_t count, const char* file, int line) {
-    if (count < 0) h_stop(file, line, "`replace` takes a count from 0 on, not %d", "", count, 0, 0);
-    if (!pattern.length || !count) return Text_clone(text);
-    Text result = Text_new("", 0);
-    int64_t start = 0;
-    int64_t at = 0;
-    while (count > 0 && (at = hilen_match(text, pattern, start)) >= 0) {
-        Text_add_assign_bytes(&result, text.bytes + start, at - start);
-        Text_add_assign(&result, replacement);
-        start = at + pattern.length;
-        count--;
-    }
-    Text_add_assign_bytes(&result, text.bytes + start, text.length - start);
-    return result;
-}
-
-HILEN_CALL Text Text_repeat(TextView text, int64_t count, const char* file, int line) {
-    if (count < 0) h_stop(file, line, "`repeat` takes a count from 0 on, not %d", "", count, 0, 0);
-    if (!text.length || !count) return Text_with_length(0);
-    if (count > INT64_MAX / text.length) h_stop(file, line, "text too large", "", 0, 0, 0);
-    Text result = Text_with_length(text.length * count);
-    char* bytes = result.owner->bytes;
-    memcpy(bytes, text.bytes, (size_t)text.length);
-    int64_t used = text.length;
-    while (used < result.size) {
-        int64_t left = result.size - used;
-        int64_t size = used < left ? used : left;
-        memcpy(bytes + used, bytes, (size_t)size);
-        used += size;
-    }
-    return result;
+HILEN_CALL void Text_add_letter(Text* text, int64_t code) {
+    char bytes[4];
+    int64_t size = encode_letter(code, bytes);
+    Text_add_assign_bytes(text, bytes, size);
 }
 
 HILEN_CALL Text Text_from_bytes_lossy(const Array* bytes) {

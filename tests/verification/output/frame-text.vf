@@ -33,10 +33,7 @@ static TextResult @text@(@type@ *source)
     int64_t start = source->@cursor@;
     source->@cursor@ += size.number;
     Array *part = slice(source->@data@, start, source->@cursor@ - 1, sizeof(uint8_t));
-    TextResult native = decode_text(part);
-    TextResult reply = {0, 0};
-    if (native.tag == 1) reply.tag = 1;
-    reply.token = native.token;
+    TextResult reply = decode_text(part);
     drop_view(part);
     //@ close file(source, at + 8 + size.number, n, bytes);
     return reply;

@@ -43,6 +43,15 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
     for node in tree.nodes {
         if node.kind == compiler.SyntaxKind.MethodCall or node.kind == compiler.SyntaxKind.Member or node.kind == compiler.SyntaxKind.TypeName or node.kind == compiler.SyntaxKind.Literal or node.kind == compiler.SyntaxKind.Variable {
             key = tree.tokens[node.token].value
+            if key == "uppercase" or key == "lowercase" or key == "eq_ignore_case" or key == "change_case" or key == "is_letter" or key == "is_digit" or key == "is_alphanumeric" or key == "is_whitespace" or key == "trim_start" or key == "trim_end" {
+                needed.insert("unicode_flags");
+            }
+            if key == "eq_ignore_ascii_case" or key == "from_bytes" or key == "to_ascii_uppercase" or key == "to_ascii_lowercase" {
+                needed.insert("utf8");
+            }
+            if key == "number" {
+                needed.insert("number");
+            }
             if key == "split_once" or key == "rsplit_once" or key == "TextSplit" {
                 needed.insert("TextSplit");
             }
@@ -57,6 +66,9 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
             }
             if ["process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable" "script_path"].contains(key) {
                 needed.insert("system");
+            }
+            if key == "from_bytes" {
+                needed.insert("utf8");
             }
             if key == "from_env" {
                 needed.insert("system")
@@ -100,6 +112,9 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
             continue
         }
         name = tree.tokens[node.token].value
+        if name == "file_name" or name == "parent_folder" or name == "extension" {
+            needed.insert("paths");
+        }
         if name == "Semaphore" or name == "Permit" or name == "semaphore" {
             needed.insert("thread");
         }
@@ -170,8 +185,8 @@ iter_mut last_index_of last_position map map_err map_or map_while match_indices 
 min_by_key ok ok_or ok_or_else or_else pairs partition pop_back pop_front position push_back
 push_front remove replace replace_range resize retain reverse rotate_left rotate_right rsplit rsplit_n skip
 skip_while sort sort_by sort_by_key sorted_by_key splice splice_owned split_at split_n step_by
-strip_prefix strip_suffix sum take take_while to_ascii_lowercase to_ascii_uppercase transpose
-trim_end trim_matches trim_start truncate truncate_bytes truncate_chars unique update_at
+split lines words contains reversed sorted join repeat strip_prefix strip_suffix sum take take_while to_ascii_lowercase to_ascii_uppercase transpose
+uppercase lowercase change_case is_letter is_digit is_alphanumeric is_whitespace trim_end trim_matches trim_start truncate truncate_bytes truncate_chars unique update_at
 update_first update_last value_or value_or_else values windows zip`
 
 uses_operations(files: [compiler.SourceUnit]) -> Bool {
@@ -181,6 +196,9 @@ uses_operations(files: [compiler.SourceUnit]) -> Bool {
     }
     for file in files {
         for node in file.tree.nodes {
+            if node.kind == compiler.SyntaxKind.DictionaryType or node.kind == compiler.SyntaxKind.DictionaryValue {
+                return true
+            }
             if node.kind == compiler.SyntaxKind.MethodCall or node.kind == compiler.SyntaxKind.Member or
                 node.kind == compiler.SyntaxKind.TypeName or node.kind == compiler.SyntaxKind.Literal or node.kind == compiler.SyntaxKind.Variable {
                 if names.contains(file.tree.tokens[node.token].value) {
@@ -210,6 +228,9 @@ Project {
             }
             local = Set<Text>()
             reader_uses(unit.tree, local)
+            if local.contains("paths") and not unit.modules.contains("file") {
+                return Err("{unit.path}: add import std.file")
+            }
             if local.contains("calendar") and not unit.modules.contains("time") {
                 return Err("{unit.path}: add import std.time")
             }
@@ -225,16 +246,13 @@ Project {
             }
             reader_uses(unit.tree, needed)
         }
-        if needed.contains("event") or needed.contains("TextCursor") or needed.contains("TextSplit") or uses_operations(files) {
-            files.append(standard_operations(needed)?)
-        }
         if needed.contains("event") {
             events = source_unit("std/event.hl", embed_text("../std/event.hl"))?
             events.package = "std"
             events.exports = ["Event" "OnceEvent" "UIEvent" "EventSignal"]
             files.append(events)
         }
-        if needed.contains("text") {
+        if needed.contains("text") or needed.contains("unicode_flags") or needed.contains("from_env") {
             unicode = source_unit("std/unicode.hl", embed_text("../std/unicode.hl"))?
             unicode.package = "std"
             unicode.exports = ["normalize_text" "display_width"]
@@ -287,8 +305,10 @@ Project {
             stream.exports = ["remove_checked" "program_path" "can_replace_file" "replace_file" "FolderStream" "EntryInfo" "open_folder" "entry_info" "FileStream" "open_file" "temp_path" "set_permissions" "glob" "walk_folder" "copy_tree" "remove_tree" "application_data_folder" "FileWatch" "FileChange" "watch_folder" "watch_file"]
             files.append(stream)
         }
-        if needed.contains("EmbeddedFile") {
-            files.append(reader_unit("std/file.hl", embed_text("../std/file.hl"), ["EmbeddedFile"], [])?)
+        if needed.contains("paths") or needed.contains("file") or needed.contains("EmbeddedFile") {
+            paths = reader_unit("std/file.hl", embed_text("../std/file.hl"), ["EmbeddedFile" "path_end" "name_start" "file_name" "parent_folder" "extension"], [])?
+            paths.exports = ["EmbeddedFile" "file_name" "parent_folder" "extension"]
+            files.append(paths)
         }
         if needed.contains("net") {
             socket = source_unit("std/socket.hl", SOCKET_SOURCE)?
@@ -365,10 +385,19 @@ Project {
             needed.insert("JsonReader")
             needed.insert("json_blank");
         }
+        if needed.contains("utf8") {
+            decoder = source_unit("std/utf8.hl", embed_text("../std/utf8.hl"))?
+            decoder.package = "std"
+            files.append(decoder)
+        }
+        if needed.contains("number") or needed.contains("JsonReader") or needed.contains("from_env") {
+            numbers = source_unit("std/parse_number.hl", embed_text("../std/parse_number.hl"))?
+            numbers.package = "std"
+            files.append(numbers)
+        }
         if needed.contains("JsonReader") {
             json.append("JsonReader")
             json.append("json_real")
-            json.append("json_whole")
             needed.insert("json_blank")
             needed.insert("json_plain");
         }
@@ -406,6 +435,9 @@ Project {
                 for method in ["decode" "record" "flattened" "members" "sequence" "read" "is_text"] { methods.append(method.clone()) }
             }
             files.append(reader_unit("std/toml.hl", TOML_SOURCE, toml, methods)?)
+        }
+        if needed.contains("event") or needed.contains("TextCursor") or needed.contains("TextSplit") or uses_operations(files) {
+            files.append(standard_operations(needed)?)
         }
         Ok
     }

@@ -74,15 +74,23 @@ void h_put_I64_Bool_map(Array *map, int64_t key);
         result >= 0 &*& result <= INT64_MAX &*& result != base_key(result) + 4294967295; @*/
 before return => div_rem_nonneg_unique(ty_2 * 4294967296 + field_2 + 1, 4294967296, ty_2, field_2 + 1);
 
-@@void summary_change(HeapSummary_value *self_2, TypedProgram_value p_2, int64_t key_2)
-    //@ requires self_2->KEY_FIELD |-> ?map &*& keys(map, ?entries) &*& 0 <= key_2 &*& key_2 <= INT64_MAX;
-    //@ ensures self_2->KEY_FIELD |-> map &*& keys(map, cons(base_key(key_2) + 4294967295, cons(key_2, entries)));
-before2 int64_t => bound_base(key_2);
+@@void summary_change(HeapSummary_value *self_2, TypedProgram_value p_2, int64_t key_2, bool receiver_2)
+    /*@ requires self_2->KEY_FIELD |-> ?map &*& keys(map, ?entries) &*& 0 <= key_2 &*& key_2 <= INT64_MAX &*&
+        self_2->OTHER_FIELD |-> ?other &*& keys(other, ?more); @*/
+    /*@ ensures self_2->KEY_FIELD |-> map &*& self_2->OTHER_FIELD |-> other &*&
+        keys(map, receiver_2 ? entries : cons(base_key(key_2) + 4294967295, cons(key_2, entries))) &*&
+        keys(other, receiver_2 ? cons(base_key(key_2) + 4294967295, cons(key_2, more)) : more); @*/
+before int64_t any_2 => bound_base(key_2);
 
-@@int32_t summary_reaches(HeapSummary_value self_2, int64_t key_2)
-    //@ requires keys(self_2.KEY_FIELD, ?entries) &*& 0 <= key_2 &*& key_2 <= INT64_MAX;
-    //@ ensures keys(self_2.KEY_FIELD, entries) &*& (result != 0) == overlaps(entries, key_2);
+@@int32_t hilen_fn_compiler_heap_keys_reach(Array *keys_2, int64_t key_2)
+    //@ requires keys(keys_2, ?entries) &*& 0 <= key_2 &*& key_2 <= INT64_MAX;
+    //@ ensures keys(keys_2, entries) &*& (result != 0) == overlaps(entries, key_2);
 before int64_t whole_2 => bound_base(key_2);
+
+@@int32_t summary_reaches(HeapSummary_value self_2, int64_t key_2, bool receiver_2)
+    //@ requires keys(self_2.KEY_FIELD, ?entries) &*& keys(self_2.OTHER_FIELD, ?more) &*& 0 <= key_2 &*& key_2 <= INT64_MAX;
+    /*@ ensures keys(self_2.KEY_FIELD, entries) &*& keys(self_2.OTHER_FIELD, more) &*&
+        (result != 0) == (overlaps(entries, key_2) || receiver_2 && overlaps(more, key_2)); @*/
 
 @@int32_t hilen_fn_compiler_move_rule(LocalRole_value role_2, int64_t local_2, int64_t floor_2, bool changes_2, bool heap_2, bool array_2, bool dropping_2)
     //@ requires 0 <= local_2 &*& -1 <= floor_2;

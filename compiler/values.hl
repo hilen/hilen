@@ -393,8 +393,35 @@ Resolver {
         if integer_type(owner) and integer_method(name.clone()) {
             return integer_call(index, base_id, name)
         }
-        if owner == TEXT_TYPE and (name == "hash" or name == "bytes" or name == "utf16_length" or name == "lowercase" or name == "uppercase" or name == "replace" or name == "repeat" or name == "split_once" or name == "rsplit_once" or name == "index_of" or name == "last_index_of" or name == "is_letter" or name == "is_digit" or name == "is_alphanumeric" or name == "is_whitespace" or name == "characters" or name == "words" or name == "lines" or name == "trim" or name == "number" or name == "split") {
-            return text_builtin(index, base_id, name, expected)
+        if program.types[owner].element >= 0 and (name == "sorted" or name == "reversed") and node.kind == SyntaxKind.MethodCall and not node_at(node.parts[2]).parts.is_empty {
+            return Err(error_at(index, "`{name}` takes no value"))
+        }
+        if owner == TEXT_TYPE {
+            count = 0
+            if node.kind == SyntaxKind.MethodCall {
+                count = node_at(node.parts[2]).parts.count
+            }
+            if name == "split" and count != 1 {
+                return Err(error_at(index, "`split` takes a value, so it is called with `()`"))
+            }
+            if (name == "split_once" or name == "rsplit_once") and count != 1 {
+                return Err(error_at(index, "{name} takes a separator"))
+            }
+            if name == "repeat" and count != 1 {
+                return Err(error_at(index, "repeat takes a count"))
+            }
+            if name == "replace" and (count < 2 or count > 3) {
+                return Err(error_at(index, "replace takes a pattern, a replacement and an optional count"))
+            }
+            if (name == "index_of" or name == "last_index_of") and (count < 1 or count > 2) {
+                return Err(error_at(index, "{name} takes a text and an optional byte offset"))
+            }
+            if stream_file == file and stream_input == index and (name == "words" or name == "lines" or name == "split") {
+                return text_builtin(index, base_id, name, expected)
+            }
+            if name == "hash" or name == "bytes" or name == "utf16_length" or name == "characters" or name == "trim" or name == "number" {
+                return text_builtin(index, base_id, name, expected)
+            }
         }
         target = method_id(index, owner, name.clone(), false)?
         if node.kind == SyntaxKind.Member and target >= 0 and program.functions[target].params.count > 1 and lookup(name.clone(), program.types[owner].fields) >= 0 {
@@ -1159,6 +1186,13 @@ Resolver {
         } else if owner == TEXT_TYPE {
             target = -10
             ty = text_call(index, name, inputs.parts, args, base)?
+        } else if program.types[owner].key >= 0 and name.starts_with("index_") and program.files[file].package == "std" and program.files[file].path == "std/operations.hl" {
+            target = if name == "index_append" or name == "index_replace" or name == "index_take" {
+                ARRAY_CHANGE
+            } else {
+                ARRAY_READ
+            }
+            ty = map_index_call(index, name, inputs.parts, args, base)?
         } else if name == "insert" and program.types[owner].mapped >= 0 and program.types[owner].family != "Set" {
             if inputs.parts.count != 2 {
                 return Err(error_at(index, "insert takes a key and a value"))
@@ -1287,7 +1321,7 @@ Resolver {
         } else if key >= 0 and (name == "keys" and program.types[owner].family != "Set" or name == "values" and program.types[owner].family == "Set") {
             target = -2
             ty = array_type(key)
-        } else if program.types[owner].element >= 0 and (name == "capacity" or name == "set" or name == "pop" or name == "reversed" or name == "sorted" or name == "first" or name == "last") {
+        } else if program.types[owner].element >= 0 and (name == "capacity" or name == "set" or name == "pop" or name == "sorted" or name == "first" or name == "last") {
             target = if name == "pop" {
                 ARRAY_CHANGE
             } else {

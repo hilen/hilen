@@ -1,0 +1,48 @@
+static int64_t @name@_map_position(Array *self, @key@ wanted) {
+    int64_t count = self->count;
+    if (count <= 8 || count >= 2147483647 || !true) {
+        int64_t t36 = count;
+        for (int64_t row = 0; row < t36; row++) {
+            @linear@ {
+                return row;
+            }
+        }
+        return -1;
+    }
+    int64_t known = h_index_knows(((HIndex*)self->owner), self, sizeof(@name@_pair), sizeof(@key@)) ? ((HIndex*)self->owner)->count : -1;
+    int64_t mask = ((HIndex*)self->owner) ? (int64_t)((HIndex*)self->owner)->mask : 0;
+    if (known != count && (known < 0 || int64_mul(count, 4) > int64_mul(int64_add(mask, 1), 3))) {
+        int64_t slots = 32;
+        while (slots < int64_mul(count, 2)) {
+            slots = int64_mul(slots, 2);
+        }
+        h_reset_index(self, slots);
+        mask = int64_sub(slots, 1);
+        known = 0;
+    }
+    if (known < count) {
+        int64_t t85 = count;
+        for (int64_t row_2 = known; row_2 < t85; row_2++) {
+            @insert@
+            while ((((HIndex*)self->owner)->slots[slot]) != 0) {
+                int64_t t131 = mask;
+                int64_t t132 = (int64_t)(int64_add(slot, 1) & t131);
+                slot = t132;
+            }
+            ((HIndex*)self->owner)->slots[slot] = (uint32_t)int64_add(row_2, 1);
+        }
+        h_commit_index(self, sizeof(@name@_pair), sizeof(@key@));
+    }
+    int64_t query = -1;
+    @search@
+    while (true) {
+        int64_t row_3 = int64_sub(((HIndex*)self->owner)->slots[slot_2], 1);
+        @match@ {
+            return row_3;
+        }
+        int64_t t168 = mask;
+        int64_t t169 = (int64_t)(int64_add(slot_2, 1) & t168);
+        slot_2 = t169;
+    }
+    return -1;
+}

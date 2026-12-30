@@ -358,7 +358,15 @@ Resolver {
         if mutable {
             input = walk.parts[0]
         }
+        prior_input = stream_input
+        prior_file = stream_file
+        if not paired and not mutable {
+            stream_input = input
+            stream_file = file
+        }
         collection = value(input)?
+        stream_input = prior_input
+        stream_file = prior_file
         owner = program.expressions[collection].ty
         element = program.types[owner].element
         if values and program.types[owner].mapped < 0 {
@@ -866,6 +874,23 @@ Resolver {
                 }
             }
             next++
+        }
+        if operations.contains("Dictionary.map_position") {
+            for ty = LAST_BUILTIN + 1..program.types.count {
+                key = program.types[ty].key
+                if key >= 0 and program.types[ty].family.is_empty {
+                    method = names.find(3 + ty * 2, "map_position")
+                    if method < 0 {
+                        bind_operation(ty, "map_position")?
+                        method = names.find(3 + ty * 2, "map_position")
+                    }
+                    if method < 0 {
+                        return Err("missing dictionary lookup")
+                    }
+                    program.types[ty].position_method = method
+                    resolve_function(method)?
+                }
+            }
         }
         check_parent_results?
         if not program.diagnostics.load.errors.is_empty {

@@ -40,9 +40,6 @@ HILEN_CALL Result hilen_make_folder(TextView path);
 HILEN_CALL Result hilen_remove_folder(TextView path);
 HILEN_CALL Result_Text_list hilen_read_folder(TextView path);
 
-HILEN_CALL Text hilen_file_name(TextView path);
-HILEN_CALL Text hilen_parent_folder(TextView path);
-HILEN_CALL Text hilen_extension(TextView path);
 HILEN_CALL Result_Text hilen_resolve_path(TextView path);
 HILEN_CALL Result_Text hilen_home();
 HILEN_CALL Result_Text hilen_current_folder();

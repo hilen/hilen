@@ -123,6 +123,29 @@ test text_number_preserves_default_and_supports_f32 {
     `, "Some(125)\nSome(125)\ntrue\n")
 }
 
+test text_number_checks_the_entire_input {
+    freed(`main {
+        for text in ["+" "-" ".2" "1." "1.e2" "1e" "1E-" "1e+1x" " 1" "1 " "NaN" "inf!" "1" + letter(0) + "0"] {
+            expect(text.number.is_none)
+            expect(text.number<F32>().is_none)
+        }
+        for text in ["-inf" "+inf" "nan" "-nan" "+1.2E-3" "0e+1"] {
+            expect(text.number.is_some)
+            expect(text.number<F32>().is_some)
+        }
+        expect("1e400".number.is_some)
+        expect("1e400".number<F32>().is_none)
+        expect("3.4028235e38".number<F32>().is_some)
+        expect("1.5e2x".part(0, 4).number<F32>()! == 150)
+        expect("-0".number<U64>().is_none)
+        expect("00000000000000000000000000000000000000000001".number<I8>()! == 1)
+        expect("18446744073709551616".number<I64>().is_none)
+        expect("3402823669209384634633746074317682114560".number<U128>().is_none)
+        print("passed")
+    }
+    `, "passed\n")
+}
+
 test text_number_refuses_a_non_number_type {
     rejects_with(`main {
         value: Bool? = "true".number
@@ -762,7 +785,7 @@ test a_part_that_is_only_read_is_a_view {
     `, FixtureChecks { lists: true inspect: true })
     expect(c.contains(`h_trim(line)`))
     expect(c.contains(`h_Text_part_view(line, 2, 2)`))
-    expect(c.contains(`h_share_texts(Text_split_views(h_view(line), h_view(h_text(" "))), line)`))
+    expect(c.contains(`text_split(line, h_text(" "))`))
     expect(c.contains("Text_next_word("))
     expect(not c.contains("Text_words_views("))
     expect(not c.contains(`h_import_text`))
@@ -857,6 +880,66 @@ test the_first_value_of_a_text_drops_nothing {
     expect(not c.contains(`message = (Text){0};`))
 }
 
+test text_case_mapping_and_strict_decoding {
+    freed(`main {
+        expect("AΣ".lowercase == "aς")
+        expect("AΣ'B".lowercase == "aσ'b")
+        expect("A'Σ".lowercase == "a'ς")
+        expect("Σ".lowercase == "σ")
+        expect("ßﬁﬃ".uppercase == "SSFIFFI")
+        expect("İ".lowercase == "i" + letter(775))
+        expect("Ⅷ".is_alphanumeric and not "Ⅷ".is_digit)
+        expect("a1".is_alphanumeric and not "a1".is_letter)
+        expect("".is_whitespace == false)
+        bad: [[U8]] = [[128] [192 128] [224 159 128] [237 160 128] [240 143 191 191] [244 144 128 128] [245 128 128 128] [240 159 140] [224 160 65] [240 159 140 65]]
+        for bytes in bad {
+            expect(Text.from_bytes(bytes).is_err)
+        }
+        for code in [0 127 128 2047 2048 55295 57344 65535 65536 1114111] {
+            expect(Text.from_bytes(letter(code).bytes)? == letter(code))
+        }
+        print("passed")
+    }
+    `, "passed\n")
+}
+
+test text_buffers_double_without_changing_shared_inputs {
+    freed(`main {
+        text = "a" + letter(0) + "b"
+        source = text.trim
+        text += text
+        expect(text == source.repeat(2))
+        expect(source.size == 3)
+        expect(source.repeat(19).size == 57)
+        expect([source source source].join("é").size == 13)
+        expect(["" ""].join("").is_empty)
+        print("passed")
+    }
+    `, "passed\n")
+}
+
+test text_edges_share_the_source_and_keep_unicode_boundaries {
+    source = `main {
+        text = "　é 🍐　"
+        text += " "
+        left = text.trim_start
+        right = text.trim_end
+        text += "!"
+        expect(left == "é 🍐　 ")
+        expect(right == "　é 🍐")
+        expect(text == "　é 🍐　 !")
+        expect("　　".trim_start.is_empty)
+        expect("　　".trim_end.is_empty)
+        expect("　　".trim == "　　")
+        expect("".trim_start.is_empty)
+        expect("".trim_end.is_empty)
+        expect(("x" + letter(0) + "\n").trim_end.size == 2)
+        print("passed")
+    }
+    `
+    _ = check_fixture(source, "passed\n", FixtureChecks { lists: true clones: Some(0) })
+}
+
 test text_search_returns_byte_offsets_in_either_direction {
     source = `main {
         text = "éababa" + "!"
@@ -899,8 +982,8 @@ test text_search_returns_byte_offsets_in_either_direction {
     None
     Some(1)
     `, FixtureChecks { lists: true inspect: true })
-    expect(c.contains("Text_index_of("))
-    expect(c.contains("Text_last_index_of("))
+    expect(c.contains("text_index_of("))
+    expect(c.contains("text_last_index_of("))
 }
 
 test text_search_repeat_and_limited_replace_own_their_results {
@@ -940,8 +1023,8 @@ test text_search_repeat_and_limited_replace_own_their_results {
     aa
     é
     `, FixtureChecks { lists: true inspect: true })
-    expect(c.contains("Text_repeat("))
-    expect(c.contains("Text_replace_limited("))
+    expect(c.contains("text_repeat("))
+    expect(c.contains("text_replace("))
 }
 
 test text_search_and_counts_reject_wrong_arguments {
