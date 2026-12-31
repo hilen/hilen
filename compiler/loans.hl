@@ -10,6 +10,15 @@ array_edge(p: TypedProgram, expr: ProgramExpr) -> Bool {
     name == "first" or name == "last"
 }
 
+dictionary_insert(p: TypedProgram, expr: ProgramExpr) -> Bool {
+    if expr.kind != SyntaxKind.Call or expr.target < 0 or expr.args.count != 3 {
+        return false
+    }
+    function = p.functions[expr.target]
+    function.name == "insert" and function.receiver >= 0 and p.types[p.expressions[expr.args[0]].ty].mapped >= 0 and
+        function.site.file >= 0 and p.files[function.site.file].path == "std/operations.hl"
+}
+
 slice_call(p: TypedProgram, expr: ProgramExpr) -> Bool {
     if expr.target >= 0 and (expr.kind == SyntaxKind.Call or expr.kind == SyntaxKind.MethodCall) and
         not expr.args.is_empty and p.expressions[expr.args[0]].ty == TEXT_TYPE {
@@ -144,7 +153,7 @@ LifetimePlan {
                 target = step.destination
                 if target < 0 and not step.args.is_empty {
                     expr = p.expressions[step.args[0]]
-                    if expr.kind == SyntaxKind.MethodCall and not expr.args.is_empty {
+                    if (expr.kind == SyntaxKind.MethodCall or dictionary_insert(p, expr)) and not expr.args.is_empty {
                         target = expr.args[0]
                     }
                 }
@@ -197,7 +206,7 @@ LifetimePlan {
                 p.expressions[expr.args[0]].kind == SyntaxKind.Variable {
                 collection_write(p, expr.args[0], expr.args[2], expr.args[1])
             }
-            if expr.kind == SyntaxKind.MethodCall and (expr.target == NO_INDEX or expr.target == ARRAY_CHANGE) and
+            if (expr.kind == SyntaxKind.MethodCall and (expr.target == NO_INDEX or expr.target == ARRAY_CHANGE) or dictionary_insert(p, expr)) and
                 not expr.args.is_empty and p.expressions[expr.args[0]].kind == SyntaxKind.Variable {
                 name = p.token(expr.site).value
                 if name == "append" or name == "insert" or name == "index_append" or name == "index_replace" {
@@ -630,7 +639,7 @@ LifetimePlan {
                 if p.token(expr.site).value == "filter" or places[expr.args[1]].local == expr.fields[0] {
                     root = origins[expr.args[0]]
                 }
-            } else if expr.kind == SyntaxKind.MethodCall and expr.target == ARRAY_CHANGE and
+            } else if (expr.kind == SyntaxKind.MethodCall and expr.target == ARRAY_CHANGE or dictionary_insert(p, expr)) and
                 writes.contains(expr.args[0]) and expr.ty != UNIT_TYPE {
                 root = origins[expr.args[0]]
             } else if slice_call(p, expr) {

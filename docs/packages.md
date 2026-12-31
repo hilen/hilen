@@ -56,8 +56,8 @@ Run a program package with `hl run app`.
 
 Rebuild compiled libraries from source with the same compiler as the
 application. Rebuild dependencies first. The binary interface is unstable.
-When a registry archive has an incompatible ABI, the driver can rebuild it
-from the verified sources included in that release.
+If a registry release lacks a compatible universal binary, select a new
+release or use an explicit local source checkout.
 
 Hilen reads source files beside `hilen.toml` and in subfolders under `src`.
 All files share one package. Keep `export.hl` beside the manifest.
@@ -123,8 +123,8 @@ public generics for the types the app uses.
 
 Keep operating system calls in the runtime. A portable build rejects
 `os` and `arch` conditions, platform-specific binary dependencies and
-manifests that exclude any of the five targets, macOS, Linux, Windows,
-iOS and Android. The driver also checks native imports in the library
+library manifests with a platform list or an operating system filter
+on a dependency. The driver also checks native imports in the library
 and its compiled dependencies. See [the checks and their limits](roadmap/portable-libraries.md#what-works).
 
 The driver checks package names, dependency signatures and the library
@@ -132,10 +132,9 @@ binary interface before linking. Rebuild incompatible dependencies first.
 
 ### Registry binaries
 
-On Apple silicon, the registry client reads `macos-arm64.hllib` and
-recognizes existing `universal.hllib` releases. The driver checks the
-library interface version before linking. An incompatible binary needs
-either verified sources or a new release built with the same compiler.
+The client checks the signed index, file checksums and the package interface.
+It requires `universal.hllib` and checks each dependency before choosing the
+object for the application. A missing or incompatible binary stops the build.
 Projects share the cache under `$XDG_CACHE_HOME/hilen` or `.cache/hilen`
 in your home directory. A cached project can build offline.
 Adding, changing or deleting a regular file read by
@@ -325,20 +324,10 @@ and updates. Projects that already locked it can still download it.
 Give the package a name and a version such as `1.0.0` in the `[package]`
 section of `hilen.toml`. List public names in `export.hl`. Use exact versions
 for dependencies. Run `hl publish geo` from the parent of the library folder.
-On macOS arm64 the release includes the manifest, `macos-arm64.hllib`,
-the sources and a signed index of SHA-256 checksums. The archive embeds
-one arm64 Mach-O object and any interface headers. The registry stores all sources in one
-folder. Give each source file a unique name.
-
-Use `hl publish --source-only folder` for a library that needs system
-headers and libraries on the target machine. It needs headers in `native/` or a
-nonempty `[native]` table, plus exact dependency versions. Put the required headers directly
-in `native/`. Each header must be a regular file. The release includes the
-Hilen files, headers and manifest. The registry signs their checksums.
-The compiler verifies the package and builds its sources with the application.
-For a nonempty `[native]` table the consumer needs the listed development
-packages and `pkg-config`. This mode cannot be combined with a second native folder,
-`portable-c` or `--binary-only`.
+Each release contains the manifest, `universal.hllib` and a signed index
+of checksums. The archive embeds Arm64, x86-64 and WebAssembly objects
+and any interface headers. The default upload also includes the sources.
+Give each source file a unique name. Use the runtime for system services.
 
 The interface in a `.hllib` file marks a parameter whose function goes to
 another thread, like `&run`, and a function that gives a value with a `Weak`
@@ -349,10 +338,7 @@ Use `hl publish --binary-only geo` to omit separate Hilen source files.
 Public generic definitions can still contain source code. Inspect the
 exported interface before publishing.
 
-An optional second folder supplies native headers, sources and static
-archives. It cannot be combined with `--binary-only`. Each build has
-its own signed index. A
-published build cannot be replaced. Existing locks retain their checksums.
+Each signed release is immutable. Use a new version for every replacement.
 
 ## Prepare the official packages
 
@@ -366,8 +352,7 @@ The [database targets](https://github.com/hilen/db/blob/main/packages.mk), [secu
 and [document tests](https://github.com/hilen/formats/blob/main/tests/documents/packages.mk) show the
 dependency order and which manifests require versioned copies. Use a
 fresh local `HILEN_REGISTRY` for verification. A binary-only upload takes
-the project folder without a separate native folder. Source releases
-also need their declared portable C file.
+the project folder without a separate native folder. When including sources, also provide the declared portable C file.
 
 Run `make db` to prepare `target/release-db` with an exact `crypto` version
 in its manifest. Publish `crypto` before publishing `target/release-db`.

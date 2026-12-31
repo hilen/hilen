@@ -3,9 +3,29 @@ compile_sample(source: Text) -> Result<Captured> {
 }
 
 compile_with_assertions(source: Text, assertions: Text) -> Result<Captured> {
-    tree = compiler.parse_source(source)?
+    tree = compiler.parse_source(source.clone())?
     unit = compiler.SourceUnit { path: "sample.hl" tree: tree }
-    program = compiler.check_program([unit])?
+    units = [unit]
+    if source.contains("file_name(") {
+        paths = compiler.parse_source(embed_text("../../../std/file.hl"))?
+        root = paths.nodes.count - 1
+        names = ["path_end" "name_start" "file_name" "parent_folder" "extension"]
+        parts: [I64] = []
+        for id in paths.nodes[root].parts {
+            if names.contains(paths.tokens[paths.nodes[id].token].value) {
+                parts.append(id)
+            }
+        }
+        paths.nodes[root].parts = parts
+        units.append(compiler.SourceUnit { path: "std/file.hl" tree: paths package: "std" exports: names })
+    }
+    if source.contains(".number") {
+        numbers = compiler.parse_source(embed_text("../../../std/parse_number.hl"))?
+        units.append(compiler.SourceUnit { path: "std/parse_number.hl" tree: numbers package: "std" })
+    }
+    operations = compiler.parse_source(embed_text("../../../std/operations.hl"))?
+    units.append(compiler.SourceUnit { path: "std/operations.hl" tree: operations package: "std" })
+    program = compiler.check_program(units)?
     first = program.functions[0].site.pos.line
     code = compiler.generate_c(program)?
     code.source += assertions
@@ -51,7 +71,7 @@ run_sample(path: Text, code: compiler.GeneratedC) -> Result<Captured> {
         "-Wl,--gc-sections"
     }
     flags = ["-std=c23" "-iquote" headers.clone() "-ffunction-sections" "-fdata-sections" "-pthread" strip "program.c"]
-    for file in ["core" "file" "host" "path" "process" "overflow" "stack" "system" "random" "time" "shortest" "dictionary" "array" "callbacks" "memory" "text" "tasks" "thread" "print"] {
+    for file in ["core" "file" "host" "path" "process" "overflow" "stack" "system" "random" "time" "shortest" "dictionary" "array" "callbacks" "memory" "text" "tasks" "thread" "print" "format"] {
         flags.append("{root}/std/{file}.c")
     }
     if not code.external_headers {

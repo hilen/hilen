@@ -75,7 +75,7 @@ DB_MIGRATION_SOURCE = embed_text("commands/migrate.hl")
 build_migration_command(work: Text, arguments: [Text]) -> Result<U8> {
     libraries = env("HILEN_DB_LIBRARIES").value_or("")
     dependencies = if libraries.is_empty {
-        "db = \"1.2.0\"\npostgres = \"1.2.0\"\n"
+        "db = \"1.2.1\"\npostgres = \"1.2.1\"\n"
     } else {
         root = resolve_path(libraries)?
         "db = \{ path = {json(join_path(root, "db"))} }\npostgres = \{ path = {json(join_path(root, "postgres"))} }\n"

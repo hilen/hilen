@@ -30,7 +30,7 @@ windows_files -> [RuntimeFile] {
     files
 }
 
-windows_helpers -> [Text] = ["memcmp" "memcpy" "memmove" "memset" "strchr" "strlen" "floor" "round"]
+windows_helpers -> [Text] = ["memcmp" "memcpy" "memmove" "memset" "strchr" "strrchr" "strlen" "floor" "round" "truncf"]
 
 windows_tools(arm: Bool) -> Toolchain {
     cc = if arm {
@@ -38,7 +38,7 @@ windows_tools(arm: Bool) -> Toolchain {
     } else {
         env("HILEN_WINDOWS_CC").value_or("clang")
     }
-    links = ["-static" "-Wl,--gc-sections,--stack,67108864" "-lws2_32" "-liphlpapi" "-lshlwapi" "-lwinpthread" "-lpsapi" "-ladvapi32"]
+    links = ["-static" "-Wl,--gc-sections,--stack,67108864" "-lws2_32" "-liphlpapi" "-lshlwapi" "-lwinpthread" "-lpsapi" "-ladvapi32" "-lbcrypt"]
     if cc == "gcc" {
         links.append("-latomic")
     }

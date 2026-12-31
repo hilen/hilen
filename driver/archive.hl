@@ -219,9 +219,6 @@ Project {
             generated.parts[".native/apple_canvas.c"] = embed_text("apple/canvas.c")
             generated.source += "\n#include \".native/apple_canvas.c\"\n"
         }
-        if library_native.is_empty and loaded.contains("db") and loaded.contains("postgres") and not loaded.contains("sqlite") {
-            generated.source = "#define HILEN_POSTGRES_DEFAULT\n" + generated.source
-        }
         for key in portable_c.keys.sorted {
             if not library_native.is_empty and key != name {
                 continue
@@ -302,7 +299,11 @@ Project {
             native_dependency = key.clone()
         } else if not has_main and has_manifest {
             for target in ["arm64" "x86_64"] {
-                binary_imports.append(portable_imports(archive.objects[target].clone(), target.clone(), key.clone())?)
+                imports = portable_imports(archive.objects[target].clone(), target.clone(), key.clone())?
+                imports.needs = archive.needs.clone()
+                binary_imports.append(imports)
+                elf = ElfObject { data: archive.objects[target].clone() }
+                providers["{key}/{target}"] = elf.symbol_names(target.clone(), key.clone(), true)?
             }
         }
         if archive.package != key {
@@ -340,40 +341,15 @@ Project {
 
 interface_header(name: Text) -> Bool = name.ends_with(".h") and release_file(name)
 
-sqlite_interface(output: Text, flags: [Text]) -> Result {
-    for flag in flags {
-        if flag.starts_with("-I") and flag.size > 2 and file_exists(join_path(flag.part(2, flag.size - 1), "sqlite3.h")) {
-            return Ok
+build_library(project: Project, flags: [Text], native: Text) -> Result<U8> {
+    for unit in project.files {
+        if unit.tree.properties.contains("@target") {
+            index = unit.tree.properties["@target"][0]
+            token = unit.tree.tokens[index]
+            return Err("{unit.path}:{token.start.line}: a portable library cannot select {token.value} at build time")
         }
     }
-    header = "/usr/include/sqlite3.h"
-    if platform == "macos" {
-        sdk = capture("/usr/bin/xcrun", ["--show-sdk-path"])?
-        if sdk.code != 0 {
-            return Err(sdk.errors)
-        }
-        header = join_path(sdk.output.trim, "usr/include/sqlite3.h")
-    }
-    if file_exists(header) {
-        directory = join_path(output, ".sqlite")
-        make_folder(directory)?
-        copy_file(header, join_path(directory, "sqlite3.h"))?
-        flags.append("-idirafter.sqlite")
-    }
-    Ok
-}
-
-build_library(project: Project, flags: [Text], native: Text, mac: Bool) -> Result<U8> {
-    if not mac {
-        for unit in project.files {
-            if unit.tree.properties.contains("@target") {
-                index = unit.tree.properties["@target"][0]
-                token = unit.tree.tokens[index]
-                return Err("{unit.path}:{token.start.line}: a portable library cannot select {token.value} at build time")
-            }
-        }
-    }
-    if not mac and not project.native_dependency.is_empty {
+    if not project.native_dependency.is_empty {
         return Err("{project.name}: {project.native_dependency} is platform-specific, a portable library is required")
     }
     program = compiler.check_entry(project.files.clone(), "")?
@@ -403,7 +379,6 @@ build_library(project: Project, flags: [Text], native: Text, mac: Bool) -> Resul
         api = project.library_interface(program, key.clone(), true)?
         needs.append(Requirement { owner: project.name.clone() name: key.clone() api: api })
     }
-    uses_math = program.headers.contains("math.h")
     view = LibraryView { program: program sources: project.sources.clone() exports: project.exports.clone() private: Set<Text>() }
     display = view.public_text?
     view.signatures = true
@@ -413,24 +388,30 @@ build_library(project: Project, flags: [Text], native: Text, mac: Bool) -> Resul
     for id = 0..view.program.functions.count {
         function = view.program.functions[id]
         unit = view.program.files[function.site.file]
-        if function.foreign and function.name.starts_with("hl_") {
-            for header in headers.keys {
-                if headers[header].contains(" {function.name}(") {
-                    allowed.insert(function.name.clone());
-                }
-            }
-        } else if not unit.package.is_empty and unit.package != "std" {
+        if not unit.prebuilt and not function.foreign and not unit.package.is_empty and unit.package != "std" {
             allowed.insert(compiler.library_symbol(view.program, id));
         }
     }
-    if not mac {
-        for dependency in project.binary_imports {
-            dependency.check(allowed)?
-        }
+    for dependency in project.binary_imports {
+        dependency.check(provider_symbols(dependency.target.clone(), dependency.needs, project.providers, runtime_symbols))?
     }
     generated = compiler.generate_c(view.program)?
+    arguments: [Text] = []
+    skip = false
+    for flag in flags {
+        if skip {
+            skip = false
+        } else if flag == "-I" or flag == "-isystem" or flag == "-idirafter" or flag == "-include" {
+            skip = true
+        } else if not flag.starts_with("-I") and not flag.starts_with("-idirafter") {
+            arguments.append(flag.clone())
+        }
+    }
     if project.portable_c.contains(project.name) {
-        flags.append("-I{resolve_path(native)?}")
+        // Clang can lower these builtins to calls into the host C library.
+        arguments += ["-D__builtin_strncmp=hl_strncmp" "-D__builtin_strstr=hl_strstr"
+            "-D__builtin_strspn(s,set)=hl_span(s,set,true)" "-D__builtin_strcspn(s,set)=hl_span(s,set,false)"]
+        arguments.append("-I{resolve_path(native)?}")
     }
     project.add_portable_c(generated, native)?
     output = join_path(project.folder, "target/.c/{project.name}/object-{now.stamp}-{I64(random * 1000000000)}")
@@ -444,58 +425,32 @@ build_library(project: Project, flags: [Text], native: Text, mac: Bool) -> Resul
     path = join_path(project.folder, "{project.name}.hllib")
     archive = ObjectArchive { headers: headers needs: needs links: generated.libraries identity: LIBRARY_ABI package: project.name display: display signatures: signatures names: names }
     if generated.external_headers {
-        flags.insert(0, "-I.headers")
-        for flag in project.profiles.debug.flags {
-            if flag.starts_with("-I") and flag.size > 2 and not flags.contains(flag) {
-                flags.append(flag.clone())
-            }
-        }
+        arguments.insert(0, "-I.headers")
         for name in project.loaded.keys.sorted {
             directory = join_path(project.loaded[name].clone(), "native")
             if folder_exists(directory) {
-                flags.append("-I{directory}")
+                arguments.append("-I{directory}")
             }
         }
-    }
-    if mac and archive.links.contains("sqlite3") {
-        sqlite_interface(output, flags)?
-    }
-    if mac {
-        arguments = ["-std=c23" "-pthread" "-c" "program.c" "-o" "library.o" "-arch" "arm64" "-mmacosx-version-min=15.0" "-fno-lto"]
-        arguments += native_warning_flags(flags.clone())
-        if uses_math {
-            arguments += ["-include" "math.h"]
-        }
-        arguments += flags
-        if run_with(native_tools.cc, arguments, output, ["CPATH": "" "C_INCLUDE_PATH": ""])? != 0 {
-            return Err("cannot build macOS arm64 library")
-        }
-        bytes = read_bytes(join_path(output, "library.o"))?
-        if not library_object(MAC_LIBRARY, bytes) {
-            return Err("expected macOS arm64 object")
-        }
-        archive.objects[MAC_LIBRARY] = bytes
-        archive.save(path)?
-        return Ok(0)
     }
     for link in archive.links {
         if not graphics_library(link) {
             return Err("{archive.package}: native link {link} requires a runtime service")
         }
     }
-    archive.compile_portable(output, flags, allowed)?
+    archive.compile_portable(output, arguments, allowed, project.providers)?
     archive.save(path)?
     Ok(0)
 }
 
 ObjectArchive {
-    compile_portable(output: Text, flags: [Text], allowed: Set<Text>) -> Result {
+    compile_portable(output: Text, flags: [Text], allowed: Set<Text>, providers: [Text: [Text]]) -> Result {
         cc = library_compiler?
         for target in library_targets {
             bytes = compile_object(cc.clone(), target.clone(), output.clone(), flags.clone())?
             if target != "wasm32" {
                 imports = portable_imports(bytes.clone(), target.clone(), package.clone())?
-                imports.check(allowed)?
+                imports.check(provider_symbols(target.clone(), needs, providers, allowed))?
             }
             objects[target.clone()] = bytes
         }

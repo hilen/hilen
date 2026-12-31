@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { capabilities, serveProgram } from "./engine.ts";
 
 const [engine, folder] = process.argv.slice(2);
-const playwright = createRequire(import.meta.resolve("../../../libs/formats/package.json"))("playwright-core");
+const playwright = createRequire(import.meta.url)("playwright-core");
 const module = new WebAssembly.Module(readFileSync(join(folder, "render.wasm")));
 assert.deepEqual(WebAssembly.Module.imports(module).filter((entry) => entry.module === "hilen_gpu").map((entry) => entry.name).sort(),
   ["draw", "drop", "offscreen", "pipeline", "pipeline_drop", "present_bgra", "ready", "request", "surface", "surface_drop"]);

@@ -18,6 +18,7 @@ HILEN_CALL hilen_decimal hilen_shortest_float(float value);
 HILEN_CALL void hilen_print_worker_end();
 HILEN_CALL void hilen_print_hold();
 HILEN_CALL void hilen_print_release();
+HILEN_CALL void hilen_print_bytes(const char* bytes, size_t length);
 HILEN_CALL void hilen_print_c(const char* text);
 typedef union HilenPart {
     TextView text;

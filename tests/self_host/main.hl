@@ -58,11 +58,9 @@ compare_files(root: Text) -> Result {
 
 isolated(root: Text, executable: Text, cache: Text, words: [Text]) -> Result {
     arguments = ["-i" "HOME={root}" "PATH={root}/tools" "XDG_CACHE_HOME={root}/{cache}" "HILEN_TEST_COMPILER={root}/c/program"]
-    if cache == "cache-tests" {
-        env("HILEN_CLANG") {
-            Some(path) arguments.append("HILEN_CLANG={path}")
-            None {}
-        }
+    env("HILEN_CLANG") {
+        Some(path) arguments.append("HILEN_CLANG={path}")
+        None {}
     }
     arguments.append(executable)
     for word in words { arguments.append(word.clone()) }
@@ -95,7 +93,10 @@ build_generations(root: Text, compiler: Text) -> Result {
     copy_file("bootstrap/graphics.mk", join_path(bootstrap, "graphics.mk"))?
     tools = join_path(root, "tools")
     make_folder(tools)?
-    link_tools(tools.clone(), ["cc" "as" "ld" "cat"])?
+    link_tools(tools.clone(), ["cc" "ar" "as" "ld" "cat"])?
+    if env("HILEN_CLANG").value_or("").is_empty {
+        link_tools(tools.clone(), ["clang"])?
+    }
     first = join_path(root, "a")
     copy_file(compiler, first)?
     mode = run("chmod", ["755" first.clone()])?
@@ -112,15 +113,12 @@ build_generations(root: Text, compiler: Text) -> Result {
         copy_inputs(root, folder.clone())?
     }
     copy_driver_inputs(root)?
-    more = ["git" "mktemp" "rm" "ar" "chmod" "cmp" "stat" "nm" "mkfifo" "sleep" "uname"]
+    more = ["git" "mktemp" "rm" "chmod" "cmp" "stat" "nm" "mkfifo" "sleep" "uname"]
     if platform == "macos" {
-        more += ["clang" "xcrun" "plutil" "codesign"]
+        more += ["xcrun" "plutil" "codesign"]
     }
     if platform == "linux" {
         more.append("sha256sum")
-        if env("HILEN_CLANG").value_or("").is_empty {
-            more.append("clang")
-        }
     }
     pkg = capture("which", ["pkg-config"])?
     if pkg.code != 0 {

@@ -568,7 +568,7 @@ LifetimePlan {
                     }
                     for at = 0..expr.args.count {
                         mode = modes[f.params[at]]
-                        if forwards[expr.target] and uses[i] == AccessMode.Read {
+                        if forwards[expr.target] and uses[i] == AccessMode.Read or stored.contains(expr.args[at]) and dictionary_insert(p, expr) {
                             mode = Read
                         }
                         uses[expr.args[at]] = mode

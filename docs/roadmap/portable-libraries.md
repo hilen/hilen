@@ -25,20 +25,21 @@ The file contains the package name, public view, compiler signatures,
 exports, dependency requirements, native link names, three objects and
 a checksum. The [object selector](../../driver/universal.hl) checks the
 architecture, native section and symbol tables, and WebAssembly linking
-metadata. The Mac registry format `HILENST5` contains one Mac object.
-The [publisher](registry.md) still uses that format on Apple silicon.
+metadata. The publisher writes one `universal.hllib` per release. The
+local app loader also understands Mac objects in `HILENST5` archives.
 
 A portable build rejects host-selected Hilen declarations, platform-only
 archives and native link requests outside the three graphics services.
 The [import check](../../driver/portable_imports.hl) inspects undefined
 symbols in Arm64 and x86-64 objects, including binary dependencies.
-It allows runtime declarations, supported compiler helpers, library
-symbols and declared `hl_` functions with bundled headers. It cannot
+It allows runtime declarations, supported compiler helpers and symbols
+from declared dependencies. A bundled declaration alone is insufficient.
+These checks cannot
 prove that every provider exists, that arbitrary C layouts match or
 that all code paths behave identically. Test those on each system.
 
 The [shared standard archive](../runtime.md#shared-standard-library-code)
-covers six source files. Each app still links the target runtime and
+covers seven source files. Each app still links the target runtime and
 may specialize public generics at build time.
 
 - Linux and Android use the selected ELF object directly.
@@ -210,24 +211,15 @@ Record its result for each target before marking that target complete.
 
 ### 4. File formats
 
-[formats](https://github.com/hilen/formats/blob/main/formats.hl) sends requests to a child
-process through the runtime. HTML, mail, PDF and plist use this service.
-Archive and diff have separate implementations. The
-[document package tests](https://github.com/hilen/formats/blob/main/tests/documents/packages.mk)
-exercise both groups. Keep service availability and archive portability
-as separate results.
+[formats](https://github.com/hilen/formats/blob/main/formats.hl) calls compiled
+libraries in process. The [document tests](https://github.com/hilen/formats/blob/main/tests/documents/packages.mk)
+build separate applications and run them with an empty executable search path.
 
-- [ ] **formats**. List the operation names, inputs, outputs and errors.
-  Move the operations into portable code or a platform service. Test with
-  Node, the helper, a browser executable and temporary storage unavailable.
-  Check that failures leave no temporary files.
 - [ ] **[archive](https://github.com/hilen/archive)**. Pack and unpack a directory,
   round-trip gzip bytes and reject corrupt data and paths outside the destination.
 - [ ] **[diff](https://github.com/hilen/diff)**. Generate a unified diff, apply it
   and compare the bytes. Check a mismatched input and missing final newline.
-- [ ] **[html](https://github.com/hilen/html)**. Render a document with fonts and
-  images to PNG and PDF. Check dimensions, missing resources and whether
-  the target needs a browser service.
+- [ ] **[html](https://github.com/hilen/html)**. Check text escaping from a separate application.
 - [ ] **[mail](https://github.com/hilen/mail)**. Parse headers, multiple body parts,
   encoded text and attachments. Compare decoded bytes and filenames.
 - [ ] **[pdf](https://github.com/hilen/pdf)**. Create, reopen, count and edit pages.
@@ -364,10 +356,7 @@ compiler versions is a future goal.
 - [ ] Trace [publishing and resolution](../../driver/registry.hl),
   [uploads](../../driver/upload.hl), [project loading](../../driver/project.hl)
   and [cache reuse](../../driver/cache.hl). A universal release uses
-  `universal.hllib`. Supplying a native folder still selects a target-specific
-  release. Inventory headers, static archives, tools and licenses in those
-  folders. Remove a side file only once its replacement passes the operation
-  tests above.
+  `universal.hllib`. Test with and without separate source files.
 - [ ] Keep the compiler and the sibling registry's `bundle.hl` and
   `upload.hl` in agreement on accepted formats, object validation,
   sizes, hashes and duplicate handling. Test the registry's pinned Hilen

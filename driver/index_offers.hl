@@ -66,6 +66,9 @@ EditorIndex {
                     if kind == 11 and not cases or kind != 11 and cases {
                         continue
                     }
+                    if owner == "Dictionary" and (item.name == "map_position" or item.name == "map_slot") {
+                        continue
+                    }
                     if kind == 3 and not c_word_for_editor(item.name) {
                         continue
                     }

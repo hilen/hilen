@@ -87,6 +87,8 @@ tools() {
     compiler=$(find_compiler) || fail "no C compiler knows -std=c23, install GCC 14 or newer, or on a Mac the newest Xcode command line tools"
     mkdir -p "$folder"
     ln -sfn "$compiler" "$folder/cc"
+    clang=$(command -v "${HILEN_CLANG:-clang}") || fail "clang is required for portable libraries"
+    ln -sfn "$clang" "$folder/clang"
     for name in ar as ld cat; do
         path=$(command -v "$name") || fail "$name is missing"
         ln -sfn "$path" "$folder/$name"

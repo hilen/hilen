@@ -7,7 +7,7 @@ It cannot write local files, open native sockets or start child processes.
 
 On the five Arm64 targets, the [driver](../driver/portable_std.hl)
 uses a single portable archive for arrays, dictionaries, text, callbacks,
-floating point formatting and Unicode and time zone tables. Its cache
+number and value formatting, Unicode tables and time zone tables. Its cache
 is under `$XDG_CACHE_HOME/hilen/standard` or `~/.cache/hilen/standard`.
 A cache miss requires Clang with all three library targets. Copy the
 matching archive to reuse it on another build host.

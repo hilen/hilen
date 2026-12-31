@@ -1184,7 +1184,7 @@ HILEN_CALL HilenWatch* hl_watch_open(const char* folder, const char* name) {
 HILEN_CALL void hl_watch_retain(HilenWatch* watch) { atomic_fetch_add(&watch->refs, 1); }
 
 HILEN_CALL const char* hl_watch_next(HilenWatch* watch) {
-    static thread_local char value[PATH_MAX + 2];
+    static thread_local char value[PATH_MAX + 2] = {};
     pthread_mutex_lock(&watch->lock);
     if (watch->rescan) {
         watch->rescan = false;

@@ -15,6 +15,10 @@ HILEN_CALL char* bridge_strchr(const char* text, int c) {
     return strchr(text, c);
 }
 
+HILEN_CALL char* bridge_strrchr(const char* text, int c) {
+    return strrchr(text, c);
+}
+
 HILEN_CALL size_t bridge_strlen(const char* text) {
     return strlen(text);
 }
@@ -25,6 +29,10 @@ HILEN_CALL double bridge_floor(double value) {
 
 HILEN_CALL double bridge_round(double value) {
     return round(value);
+}
+
+HILEN_CALL float bridge_truncf(float value) {
+    return truncf(value);
 }
 
 HILEN_CALL void* bridge_memmove(void* dst, const void* src, size_t size) {

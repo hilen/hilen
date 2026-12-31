@@ -181,11 +181,11 @@ and_then binary_search chain chunk_by chunks clear copy_from_slice count_where d
 drain_filter drain_range enumerate eq_ignore_ascii_case eq_ignore_case err fill filter filter_map
 find_last find_map flat_map flatten get get_or_insert get_or_insert_with insert into_iter is_ascii
 index_of is_char_boundary is_err is_err_and is_none is_none_or is_ok is_ok_and is_some is_some_and is_sorted
-iter_mut last_index_of last_position map map_err map_or map_while match_indices matches max max_by_key min
+iter_mut last_index_of last_position map map_err map_or map_position map_slot map_while match_indices matches max max_by_key min
 min_by_key ok ok_or ok_or_else or_else pairs partition pop_back pop_front position push_back
 push_front remove replace replace_range resize retain reverse rotate_left rotate_right rsplit rsplit_n skip
 skip_while sort sort_by sort_by_key sorted_by_key splice splice_owned split_at split_n step_by
-split lines words contains reversed sorted join repeat strip_prefix strip_suffix sum take take_while to_ascii_lowercase to_ascii_uppercase transpose
+split split_once rsplit_once lines words contains reversed sorted join repeat strip_prefix strip_suffix sum take take_while to_ascii_lowercase to_ascii_uppercase transpose
 uppercase lowercase change_case is_letter is_digit is_alphanumeric is_whitespace trim_end trim_matches trim_start truncate truncate_bytes truncate_chars unique update_at
 update_first update_last value_or value_or_else values windows zip`
 

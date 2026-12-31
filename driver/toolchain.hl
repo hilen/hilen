@@ -16,7 +16,7 @@ native_tools -> Toolchain {
     links = if platform == "macos" {
         ["-Wl,-dead_strip"]
     } else if platform == "linux" {
-        ["-Wl,--gc-sections" "-latomic"]
+        ["-Wl,--gc-sections" "-Wl,--push-state,-Bstatic,-latomic,--pop-state"]
     } else {
         ["-Wl,--gc-sections"]
     }

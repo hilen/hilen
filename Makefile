@@ -199,12 +199,18 @@ test-web:
 	WASI_SDK="$(abspath $(WASI_SDK))" "$(WEB_HL)" build --target web tests/web/page
 	node tests/web/host.ts tests/web/page/target/web/page.wasm | diff tests/web/page/expected.txt -
 
-# Run make install-formats first, it installs the browser.
 WEB_BROWSER ?= chromium
 WEB_PROGRAMS = tests/web/page $(wildcard tests/web/programs/*.hl examples/memory/*.hl examples/threads/*.hl) \
 	$(shell find examples/basics -name '*.hl' | sort) examples/projects/import_c.hl examples/projects/multiple_files \
 	examples/system/arguments.hl examples/system/input.hl examples/system/time.hl \
 	"examples/system/cli.hl -- demo -r src" "examples/system/subcommands.hl -- flash disk2"
+
+.PHONY: browser-deps
+browser-deps:
+	npm ci --prefix tests/web --no-audit --no-fund
+	node tests/web/node_modules/playwright-core/cli.js install $(WEB_BROWSER)
+
+test-browser test-browser-media test-browser-graphics: browser-deps
 
 .PHONY: test-browser-graphics
 ifeq ($(GRAPHICS_TARGET),macos-arm64)
@@ -217,7 +223,7 @@ test-browser-graphics:
 
 .PHONY: test-browser-media
 test-browser-media:
-	node $(LIBS)/formats/node_modules/playwright-core/cli.js install chromium --no-shell
+	node tests/web/node_modules/playwright-core/cli.js install chromium --no-shell
 	node tests/web/portable.ts "$(WEB_HL)" chromium --media
 
 .PHONY: test-browser

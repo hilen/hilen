@@ -22,8 +22,8 @@ test each_check_of_the_standard_library_tells_the_range_of_its_type {
 
 test a_header_says_what_each_function_takes_and_gives {
     header = embed_text("../../std/array.h").words.join(" ")
-    expect(header.contains("Array Array_sorted_by(const Array *list, hilen_less less, const void *closure, const hilen_type *type);"))
-    expect(header.contains("void Array_append(Array *list, const hilen_type *type, void *value);"))
+    expect(header.contains("Array Array_sorted_by(const Array* list, hilen_less less, const void* closure, const hilen_type* type);"))
+    expect(header.contains("void Array_append(Array* list, const hilen_type* type, void* value);"))
     expect(header.contains("typedef struct hilen_type \{"))
     expect(embed_text("../../std/time.h").contains("double hilen_clock();"))
     expect(embed_text("../../std/text.h").contains("typedef struct Text \{"))

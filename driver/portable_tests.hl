@@ -51,7 +51,7 @@ check_database_header -> Result {
     write_file(join_path(folder, "hilen.toml"), manifest)?
     header = read_file("../libs/db/native/hilen_db.h")?
     write_file(join_path(folder, "native/hilen_db.h"), header)?
-    write_file(join_path(folder, "native/database.c"), read_file("../libs/db/native/database.c")?)?
+    copy_file("../libs/db/native/database.c", join_path(folder, "native/database.c"))?
     write_file(join_path(folder, "native/private.h"), "#error private header\n")?
     if compile(["-O2" "-I{root}" folder.clone()])? != 0 {
         return Err("cannot build database library")
@@ -174,9 +174,63 @@ check_portable_log -> Result {
     for name in ["relay" "measure" "pipeline" "service"] {
         check_portable_library(root.clone(), name.clone(), "tests/sources/{name}")?
     }
-    app = "tests/sources/portable"
-    if compile(["build" app.clone()])? != 0 {
-        return Err("portable link failed")
+    bundle = join_path(current_folder?, "target/portable-bundle")
+    if folder_exists(bundle) {
+        remove_cache_folder(bundle.clone())?
+    }
+    app = join_path(bundle, "tests/sources/portable")
+    make_folder(app)?
+    for name in read_folder("tests/sources/portable")? {
+        if name == "hilen.toml" or name.ends_with(".hl") {
+            copy_file("tests/sources/portable/{name}", join_path(app, name.clone()))?
+        }
+    }
+    work = join_path(root, "standard")
+    make_folder(work)?
+    write_runtime(work)?
+    standard = standard_archive(work)?
+    hashes = ""
+    for name in ["log" "relay" "measure" "pipeline" "service" "std"] {
+        relative = if name == "std" {
+            "cache/hilen/standard"
+        } else {
+            "target/portable-test/{name}"
+        }
+        make_folder(join_path(bundle, relative.clone()))?
+        path = if name == "std" {
+            "{relative}/{standard_stamp.text.hash}.hllib"
+        } else {
+            "{relative}/{name}.hllib"
+        }
+        destination = join_path(bundle, path.clone())
+        if name == "std" {
+            standard.save(destination.clone())?
+        } else {
+            copy_file(join_path(root, "{name}/{name}.hllib"), destination.clone())?
+        }
+        file = LibraryFile { data: read_bytes(destination.clone())? at: 0 }
+        archive = file.native?
+        expect(archive.package == name)
+        object = join_path(bundle, "{name}.o")
+        write_bytes(object.clone(), archive.objects["arm64"])?
+        hashes += "{digest_file(destination)?}  {path}\n{digest_file(object)?}  {name}.o\n"
+    }
+    write_file(join_path(bundle, "hashes"), hashes)?
+    env("HILEN_TEST_COMPILER") {
+        Some(driver) {
+            result = capture_with(driver, ["build" "-O0" app.clone()], bundle.clone(), [
+                    "XDG_CACHE_HOME": join_path(bundle, "cache")
+                    "HILEN_CLANG": join_path(bundle, "disabled")
+            ])?
+            if result.code != 0 {
+                return Err(result.errors + result.output)
+            }
+        }
+        None {
+            if compile(["build" app.clone()])? != 0 {
+                return Err("portable link failed")
+            }
+        }
     }
     for workers in ["1" "2" "4" "8"] {
         check_portable_run(join_path(app, "target/portable"), workers.clone())?
@@ -339,7 +393,13 @@ test portable_rejects_platform_dependency {
     write_file(join_path(folder, "export.hl"), "value\n")?
     project = load_project(folder.clone())?
     project.add_readers?
-    expect(build_library(project, ["-O0"], join_path(folder, "native"), true)? == 0)
+    expect(build_library(project, ["-O0"], join_path(folder, "native"))? == 0)
+    path = join_path(folder, "local.hllib")
+    file = LibraryFile { data: read_bytes(path)? at: 0 }
+    archive = file.native?
+    bytes = archive.select_object("hl-1-arm64-apple-darwin")?
+    archive.objects = [MAC_LIBRARY: bytes]
+    archive.save(path)?
     write_file(join_path(root, "hilen.toml"), `[package]
     name = "client"
     [dependencies]
@@ -378,7 +438,7 @@ test portable_standard_archive {
     for section in elf.sections {
         names.insert(section.name.clone());
     }
-    for name in ["Text_new" "Array_resize" "Dictionary_new" "hilen_shortest" "hl_char_properties" "Text_clone_callback"] {
+    for name in ["Text_new" "Array_resize" "Dictionary_new" "hilen_shortest" "hl_char_properties" "Text_clone_callback" "hilen_print_double" "hilen_format_parts" "hl_strstr"] {
         expect(names.contains(".text.{name}"))
     }
 }
@@ -409,14 +469,104 @@ test portable_rejects_system_import_in_dependency {
     }
 }
 
-test portable_requires_all_arm_systems {
-    systems = ["macos" "linux" "ios" "android" "windows"]
-    manifest = Manifest { name: "test" source: "" paths: [:] profiles: Profiles {} }
-    expect(not manifest.platform_specific)
-    manifest.platforms = systems.clone()
-    expect(not manifest.platform_specific)
-    for missing in systems {
-        manifest.platforms = systems.filter { a != missing }
-        expect(manifest.platform_specific)
+test portable_rejects_library_platform_settings {
+    folder = join_path(current_folder?, "target/library-platform-settings")
+    make_folder(folder)?
+    write_file(join_path(folder, "export.hl"), "value\n")?
+    write_file(join_path(folder, "value.hl"), "value -> I64 = 42\n")?
+    base = "[package]\nname = 'probe'\n"
+    binary = join_path(folder, "binary")
+    make_folder(binary)?
+    for setting in [
+        "platforms = ['macos', 'linux', 'windows', 'ios', 'android']"
+        "platforms = ['macos']"
+        "[dependencies]\nextra = \{ path = '../extra', os = 'linux' }"
+    ] {
+        write_file(join_path(folder, "hilen.toml"), base.clone() + setting)?
+        write_file(join_path(binary, "hilen.toml"), base.clone() + setting)?
+        read_manifest(binary.clone(), "probe") {
+            Ok(_) expect(false)
+            Err(reason) expect(reason.contains("only apps"))
+        }
+        read_manifest(binary.clone(), "")?
+        read_manifest(folder.clone(), "") {
+            Ok(_) expect(false)
+            Err(reason) expect(reason.contains("only apps"))
+        }
     }
+    write_file(join_path(folder, "hilen.toml"), base)?
+    read_manifest(folder, "")?;
+}
+
+test portable_rejects_unprovided_service {
+    folder = join_path(current_folder?, "target/portable-provider")
+    make_folder(join_path(folder, "native"))?
+    write_file(join_path(folder, "hilen.toml"), "[package]\nname = 'probe'\n")?
+    write_file(join_path(folder, "export.hl"), "value\n")?
+    write_file(join_path(folder, "native/probe.h"), "long long hl_unknown(long long value);\n")?
+    write_file(join_path(folder, "probe.hl"), `import C <probe.h> {
+        hl_unknown I64 -> I64
+    }
+    value -> I64 = hl_unknown(42)
+    `)?
+    compile(["-O0" folder.clone()]) {
+        Ok(_) expect(false)
+        Err(reason) expect(reason.contains("nonportable arm64 import hl_unknown"))
+    }
+}
+
+test portable_rejects_host_include_paths {
+    folder = join_path(current_folder?, "target/portable-host-header")
+    make_folder(join_path(folder, "native"))?
+    make_folder(join_path(folder, "host"))?
+    write_file(join_path(folder, "hilen.toml"), "[package]\nname = 'probe'\nportable-c = 'probe.c'\n")?
+    write_file(join_path(folder, "export.hl"), "value\n")?
+    write_file(join_path(folder, "probe.hl"), "value -> I64 = 42\n")?
+    write_file(join_path(folder, "host/platform.h"), "#define HOST_VALUE 42\n")?
+    write_file(join_path(folder, "native/probe.c"), "#include <platform.h>\nint host_value(void) \{ return HOST_VALUE; }\n")?
+    compile(["-O0" "-I{folder}/host" folder.clone()]) {
+        Ok(_) expect(false)
+        Err(reason) expect(reason.contains("cannot build arm64 library object"))
+    }
+}
+
+[os: macos linux]
+
+test portable_string_helpers {
+    root = join_path(current_folder?, "target/portable-strings")
+    folder = join_path(root, "strings")
+    make_folder(join_path(folder, "native"))?
+    write_file(join_path(folder, "hilen.toml"), "[package]\nname='strings'\nportable-c='strings.c'\n")?
+    write_file(join_path(folder, "export.hl"), "verified\n")?
+    write_file(join_path(folder, "strings.hl"), `import C <strings_check.h> {
+        strings_check -> Bool
+    }
+    verified -> Bool = strings_check
+    `)?
+    write_file(join_path(folder, "native/strings_check.h"), "#include <stdbool.h>\nbool strings_check(void);\n")?
+    write_file(join_path(folder, "native/strings.c"), `#include "../std/text.h"
+    static bool check_builtins(const char* text, const char* part, size_t count) {
+        return __builtin_strncmp(text, part, count) == 0 && __builtin_strstr(text, part) == text &&
+            __builtin_strspn(text, part) == count && __builtin_strcspn(text, "b") == count;
+    }
+    bool strings_check(void) {
+        const char* text = "aababa";
+        return check_builtins(text, "aa", 2) && hl_strstr(text, "aba") == text + 1 && hl_strstr(text, "") == text &&
+            !hl_strstr(text, "abb") && !hl_strstr("", "a") &&
+            hl_span(text, "a", true) == 2 && hl_span(text, "b", false) == 2 &&
+            hl_span(text, "", true) == 0 && hl_span(text, "", false) == 6 &&
+            hl_strncmp("a", "ab", 1) == 0 && hl_strncmp("a", "ab", 2) < 0 &&
+            hl_strncmp("b", "a", 0) == 0 && hl_strncmp("\xff", "a", 1) > 0;
+    }
+    `)?
+    expect(compile(["-O0" folder.clone()])? == 0)
+    write_file(join_path(root, "hilen.toml"), `[package]
+    name = "probe"
+    [dependencies]
+    strings = { lib = "strings/strings.hllib" }
+    `)?
+    write_file(join_path(root, "main.hl"), "main \{ print(strings.verified) }\n")?
+    expect(compile(["build" "-O0" root.clone()])? == 0)
+    result = capture(join_path(root, "target/probe"), [])?
+    expect(result.code == 0 and result.output == "true\n")
 }

@@ -186,7 +186,7 @@ static inline int64_t h_skip_ascii(const Array* bytes, int64_t at) {
     if (at < 0 || at >= bytes->count) return bytes->count;
     const uint8_t* data = bytes->data;
     while (bytes->count - at >= 8) {
-        uint64_t word;
+        uint64_t word = 0;
         __builtin_memcpy(&word, data + at, sizeof word);
         if (word & UINT64_C(0x8080808080808080)) break;
         at += 8;

@@ -19,11 +19,11 @@ First [install.sh](../bootstrap/install.sh) looks for a C compiler that
 knows `-std=c23`. On Linux it installs what is missing with apt, dnf or
 pacman, through sudo: GCC 14 or newer with its C++ library, binutils,
 diffutils and the C library headers. On macOS the compiler comes with the Xcode command line
-tools. The script links the compiler, `as`, `ld` and `cat` into
+tools. The script links the compiler, `clang`, `ar`, `as`, `ld` and `cat` into
 `target/tools`.
 
 Universal library builds need Clang with ARM64, x86-64 and WebAssembly targets.
-Publishing on Apple silicon uses the native compiler for one arm64 object.
+The isolated compiler builds use Clang to prepare the shared standard library.
 Set `HILEN_CLANG` to its executable to choose a specific installation.
 Use `-g` to keep source locations in the archive and `-g0` to omit them.
 On macOS the driver links the debug bundle beside the app executable.

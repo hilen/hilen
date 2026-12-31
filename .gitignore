@@ -16,3 +16,4 @@
 
 /tests/registry/**/target
 /tests/web/**/target
+/tests/web/node_modules/

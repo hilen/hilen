@@ -1,7 +1,7 @@
 runtime_symbols -> Set<Text> {
     allowed = Set<Text>()
     for name in ["memcpy" "memmove" "memcmp" "memset" "memchr" "strchr" "strrchr" "strlen" "strcmp"
-        "floor" "ceil" "round" "trunc" "sqrt" "cbrt" "pow" "exp" "exp2" "log" "log2" "log10"
+        "floor" "ceil" "round" "trunc" "truncf" "sqrt" "cbrt" "pow" "exp" "exp2" "log" "log2" "log10"
         "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "sinh" "cosh" "tanh" "hypot" "fmod" "fmin" "fmax"
         "hl_alloc" "hl_alloc_zero" "hl_resize"] {
         allowed.insert(name.clone());
@@ -25,14 +25,14 @@ runtime_symbols -> Set<Text> {
 }
 
 ElfObject {
-    imports(target: Text, package: Text) -> Result<[Text]> {
+    symbol_names(target: Text, package: Text, defined: Bool) -> Result<[Text]> {
         found: [Text] = []
         parse(target.clone(), false)?
         table = sections[symbols].clone()
         strings = sections[table.link].clone()
         for i = 1..table.size / 24 {
             at = table.start + i * 24
-            if read(at + 6, 2) != 0 {
+            if (read(at + 6, 2) != 0) != defined or defined and read(at + 4, 1) < 16 {
                 continue
             }
             start = strings.start + read(at, 4)
@@ -42,7 +42,7 @@ ElfObject {
                 end++
             }
             if end == start or end >= limit {
-                return Err("{package}: invalid {target} import name")
+                return Err("{package}: invalid {target} symbol name")
             }
             found.append(Text.from_bytes(data.slice(start, end - 1))?)
         }
@@ -54,6 +54,7 @@ PortableImports {
     target: Text
     package: Text
     names: [Text]
+    needs: [Requirement] = []
 }
 
 PortableImports {
@@ -69,6 +70,19 @@ PortableImports {
 
 portable_imports(bytes: [U8], target: Text, package: Text) -> Result<PortableImports> {
     elf = ElfObject { data: bytes }
-    names = elf.imports(target.clone(), package.clone())?
+    names = elf.symbol_names(target.clone(), package.clone(), false)?
     Ok(PortableImports { package: package target: target names: names })
+}
+
+provider_symbols(target: Text, needs: [Requirement], providers: [Text: [Text]], allowed: Set<Text>) -> Set<Text> {
+    symbols = allowed.clone()
+    for item in needs {
+        key = "{item.name}/{target}"
+        if providers.contains(key) {
+            for name in providers[key] {
+                symbols.insert(name.clone());
+            }
+        }
+    }
+    symbols
 }

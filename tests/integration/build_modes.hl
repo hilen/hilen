@@ -32,34 +32,17 @@ test a_library_uses_portable_math_functions {
     expect(runs[1].code == 0 and runs[1].output == "true\n")
 }
 
-test binary_library_keeps_external_link_requirements {
-    runs = project_steps([
-            `db/hilen.toml`: `[package]
-            name = 'db'
-            `
-            `db/export.hl`: `recent
-            `
-            `db/lib.hl`: `import C "sqlite3" <sqlite3.h> {
+test portable_library_rejects_external_link_requirements {
+    runs = project_runs([
+            "db/hilen.toml": "[package]\nname = 'db'\n"
+            "db/export.hl": "recent\n"
+            "db/lib.hl": `import C "sqlite3" <sqlite3.h> {
                 sqlite3_libversion_number -> I32
             }
             recent -> Bool = sqlite3_libversion_number > 3000000
             `
-            `app/hilen.toml`: `[package]
-            name = 'app'
-            [dependencies]
-            db = { lib = '../db/db.hllib' }
-            `
-            `app/main.hl`: `main { print(db.recent()) }
-            `
-        ], [
-            ProjectStep.Invoke(["build" `db`])
-            ProjectStep.Remove(`db/lib.hl`)
-            ProjectStep.Invoke([`run` `app`])
-    ])!
-    expect(runs[0].code == 0)
-    expect(runs[1].code == 0)
-    expect(runs[1].output == `true
-    `)
+        ], [["build" "db"]])!
+    expect(runs[0].code != 0 and runs[0].errors.contains("native link sqlite3 requires a runtime service"))
 }
 
 test profile_selection_and_overrides_rebuild_the_program {

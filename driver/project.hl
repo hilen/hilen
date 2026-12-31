@@ -29,6 +29,7 @@ Project {
     interfaces: [Text: Text] = [:]
     bundled_headers: [Text: Text] = [:]
     native_dependency: Text = ""
+    providers: [Text: [Text]] = [:]
     binary_imports: [PortableImports] = []
     requirements: [Requirement] = []
     links: [Text] = []
@@ -232,9 +233,6 @@ Project {
             visiting[key.clone()] = true
             dependency = project_manifest(library, errors)?
             dependency.require_platform(library.clone(), conditions)?
-            if dependency.platform_specific {
-                native_dependency = key.clone()
-            }
             first_native = dependency.profiles.debug.flags.count
             dependency.identity = identity.clone()
             dependency_conditions = dependency.select_features([conditions[0].clone() conditions[1].clone() "test:false"], "")?
@@ -517,9 +515,6 @@ read_project_configured(input: Text, buffers: [Text: Text], identity: Text, sour
         project.has_manifest = true
         manifest = project_manifest(folder, errors)?
         manifest.require_platform(folder.clone(), project.conditions)?
-        if manifest.platform_specific {
-            project.native_dependency = manifest.name.clone()
-        }
         selected = if script {
             ""
         } else {

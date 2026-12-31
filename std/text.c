@@ -220,6 +220,30 @@ HILEN_CALL int64_t hilen_match(TextView text, TextView pattern, int64_t start) {
     return -1;
 }
 
+HILEN_CALL int hl_strncmp(const char* first, const char* second, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        unsigned char a = first[i], b = second[i];
+        if (!a || a != b) return (int)a - (int)b;
+    }
+    return 0;
+}
+
+HILEN_CALL size_t hl_span(const char* text, const char* set, bool accept) {
+    bool member[256] = {};
+    for (; *set; set++) member[(unsigned char)*set] = true;
+    size_t i = 0;
+    while (text[i] && member[(unsigned char)text[i]] == accept) i++;
+    return i;
+}
+
+HILEN_CALL const char* hl_strstr(const char* text, const char* pattern) {
+    if (!*pattern) return text;
+    TextView source = {text, (int64_t)__builtin_strlen(text)};
+    TextView needle = {pattern, (int64_t)__builtin_strlen(pattern)};
+    int64_t index = hilen_match(source, needle, 0);
+    return index < 0 ? nullptr : text + index;
+}
+
 HILEN_CALL bool Text_next_part(TextView text, TextView separator, int64_t* at, TextView* piece) {
     int64_t start = *at;
     if (start < 0) return false;
@@ -410,7 +434,7 @@ HILEN_CALL Text Text_ascii_case(TextView text, bool upper) {
 }
 
 HILEN_CALL void Text_add_letter(Text* text, int64_t code) {
-    char bytes[4];
+    char bytes[4] = {};
     int64_t size = encode_letter(code, bytes);
     Text_add_assign_bytes(text, bytes, size);
 }

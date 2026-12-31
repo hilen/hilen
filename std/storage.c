@@ -11,6 +11,11 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#include <bcrypt.h>
+#endif
+
 #include "storage.h"
 #include "memory.h"
 
@@ -241,5 +246,12 @@ HILEN_CALL int hl_disk_remove(const char* path, bool sync) { return -1; }
 HILEN_CALL int hl_disk_sync_parent(const char* path) { return -1; }
 HILEN_CALL int hl_disk_access(const char* path, int mode) { return -1; }
 HILEN_CALL int hl_disk_path(const char* path, char* out, int size) { return -1; }
-HILEN_CALL int hl_disk_random(char* out, int count) { return 0; }
+HILEN_CALL int hl_disk_random(char* out, int count) {
+#ifdef _WIN32
+    if (count > 0 && BCryptGenRandom(nullptr, (PUCHAR)out, (ULONG)count, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0) {
+        return count;
+    }
+#endif
+    return 0;
+}
 #endif

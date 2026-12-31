@@ -1,4 +1,4 @@
-portable_standard_files -> [Text] = ["array.c" "dictionary.c" "text.c" "callbacks.c" "shortest.c" "text_tables.c"]
+portable_standard_files -> [Text] = ["array.c" "dictionary.c" "text.c" "callbacks.c" "shortest.c" "format.c" "text_tables.c"]
 
 standard_identity(tools: Toolchain) -> Result<Text> {
     target = tools.target.clone()
@@ -17,28 +17,38 @@ standard_identity(tools: Toolchain) -> Result<Text> {
     Ok("")
 }
 
-standard_archive(work: Text) -> Result<ObjectArchive> {
+standard_stamp -> BuildStamp {
     stamp = BuildStamp {}
     stamp.record(LIBRARY_ABI)
     stamp.record("c23-O2-sections-1")
     stamp.record(portable_flags.join(" "))
+    stamp.record(standard_source)
+    for file in runtime_files {
+        if file.name.ends_with(".h") or portable_standard_files.contains(file.name) {
+            stamp.record(file.name)
+            stamp.record(file.code)
+        }
+    }
+    stamp
+}
+
+standard_source -> Text {
     source = ""
     for name in portable_standard_files {
         source += "#include \"std/{name}\"\n"
     }
-    stamp.record(source)
-    for file in runtime_files {
-        if file.name.ends_with(".h") or portable_standard_files.contains(file.name) {
-            stamp.record(file.code)
-        }
-    }
+    source
+}
+
+standard_archive(work: Text) -> Result<ObjectArchive> {
+    stamp = standard_stamp
     root = join_path(cache_folder?, "hilen/standard")
     make_folder(root)?
     path = join_path(root, "{stamp.text.hash}.hllib")
     if not file_exists(path) {
-        write_file(join_path(work, "program.c"), source)?
+        write_file(join_path(work, "program.c"), standard_source)?
         archive = ObjectArchive { package: "std" identity: LIBRARY_ABI display: "" signatures: "" names: "" needs: [] links: [] }
-        archive.compile_portable(work, ["-O2"], runtime_symbols)?
+        archive.compile_portable(work, ["-O2"], runtime_symbols, [:])?
         archive.save(path)?
     }
     file = LibraryFile { data: read_bytes(path)? at: 0 }

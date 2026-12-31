@@ -15,5 +15,28 @@ main {
     if value.bytes.hex_text != "#20a0ff" or value.alpha != 1 {
         exit(4)
     }
+    pixels = gm.rect<I32>(-3, 5, 7, 9)
+    if not pixels.contains(3, 13) or pixels.contains(4, 13) {
+        exit(5)
+    }
+    wide = gm.rect<F64>(0, 0, 5, 7)
+    if wide.center.x != 2.5 or wide.center.y != 3.5 {
+        exit(6)
+    }
+    item = gm.Rect { origin: gm.Point {} size: gm.Size { width: 4 height: 2 } }
+    item.between_edge(gm.rect(10, 10, 8, 6), gm.rect(0, 0, 30, 20), gm.Edge.Right)
+    if not gm.same_rect(item, gm.rect(22, 12, 4, 2)) {
+        exit(7)
+    }
+    bytes = gm.rgb(32, 160, 255)
+    if gm.unpack_color(bytes.packed).hex_text != value.bytes.hex_text or gm.hex_byte(15) != "0f" {
+        exit(8)
+    }
+    if not gm.same_fill(value, gm.hex_rgb(0x8020a0ff)) or gm.color(0.5, 0, 1).bytes.red != 128 {
+        exit(9)
+    }
+    if value.with_alpha(0.25).alpha != 0.25 or not gm.hex("#20a0fg").is_err {
+        exit(10)
+    }
     print("geometry")
 }

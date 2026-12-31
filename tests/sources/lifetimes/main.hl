@@ -290,7 +290,7 @@ test text_updates {
     accept(head + " print(s.size)\n print(s.starts_with(t))\n combined = s + t\n s += t\n print(t)\n print(s)\n print(combined) }")
     reject(head + " kept = s\n s += t }", "`s` moved away on line 3")
     reject(head + " kept = s\n print(s.count) }", "`s` moved away on line 3")
-    reject(head + " kept = t\n print(s.contains(t)) }", "`t` moved away on line 3")
+    reject(head + " kept = t\n print(s.starts_with(t)) }", "`t` moved away on line 3")
 }
 
 test set_ownership {

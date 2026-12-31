@@ -213,27 +213,17 @@ fixture_source(root: Text, file: Text) -> Result<Text> {
     copy_file(file, join_path(folder, "main.hl"))?
     if file == "tests/sources/graphics/typing.hl" {
         for font in ["Roboto.ttf" "NotoSansThai.ttf" "DroidSansMono.ttf"] {
-            copy_file("../ui/tests/ui/{font}", join_path(folder, font.clone()))?
+            copy_file("../libs/ui/tests/ui/{font}", join_path(folder, font.clone()))?
         }
     }
     manifest = "[package]\nname = 'fixture'\n[dependencies]\n"
     for lib in libs {
-        if lib == "window" {
-            manifest += "{lib} = '0.3.0'\n"
+        directory = if lib == "relay" {
+            join_path(root, "relay")
         } else {
-            directory = if lib == "relay" {
-                join_path(root, "relay")
-            } else if lib == "ui" {
-                "../ui"
-            } else if lib == "gm" {
-                "../libs/gm"
-            } else if lib == "gpu" {
-                "../gpu"
-            } else {
-                "../libs/{lib}"
-            }
-            manifest += "{lib} = \{ path = '{resolve_path(directory)?}' }\n"
+            "../libs/{lib}"
         }
+        manifest += "{lib} = \{ path = '{resolve_path(directory)?}' }\n"
     }
     write_file(join_path(folder, "hilen.toml"), manifest)?
     Ok(folder)

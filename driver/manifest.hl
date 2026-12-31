@@ -24,22 +24,6 @@ Manifest {
 }
 
 Manifest {
-    platform_specific -> Bool {
-        for key in conditions.keys {
-            for condition in conditions[key] {
-                if condition.starts_with("os:") {
-                    return true
-                }
-            }
-        }
-        for os in ["macos" "linux" "ios" "android" "windows"] {
-            if not supports_platform(os.clone()) {
-                return true
-            }
-        }
-        false
-    }
-
     supports_platform(os: Text) -> Bool = platforms.is_empty or platforms.contains(os)
 
     require_platform(folder: Text, conditions: [Text]) -> Result {
@@ -130,7 +114,9 @@ manifest_field(reader: TomlReader, index: I64, table: Text, field: Text) -> Resu
     Ok(child)
 }
 
-parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
+parse_manifest(text: Text, expected: Text) -> Result<Manifest> = parse_package(text, expected, false)
+
+parse_package(text: Text, expected: Text, library: Bool) -> Result<Manifest> {
     reader = TomlReader { text: text at: 0 nodes: [] }
     reader.manifest_document?
     entries = reader.nodes[0].children
@@ -247,6 +233,9 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
         manifest.display_name = reader.nodes[fields["display-name"]].scalar.clone()
     }
     if fields.contains("platforms") {
+        if library {
+            return Err(reader.problem(manifest_key(reader, fields["platforms"]), "only apps can set platforms, remove it from the library manifest"))
+        }
         list = reader.nodes[fields["platforms"]].clone()
         if list.kind != "array" or list.items.is_empty {
             return Err(reader.problem(list.start, "expected a nonempty array of platforms"))
@@ -313,6 +302,9 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
         for option in ["feature" "os" "test"] {
             if reader.nodes[at].children.contains(option) {
                 filter = reader.nodes[reader.nodes[at].children[option]]
+                if library and option == "os" {
+                    return Err(reader.problem(filter.start, "only apps can select dependencies by operating system, remove os from {name}"))
+                }
                 if option == "test" and filter.kind != "bool" or option != "test" and (filter.kind != "text" or filter.scalar.is_empty) {
                     return Err(reader.problem(filter.start, "invalid dependency condition {option}"))
                 }
@@ -369,7 +361,8 @@ read_manifest(folder: Text, expected: Text) -> Result<Manifest> {
 read_manifest_report(folder: Text, expected: Text, errors: [compiler.BuildError]) -> Result<Manifest> {
     path = join_path(folder, "hilen.toml")
     text = read_file(path)?
-    parse_manifest(text, expected) {
+    library = not expected.is_empty or file_exists(join_path(folder, "export.hl"))
+    parse_package(text, expected, library) {
         Ok(data) Ok(data)
         Err(why) {
             // The TOML reader returns a position without a file path.
