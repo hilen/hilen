@@ -42,7 +42,12 @@ windows_tools(arm: Bool) -> Toolchain {
     if cc == "gcc" {
         links.append("-latomic")
     }
-    Toolchain { target: "windows" cc: cc ar: "ar" flags: ["-std=gnu23"] links: links files: windows_files }
+    ar = if arm and platform != "windows" {
+        "llvm-ar"
+    } else {
+        "ar"
+    }
+    Toolchain { target: "windows" cc: cc ar: ar flags: ["-std=gnu23"] links: links files: windows_files }
 }
 
 windows_object(folder: Text, cc: Text, flags: [Text], name: Text) -> Result {

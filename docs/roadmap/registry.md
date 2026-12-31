@@ -2,6 +2,10 @@
 
 ## Publishing
 
+Local [portable builds](../packages.md#portable-libraries) and
+registry publication have separate rules. A successful local portability
+test says nothing about the format served by the registry.
+
 The publisher runs `hl publish` in the library project. Hilen compiles the
 library on the publisher's machine. The [publisher](../../driver/registry.hl)
 builds `macos-arm64.hllib` on Apple silicon. The registry accepts one

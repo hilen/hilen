@@ -25,9 +25,21 @@ The file contains the package name, public view, compiler signatures,
 exports, dependency requirements, native link names, three objects and
 a checksum. The [object selector](../../driver/universal.hl) checks the
 architecture, native section and symbol tables, and WebAssembly linking
-metadata. A native link name can still require a separately installed
-library. The browser accepts the window, rendering and view services.
-It rejects other native link dependencies.
+metadata. The Mac registry format `HILENST5` contains one Mac object.
+The [publisher](registry.md) still uses that format on Apple silicon.
+
+A portable build rejects host-selected Hilen declarations, platform-only
+archives and native link requests outside the three graphics services.
+The [import check](../../driver/portable_imports.hl) inspects undefined
+symbols in Arm64 and x86-64 objects, including binary dependencies.
+It allows runtime declarations, supported compiler helpers, library
+symbols and declared `hl_` functions with bundled headers. It cannot
+prove that every provider exists, that arbitrary C layouts match or
+that all code paths behave identically. Test those on each system.
+
+The [shared standard archive](../runtime.md#shared-standard-library-code)
+covers six source files. Each app still links the target runtime and
+may specialize public generics at build time.
 
 - Linux and Android use the selected ELF object directly.
 - [Apple conversion](../../driver/portable.hl) writes Mach-O for macOS,
@@ -47,6 +59,11 @@ It rejects other native link dependencies.
 - The [portable workload](../../tests/sources/portable) links `log` and
   four test libraries, `relay`, `measure`, `pipeline` and `service`.
   The [log library](https://github.com/hilen/log) is a separate checkout.
+- The five workload libraries and the shared standard library have
+  matching archive hashes on macOS Arm64, Linux Arm64, Windows 11 Arm64
+  in a virtual machine, the iOS Arm64 simulator and an Android Arm64
+  emulator. The app ran on all five. The Windows app was cross-compiled
+  on macOS. This test covers console programs.
 - Five archives built on Windows ran on Windows x86-64, macOS ARM64,
   Linux x86-64, the iOS ARM64 simulator and an Android ARM64 emulator.
   The copied archives had matching hashes. Mac-built archives also ran
@@ -60,10 +77,9 @@ It rejects other native link dependencies.
   runs two apps in Chromium and compares the linked WebAssembly objects
   with the originals. It uses four libraries and exercises workers,
   callbacks, data and tasks. It does not exercise native sockets or files.
-- Windows ARM64 compiler and app binaries linked and their architecture
-  was checked. They still need a Windows ARM64 execution test. The iOS
-  device build needs signing and a device run. Android needs a physical
-  device run too. Keep those results separate from emulator results.
+- The native Windows Arm64 compiler still needs an execution test.
+  The iOS device build needs signing and a device run. Android needs
+  a physical device run too.
 
 ### What counts as finished
 
@@ -254,7 +270,7 @@ The application still needs system services on its target.
   and directory links on an account with permission. The restricted account
   verified reading a link, a junction and the creation error. Exercise
   redirected streams, large pipes, native callbacks and task cancellation.
-  Run the compiler and the workload on Windows ARM64 hardware.
+  Run the compiler on Windows Arm64 and test outside a virtual machine.
 - [ ] **iOS**. Sign and provision the device build with an authorized team.
   Install and launch on a physical device. Test app storage, local network
   permission, background and foreground transitions, relaunch and crash
@@ -356,11 +372,10 @@ compiler versions is a future goal.
   `upload.hl` in agreement on accepted formats, object validation,
   sizes, hashes and duplicate handling. Test the registry's pinned Hilen
   checkout as well as the sibling checkout used for local builds.
-- [ ] Decide how public generics work in binary-only packages. The current
-  signatures retain template bodies. Decide whether to include those bodies,
-  require explicit specializations or reject that publication. Inspect public
-  metadata, debug paths and dependency signatures for source disclosure.
-  Keep ordinary implementation bodies private.
+- [ ] Check binary-only publication for source disclosure. Public generics
+  retain template bodies so the app can specialize them. Inspect public
+  metadata and debug paths. Keep ordinary implementation bodies private.
+
 - [ ] Keep every signed release immutable. Define how a compatible build is
   selected when the same sources have several builds. Preserve existing
   lock entries and caches. Test a compatible dependency upgrade without

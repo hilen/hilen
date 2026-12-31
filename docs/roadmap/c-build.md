@@ -7,6 +7,12 @@ interface headers. An `import C` with a library name also requests a
 link dependency. The [graphics runtime](../../driver/graphics.hl) resolves
 the installed window, GPU and view libraries for native apps.
 
+For a portable library, put system calls behind runtime functions.
+The [import check](../../driver/portable_imports.hl) reads undefined
+symbols in both native objects. A header alone cannot authorize an
+arbitrary system function. Use the supported graphics services for
+windowing and rendering. Test the final link and execution on each target.
+
 ## Native dependency table
 
 In `hilen.toml`, the `[native]` table maps package names to version

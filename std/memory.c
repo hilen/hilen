@@ -179,6 +179,12 @@ HILEN_CALL void hilen_report_failure(const char* message, size_t size) {
     }
 }
 
+HILEN_CALL void hilen_stop_number(const char* prefix, int64_t value, const char* suffix) {
+    char message[96] = {};
+    snprintf(message, sizeof message, "%s%lld%s", prefix, (long long)value, suffix);
+    hilen_stop(message);
+}
+
 HILEN_CALL void hilen_stop(const char* message) {
     hilen_report_failure(message, strlen(message));
     fflush(stdout);

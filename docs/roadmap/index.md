@@ -7,6 +7,11 @@ explicitly requested.
 
 ### Portable graphics and libraries
 
+Build one library object per architecture and reuse it across systems.
+The [five Arm64 targets](portable-libraries.md#evidence-and-limits) share
+the same compiled objects for the tested console workload. Extend coverage
+to the remaining standard library code, physical devices and registry packages.
+
 The [portable graphics tests](graphics.md#5-verify-browser-support) run
 in Chromium, Firefox and WebKit. Next, verify hardware WebGPU readback
 and presentation, then run Safari on macOS. Keep physical devices and

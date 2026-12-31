@@ -24,6 +24,22 @@ Manifest {
 }
 
 Manifest {
+    platform_specific -> Bool {
+        for key in conditions.keys {
+            for condition in conditions[key] {
+                if condition.starts_with("os:") {
+                    return true
+                }
+            }
+        }
+        for os in ["macos" "linux" "ios" "android" "windows"] {
+            if not supports_platform(os.clone()) {
+                return true
+            }
+        }
+        false
+    }
+
     supports_platform(os: Text) -> Bool = platforms.is_empty or platforms.contains(os)
 
     require_platform(folder: Text, conditions: [Text]) -> Result {

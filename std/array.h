@@ -47,6 +47,10 @@ typedef struct Array {
     _Atomic size_t refs;
 } Array;
 
+#if UINTPTR_MAX == UINT64_MAX
+static_assert(sizeof(Array) == 40);
+#endif
+
 HILEN_CALL void Array_resize(Array* list, int64_t capacity, size_t width);
 HILEN_CALL void Array_free_storage(Array* list);
 HILEN_CALL void Array_insert_at(Array* list, int64_t index, size_t width, const void* value);

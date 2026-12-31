@@ -1,8 +1,6 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
+#include "core.h"
 #include "callbacks.h"
+#include "dictionary.h"
 #include "memory.h"
 #include "result.h"
 #include "text.h"
@@ -13,14 +11,14 @@ static char hilen_empty_text[1] = "";
 HILEN_CALL Array Text_bytes(TextView text) {
     Array bytes = Array_new(text.length, &(hilen_type){ .size = 1 });
     if (text.length > 0) {
-        memcpy(bytes.data, text.bytes, (size_t)text.length);
+        __builtin_memcpy(bytes.data, text.bytes, (size_t)text.length);
     }
     return bytes;
 }
 
 static HStorage* hilen_text_storage(uint64_t capacity) {
     if (capacity > SIZE_MAX - sizeof(HStorage) - 1) hilen_stop("text too large");
-    HStorage* storage = malloc(sizeof *storage + capacity + 1);
+    HStorage* storage = hl_alloc(sizeof *storage + capacity + 1);
     if (!storage) return nullptr;
     storage->refs = 1;
     storage->capacity = capacity;
@@ -45,7 +43,7 @@ HILEN_CALL Text Text_with_length(int64_t length) {
 HILEN_CALL Text Text_new(const char* bytes, int64_t length) {
     Text text = Text_with_length(length);
     if (length > 0) {
-        memcpy((char*)text.view.bytes, bytes, (size_t)length);
+        __builtin_memcpy((char*)text.view.bytes, bytes, (size_t)length);
     }
     return text;
 }
@@ -54,7 +52,7 @@ HILEN_CALL Text Text_of_c(const char* bytes) {
     if (bytes == nullptr) {
         return (Text){0};
     }
-    return Text_new(bytes, (int64_t)strlen(bytes));
+    return Text_new(bytes, (int64_t)__builtin_strlen(bytes));
 }
 
 HILEN_CALL Text Text_clone(TextView text) {
@@ -67,7 +65,7 @@ HILEN_CALL Text Text_clone(TextView text) {
 
 HILEN_CALL void Text_drop(Text text) {
     if (text.owner && !--text.owner->refs) {
-        free(text.owner);
+        hl_free(text.owner);
         hilen_live--;
     }
 }
@@ -82,12 +80,12 @@ HILEN_CALL const char* hilen_terminated(TextView text, Text* held) {
 
 HILEN_CALL bool Text_eq(TextView first, TextView second) {
     return first.length == second.length &&
-           memcmp(first.bytes, second.bytes, (size_t)first.length) == 0;
+           __builtin_memcmp(first.bytes, second.bytes, (size_t)first.length) == 0;
 }
 
 HILEN_CALL int Text_compare(TextView first, TextView second) {
     int64_t shared = first.length < second.length ? first.length : second.length;
-    int found = shared ? memcmp(first.bytes, second.bytes, (size_t)shared) : 0;
+    int found = shared ? __builtin_memcmp(first.bytes, second.bytes, (size_t)shared) : 0;
     if (found != 0) {
         return found;
     }
@@ -128,9 +126,9 @@ HILEN_CALL void Text_add_assign_bytes(Text* text, const char* bytes, int64_t add
         uint64_t capacity = length > (SIZE_MAX - sizeof(HStorage) - 1) / 2 ? length : length * 2;
         storage = hilen_text_storage(capacity < 32 ? 32 : capacity);
         if (!storage) hilen_stop("out of memory");
-        if (text->size) memcpy(storage->bytes, text->bytes, text->size);
+        if (text->size) __builtin_memcpy(storage->bytes, text->bytes, text->size);
     }
-    memmove(storage->bytes + text->size, bytes, added);
+    __builtin_memmove(storage->bytes + text->size, bytes, added);
     storage->bytes[length] = 0;
     if (storage != text->owner) Text_drop(*text);
     *text = (Text){.bytes = storage->bytes, .size = length, .owner = storage};
@@ -141,7 +139,7 @@ HILEN_CALL void Text_add_assign(Text* text, TextView piece) {
 }
 
 HILEN_CALL bool Text_eq_bytes(TextView text, const char* bytes, int64_t length) {
-    return text.length == length && memcmp(text.bytes, bytes, (size_t)length) == 0;
+    return text.length == length && __builtin_memcmp(text.bytes, bytes, (size_t)length) == 0;
 }
 
 HILEN_CALL Text Text_add(TextView first, TextView second) {
@@ -149,18 +147,10 @@ HILEN_CALL Text Text_add(TextView first, TextView second) {
     Text text = Text_with_length(first.length + second.length);
     if (text.view.length > 0) {
         char* into = (char*)text.view.bytes;
-        if (first.length) memcpy(into, first.bytes, (size_t)first.length);
-        if (second.length) memcpy(into + first.length, second.bytes, (size_t)second.length);
+        if (first.length) __builtin_memcpy(into, first.bytes, (size_t)first.length);
+        if (second.length) __builtin_memcpy(into + first.length, second.bytes, (size_t)second.length);
     }
     return text;
-}
-
-HILEN_CALL double hl_decimal64(const char* text) {
-    return strtod(text, nullptr);
-}
-
-HILEN_CALL float hl_decimal32(const char* text) {
-    return strtof(text, nullptr);
 }
 
 static const hilen_type hilen_texts_type = {
@@ -189,7 +179,7 @@ static int64_t hilen_find_byte(TextView text, char key, int64_t start, int64_t l
         int64_t size = limit - start;
         if (size > INT32_MAX) size = INT32_MAX;
         const char* base = text.bytes + start;
-        const char* hit = memchr(base, key, (size_t)size);
+        const char* hit = __builtin_memchr(base, key, (size_t)size);
         if (hit) return start + (hit - base);
         start += size;
     }
@@ -223,7 +213,7 @@ HILEN_CALL int64_t hilen_match(TextView text, TextView pattern, int64_t start) {
     while (start <= last) {
         int64_t match = hilen_find_byte(text, pattern.bytes[0], start, last + 1);
         if (match > last) return -1;
-        if (pattern.length == 1 || !memcmp(text.bytes + match + 1, pattern.bytes + 1, pattern.length - 1))
+        if (pattern.length == 1 || !__builtin_memcmp(text.bytes + match + 1, pattern.bytes + 1, pattern.length - 1))
             return match;
         start = match + 1;
     }
@@ -272,13 +262,13 @@ HILEN_CALL Text Text_trim(TextView text) {
 HILEN_CALL bool Text_starts_with(TextView text, TextView part) {
     if (!part.length) return true;
     return part.length <= text.length &&
-           memcmp(text.bytes, part.bytes, (size_t)part.length) == 0;
+           __builtin_memcmp(text.bytes, part.bytes, (size_t)part.length) == 0;
 }
 
 HILEN_CALL bool Text_ends_with(TextView text, TextView part) {
     if (!part.length) return true;
     int64_t from = text.length - part.length;
-    return from >= 0 && memcmp(text.bytes + from, part.bytes, (size_t)part.length) == 0;
+    return from >= 0 && __builtin_memcmp(text.bytes + from, part.bytes, (size_t)part.length) == 0;
 }
 
 HILEN_CALL int64_t Text_size(TextView text) {
@@ -315,9 +305,7 @@ HILEN_CALL Text Text_part(TextView text, int64_t from, int64_t to) {
 
 static int64_t encode_letter(int64_t code, char bytes[4]) {
     if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
-        char message[96] = {};
-        snprintf(message, sizeof message, "%lld is the number of no letter", (long long)code);
-        hilen_stop(message);
+        hilen_stop_number("", code, " is the number of no letter");
     }
     uint32_t number = (uint32_t)code;
     int64_t length = 0;
@@ -348,21 +336,13 @@ HILEN_CALL Text hilen_letter(int64_t code) {
     return Text_new(bytes, encode_letter(code, bytes));
 }
 
-static uint64_t hilen_mix(uint64_t hash, uint64_t bits) {
-    hash ^= bits + 0x9e3779b97f4a7c15u + (hash << 6) + (hash >> 2);
-    hash ^= hash >> 31;
-    hash *= 0xbf58476d1ce4e5b9u;
-    hash ^= hash >> 29;
-    return hash;
-}
-
 HILEN_CALL uint64_t hilen_hash_text(uint64_t hash, TextView text) {
     uint64_t letters = 0xcbf29ce484222325u;
     for (int64_t at = 0; at < text.length; at++) {
         letters ^= (unsigned char)text.bytes[at];
         letters *= 0x100000001b3u;
     }
-    return hilen_mix(hash, letters);
+    return hilen_hash_bits(hash, letters);
 }
 
 HILEN_CALL uint64_t Text_hash(TextView text) {
@@ -381,7 +361,7 @@ static uint32_t next_letter(TextView text, int64_t* at) {
     return code;
 }
 
-static UnicodeRange properties(uint32_t code) {
+static UnicodeRange letter_properties(uint32_t code) {
     size_t lo = 0, hi = sizeof unicode_ranges / sizeof *unicode_ranges;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -394,7 +374,7 @@ static UnicodeRange properties(uint32_t code) {
 }
 
 HILEN_CALL int64_t hl_unicode_flags(int64_t code) {
-    return properties((uint32_t)code).flags;
+    return letter_properties((uint32_t)code).flags;
 }
 
 HILEN_CALL Array Text_characters(TextView text) {
@@ -408,7 +388,7 @@ HILEN_CALL Array Text_characters(TextView text) {
 }
 
 HILEN_CALL int64_t hl_case_mapping(int64_t code, int32_t upper) {
-    UnicodeRange range = properties((uint32_t)code);
+    UnicodeRange range = letter_properties((uint32_t)code);
     int64_t delta = upper ? range.upper : range.lower;
     return delta * 256 + range.flags;
 }

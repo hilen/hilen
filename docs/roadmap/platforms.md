@@ -1,17 +1,17 @@
 # Builds for Windows, iOS and Android
 
-The [driver](../../driver/main.hl) builds native Windows apps and accepts
-`--target windows-arm64` on Windows. The [mobile driver](../../driver/mobile.hl)
-accepts `--target ios`, `--target ios-simulator` and `--target android`.
-The simulator and Android launch commands need a running simulator or
-an attached Android target.
+The [driver](../../driver/main.hl) accepts `build --target windows-arm64`
+on macOS with [LLVM-MinGW](../self-hosting.md). Execute the resulting
+program on Windows. The [mobile driver](../../driver/mobile.hl) accepts
+`--target ios`, `--target ios-simulator` and `--target android`. The simulator
+and Android launch commands need a running simulator or an Android device.
 
-The [verified workload](portable-libraries.md#evidence-and-limits) covers
-Windows x86-64, the iOS simulator and the Android emulator. See the
-[remaining platform checks](portable-libraries.md#platform-checks) for
-Windows ARM64, physical devices, release signing and clean installs.
-Use the [graphics checklist](graphics.md#desktop-and-device-work-still-open)
-to verify each native window, renderer and input path separately.
+The [verified workload](portable-libraries.md#evidence-and-limits) uses
+the same Arm64 library objects on macOS, Linux, a Windows 11 virtual
+machine, the iOS simulator and an Android emulator. Windows x86-64 has
+a separate test. See the [remaining checks](portable-libraries.md#platform-checks)
+for native compiler execution, physical devices, signing and clean installs.
+Verify each window, renderer and input path [separately](graphics.md#desktop-and-device-work-still-open).
 
 ## App metadata
 

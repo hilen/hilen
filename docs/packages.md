@@ -110,11 +110,27 @@ standard library imports such as `import std { file json }`.
 Unversioned projects without registry dependencies keep automatic imports
 in files without an explicit standard library import.
 
-Building a library writes one `.hllib` with ARM64, x86-64 and WebAssembly
-objects. Use `lib = "libs/geo.hllib"` in the dependency entry to link a
-local binary. The driver checks the package name and dependency signatures,
-checks the library ABI before selecting a universal object, and links it with the app's runtime. Rebuild an incompatible archive with the current compiler. Native imports can
-still need separate headers and libraries for the target.
+## Portable libraries
+
+Build the library once with `hl build`. The resulting `.hllib` contains
+one compiled object per architecture, `arm64`, `x86_64` and `wasm32`.
+Use `lib = "libs/geo.hllib"` in the dependency entry to link a local binary.
+
+The same `arm64` object can serve macOS, Linux, Windows, iOS and Android.
+The linker adapts its file format for Apple and Windows. Each system
+still needs its own app build and runtime. The app compiler can specialize
+public generics for the types the app uses.
+
+Keep operating system calls in the runtime. A portable build rejects
+`os` and `arch` conditions, platform-specific binary dependencies and
+manifests that exclude any of the five targets, macOS, Linux, Windows,
+iOS and Android. The driver also checks native imports in the library
+and its compiled dependencies. See [the checks and their limits](roadmap/portable-libraries.md#what-works).
+
+The driver checks package names, dependency signatures and the library
+binary interface before linking. Rebuild incompatible dependencies first.
+
+### Registry binaries
 
 On Apple silicon, the registry client reads `macos-arm64.hllib` and
 recognizes existing `universal.hllib` releases. The driver checks the
@@ -282,9 +298,13 @@ See the [runtime guide](runtime.md) for shutdown, tasks, text and child processe
 
 ## Supported platforms
 
-Set `platforms = ["linux"]` under `[package]` in `hilen.toml` to limit
-a project to Linux. Use a list such as `["macos", "windows"]` for several
-platforms. Omit the field to allow every target.
+Omit `platforms` for portable libraries. This lets a library work on new
+targets without editing its manifest. Keep operating system filters out
+of library dependencies too.
+
+An app can limit where it runs. Set `platforms = ["linux"]` under
+`[package]` in `hilen.toml` for a Linux app. Use a list such as
+`["macos", "windows"]` for several platforms.
 
 The compiler rejects an unsupported target before it resolves dependencies.
 Use `hl supports <project folder>` to check the manifest against the host

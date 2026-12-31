@@ -40,6 +40,9 @@ SyntaxParser {
             negative = take(Not) or take(Exclamation)
             key = tokens[name?].value.clone()
             condition = key == "os" or key == "arch" or key == "feature" or key == "test"
+            if key == "os" or key == "arch" {
+                properties["@target"] = [at - 1]
+            }
             if negative and not condition {
                 return Err("only a build condition can be negated")
             }

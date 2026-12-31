@@ -233,8 +233,14 @@ runtime_archive(version: Text, tools: Toolchain) -> Result<Text> {
     arguments = ["-std=c23" "-pthread" "-ffunction-sections" "-fdata-sections" "-O2" "-w" "-c"]
     for flag in tools.flags { arguments.append(flag.clone()) }
     members = ["rcs" "libhilen.a"]
+    host = standard_identity(tools)?
+    if not host.is_empty {
+        standard = standard_archive(work.clone())?
+        write_bytes(join_path(work, "standard.o"), standard.select_object(host.clone())?)?
+        members.append("standard.o")
+    }
     for file in tools.files {
-        if not file.name.ends_with(".c") {
+        if not file.name.ends_with(".c") or (not host.is_empty and portable_standard_files.contains(file.name)) {
             continue
         }
         arguments.append("std/{file.name}")

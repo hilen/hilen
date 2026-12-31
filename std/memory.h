@@ -32,6 +32,7 @@ typedef struct HilenFailureHandler {
 
 HILEN_CALL void hilen_set_failure_handler(HilenFailureHandler handler);
 HILEN_CALL void hilen_report_failure(const char* message, size_t size);
+[[noreturn]] HILEN_CALL void hilen_stop_number(const char* prefix, int64_t value, const char* suffix);
 [[noreturn]] HILEN_CALL void hilen_stop(const char* message);
 
 typedef struct hilen_bytes {

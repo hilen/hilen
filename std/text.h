@@ -30,6 +30,10 @@ typedef struct Text {
     HStorage* owner;
 } Text;
 
+#if UINTPTR_MAX == UINT64_MAX
+static_assert(sizeof(Text) == 24);
+#endif
+
 static inline void Text_retain(Text text) {
     if (text.owner) text.owner->refs++;
 }
@@ -63,8 +67,6 @@ HILEN_CALL uint64_t hilen_hash_text(uint64_t hash, TextView text);
 HILEN_CALL Text Text_add(TextView first, TextView second);
 HILEN_CALL void Text_add_assign(Text* text, TextView piece);
 HILEN_CALL void Text_add_assign_bytes(Text* text, const char* bytes, int64_t added);
-HILEN_CALL double hl_decimal64(const char* text);
-HILEN_CALL float hl_decimal32(const char* text);
 HILEN_CALL bool Text_next_line(TextView text, int64_t* at, TextView* piece);
 HILEN_CALL bool Text_next_word(TextView text, int64_t* at, TextView* piece);
 HILEN_CALL bool Text_next_part(TextView text, TextView separator, int64_t* at, TextView* piece);

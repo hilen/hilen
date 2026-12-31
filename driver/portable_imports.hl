@@ -1,0 +1,74 @@
+runtime_symbols -> Set<Text> {
+    allowed = Set<Text>()
+    for name in ["memcpy" "memmove" "memcmp" "memset" "memchr" "strchr" "strrchr" "strlen" "strcmp"
+        "floor" "ceil" "round" "trunc" "sqrt" "cbrt" "pow" "exp" "exp2" "log" "log2" "log10"
+        "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "sinh" "cosh" "tanh" "hypot" "fmod" "fmin" "fmax"
+        "hl_alloc" "hl_alloc_zero" "hl_resize"] {
+        allowed.insert(name.clone());
+    }
+    for file in runtime_files {
+        if not file.name.ends_with(".h") or file.name == "text_data.h" {
+            continue
+        }
+        for line in file.code.lines {
+            if line.starts_with("extern ") and line.ends_with(";") {
+                allowed.insert(line.split(";")[0].split(" ").last!);
+            } else if line.starts_with("HILEN_CALL ") or line.starts_with("[[noreturn]] HILEN_CALL ") {
+                name = line.split("(")[0].split(" ").last!
+                if name != "__attribute__" {
+                    allowed.insert(name.clone());
+                }
+            }
+        }
+    }
+    allowed
+}
+
+ElfObject {
+    imports(target: Text, package: Text) -> Result<[Text]> {
+        found: [Text] = []
+        parse(target.clone(), false)?
+        table = sections[symbols].clone()
+        strings = sections[table.link].clone()
+        for i = 1..table.size / 24 {
+            at = table.start + i * 24
+            if read(at + 6, 2) != 0 {
+                continue
+            }
+            start = strings.start + read(at, 4)
+            end = start
+            limit = strings.start + strings.size
+            while end < limit and data[end] != 0 {
+                end++
+            }
+            if end == start or end >= limit {
+                return Err("{package}: invalid {target} import name")
+            }
+            found.append(Text.from_bytes(data.slice(start, end - 1))?)
+        }
+        Ok(found)
+    }
+}
+
+PortableImports {
+    target: Text
+    package: Text
+    names: [Text]
+}
+
+PortableImports {
+    check(allowed: Set<Text>) -> Result {
+        for name in names {
+            if not allowed.contains(name) {
+                return Err("{package}: nonportable {target} import {name}, use a runtime service or a declared dependency")
+            }
+        }
+        Ok
+    }
+}
+
+portable_imports(bytes: [U8], target: Text, package: Text) -> Result<PortableImports> {
+    elf = ElfObject { data: bytes }
+    names = elf.imports(target.clone(), package.clone())?
+    Ok(PortableImports { package: package target: target names: names })
+}

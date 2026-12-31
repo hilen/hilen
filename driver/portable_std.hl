@@ -1,0 +1,50 @@
+portable_standard_files -> [Text] = ["array.c" "dictionary.c" "text.c" "callbacks.c" "shortest.c" "text_tables.c"]
+
+standard_identity(tools: Toolchain) -> Result<Text> {
+    target = tools.target.clone()
+    if target == "windows" and tools.cc.starts_with("aarch64-") {
+        return Ok("hl-1-aarch64-w64-windows-gnu")
+    }
+    if mobile_target(target) {
+        return Ok(mobile_identity(target))
+    }
+    if target == "macos" or target == "linux" {
+        host = object_identity?
+        if host.starts_with("hl-1-arm64-apple-") or host.starts_with("hl-1-aarch64-") {
+            return Ok(host)
+        }
+    }
+    Ok("")
+}
+
+standard_archive(work: Text) -> Result<ObjectArchive> {
+    stamp = BuildStamp {}
+    stamp.record(LIBRARY_ABI)
+    stamp.record("c23-O2-sections-1")
+    stamp.record(portable_flags.join(" "))
+    source = ""
+    for name in portable_standard_files {
+        source += "#include \"std/{name}\"\n"
+    }
+    stamp.record(source)
+    for file in runtime_files {
+        if file.name.ends_with(".h") or portable_standard_files.contains(file.name) {
+            stamp.record(file.code)
+        }
+    }
+    root = join_path(cache_folder?, "hilen/standard")
+    make_folder(root)?
+    path = join_path(root, "{stamp.text.hash}.hllib")
+    if not file_exists(path) {
+        write_file(join_path(work, "program.c"), source)?
+        archive = ObjectArchive { package: "std" identity: LIBRARY_ABI display: "" signatures: "" names: "" needs: [] links: [] }
+        archive.compile_portable(work, ["-O2"], runtime_symbols)?
+        archive.save(path)?
+    }
+    file = LibraryFile { data: read_bytes(path)? at: 0 }
+    archive = file.native?
+    if archive.package != "std" or not archive.objects.contains("arm64") {
+        return Err("{path}: expected a portable standard library")
+    }
+    Ok(archive)
+}

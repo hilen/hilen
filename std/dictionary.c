@@ -1,7 +1,4 @@
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
-
+#include "core.h"
 #include "dictionary.h"
 #include "memory.h"
 #include "print.h"
@@ -26,20 +23,20 @@ static unsigned char* hilen_slot_value(const Dictionary* list, const hilen_type*
     return hilen_slot(list, type, at) + type->value_offset;
 }
 
-static Dictionary hilen_make(int64_t capacity, const hilen_type* type) {
+static Dictionary hilen_make_dictionary(int64_t capacity, const hilen_type* type) {
     if (capacity == 0) {
         return (Dictionary){hilen_empty_dictionary, 0, 0};
     }
     size_t bytes = hilen_dictionary_bytes(capacity, type);
-    unsigned char* data = malloc(bytes);
-    memset(data, 0, bytes);
+    unsigned char* data = hl_alloc_zero(1, bytes);
+    if (!data) hilen_stop("out of memory");
     hilen_live++;
     return (Dictionary){data, 0, capacity};
 }
 
 static void hilen_free(Dictionary* list) {
     if (list->capacity > 0) {
-        free(list->data);
+        hl_free(list->data);
         hilen_live--;
     }
 }
@@ -93,10 +90,10 @@ HILEN_CALL Dictionary Dictionary_clone(const Dictionary* list, const hilen_type*
         return *list;
     }
     hilen_clones++;
-    Dictionary copy = hilen_make(list->capacity, type);
+    Dictionary copy = hilen_make_dictionary(list->capacity, type);
     copy.count = list->count;
     if (list->capacity > 0) {
-        memcpy(copy.data, list->data, hilen_dictionary_bytes(list->capacity, type));
+        __builtin_memcpy(copy.data, list->data, hilen_dictionary_bytes(list->capacity, type));
     }
     hilen_each_entry(&copy, type, 1);
     return copy;
@@ -114,8 +111,8 @@ static double hilen_plain(double real) {
     if (real == 0) {
         return 0.0;
     }
-    if (isnan(real)) {
-        return NAN;
+    if (__builtin_isnan(real)) {
+        return __builtin_nan("");
     }
     return real;
 }
@@ -131,14 +128,14 @@ static uint64_t hilen_mix(uint64_t hash, uint64_t bits) {
 HILEN_CALL uint64_t hilen_hash_double(uint64_t hash, double real) {
     real = hilen_plain(real);
     uint64_t bits = 0;
-    memcpy(&bits, &real, sizeof bits);
+    __builtin_memcpy(&bits, &real, sizeof bits);
     return hilen_mix(hash, bits);
 }
 
 HILEN_CALL bool hilen_eq_double(double first, double second) {
     first = hilen_plain(first);
     second = hilen_plain(second);
-    return memcmp(&first, &second, sizeof first) == 0;
+    return __builtin_memcmp(&first, &second, sizeof first) == 0;
 }
 
 HILEN_CALL uint64_t hilen_hash_bits(uint64_t hash, uint64_t bits) {
@@ -169,17 +166,17 @@ static int64_t hilen_find_slot(const Dictionary* list, const void* key,
 
 HILEN_CALL Dictionary Dictionary_new(int64_t count, const hilen_type* type) {
     if (count == 0) {
-        return hilen_make(0, type);
+        return hilen_make_dictionary(0, type);
     }
     int64_t capacity = 8;
     while (capacity < count * 2) {
         capacity *= 2;
     }
-    return hilen_make(capacity, type);
+    return hilen_make_dictionary(capacity, type);
 }
 
 static void hilen_grow(Dictionary* list, const hilen_type* type) {
-    Dictionary grown = hilen_make(list->capacity == 0 ? 8 : list->capacity * 2, type);
+    Dictionary grown = hilen_make_dictionary(list->capacity == 0 ? 8 : list->capacity * 2, type);
     grown.count = list->count;
     for (int64_t slot = 0; slot < list->capacity; slot++) {
         if (list->data[slot] != SLOT_FULL) {
@@ -191,7 +188,7 @@ static void hilen_grow(Dictionary* list, const hilen_type* type) {
             at = (at + 1) % grown.capacity;
         }
         grown.data[at] = SLOT_FULL;
-        memcpy(hilen_slot(&grown, type, at), from, (size_t)type->slot);
+        __builtin_memcpy(hilen_slot(&grown, type, at), from, (size_t)type->slot);
     }
     hilen_free(list);
     *list = grown;
@@ -218,8 +215,8 @@ HILEN_CALL void* Dictionary_index_mut(Dictionary* list, void* key, const hilen_t
     }
     list->data[at] = SLOT_FULL;
     unsigned char* slot = hilen_slot(list, type, at);
-    memset(slot, 0, (size_t)type->slot);
-    memcpy(slot, key, (size_t)type->key_size);
+    __builtin_memset(slot, 0, (size_t)type->slot);
+    __builtin_memcpy(slot, key, (size_t)type->key_size);
     list->count++;
     return slot + type->value_offset;
 }
@@ -229,7 +226,7 @@ HILEN_CALL void Dictionary_put(Dictionary* list, void* key, const void* value, c
     if (type->release != nullptr) {
         type->release(slot, type->inner);
     }
-    memcpy(slot, value, (size_t)type->size);
+    __builtin_memcpy(slot, value, (size_t)type->size);
 }
 
 HILEN_CALL Option Dictionary_get(const Dictionary* list, const void* key, const hilen_type* type) {
@@ -282,7 +279,7 @@ HILEN_CALL Array Dictionary_keys(const Dictionary* list, const hilen_type* type)
             continue;
         }
         unsigned char* to = Array_slot(&keys, next, keys_type.size);
-        memcpy(to, hilen_slot(list, type, slot), (size_t)type->key_size);
+        __builtin_memcpy(to, hilen_slot(list, type, slot), (size_t)type->key_size);
         if (keys_type.clone != nullptr) {
             keys_type.clone(to, keys_type.inner);
         }

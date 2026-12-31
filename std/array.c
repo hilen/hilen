@@ -1,8 +1,4 @@
-#include <stddef.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
+#include "core.h"
 #include "array.h"
 #include "memory.h"
 #include "print.h"
@@ -15,7 +11,7 @@ static size_t hilen_array_bytes(int64_t capacity, size_t width) {
 
 HILEN_CALL void Array_free_storage(Array* list) {
     if (list->capacity) {
-        free(list->data);
+        hl_free(list->data);
         hilen_live--;
     }
     list->data = nullptr;
@@ -29,7 +25,7 @@ HILEN_CALL void Array_resize(Array* list, int64_t capacity, size_t width) {
         return;
     }
     size_t bytes = hilen_array_bytes(capacity, width);
-    void* data = realloc(list->data, bytes);
+    void* data = hl_resize(list->data, bytes);
     if (!data) hilen_stop("out of memory");
     if (!list->capacity) hilen_live++;
     list->data = data;
@@ -81,7 +77,7 @@ HILEN_CALL Array Array_clone(const Array* list, const hilen_type* type) {
     Array copy = hilen_make(capacity, type);
     copy.count = list->count;
     if (list->count > 0) {
-        memcpy(copy.data, list->data, hilen_array_bytes(list->count, type->size));
+        __builtin_memcpy(copy.data, list->data, hilen_array_bytes(list->count, type->size));
     }
     hilen_each_element(&copy, type, 1);
     return copy;
@@ -115,10 +111,7 @@ HILEN_CALL void Array_append(Array* list, const hilen_type* type, void* value) {
 
 HILEN_CALL void Array_reserve(Array* list, int64_t more, const hilen_type* type) {
     if (more < 0) {
-        char message[96] = {};
-        snprintf(message, sizeof message, "`reserve` takes a count from 0 on, not %lld",
-                 (long long)more);
-        hilen_stop(message);
+        hilen_stop_number("`reserve` takes a count from 0 on, not ", more, "");
     }
     if (more > INT64_MAX - list->count) hilen_stop("array too large");
     int64_t capacity = list->count + more;
@@ -138,10 +131,10 @@ HILEN_CALL Array Array_add(const Array* first, const Array* second, const hilen_
     Array list = Array_new(first->count + second->count, type);
     size_t left = hilen_array_bytes(first->count, type->size);
     if (left > 0) {
-        memcpy(list.data, first->data, left);
+        __builtin_memcpy(list.data, first->data, left);
     }
     if (second->count > 0) {
-        memcpy((unsigned char*)list.data + left, second->data, hilen_array_bytes(second->count, type->size));
+        __builtin_memcpy((unsigned char*)list.data + left, second->data, hilen_array_bytes(second->count, type->size));
     }
     hilen_each_element(&list, type, 1);
     return list;
@@ -159,14 +152,14 @@ HILEN_CALL void Array_remove(Array* list, int64_t index, const hilen_type* type)
 HILEN_CALL void Array_remove_at(Array* list, int64_t index, size_t width) {
     unsigned char* slot = Array_slot(list, index, width);
     list->count--;
-    memmove(slot, slot + width, (list->count - index) * width);
+    __builtin_memmove(slot, slot + width, (list->count - index) * width);
 }
 
 HILEN_CALL void Array_insert_at(Array* list, int64_t index, size_t width, const void* value) {
     Array_grow(list, width);
     unsigned char* slot = Array_slot(list, index, width);
-    memmove(slot + width, slot, (list->count - index - 1) * width);
-    memcpy(slot, value, width);
+    __builtin_memmove(slot + width, slot, (list->count - index - 1) * width);
+    __builtin_memcpy(slot, value, width);
 }
 
 HILEN_CALL void Array_insert(Array* list, int64_t index, const hilen_type* type, void* value) {
@@ -235,7 +228,7 @@ static Array hilen_part(const Array* list, int64_t from, int64_t count,
                        const hilen_type* type) {
     Array part = Array_new(count, type);
     if (count > 0) {
-        memcpy(part.data, Array_slot(list, from, type->size), hilen_array_bytes(count, type->size));
+        __builtin_memcpy(part.data, Array_slot(list, from, type->size), hilen_array_bytes(count, type->size));
     }
     hilen_each_element(&part, type, 1);
     return part;
@@ -253,7 +246,7 @@ HILEN_CALL Array Array_slice(const Array* list, int64_t from, int64_t to, const 
 HILEN_CALL Array Array_reversed(const Array* list, const hilen_type* type) {
     Array made = Array_new(list->count, type);
     for (int64_t at = 0; at < list->count; at++) {
-        memcpy(Array_slot(&made, at, type->size),
+        __builtin_memcpy(Array_slot(&made, at, type->size),
                Array_slot(list, list->count - 1 - at, type->size), (size_t)type->size);
     }
     hilen_each_element(&made, type, 1);
@@ -284,22 +277,22 @@ static void hilen_merge_sort(unsigned char* data, unsigned char* spare, int64_t 
     hilen_merge_sort(data, spare, half, order);
     hilen_merge_sort(data + half * size, spare, count - half, order);
     size_t bytes = (size_t)size;
-    memcpy(spare, data, (size_t)half * bytes);
+    __builtin_memcpy(spare, data, (size_t)half * bytes);
     int64_t left = 0;
     int64_t right = half;
     int64_t to = 0;
     while (left < half && right < count) {
         if (hilen_before(order, data + right * size, spare + left * size)) {
-            memmove(data + to * size, data + right * size, bytes);
+            __builtin_memmove(data + to * size, data + right * size, bytes);
             right++;
         } else {
-            memcpy(data + to * size, spare + left * size, bytes);
+            __builtin_memcpy(data + to * size, spare + left * size, bytes);
             left++;
         }
         to++;
     }
     while (left < half) {
-        memcpy(data + to * size, spare + left * size, bytes);
+        __builtin_memcpy(data + to * size, spare + left * size, bytes);
         left++;
         to++;
     }
@@ -308,10 +301,10 @@ static void hilen_merge_sort(unsigned char* data, unsigned char* spare, int64_t 
 static Array hilen_sort(const Array* list, const hilen_order* order, const hilen_type* type) {
     Array sorted = hilen_part(list, 0, list->count, type);
     if (list->count < 2) return sorted;
-    unsigned char* spare = malloc(hilen_array_bytes(list->count, type->size));
+    unsigned char* spare = hl_alloc(hilen_array_bytes(list->count, type->size));
     if (!spare) hilen_stop("out of memory");
     hilen_merge_sort(sorted.data, spare, sorted.count, order);
-    free(spare);
+    hl_free(spare);
     return sorted;
 }
 

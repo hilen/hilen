@@ -3,6 +3,24 @@
 A [browser program](browser.md) can read selected or dropped files.
 It cannot write local files, open native sockets or start child processes.
 
+## Shared standard library code
+
+On the five Arm64 targets, the [driver](../driver/portable_std.hl)
+uses a single portable archive for arrays, dictionaries, text, callbacks,
+floating point formatting and Unicode and time zone tables. Its cache
+is under `$XDG_CACHE_HOME/hilen/standard` or `~/.cache/hilen/standard`.
+A cache miss requires Clang with all three library targets. Copy the
+matching archive to reuse it on another build host.
+
+Each target selects the same Arm64 object. The driver converts its
+format when needed and adds `standard.o` to the target runtime archive.
+The remaining runtime sources compile for that target. Allocation, decimal
+parsing and failure reporting go through runtime functions. The compiler
+can still generate code for standard Hilen modules and generic calls.
+
+See [the portability tests](roadmap/portable-libraries.md#evidence-and-limits)
+for the scope of the five target run.
+
 ## Text
 
 The [array and text proofs](verification.md) describe how the runtime

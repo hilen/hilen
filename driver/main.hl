@@ -250,8 +250,8 @@ compile(words: [Text]) -> Result<U8> {
                     return Err("a device build needs signing and installation, use --target ios-simulator to run")
                 }
             } else if words[at] == "windows-arm64" {
-                if platform != "windows" or execute {
-                    return Err("windows-arm64 requires a Windows build without run")
+                if execute {
+                    return Err("use build for windows-arm64 and run the executable on Windows")
                 }
                 windows_arm = true
             } else if words[at] == "web" {
@@ -369,8 +369,7 @@ compile(words: [Text]) -> Result<U8> {
             return Err("a library builds in its own project folder")
         }
         native = join_path(project.folder, "native")
-        mac = project.mac_archive
-        return build_library(project, options.arguments, native, mac)
+        return build_library(project, options.arguments, native, false)
     }
     if execute and start != "main" and has_test(project, start)? {
         if web {

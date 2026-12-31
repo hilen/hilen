@@ -12,6 +12,10 @@ typedef struct Dictionary {
     int64_t capacity;
 } Dictionary;
 
+#if UINTPTR_MAX == UINT64_MAX
+static_assert(sizeof(Dictionary) == 24);
+#endif
+
 HILEN_CALL Dictionary Dictionary_new(int64_t count, const hilen_type* type);
 HILEN_CALL Dictionary Dictionary_clone(const Dictionary* list, const hilen_type* type);
 HILEN_CALL void Dictionary_drop(Dictionary list, const hilen_type* type);

@@ -43,6 +43,14 @@ HILEN_CALL int64_t hl_parse_i64(const char* text) {
     return strtoll(text, nullptr, 10);
 }
 
+HILEN_CALL double hl_decimal64(const char* text) {
+    return strtod(text, nullptr);
+}
+
+HILEN_CALL float hl_decimal32(const char* text) {
+    return strtof(text, nullptr);
+}
+
 HILEN_CALL double hl_parse_real(const char* bytes, size_t size) {
     char small[64] = {};
     char* text = size < sizeof small ? small : malloc(size + 1);

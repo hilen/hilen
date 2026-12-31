@@ -33,7 +33,6 @@
  */
 
 #include <stdint.h>
-#include <string.h>
 
 #include "number.h"
 #include "print.h"
@@ -748,7 +747,7 @@ static uint64_t hilen_mul_shift(uint64_t m, const uint64_t* mul, int32_t j) {
 
 hilen_decimal hilen_shortest(double value) {
     uint64_t bits = 0;
-    memcpy(&bits, &value, sizeof bits);
+    __builtin_memcpy(&bits, &value, sizeof bits);
     uint64_t mantissa = bits & ((1ull << 52) - 1);
     uint32_t exponent = (uint32_t)(bits >> 52) & 0x7ff;
     int32_t e2 = 0;
@@ -870,7 +869,7 @@ static uint32_t hilen_pow5_float(uint32_t m, uint32_t i, int32_t j) {
 
 hilen_decimal hilen_shortest_float(float value) {
     uint32_t bits = 0;
-    memcpy(&bits, &value, sizeof bits);
+    __builtin_memcpy(&bits, &value, sizeof bits);
     uint32_t mantissa = bits & ((1u << 23) - 1);
     uint32_t exponent = (bits >> 23) & 0xff;
     int32_t e2 = 0;

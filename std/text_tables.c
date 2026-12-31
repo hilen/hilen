@@ -1,6 +1,5 @@
 #include "hilen_machine.h"
 #include "text_data.h"
-#include <string.h>
 
 HILEN_CALL int64_t hl_char_properties(int64_t code) {
     size_t lo = 0, hi = sizeof properties / sizeof *properties / 2;
@@ -32,7 +31,7 @@ HILEN_CALL int64_t hl_zone_id(const char* name) {
     size_t lo = 0, hi = sizeof zone_names / sizeof *zone_names;
     while (lo < hi) {
         size_t mid = (lo + hi) / 2;
-        int order = strcmp(zone_names[mid], name);
+        int order = __builtin_strcmp(zone_names[mid], name);
         if (!order) return (int64_t)mid;
         if (order < 0) lo = mid + 1;
         else hi = mid;

@@ -139,8 +139,9 @@ check_portable_library(root: Text, name: Text, source: Text) -> Result {
         write_bytes(join_path(root, "{name}-apple-{target}.o"), result)?
     }
     android = archive.select_object(mobile_identity("android"))?
-    expect(android.count == archive.objects["arm64"].count)
-    expect(object_stamp(android) == object_stamp(archive.objects["arm64"]))
+    linux = archive.select_object("hl-1-aarch64-linux-gnu")?
+    expect(android == archive.objects["arm64"])
+    expect(linux == android)
     Ok
 }
 
@@ -287,5 +288,135 @@ test browser_graphics_imports {
     runtime_links(["unsupported_graphics"], [], "web") {
         Ok(_) expect(false)
         Err(reason) expect(reason.contains("unsupported_graphics"))
+    }
+}
+
+test portable_rejects_system_imports {
+    folder = join_path(current_folder?, "target/portable-import")
+    make_folder(join_path(folder, "native"))?
+    write_file(join_path(folder, "hilen.toml"), `[package]
+    name = "probe"
+    portable-c = "probe.c"
+    `)?
+    write_file(join_path(folder, "export.hl"), "value\n")?
+    write_file(join_path(folder, "probe.hl"), "value -> I64 = 42\n")?
+    write_file(join_path(folder, "native/probe.c"), `#include <unistd.h>
+    int probe_pid(void) { return getpid(); }
+    `)?
+    write_file(join_path(folder, "native/unistd.h"), "int getpid(void);\n")?
+    compile(["-O0" folder.clone()]) {
+        Ok(_) expect(false)
+        Err(reason) expect(reason.contains("getpid"))
+    }
+}
+
+test portable_rejects_host_conditions {
+    folder = join_path(current_folder?, "target/portable-conditions")
+    make_folder(folder)?
+    write_file(join_path(folder, "hilen.toml"), `[package]
+    name = "probe"
+    `)?
+    write_file(join_path(folder, "export.hl"), "value\n")?
+    for key in ["os" "arch"] {
+        write_file(join_path(folder, "probe.hl"), "[{key}: other]\nextra -> I64 = 10\nvalue -> I64 = 42\n")?
+        compile(["-O0" folder.clone()]) {
+            Ok(_) expect(false)
+            Err(reason) expect(reason.contains("cannot select {key}"))
+        }
+    }
+}
+
+[os: macos]
+
+test portable_rejects_platform_dependency {
+    root = join_path(current_folder?, "target/portable-dependency")
+    folder = join_path(root, "local")
+    make_folder(folder)?
+    write_file(join_path(folder, "hilen.toml"), `[package]
+    name = "local"
+    `)?
+    write_file(join_path(folder, "local.hl"), "value -> I64 = 42\n")?
+    write_file(join_path(folder, "export.hl"), "value\n")?
+    project = load_project(folder.clone())?
+    project.add_readers?
+    expect(build_library(project, ["-O0"], join_path(folder, "native"), true)? == 0)
+    write_file(join_path(root, "hilen.toml"), `[package]
+    name = "client"
+    [dependencies]
+    local = { lib = "local/local.hllib" }
+    `)?
+    write_file(join_path(root, "client.hl"), "answer -> I64 = local.value\n")?
+    write_file(join_path(root, "export.hl"), "answer\n")?
+    compile(["-O0" root.clone()]) {
+        Ok(_) expect(false)
+        Err(reason) expect(reason.contains("local is platform-specific"))
+    }
+}
+
+test portable_standard_archive {
+    work = join_path(current_folder?, "target/portable-standard")
+    make_folder(work)?
+    write_runtime(work)?
+    archive = standard_archive(work)?
+    original = archive.objects["arm64"].clone()
+    for host in ["hl-1-aarch64-linux-gnu" mobile_identity("android")] {
+        expect(archive.select_object(host.clone())? == original)
+    }
+    for host in ["hl-1-arm64-apple-darwin" mobile_identity("ios") mobile_identity("ios-simulator")] {
+        converted = archive.select_object(host.clone())?
+        expect(object_word(converted, 0, 4) == 4277009103)
+        expect(archive.objects["arm64"] == original)
+    }
+    windows = windows_tools(true)
+    identity = standard_identity(windows)?
+    converted = archive.select_object(identity)?
+    expect(object_word(converted, 0, 2) == 43620)
+    expect(archive.objects["arm64"] == original)
+    elf = ElfObject { data: original }
+    elf.parse("arm64", false)?
+    names = Set<Text>()
+    for section in elf.sections {
+        names.insert(section.name.clone());
+    }
+    for name in ["Text_new" "Array_resize" "Dictionary_new" "hilen_shortest" "hl_char_properties" "Text_clone_callback"] {
+        expect(names.contains(".text.{name}"))
+    }
+}
+
+test portable_rejects_system_import_in_dependency {
+    root = join_path(current_folder?, "target/portable-indirect")
+    make_folder(root)?
+    write_file(join_path(root, "probe.h"), "int getpid(void);\n")?
+    write_file(join_path(root, "program.c"), `#include "probe.h"
+    long long hilen_fn_probe_value(void) { return getpid(); }
+    `)?
+    archive = ObjectArchive { package: "probe" identity: LIBRARY_ABI display: "value -> I64" signatures: `value -> I64 { .. }` names: "value" needs: [] links: [] }
+    cc = library_compiler?
+    for target in library_targets {
+        archive.objects[target.clone()] = compile_object(cc.clone(), target.clone(), root.clone(), ["-O0"])?
+    }
+    archive.save(join_path(root, "probe.hllib"))?
+    write_file(join_path(root, "hilen.toml"), `[package]
+    name = "client"
+    [dependencies]
+    probe = { lib = "probe.hllib" }
+    `)?
+    write_file(join_path(root, "client.hl"), "answer -> I64 = probe.value\n")?
+    write_file(join_path(root, "export.hl"), "answer\n")?
+    compile(["-O0" root.clone()]) {
+        Ok(_) expect(false)
+        Err(reason) expect(reason.contains("probe: nonportable arm64 import getpid"))
+    }
+}
+
+test portable_requires_all_arm_systems {
+    systems = ["macos" "linux" "ios" "android" "windows"]
+    manifest = Manifest { name: "test" source: "" paths: [:] profiles: Profiles {} }
+    expect(not manifest.platform_specific)
+    manifest.platforms = systems.clone()
+    expect(not manifest.platform_specific)
+    for missing in systems {
+        manifest.platforms = systems.filter { a != missing }
+        expect(manifest.platform_specific)
     }
 }

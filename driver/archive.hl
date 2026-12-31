@@ -286,9 +286,6 @@ Project {
         }
         if not archive.objects.is_empty {
             archive.object = archive.select_object(identity.clone())?
-            if archive.objects.contains(MAC_LIBRARY) {
-                mac_archive = true
-            }
         } else if identity == web_identity and archive.identity != identity {
             return Err("{path}: incompatible browser library, rebuild with --target web")
         } else if archive.identity == portable_identity {
@@ -300,6 +297,13 @@ Project {
             }
         } else if archive.identity != identity {
             return Err("{path}: incompatible compiler or target, rebuild this library")
+        }
+        if archive.objects.is_empty or archive.objects.contains(MAC_LIBRARY) {
+            native_dependency = key.clone()
+        } else if not has_main and has_manifest {
+            for target in ["arm64" "x86_64"] {
+                binary_imports.append(portable_imports(archive.objects[target].clone(), target.clone(), key.clone())?)
+            }
         }
         if archive.package != key {
             return Err("{path}: expected library {key}, found {archive.package}")
@@ -360,6 +364,18 @@ sqlite_interface(output: Text, flags: [Text]) -> Result {
 }
 
 build_library(project: Project, flags: [Text], native: Text, mac: Bool) -> Result<U8> {
+    if not mac {
+        for unit in project.files {
+            if unit.tree.properties.contains("@target") {
+                index = unit.tree.properties["@target"][0]
+                token = unit.tree.tokens[index]
+                return Err("{unit.path}:{token.start.line}: a portable library cannot select {token.value} at build time")
+            }
+        }
+    }
+    if not mac and not project.native_dependency.is_empty {
+        return Err("{project.name}: {project.native_dependency} is platform-specific, a portable library is required")
+    }
     program = compiler.check_entry(project.files.clone(), "")?
     project.prepare_links(program)?
     headers: [Text: Text] = [:]
@@ -393,6 +409,25 @@ build_library(project: Project, flags: [Text], native: Text, mac: Bool) -> Resul
     view.signatures = true
     signatures = view.public_text?
     view.program.module = project.name.clone()
+    allowed = runtime_symbols
+    for id = 0..view.program.functions.count {
+        function = view.program.functions[id]
+        unit = view.program.files[function.site.file]
+        if function.foreign and function.name.starts_with("hl_") {
+            for header in headers.keys {
+                if headers[header].contains(" {function.name}(") {
+                    allowed.insert(function.name.clone());
+                }
+            }
+        } else if not unit.package.is_empty and unit.package != "std" {
+            allowed.insert(compiler.library_symbol(view.program, id));
+        }
+    }
+    if not mac {
+        for dependency in project.binary_imports {
+            dependency.check(allowed)?
+        }
+    }
     generated = compiler.generate_c(view.program)?
     if project.portable_c.contains(project.name) {
         flags.append("-I{resolve_path(native)?}")
@@ -422,7 +457,7 @@ build_library(project: Project, flags: [Text], native: Text, mac: Bool) -> Resul
             }
         }
     }
-    if archive.links.contains("sqlite3") {
+    if mac and archive.links.contains("sqlite3") {
         sqlite_interface(output, flags)?
     }
     if mac {
@@ -443,11 +478,27 @@ build_library(project: Project, flags: [Text], native: Text, mac: Bool) -> Resul
         archive.save(path)?
         return Ok(0)
     }
-    cc = library_compiler?
-    for target in library_targets {
-        bytes = compile_object(cc.clone(), target.clone(), output.clone(), flags.clone())?
-        archive.objects[target.clone()] = bytes
+    for link in archive.links {
+        if not graphics_library(link) {
+            return Err("{archive.package}: native link {link} requires a runtime service")
+        }
     }
+    archive.compile_portable(output, flags, allowed)?
     archive.save(path)?
     Ok(0)
+}
+
+ObjectArchive {
+    compile_portable(output: Text, flags: [Text], allowed: Set<Text>) -> Result {
+        cc = library_compiler?
+        for target in library_targets {
+            bytes = compile_object(cc.clone(), target.clone(), output.clone(), flags.clone())?
+            if target != "wasm32" {
+                imports = portable_imports(bytes.clone(), target.clone(), package.clone())?
+                imports.check(allowed)?
+            }
+            objects[target.clone()] = bytes
+        }
+        Ok
+    }
 }

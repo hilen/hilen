@@ -151,7 +151,12 @@ application directory. Mount the package cache at
 The [Windows build](../tests/sources/x64/Makefile) uses LLVM-MinGW for
 the native compiler and runtime. If that Clang lacks WebAssembly, keep a
 second Clang with all three targets available for library builds.
-`hl build --target windows-arm64 app` builds an ARM64 executable on Windows.
+To cross-compile on macOS, put the macOS distribution of
+[LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) on the tool search
+path. The driver uses `aarch64-w64-mingw32-clang` and `llvm-ar`.
+Run `hl build --target windows-arm64 app`. Transfer
+`app/target/windows-arm64/app.exe` to Windows on Arm for execution.
+The cross target supports building only. See [platform tests](roadmap/platforms.md).
 
 On macOS with Xcode, use `hl run --target ios-simulator app` with a
 booted simulator. Set `HILEN_SIMULATOR` to select a device. The device
