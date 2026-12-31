@@ -1,0 +1,40 @@
+test library_marks_distinguish_sent_receiver_from_weak_result {
+    tree = parse_source(`Job { id: I64 }
+    Job {
+        send { .. &self }
+        weak_result -> I64 { .. & }
+    }`)!
+    unit = SourceUnit { path: "job.hl" tree: tree prebuilt: true }
+    program = check_entry([unit], "")!
+    found = 0
+    for f in program.functions {
+        if f.name == "send" {
+            expect(library_marks(program, f) == ["self"])
+            found++
+        } else if f.name == "weak_result" {
+            expect(library_marks(program, f) == [""])
+            found++
+        }
+    }
+    expect(found == 2)
+}
+
+test library_selected_method_accepts_default_argument {
+    library = SourceUnit {
+        path: "box.hl" package: "boxes" prebuilt: true
+        exports: ["Box" "Box." "Box.add"]
+        tree: parse_source(`Box { value: I64 }
+        Box {
+            add(amount: I64 = 1) -> I64 { .. }
+            hilen_default_add_1() -> I64 { .. }
+        }`)!
+    }
+    app = SourceUnit {
+        path: "main.hl" imports: ["boxes"]
+        tree: parse_source(`main {
+            box = boxes.Box { value: 1 }
+            print(box.add())
+        }`)!
+    }
+    check_program([library app])!;
+}

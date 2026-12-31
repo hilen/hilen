@@ -89,6 +89,14 @@ RUNTIME_TEXT_H = embed_text("../std/text.h")
 RUNTIME_THREAD_C = embed_text("../std/thread.c")
 RUNTIME_THREAD_H = embed_text("../std/thread.h")
 RUNTIME_SYNC_H = embed_text("../std/hilen_sync.h")
+RUNTIME_CLIPBOARD_H = embed_text("../std/clipboard.h")
+RUNTIME_CLIPBOARD_C = embed_text("../std/clipboard.c")
+RUNTIME_CLIP_WAYLAND_H = embed_text("../std/clip_wayland.h")
+RUNTIME_CLIP_X11_H = embed_text("../std/clip_x11.h")
+RUNTIME_CLIP_LINUX_H = embed_text("../std/clip_linux.h")
+RUNTIME_CLIP_APPLE_H = embed_text("../std/clip_apple.h")
+RUNTIME_CLIP_WINDOWS_H = embed_text("../std/clip_windows.h")
+RUNTIME_CLIP_ANDROID_H = embed_text("../std/clip_android.h")
 RUNTIME_STORAGE_H = embed_text("../std/storage.h")
 RUNTIME_STORAGE_C = embed_text("../std/storage.c")
 RUNTIME_TIME_C = embed_text("../std/time.c")
@@ -164,6 +172,14 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "thread.c" code: RUNTIME_THREAD_C }
         RuntimeFile { name: "thread.h" code: RUNTIME_THREAD_H }
         RuntimeFile { name: "hilen_sync.h" code: RUNTIME_SYNC_H }
+        RuntimeFile { name: "clipboard.h" code: RUNTIME_CLIPBOARD_H }
+        RuntimeFile { name: "clipboard.c" code: RUNTIME_CLIPBOARD_C }
+        RuntimeFile { name: "clip_wayland.h" code: RUNTIME_CLIP_WAYLAND_H }
+        RuntimeFile { name: "clip_x11.h" code: RUNTIME_CLIP_X11_H }
+        RuntimeFile { name: "clip_linux.h" code: RUNTIME_CLIP_LINUX_H }
+        RuntimeFile { name: "clip_apple.h" code: RUNTIME_CLIP_APPLE_H }
+        RuntimeFile { name: "clip_windows.h" code: RUNTIME_CLIP_WINDOWS_H }
+        RuntimeFile { name: "clip_android.h" code: RUNTIME_CLIP_ANDROID_H }
         RuntimeFile { name: "storage.h" code: RUNTIME_STORAGE_H }
         RuntimeFile { name: "storage.c" code: RUNTIME_STORAGE_C }
         RuntimeFile { name: "time.c" code: RUNTIME_TIME_C }

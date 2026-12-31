@@ -11,7 +11,7 @@ runtime_symbols -> Set<Text> {
             continue
         }
         for line in file.code.lines {
-            if line.starts_with("extern ") and line.ends_with(";") {
+            if (file.name == "memory.h" or file.name == "callbacks.h") and line.starts_with("extern ") and line.ends_with(";") {
                 allowed.insert(line.split(";")[0].split(" ").last!);
             } else if line.starts_with("HILEN_CALL ") or line.starts_with("[[noreturn]] HILEN_CALL ") {
                 name = line.split("(")[0].split(" ").last!

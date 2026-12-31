@@ -21,6 +21,22 @@ can still generate code for standard Hilen modules and generic calls.
 See [the portability tests](roadmap/portable-libraries.md#evidence-and-limits)
 for the scope of the five target run.
 
+## Clipboard and certificate trust
+
+The [clipboard runtime](../std/clipboard.c) handles text, PNG images and
+file lists. Apple and Windows apps use the system clipboard. Linux apps talk
+to the local X server or a Wayland compositor with data control support.
+The app must stay alive to serve a Linux clipboard selection until another
+owner takes it. No external clipboard command is required.
+
+Android apps share file and image snapshots through a read-only content
+provider. A file pasted from another app becomes a copy in the app cache.
+Clipboard access waits for the first window focus.
+
+Android and iOS use platform trust for server certificate chains by
+default. The TLS library also checks the host name. An explicit certificate
+bundle overrides platform trust.
+
 ## Text
 
 The [array and text proofs](verification.md) describe how the runtime

@@ -330,9 +330,13 @@ and any interface headers. The default upload also includes the sources.
 Give each source file a unique name. Use the runtime for system services.
 
 The interface in a `.hllib` file marks a parameter whose function goes to
-another thread, like `&run`, and a function that gives a value with a `Weak`
+another thread, like `&run` or `&self` for the method receiver, and a function that gives a value with a `Weak`
 in it, with a bare `&`. An `hl` older than these marks cannot read such a
 library.
+
+An exported method keeps its default arguments even when the package
+exports only selected methods of that type. The compiler resolves the
+generated default arguments inside the same archive.
 
 Use `hl publish --binary-only geo` to omit separate Hilen source files.
 Public generic definitions can still contain source code. Inspect the
@@ -353,6 +357,12 @@ and [document tests](https://github.com/hilen/formats/blob/main/tests/documents/
 dependency order and which manifests require versioned copies. Use a
 fresh local `HILEN_REGISTRY` for verification. A binary-only upload takes
 the project folder without a separate native folder. When including sources, also provide the declared portable C file.
+
+Stage Telegram with exact versions of archive, crypto, tls and web.
+Copy `layer239.schema` alongside the Hilen sources when building the
+release. The compiler embeds the schema in the library. A binary-only
+consumer needs only the archives. The clipboard package requires a
+runtime with clipboard services.
 
 Run `make db` to prepare `target/release-db` with an exact `crypto` version
 in its manifest. Publish `crypto` before publishing `target/release-db`.

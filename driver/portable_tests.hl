@@ -570,3 +570,13 @@ test portable_string_helpers {
     result = capture(join_path(root, "target/probe"), [])?
     expect(result.code == 0 and result.output == "true\n")
 }
+
+test portable_clipboard_imports_only_runtime_services {
+    names = runtime_symbols
+    for name in ["hl_clip_read" "hl_clip_write" "hl_clip_free"] {
+        expect(names.contains(name))
+    }
+    for name in ["NSPasteboardTypeString" "UIImagePNGRepresentation" "image)"] {
+        expect(not names.contains(name))
+    }
+}

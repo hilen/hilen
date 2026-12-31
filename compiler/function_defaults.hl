@@ -33,6 +33,23 @@ Resolver {
         f.result
     }
 
+    library_default_method(owner: I64, name: Text, method: ProgramFunction) -> I64 {
+        family = 3 + owner * 2
+        if method.static_owner >= 0 {
+            family++
+        }
+        // The selected method owns its private default wrapper in the same archive.
+        first = names.find(family, name)
+        if first >= 0 {
+            for candidate in alternatives.get(first).value_or([first]) {
+                if program.functions[candidate].site.file == method.site.file {
+                    return candidate
+                }
+            }
+        }
+        NO_INDEX
+    }
+
     default_call(index: I64, id: I64, count: I64) -> Result<I64> {
         f = program.functions[id].clone()
         if f.required < 0 or count >= f.params.count or count < f.required {
@@ -52,7 +69,7 @@ Resolver {
             target = if owner < 0 {
                 names.find(1, namespace_symbol(unit.package, unit.tree.space, name))
             } else {
-                method_id(index, owner, name, f.static_owner >= 0)?
+                library_default_method(owner, name, f)
             }
             if target < 0 {
                 return Err(error_at(index, "missing default arguments in library `{unit.package}`"))

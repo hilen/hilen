@@ -1,6 +1,8 @@
 package org.hilen.mobile;
 
 import android.app.Activity;
+import android.content.Context;
+import android.net.http.X509TrustManagerExtensions;
 import android.graphics.Typeface;
 import android.graphics.Color;
 import android.content.res.Configuration;
@@ -11,16 +13,56 @@ import android.view.WindowInsetsController;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509TrustManager;
 
 public final class Main extends Activity {
     static { System.loadLibrary("hilen"); }
     private static native int execute(String folder, int workers, boolean diagnostics);
     private static FutureTask<String> program;
+
+    private static Context context;
+    private static final CountDownLatch firstFocus = new CountDownLatch(1);
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) firstFocus.countDown();
+    }
+
+    private static byte[] clipboard(int kind, byte[] input) throws IOException, InterruptedException {
+        if (!firstFocus.await(3, TimeUnit.SECONDS)) return null;
+        return ClipboardProvider.exchange(context, kind, input);
+    }
+
+    private static boolean verifyServer(String host, byte[][] encoded) throws GeneralSecurityException {
+        CertificateFactory factory = CertificateFactory.getInstance("X.509");
+        X509Certificate[] chain = new X509Certificate[encoded.length];
+        for (int i = 0; i < chain.length; i++) {
+            chain[i] = (X509Certificate)factory.generateCertificate(new ByteArrayInputStream(encoded[i]));
+        }
+        TrustManagerFactory managers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        managers.init((KeyStore)null);
+        for (TrustManager manager : managers.getTrustManagers()) {
+            if (manager instanceof X509TrustManager) {
+                X509TrustManagerExtensions trust = new X509TrustManagerExtensions((X509TrustManager)manager);
+                return !trust.checkServerTrusted(chain, chain[0].getPublicKey().getAlgorithm(), host).isEmpty();
+            }
+        }
+        return false;
+    }
 
     private String runProgram() {
         File root = getFilesDir();
@@ -77,6 +119,7 @@ public final class Main extends Activity {
             if (bars != null) bars.setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
         });
         if (program == null) {
+            context = getApplicationContext();
             program = new FutureTask<>(this::runProgram);
             new Thread(null, program, "Hilen", 8 * 1024 * 1024).start();
         }

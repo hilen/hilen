@@ -232,7 +232,7 @@ library_marks(p: TypedProgram, f: ProgramFunction) -> [Text] {
     }
     for i = part.parts[0] + 1..part.end - 1 {
         if tree.tokens[i].kind == LexKind.Ampersand {
-            marks.append(if tree.tokens[i + 1].kind == LexKind.Ident {
+            marks.append(if tree.tokens[i + 1].kind != LexKind.RightBrace {
                     tree.tokens[i + 1].value.clone()
                 } else {
                     ""

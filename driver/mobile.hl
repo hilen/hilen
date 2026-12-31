@@ -4,6 +4,7 @@ IOS_MAIN = embed_text("mobile/ios.m")
 IOS_INFO = embed_text("mobile/Info.plist")
 IOS_SIMULATOR_ENTITLEMENTS = embed_text("mobile/Simulator.entitlements")
 ANDROID_MAIN = embed_text("mobile/android.c")
+ANDROID_CLIPBOARD = embed_text("mobile/ClipboardProvider.java")
 ANDROID_ACTIVITY = embed_text("mobile/Main.java")
 ANDROID_MANIFEST = embed_text("mobile/AndroidManifest.xml")
 
@@ -195,11 +196,12 @@ android_package(work: Text, program: Text, name: Text, orientation: Text) -> Res
     }
     write_file(join_path(work, "AndroidManifest.xml"), android_manifest(name.clone(), orientation))?
     write_file(join_path(work, "Main.java"), ANDROID_ACTIVITY)?
+    write_file(join_path(work, "ClipboardProvider.java"), ANDROID_CLIPBOARD)?
     make_folder(join_path(work, "lib/arm64-v8a"))?
     copy_file(program, join_path(work, "lib/arm64-v8a/libhilen.so"))?
     mobile_command(work.clone(), join_path(tools, "aapt2"), ["link" "-I" jar.clone() "--manifest" "AndroidManifest.xml" "-o" "base.apk"])?
-    mobile_command(work.clone(), "javac", ["--release" "11" "-classpath" jar.clone() "-d" "." "Main.java"])?
-    mobile_command(work.clone(), join_path(tools, "d8"), ["--min-api" "35" "--lib" jar "org/hilen/mobile/Main.class"])?
+    mobile_command(work.clone(), "javac", ["--release" "11" "-classpath" jar.clone() "-d" "." "Main.java" "ClipboardProvider.java"])?
+    mobile_command(work.clone(), join_path(tools, "d8"), ["--min-api" "35" "--lib" jar "org/hilen/mobile/Main.class" "org/hilen/mobile/ClipboardProvider.class"])?
     mobile_command(work.clone(), "zip", ["-q" "-0" "base.apk" "classes.dex" "lib/arm64-v8a/libhilen.so"])?
     mobile_command(work.clone(), join_path(tools, "zipalign"), ["-P" "16" "4" "base.apk" "aligned.apk"])?
     keys = join_path(cache_folder?, "hilen/android")

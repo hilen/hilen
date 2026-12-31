@@ -226,7 +226,7 @@ HILEN_CALL char* hl_net_roots(void) {
 }
 
 HILEN_CALL bool hl_net_use_system_trust(void) {
-#if defined(__APPLE__) && TARGET_OS_IOS
+#if (defined(__APPLE__) && TARGET_OS_IOS) || (defined(__ANDROID__) && defined(HILEN_MOBILE))
     const char* path = getenv("SSL_CERT_FILE");
     return !path || !*path;
 #else
@@ -235,7 +235,9 @@ HILEN_CALL bool hl_net_use_system_trust(void) {
 }
 
 HILEN_CALL bool hl_net_verify_server(const char* host, void* chain, HilenCertificateReader next) {
-#if defined(__APPLE__) && TARGET_OS_IOS
+#if defined(__ANDROID__) && defined(HILEN_MOBILE)
+    return hl_android_verify_server(host, chain, next);
+#elif defined(__APPLE__) && TARGET_OS_IOS
     if (!host || !*host) return false;
     CFStringRef name = CFStringCreateWithCString(NULL, host, kCFStringEncodingUTF8);
     if (!name) return false;
