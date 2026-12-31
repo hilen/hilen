@@ -6,6 +6,7 @@
 
 static JavaVM *vm;
 static jclass activity;
+#include "android_window.h"
 
 static bool verify_chain(JNIEnv *env, const char *host, void *chain, HilenCertificateReader next) {
     const uint8_t *bytes;
@@ -64,6 +65,10 @@ JNIEXPORT jint JNICALL Java_org_hilen_mobile_Main_execute(JNIEnv* env, jclass ty
     activity = (*env)->NewGlobalRef(env, type);
     if (!activity) return -1;
     hl_clip_init(env, type);
+    jclass window = (*env)->FindClass(env, "org/hilen/mobile/NativeWindow");
+    if (!window) return -1;
+    window_type = (*env)->NewGlobalRef(env, window);
+    if (!window_type) return -1;
     const char* path = (*env)->GetStringUTFChars(env, folder, NULL);
     if (!path) return -1;
     int result = hilen_mobile_run(path, workers, diagnostics);

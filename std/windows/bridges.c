@@ -42,3 +42,15 @@ HILEN_CALL void* bridge_memmove(void* dst, const void* src, size_t size) {
 HILEN_CALL void* bridge_memset(void* dst, int byte, size_t size) {
     return memset(dst, byte, size);
 }
+
+HILEN_CALL float bridge_floorf(float value) {
+    return floorf(value);
+}
+
+HILEN_CALL float bridge_ceilf(float value) {
+    return ceilf(value);
+}
+
+HILEN_CALL float bridge_roundf(float value) {
+    return roundf(value);
+}

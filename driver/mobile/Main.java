@@ -35,7 +35,8 @@ public final class Main extends Activity {
     private static FutureTask<String> program;
 
     private static Context context;
-    private static final CountDownLatch firstFocus = new CountDownLatch(1);
+    static java.lang.ref.WeakReference<Main> foreground = new java.lang.ref.WeakReference<>(null);
+    static final CountDownLatch firstFocus = new CountDownLatch(1);
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
@@ -82,6 +83,7 @@ public final class Main extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        foreground = new java.lang.ref.WeakReference<>(this);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         TextView output = new TextView(this);
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)

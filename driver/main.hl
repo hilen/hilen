@@ -26,6 +26,11 @@ compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolcha
         arguments.append("-Wl,-stack_size,0x4000000")
     }
     arguments.append("program.c")
+    for part in generated.parts.keys.sorted {
+        if part.ends_with(".cpp") {
+            arguments.append("{part}.o")
+        }
+    }
     if mobile_target(tools.target) {
         arguments.append("entry.c")
         if tools.target == "android" {
@@ -62,6 +67,17 @@ write_generated(output: Text, generated: compiler.GeneratedC) -> Result {
 
 build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: Text, tools: Toolchain) -> Result {
     write_generated(output, generated)?
+    for part in generated.parts.keys.sorted {
+        if part.ends_with(".cpp") {
+            flags = tools.flags.filter { not a.starts_with("-std=") }
+            flags += cpp_flags
+            flags += arguments.filter { optimization(a) or a == "-w" or a == "-g" or (a.starts_with("-W") and not a.contains(",")) }
+            flags += ["-ffreestanding" "-fno-math-errno" "-c" part.clone() "-o" "{part}.o"]
+            if run_with(tools.cc, flags, output, [:])? != 0 {
+                return Err("cannot compile {part}")
+            }
+        }
+    }
     if tools.target == "ios-simulator" {
         mobile_command(output.clone(), "/usr/bin/derq", ["query" "-f" "xml" "-i" "Simulator.entitlements"
                 "-o" "Simulator.entitlements.der" "--raw"])?

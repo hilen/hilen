@@ -18,9 +18,16 @@ library_folders(flags: [Text]) -> [Text] {
 runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> {
     links: [Text] = []
     apple_mobile = target == "ios" or target == "ios-simulator"
-    native = target == "linux" or target == "macos" or apple_mobile
+    native = target == "linux" or target == "macos" or apple_mobile or target == "android" or target == "windows"
     required = false
     for lib in libraries {
+        if target == "android" and lib == "hilen_window" {
+            continue
+        }
+        if target == "windows" and lib == "hilen_window" {
+            links += ["-luser32" "-limm32"]
+            continue
+        }
         if target == "web" {
             if not graphics_library(lib) {
                 return Err("unsupported browser library: {lib}")
@@ -38,6 +45,9 @@ runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> 
     }
     folders = library_folders(flags)
     root = env("HILEN_GRAPHICS_RUNTIME").value_or("")
+    if (target == "android" or target == "windows") and not root.is_empty {
+        root = join_path(root, target.clone())
+    }
     if apple_mobile {
         if not root.is_empty and folder_exists("{root}/{target}") {
             root = "{root}/{target}"
@@ -61,7 +71,7 @@ runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> 
         }
     }
     for lib in ["hilen_ui" "hilen_gpu" "hilen_window"] {
-        if not libraries.contains(lib) {
+        if not libraries.contains(lib) or lib == "hilen_window" and (target == "windows" or target == "android") {
             continue
         }
         found = false
@@ -81,6 +91,13 @@ runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> 
             }
         }
     }
+    if target == "android" and libraries.contains("hilen_gpu") {
+        links += ["-lc++_static" "-lc++abi" "-lnativewindow" "-landroid" "-lvulkan" "-llog"]
+    }
+    if target == "windows" and libraries.contains("hilen_gpu") {
+        links += ["-ld3d12" "-ld3dcompiler_47" "-ldxgi" "-lopengl32" "-lgdi32" "-luserenv" "-lntdll"
+            "-lole32" "-loleaut32" "-lrpcrt4" "-lsetupapi" "-lsynchronization" "-lbcryptprimitives" "-lcfgmgr32" "-lruntimeobject"]
+    }
     if target == "linux" {
         paths = join_path(root, "loader-paths")
         if not root.is_empty and file_exists(paths) {
@@ -98,7 +115,12 @@ runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> 
             }
             links.append("-l:libcairo.so.2")
         }
-        links.append("-ldl")
+        if libraries.contains("hilen_gpu") {
+            links += ["-static-libgcc" "-Wl,--push-state,-Bstatic,-lstdc++,--pop-state"]
+        }
+        if libraries.contains("hilen_ui") {
+            links.append("-ldl")
+        }
     }
     Ok(links)
 }

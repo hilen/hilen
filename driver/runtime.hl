@@ -89,6 +89,8 @@ RUNTIME_TEXT_H = embed_text("../std/text.h")
 RUNTIME_THREAD_C = embed_text("../std/thread.c")
 RUNTIME_THREAD_H = embed_text("../std/thread.h")
 RUNTIME_SYNC_H = embed_text("../std/hilen_sync.h")
+RUNTIME_GRAPHICS_H = embed_text("../std/graphics.h")
+RUNTIME_WINDOW_H = embed_text("../std/window.h")
 RUNTIME_CLIPBOARD_H = embed_text("../std/clipboard.h")
 RUNTIME_CLIPBOARD_C = embed_text("../std/clipboard.c")
 RUNTIME_CLIP_WAYLAND_H = embed_text("../std/clip_wayland.h")
@@ -172,6 +174,8 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "thread.c" code: RUNTIME_THREAD_C }
         RuntimeFile { name: "thread.h" code: RUNTIME_THREAD_H }
         RuntimeFile { name: "hilen_sync.h" code: RUNTIME_SYNC_H }
+        RuntimeFile { name: "graphics.h" code: RUNTIME_GRAPHICS_H }
+        RuntimeFile { name: "window.h" code: RUNTIME_WINDOW_H }
         RuntimeFile { name: "clipboard.h" code: RUNTIME_CLIPBOARD_H }
         RuntimeFile { name: "clipboard.c" code: RUNTIME_CLIPBOARD_C }
         RuntimeFile { name: "clip_wayland.h" code: RUNTIME_CLIP_WAYLAND_H }

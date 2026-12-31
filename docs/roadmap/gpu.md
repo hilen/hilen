@@ -1,7 +1,8 @@
 # GPU library
 
-The [gpu package](https://github.com/hilen/gpu) uses wgpu-native by default
-on macOS and Linux. macOS ARM64 also supports Dawn. See the
+The [gpu package](https://github.com/hilen/gpu) uses Dawn by default on
+Apple silicon and Android. Windows Arm64 uses wgpu-native with Direct3D 12.
+Linux Arm64 uses wgpu-native with a static SwiftShader software renderer. See the
 [graphics roadmap](graphics.md) for tested
 configurations, the browser implementation order and open device checks.
 The [pixel test](https://github.com/hilen/gpu/blob/main/tests/pixels.c)
@@ -120,7 +121,7 @@ backend types out of the Hilen interface.
 
 ## Select a native WebGPU implementation at build time
 
-Dawn is a second implementation inside `gpu` on macOS ARM64. `gpu` owns adapter
+The macOS Arm64 build selects Dawn by default. `gpu` owns adapter
 and device creation, drawing and presentation. `window` supplies the native
 window handle. The UI renderer and applications use the same Hilen `gpu` API
 with either implementation. Keep native handles and graphics API calls behind

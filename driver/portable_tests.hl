@@ -580,3 +580,94 @@ test portable_clipboard_imports_only_runtime_services {
         expect(not names.contains(name))
     }
 }
+
+test portable_window_imports_only_runtime_services {
+    names = runtime_symbols
+    for name in ["hl_window_open" "hl_window_cover" "hl_window_error" "hl_window_retain" "hl_window_drop"
+        "hl_window_poll" "hl_window_dimension" "hl_window_scale" "hl_window_resize" "hl_window_text"
+        "hl_window_text_input" "hl_window_text_input_area" "hl_window_edit_start" "hl_window_edit_length"
+        "hl_window_key" "hl_window_control_released" "hl_window_pointer" "hl_window_safe_inset"
+        "hl_window_suspended" "hl_window_touch_id" "hl_window_touch"] {
+        expect(names.contains(name))
+    }
+    for name in ["hl_window_win32" "hl_window_x11" "hl_window_wayland" "hl_window_metal_layer" "SDL_CreateWindow"] {
+        expect(not names.contains(name))
+    }
+}
+
+test portable_window_archive {
+    root = join_path(current_folder?, "target/portable-window")
+    make_folder(join_path(root, "native"))?
+    for name in ["hilen.toml" "export.hl" "window.hl" "native/hilen_window.h"] {
+        copy_file("../libs/window/{name}", join_path(root, name.clone()))?
+    }
+    expect(compile(["-O0" root.clone()])? == 0)
+    file = LibraryFile { data: read_bytes(join_path(root, "window.hllib"))? at: 0 }
+    archive = file.native?
+    expect(archive.links == ["hilen_window"])
+    expect(archive.objects.keys.count == 3)
+    for target in ["arm64" "x86_64"] {
+        imports = portable_imports(archive.objects[target].clone(), target.clone(), "window")?
+        imports.check(runtime_symbols)?
+        expect(imports.names.contains("hl_window_open"))
+        expect(imports.names.contains("hl_window_poll"))
+        expect(imports.names.contains("hl_window_drop"))
+    }
+}
+
+test portable_gpu_archive {
+    root = join_path(current_folder?, "target/portable-graphics")
+    for package in ["window" "gpu"] {
+        folder = join_path(root, package.clone())
+        make_folder(join_path(folder, "native"))?
+        for name in ["hilen.toml" "export.hl" "{package}.hl" "native/hilen_{package}.h"] {
+            copy_file("../libs/{package}/{name}", join_path(folder, name.clone()))?
+        }
+    }
+    dependency = join_path(root, "window")
+    expect(compile(["-O0" dependency.clone()])? == 0)
+    binary = LibraryFile { data: read_bytes(join_path(dependency, "window.hllib"))? at: 0 }
+    window = binary.native?
+    folder = join_path(root, "gpu")
+    expect(compile(["-O0" folder.clone()])? == 0)
+    file = LibraryFile { data: read_bytes(join_path(folder, "gpu.hllib"))? at: 0 }
+    archive = file.native?
+    expect(archive.links.contains("hilen_gpu"))
+    expect(archive.objects.keys.count == 3)
+    for target in ["arm64" "x86_64"] {
+        imports = portable_imports(archive.objects[target].clone(), target.clone(), "gpu")?
+        elf = ElfObject { data: window.objects[target].clone() }
+        providers = ["window/{target}": elf.symbol_names(target.clone(), "window", true)?]
+        imports.check(provider_symbols(target.clone(), archive.needs, providers, runtime_symbols))?
+        for name in ["hl_gpu_request" "hl_gpu_surface" "hl_gpu_pipeline" "hl_gpu_draw" "hl_gpu_read_bgra"] {
+            expect(imports.names.contains(name))
+        }
+    }
+    for name in ["wgpuCreateInstance" "hl_gpu_acquire" "hl_gpu_surface_device" "hl_gpu_attach"] {
+        expect(not runtime_symbols.contains(name))
+    }
+}
+
+test portable_cpp_archive {
+    folder = join_path(current_folder?, "target/portable-cpp")
+    make_folder(join_path(folder, "native"))?
+    write_file(join_path(folder, "hilen.toml"), "[package]\nname = 'probe'\nportable-cpp = 'engine.cpp'\n")?
+    write_file(join_path(folder, "export.hl"), "value\n")?
+    write_file(join_path(folder, "native/probe.h"), "int triple(int n);\n")?
+    write_file(join_path(folder, "probe.hl"), `import C <probe.h> {
+        triple I32 -> I32
+    }
+    value -> I32 = triple(14)
+    `)?
+    implementation = `template<class T> T scale(T x) { return x * 3; }
+    extern "C" int triple(int n) { return scale(n); }`
+    path = join_path(folder, "native/engine.cpp")
+    write_file(path, implementation)?
+    expect(compile(["-O0" folder.clone()])? == 0)
+    write_file(path, `extern "C" int host_only(int);
+    extern "C" int triple(int n) { return host_only(n); }`)?
+    compile(["-O0" folder.clone()]) {
+        Ok(_) expect(false)
+        Err(why) expect(why.contains("nonportable arm64 import host_only"))
+    }
+}

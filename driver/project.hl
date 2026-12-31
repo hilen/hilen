@@ -23,6 +23,7 @@ Project {
     display_name: Text = ""
     conditions: [Text] = []
     portable_c: [Text: Text] = [:]
+    portable_cpp: [Text: Text] = [:]
     build_version: Text = ""
     identity: Text = ""
     buffers: [Text: Text] = [:]
@@ -200,6 +201,9 @@ Project {
         }
         if not data.portable_c.is_empty {
             portable_c[data.name.clone()] = data.portable_c.clone()
+        }
+        if not data.portable_cpp.is_empty {
+            portable_cpp[data.name.clone()] = data.portable_cpp.clone()
         }
         if identity.is_empty {
             identity = data.identity.clone()

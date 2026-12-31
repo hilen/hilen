@@ -37,7 +37,7 @@ release_file(name: Text) -> Bool {
     if name == "LICENSE.txt" {
         return true
     }
-    if name.starts_with(".") or not (name.ends_with(".hl") or name.ends_with(".c") or name.ends_with(".h")) {
+    if name.starts_with(".") or not (name.ends_with(".hl") or name.ends_with(".c") or name.ends_with(".cpp") or name.ends_with(".h")) {
         return false
     }
     for byte in name.bytes {
@@ -137,8 +137,10 @@ publish_package(folder: Text, official: Bool, binary_only: Bool) -> Result<U8> {
         copy_file(source.clone(), path.clone())?
         index += "{digest_file(path)?} {name}\n"
     }
-    if not binary_only and not data.portable_c.is_empty {
-        name = data.portable_c.clone()
+    for name in [data.portable_c.clone() data.portable_cpp.clone()] {
+        if binary_only or name.is_empty {
+            continue
+        }
         original = join_path(folder, "native/{name}")
         path = join_path(work, name.clone())
         if is_symlink(original) or is_symlink(join_path(folder, "native")) {
@@ -168,7 +170,7 @@ publish_package(folder: Text, official: Bool, binary_only: Bool) -> Result<U8> {
     }
     path = join_path(work, UNIVERSAL_FILE)
     rename(join_path(work, "{data.name}.hllib"), path.clone())?
-    if not binary_only and not data.portable_c.is_empty {
+    if not binary_only and (not data.portable_c.is_empty or not data.portable_cpp.is_empty) {
         file = LibraryFile { data: read_bytes(path)? at: 0 }
         archive = file.native?
         for name in archive.headers.keys.sorted {

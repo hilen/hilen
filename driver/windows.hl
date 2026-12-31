@@ -1,3 +1,4 @@
+WINDOWS_WINDOW = embed_text("../std/windows/window.c")
 WINDOWS_STACK = embed_text("../std/windows/stack.c")
 WINDOWS_MACHINE = embed_text("../std/windows/machine.c")
 WINDOWS_HOST = embed_text("../std/windows/host.c")
@@ -15,6 +16,7 @@ windows_files -> [RuntimeFile] {
         "process.c": WINDOWS_PROCESS
     ]
     files = [
+        RuntimeFile { name: "window.c" code: WINDOWS_WINDOW }
         RuntimeFile { name: "windows_machine.c" code: WINDOWS_MACHINE }
         RuntimeFile { name: "entry.c" code: WINDOWS_ENTRY }
         RuntimeFile { name: "entry.h" code: WINDOWS_ENTRY_H }
@@ -30,7 +32,7 @@ windows_files -> [RuntimeFile] {
     files
 }
 
-windows_helpers -> [Text] = ["memcmp" "memcpy" "memmove" "memset" "strchr" "strrchr" "strlen" "floor" "round" "truncf"]
+windows_helpers -> [Text] = ["memcmp" "memcpy" "memmove" "memset" "strchr" "strrchr" "strlen" "floor" "floorf" "ceilf" "round" "roundf" "truncf"]
 
 windows_tools(arm: Bool) -> Toolchain {
     cc = if arm {

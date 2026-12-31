@@ -6,6 +6,14 @@ Next, verify hardware WebGPU and Safari on macOS and iOS.
 
 ## What runs
 
+The Arm64 window and rendering tests use the same portable objects on
+macOS, Linux, Windows, the iOS simulator and the Android emulator.
+The [pixel test](https://github.com/hilen/gpu/blob/main/tests/portable/main.hl)
+checks offscreen drawing and image readback. Linux uses SwiftShader on
+X11 and Wayland. The macOS builder checks Metal layer resizing with a
+simulated window. Visible macOS desktop interaction and physical mobile
+devices need separate checks.
+
 The [package tests](../../tests/sources/graphics/packages.mk) use one local
 registry. It contains manifests, indexes, dependency locks where needed
 and `universal.hllib` files. The archive hashes match on macOS arm64 and

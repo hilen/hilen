@@ -211,7 +211,8 @@ in `std.system`.
 ## Windows, graphics and views
 
 The [graphics toolchains](self-hosting.md#graphics-toolchains) supply
-native libraries on Apple silicon and Linux x86-64. The
+native archives. The [runtime](runtime.md#window-and-rendering-services)
+selects the window and rendering services for each target. The
 [browser runtime](browser.md#graphics-and-input) supplies window,
 rendering and view services for WebAssembly objects. The
 [graphics tests](roadmap/graphics.md#what-runs) use local binary-only
@@ -220,6 +221,11 @@ releases. Check the registry separately for public availability.
 - [window](https://github.com/hilen/window) 0.3.0 provides windows, display sizes, pointer events and key presses and releases.
 - [gpu](https://github.com/hilen/gpu) 0.3.0 renders to a window or an offscreen texture.
   The [triangle](https://github.com/hilen/gpu/tree/main/examples/triangle) uses both packages.
+- [images](https://github.com/hilen/images) includes its codecs in the portable object.
+  Run `make images` in its checkout to prepare the C source.
+- [typeset](https://github.com/hilen/typeset) uses images for bitmap glyphs.
+  Stage images in the local registry first. Run `make typeset` to prepare
+  the text layout and shaping sources.
 - [ui](https://github.com/hilen/ui) 0.2.0 provides views, layout, input, text, images and visual tests.
   The [counter](https://github.com/hilen/ui/tree/main/examples/counter) depends only on `ui`.
   See [running view tests](https://github.com/hilen/ui#run-the-tests) for previews and screenshots.
@@ -348,7 +354,12 @@ Each signed release is immutable. Use a new version for every replacement.
 
 Run `make package-libraries` to prepare portable C inputs and release
 folders. The `portable-c` field names a file under `native`. The compiler
-builds it with the Hilen code for each object target. Universal archives
+builds it with the Hilen code for each object target. The optional
+`portable-cpp` field names a separate C++20 file under `native`. Provide
+a C interface and keep the source self-contained. The driver compiles
+without C++ standard library headers, exceptions or runtime type information.
+Put `lld` and `llvm-objcopy` on the build host's search path. The driver
+combines the objects and checks their imports before packaging. Universal archives
 can carry the interface headers needed by dependent libraries. Use
 `make package-scripts` for the regular expression and XML inputs alone.
 
@@ -356,7 +367,8 @@ The [database targets](https://github.com/hilen/db/blob/main/packages.mk), [secu
 and [document tests](https://github.com/hilen/formats/blob/main/tests/documents/packages.mk) show the
 dependency order and which manifests require versioned copies. Use a
 fresh local `HILEN_REGISTRY` for verification. A binary-only upload takes
-the project folder without a separate native folder. When including sources, also provide the declared portable C file.
+the project folder without a separate native folder. When including sources,
+also provide all declared portable C and C++ files.
 
 Stage Telegram with exact versions of archive, crypto, tls and web.
 Copy `layer239.schema` alongside the Hilen sources when building the

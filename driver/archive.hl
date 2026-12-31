@@ -219,22 +219,26 @@ Project {
             generated.parts[".native/apple_canvas.c"] = embed_text("apple/canvas.c")
             generated.source += "\n#include \".native/apple_canvas.c\"\n"
         }
-        for key in portable_c.keys.sorted {
-            if not library_native.is_empty and key != name {
-                continue
+        for files in [portable_c.clone() portable_cpp.clone()] {
+            for key in files.keys.sorted {
+                if not library_native.is_empty and key != name {
+                    continue
+                }
+                directory = if library_native.is_empty {
+                    join_path(loaded[key].clone(), "native")
+                } else {
+                    library_native.clone()
+                }
+                path = join_path(directory, files[key].clone())
+                if is_symlink(directory) or is_symlink(path) {
+                    return Err("{path}: portable source cannot be a symlink")
+                }
+                part = ".native/{key}.{extension(path)}"
+                generated.parts[part.clone()] = read_file(path)?
+                if part.ends_with(".c") {
+                    generated.source += "\n#include \"{part}\"\n"
+                }
             }
-            directory = if library_native.is_empty {
-                join_path(loaded[key].clone(), "native")
-            } else {
-                library_native.clone()
-            }
-            path = join_path(directory, portable_c[key].clone())
-            if is_symlink(directory) or is_symlink(path) {
-                return Err("{path}: portable C cannot be a symlink")
-            }
-            part = ".native/{key}.c"
-            generated.parts[part.clone()] = read_file(path)?
-            generated.source += "\n#include \"{part}\"\n"
         }
         Ok
     }
@@ -447,7 +451,12 @@ ObjectArchive {
     compile_portable(output: Text, flags: [Text], allowed: Set<Text>, providers: [Text: [Text]]) -> Result {
         cc = library_compiler?
         for target in library_targets {
-            bytes = compile_object(cc.clone(), target.clone(), output.clone(), flags.clone())?
+            cpp = ".native/{package}.cpp"
+            bytes = if file_exists(join_path(output, cpp.clone())) {
+                compile_cpp_library(cc.clone(), target.clone(), output.clone(), flags.clone(), cpp)?
+            } else {
+                compile_object(cc.clone(), target.clone(), output.clone(), flags.clone())?
+            }
             if target != "wasm32" {
                 imports = portable_imports(bytes.clone(), target.clone(), package.clone())?
                 imports.check(provider_symbols(target.clone(), needs, providers, allowed))?

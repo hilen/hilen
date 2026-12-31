@@ -63,12 +63,14 @@ test_cache_key(project: Project, flags: [Text], tools: Toolchain) -> Result<Text
         stamp.record(name)
         stamp.record(project.interfaces[name])
     }
-    stamp.record("{project.portable_c.keys.count}")
-    for name in project.portable_c.keys.sorted {
-        stamp.record(name)
-        path = join_path(join_path(project.loaded[name], "native"), project.portable_c[name])
-        stamp.record(path)
-        stamp.record(digest_file(path)?)
+    for files in [project.portable_c.clone() project.portable_cpp.clone()] {
+        stamp.record("{files.keys.count}")
+        for name in files.keys.sorted {
+            stamp.record(name)
+            path = join_path(join_path(project.loaded[name], "native"), files[name])
+            stamp.record(path)
+            stamp.record(digest_file(path)?)
+        }
     }
     Ok(stamp.text)
 }

@@ -21,6 +21,19 @@ can still generate code for standard Hilen modules and generic calls.
 See [the portability tests](roadmap/portable-libraries.md#evidence-and-limits)
 for the scope of the five target run.
 
+## Window and rendering services
+
+The [window interface](../std/window.h) and [graphics interface](../std/graphics.h)
+declare the runtime calls available to portable libraries. Platform handles
+stay inside the native implementations. Windows uses Win32. Android creates
+a drawing surface on the activity thread and waits for its size before rendering.
+
+The [linker](../driver/graphics.hl) searches for static graphics archives.
+Set `HILEN_GRAPHICS_RUNTIME` to their root. Desktop macOS and Linux use
+the root directly. The cross builds use `windows`, `android`, `ios` or
+`ios-simulator` under that root. The Windows and Android window services
+are part of the target runtime.
+
 ## Clipboard and certificate trust
 
 The [clipboard runtime](../std/clipboard.c) handles text, PNG images and
