@@ -103,6 +103,9 @@ publish_package(folder: Text, official: Bool, binary_only: Bool) -> Result<U8> {
     if remote and not file_exists(registry_user?) {
         return Err("sign in with hl login before publishing")
     }
+    if not data.portable_object.is_empty and not binary_only {
+        return Err("portable objects require --binary-only")
+    }
     if not data.native.is_empty {
         return Err("portable packages cannot require native libraries")
     }

@@ -26,6 +26,10 @@ compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolcha
         arguments.append("-Wl,-stack_size,0x4000000")
     }
     arguments.append("program.c")
+    if generated.libraries.contains("hilen_media") and tools.target == "macos" {
+        generated.parts["media.m"] = embed_text("apple/media.m")
+        arguments += ["-fobjc-arc" "media.m" "-framework" "AVFoundation" "-framework" "CoreVideo" "-framework" "CoreMedia" "-framework" "Foundation"]
+    }
     for part in generated.parts.keys.sorted {
         if part.ends_with(".cpp") {
             arguments.append("{part}.o")

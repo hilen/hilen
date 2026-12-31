@@ -442,18 +442,27 @@ build_library(project: Project, flags: [Text], native: Text) -> Result<U8> {
             return Err("{archive.package}: native link {link} requires a runtime service")
         }
     }
-    archive.compile_portable(output, arguments, allowed, project.providers)?
+    if not project.portable_object.is_empty {
+        for target in library_targets {
+            asset = join_path(native, "{project.portable_object}-{target}.o")
+            if is_symlink(native) or is_symlink(asset) or not library_object(target.clone(), read_bytes(asset)?) {
+                return Err("{asset}: invalid portable object")
+            }
+            copy_file(asset, join_path(output, "{target}-native.o"))?
+        }
+    }
+    archive.compile_portable(output, arguments, allowed, project.providers, not project.portable_object.is_empty)?
     archive.save(path)?
     Ok(0)
 }
 
 ObjectArchive {
-    compile_portable(output: Text, flags: [Text], allowed: Set<Text>, providers: [Text: [Text]]) -> Result {
+    compile_portable(output: Text, flags: [Text], allowed: Set<Text>, providers: [Text: [Text]], has_object: Bool) -> Result {
         cc = library_compiler?
         for target in library_targets {
             cpp = ".native/{package}.cpp"
-            bytes = if file_exists(join_path(output, cpp.clone())) {
-                compile_cpp_library(cc.clone(), target.clone(), output.clone(), flags.clone(), cpp)?
+            bytes = if has_object or file_exists(join_path(output, cpp.clone())) {
+                compile_combined_library(cc.clone(), target.clone(), output.clone(), flags.clone(), cpp, has_object)?
             } else {
                 compile_object(cc.clone(), target.clone(), output.clone(), flags.clone())?
             }

@@ -363,6 +363,14 @@ combines the objects and checks their imports before packaging. Universal archiv
 can carry the interface headers needed by dependent libraries. Use
 `make package-scripts` for the regular expression and XML inputs alone.
 
+For a library with a separate native build, set `portable-object` in
+`[package]` to the base name of the object files. For example, the name
+`codecs` selects `native/codecs-arm64.o`, `native/codecs-x86_64.o` and
+`native/codecs-wasm32.o`. Prepare all three before building the library.
+The driver checks the object formats and links each object with the
+matching Hilen code. Consumers need a compiled archive. Publish these
+packages with `--binary-only`.
+
 The [database targets](https://github.com/hilen/db/blob/main/packages.mk), [secure package tests](https://github.com/hilen/tls/blob/main/tests/secure/packages.mk)
 and [document tests](https://github.com/hilen/formats/blob/main/tests/documents/packages.mk) show the
 dependency order and which manifests require versioned copies. Use a

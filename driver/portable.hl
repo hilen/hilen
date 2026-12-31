@@ -48,6 +48,7 @@ ElfSection {
 ElfObject {
     data: [U8]
     apple_canvas: Bool = false
+    mach_flags: I64 = 8192
     sections: [ElfSection] = []
     symbols: I64 = 0
     count: I64 = 0
@@ -296,6 +297,10 @@ ElfObject {
                 }
                 symbol = sections[symbols].start + 24 * index
                 owner = read(symbol + 6, 2)
+                // Splitting functions invalidates offsets from the start of a code section.
+                if addend != 0 and (sections[owner].flags and 4) != 0 {
+                    mach_flags = 0
+                }
                 if read(symbol + 4, 1) < 16 and (sections[owner].flags and 4) == 0 {
                     addend += read(symbol + 8, 8)
                 }
@@ -340,7 +345,6 @@ ElfObject {
         parse("arm64", true)?
         translate_symbols?
         translate_relocations?
-        // Mach-O uses a single text section and one linker atom per function.
         first = 0
         for i = 0..sections.count {
             if sections[i].order == 0 {
@@ -375,7 +379,7 @@ ElfObject {
             image.bytes.append(0)
         }
         out = ObjectBytes {}
-        for value in [4277009103 16777228 0 1 3 commands 8192 0 25 segment] {
+        for value in [4277009103 16777228 0 1 3 commands mach_flags 0 25 segment] {
             out.word(value)
         }
         out.label("")

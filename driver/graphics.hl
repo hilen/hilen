@@ -1,5 +1,5 @@
 graphics_library(name: Text) {
-    name == "hilen_ui" or name == "hilen_gpu" or name == "hilen_window"
+    name == "hilen_media" or name == "hilen_ui" or name == "hilen_gpu" or name == "hilen_window"
 }
 
 library_folders(flags: [Text]) -> [Text] {
@@ -21,6 +21,9 @@ runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> 
     native = target == "linux" or target == "macos" or apple_mobile or target == "android" or target == "windows"
     required = false
     for lib in libraries {
+        if lib == "hilen_media" and target == "macos" {
+            continue
+        }
         if target == "android" and lib == "hilen_window" {
             continue
         }

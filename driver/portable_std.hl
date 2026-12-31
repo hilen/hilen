@@ -48,7 +48,7 @@ standard_archive(work: Text) -> Result<ObjectArchive> {
     if not file_exists(path) {
         write_file(join_path(work, "program.c"), standard_source)?
         archive = ObjectArchive { package: "std" identity: LIBRARY_ABI display: "" signatures: "" names: "" needs: [] links: [] }
-        archive.compile_portable(work, ["-O2"], runtime_symbols, [:])?
+        archive.compile_portable(work, ["-O2"], runtime_symbols, [:], false)?
         archive.save(path)?
     }
     file = LibraryFile { data: read_bytes(path)? at: 0 }

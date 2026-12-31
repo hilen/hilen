@@ -67,6 +67,9 @@ CEmitter {
                 if token.kind == LexKind.Minus {
                     text = "-{left}"
                 }
+                else if not program.module.is_empty and ["abs" "arg" "exp" "log"].contains(token.value) {
+                    text = "h_complex_{token.value}({left})"
+                }
                 else if token.value == "abs" {
                     text = "__builtin_cabs({left})"
                 }
@@ -88,11 +91,20 @@ CEmitter {
             } else {
                 right = complex_arg(expr.args[1])
                 op = c_operator(binary_kind(token.kind))
-                if binary_kind(token.kind) == LexKind.Caret {
+                if binary_kind(token.kind) == LexKind.Caret and not program.module.is_empty {
+                    text = "h_portable_power_complex({left}, {right})"
+                }
+                else if binary_kind(token.kind) == LexKind.Caret {
                     text = "h_power_complex({left}, {right})"
                 }
                 else if op == "+" and program.expressions[expr.args[0]].ty == expr.ty and program.expressions[expr.args[1]].ty == expr.ty {
                     text = "hilen_op_C_add_C({left}, {right})"
+                }
+                else if not program.module.is_empty and op == "*" {
+                    text = "h_complex_mul({left}, {right})"
+                }
+                else if not program.module.is_empty and op == "/" {
+                    text = "h_complex_div({left}, {right})"
                 }
                 else if op == "+" or op == "-" or op == "*" or op == "/" {
                     text = "{left} {op} {right}"

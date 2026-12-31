@@ -126,7 +126,7 @@ Resolver {
             return NO_INDEX
         }
         name = name_at(index)
-        if lookup(name.clone(), active) >= 0 {
+        if lookup(name.clone(), active) >= 0 or implicit_field(name.clone()) >= 0 {
             return NO_INDEX
         }
         tree = program.files[file].tree

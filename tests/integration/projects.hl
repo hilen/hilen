@@ -1,3 +1,25 @@
+test source_library_passes_nine_small_arguments {
+    runs = project_steps([
+            `numbers/hilen.toml`: `[package]
+            name = "numbers"
+            `
+            `numbers/export.hl`: "ninth"
+            `numbers/ninth.hl`: `ninth(a: I32, b: I32, c: I32, d: I32, e: I32, f: I32, g: I32, h: I32, i: I32) = i`
+            `app/hilen.toml`: `[package]
+            name = "app"
+            [dependencies]
+            numbers = { path = "../numbers" }
+            `
+            `app/main.hl`: `main { expect(numbers.ninth(1, 2, 3, 4, 5, 6, 7, 8, 9) == 9) }`
+        ], [
+            ProjectStep.Invoke(["run" "app"])
+    ])!
+    if runs[0].code != 0 {
+        print(runs[0].errors)
+    }
+    expect(runs[0].code == 0)
+}
+
 shapes_project -> [Text: Text] {
     [
         `geo/hilen.toml`: `[package]

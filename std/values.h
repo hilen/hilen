@@ -489,6 +489,42 @@ static inline Text h_trim(Text text) {
     return result;
 }
 
+static inline double h_complex_abs(_Complex double z) {
+    return __builtin_hypot(__builtin_creal(z), __builtin_cimag(z));
+}
+
+static inline double h_complex_arg(_Complex double z) {
+    return __builtin_atan2(__builtin_cimag(z), __builtin_creal(z));
+}
+
+static inline _Complex double h_complex_log(_Complex double z) {
+    return __builtin_complex(__builtin_log(h_complex_abs(z)), h_complex_arg(z));
+}
+
+static inline _Complex double h_complex_exp(_Complex double z) {
+    double size = __builtin_exp(__builtin_creal(z));
+    // Keep the compiler from combining these calls into a host sincos import.
+    volatile double angle = __builtin_cimag(z);
+    return __builtin_complex(size * __builtin_cos(angle), size * __builtin_sin(angle));
+}
+
+static inline _Complex double h_complex_mul(_Complex double x, _Complex double y) {
+    double a = __builtin_creal(x), b = __builtin_cimag(x);
+    double c = __builtin_creal(y), d = __builtin_cimag(y);
+    return __builtin_complex(a*c - b*d, a*d + b*c);
+}
+
+static inline _Complex double h_complex_div(_Complex double x, _Complex double y) {
+    double a = __builtin_creal(x), b = __builtin_cimag(x);
+    double c = __builtin_creal(y), d = __builtin_cimag(y);
+    if (__builtin_fabs(c) >= __builtin_fabs(d)) {
+        double t = d / c, scale = 1 + t*t;
+        return __builtin_complex((a/c + b/c*t) / scale, (b/c - a/c*t) / scale);
+    }
+    double t = c / d, scale = 1 + t*t;
+    return __builtin_complex((a/d*t + b/d) / scale, (b/d*t - a/d) / scale);
+}
+
 [[maybe_unused]] static _Complex double h_power_complex(_Complex double base, _Complex double exponent) {
     double r = __builtin_creal(exponent);
     if (__builtin_cimag(exponent) == 0 && __builtin_isfinite(r) && r == __builtin_floor(r)) {
@@ -503,6 +539,22 @@ static inline Text h_trim(Text text) {
     }
     if (__builtin_cabs(base) == 0 && r > 0) return 0;
     return __builtin_cexp(__builtin_clog(base) * exponent);
+}
+
+[[maybe_unused]] static _Complex double h_portable_power_complex(_Complex double base, _Complex double exponent) {
+    double r = __builtin_creal(exponent);
+    if (__builtin_cimag(exponent) == 0 && __builtin_isfinite(r) && r == __builtin_floor(r)) {
+        _Complex double result = 1;
+        double n = __builtin_fabs(r);
+        while (n > 0) {
+            if (__builtin_fmod(n, 2) != 0) result = h_complex_mul(result, base);
+            n = __builtin_floor(n / 2);
+            if (n > 0) base = h_complex_mul(base, base);
+        }
+        return r < 0 ? h_complex_div(1, result) : result;
+    }
+    if (h_complex_abs(base) == 0 && r > 0) return 0;
+    return h_complex_exp(h_complex_mul(h_complex_log(base), exponent));
 }
 
 [[maybe_unused]] static HGuard* h_guard(int64_t owner, bool wait) {

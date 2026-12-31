@@ -587,7 +587,7 @@ test portable_window_imports_only_runtime_services {
         "hl_window_poll" "hl_window_dimension" "hl_window_scale" "hl_window_resize" "hl_window_text"
         "hl_window_text_input" "hl_window_text_input_area" "hl_window_edit_start" "hl_window_edit_length"
         "hl_window_key" "hl_window_control_released" "hl_window_pointer" "hl_window_safe_inset"
-        "hl_window_suspended" "hl_window_touch_id" "hl_window_touch"] {
+        "hl_window_suspended" "hl_window_touch_id" "hl_window_touch" "hl_events_new" "hl_events_next" "hl_window_thread"] {
         expect(names.contains(name))
     }
     for name in ["hl_window_win32" "hl_window_x11" "hl_window_wayland" "hl_window_metal_layer" "SDL_CreateWindow"] {
@@ -670,4 +670,81 @@ test portable_cpp_archive {
         Ok(_) expect(false)
         Err(why) expect(why.contains("nonportable arm64 import host_only"))
     }
+}
+
+test portable_object_archive {
+    folder = join_path(current_folder?, "target/portable-object")
+    native = join_path(folder, "native")
+    make_folder(native)?
+    write_file(join_path(folder, "hilen.toml"), "[package]\nname = 'probe'\nportable-object = 'engine'\n")?
+    write_file(join_path(folder, "export.hl"), "value\n")?
+    write_file(join_path(native, "probe.h"), "int triple(int n);\n")?
+    write_file(join_path(folder, "probe.hl"), `import C <probe.h> {
+        triple I32 -> I32
+    }
+    value -> I32 = triple(14)
+    `)?
+    cc = library_compiler?
+    path = join_path(folder, "program.c")
+    write_file(path, `int triple(int n) { return n * 3; }`)?
+    for target in library_targets {
+        compile_object(cc.clone(), target.clone(), folder.clone(), ["-O0"])?
+        copy_file(join_path(folder, "{target}.o"), join_path(native, "engine-{target}.o"))?
+    }
+    expect(compile(["-O0" folder.clone()])? == 0)
+    write_file(path, `extern int host_only(int); int triple(int n) { return host_only(n); }`)?
+    compile_object(cc, "arm64", folder.clone(), ["-O0"])?
+    copy_file(join_path(folder, "arm64.o"), join_path(native, "engine-arm64.o"))?
+    compile(["-O0" folder.clone()]) {
+        Ok(_) expect(false)
+        Err(why) expect(why.contains("nonportable arm64 import host_only"))
+    }
+}
+
+test portable_keeps_code_referenced_by_section_offset {
+    folder = join_path(current_folder?, "target/portable-offset")
+    make_folder(folder)?
+    write_file(join_path(folder, "program.c"), `static __attribute__((section(".text.pair"),used)) int first(void) { return 1; }
+    static __attribute__((section(".text.pair"))) int second(void) { return 2; }
+    int (*entry)(void) = second;`)?
+    data = compile_object(library_compiler?, "arm64", folder, ["-O0"])?
+    elf = ElfObject { data: data }
+    mach = elf.mach(1, 720896)?
+    expect((object_word(mach, 24, 4) and 8192) == 0)
+}
+
+test portable_complex_values {
+    folder = join_path(current_folder?, "target/portable-complex-values")
+    make_folder(folder)?
+    write_file(join_path(folder, "hilen.toml"), "[package]\nname = 'numbers'\n")?
+    write_file(join_path(folder, "export.hl"), "magnitude\n")?
+    write_file(join_path(folder, "numbers.hl"), `magnitude(x: F64) {
+        z = x + 1i
+        (z * z / (1 + z)).log.exp.abs
+    }`)?
+    expect(compile(["-O0" folder])? == 0)
+}
+
+test portable_dependency_field_name {
+    root = join_path(current_folder?, "target/dependency-field")
+    folder = join_path(root, "editor")
+    make_folder(folder)?
+    write_file(join_path(folder, "hilen.toml"), "[package]\nname = 'editor'\n")?
+    write_file(join_path(folder, "export.hl"), "value\n")?
+    write_file(join_path(folder, "editor.hl"), "value = 7\n")?
+    expect(compile(["-O0" folder])? == 0)
+    write_file(join_path(root, "hilen.toml"), `[package]
+    name = "panel"
+    [dependencies]
+    editor = { lib = "editor/editor.hllib" }
+    `)?
+    write_file(join_path(root, "main.hl"), `Cell { width: I64 = 10 }
+    Panel { editor: Cell = Cell {} }
+    Panel { size = editor.width }
+    main {
+        panel = Panel {}
+        expect(panel.size == 10 and editor.value == 7)
+    }`)?
+    expect(compile(["build" "-O0" root.clone()])? == 0)
+    expect(capture(join_path(root, "target/panel"), [])?.code == 0)
 }

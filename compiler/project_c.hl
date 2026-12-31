@@ -170,12 +170,7 @@ CEmitter {
             }
             params: [Text] = []
             for slot in func.params {
-                pointer = if changed(slot) {
-                    " *"
-                } else {
-                    ""
-                }
-                params.append("{type_name(program.locals[slot].ty)}{pointer}")
+                params.append(parameter_type(slot))
             }
             if params.is_empty {
                 params.append("void")

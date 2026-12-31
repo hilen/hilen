@@ -723,3 +723,43 @@ HILEN_CALL HilenSlot hl_permit(HilenGate gate, int32_t wait) {
     permit->owner = sem;
     return permit;
 }
+
+typedef struct ThreadSlot {
+    struct ThreadSlot *next;
+    const void *key;
+    HilenThreadFn destroy;
+    max_align_t data[];
+} ThreadSlot;
+
+static pthread_key_t slot_key;
+static pthread_once_t slot_once = PTHREAD_ONCE_INIT;
+
+static void clear_slots(void *head) {
+    ThreadSlot *slot = head;
+    while (slot) {
+        ThreadSlot *next = slot->next;
+        if (slot->destroy) slot->destroy(slot->data);
+        free(slot);
+        slot = next;
+    }
+}
+
+static void create_slot_key(void) {
+    check(pthread_key_create(&slot_key, clear_slots));
+}
+
+HILEN_CALL void* hilen_thread_slot(const void *key, size_t size, HilenThreadFn destroy) {
+    check(pthread_once(&slot_once, create_slot_key));
+    ThreadSlot *head = pthread_getspecific(slot_key);
+    for (ThreadSlot *slot = head; slot; slot = slot->next) {
+        if (slot->key == key) return slot->data;
+    }
+    if (size > SIZE_MAX - sizeof(ThreadSlot)) hilen_stop("thread storage too large");
+    ThreadSlot *slot = calloc(1, sizeof(ThreadSlot) + size);
+    if (!slot) hilen_stop("cannot allocate thread storage");
+    slot->key = key;
+    slot->next = head;
+    slot->destroy = destroy;
+    check(pthread_setspecific(slot_key, slot));
+    return slot->data;
+}

@@ -3,9 +3,11 @@
 
 #include "abi.h"
 #include <stdint.h>
+#include <stddef.h>
 
 typedef void* HilenMonitor;
 typedef void (HILEN_CALL* HilenThreadFn)(void*);
+HILEN_CALL void* hilen_thread_slot(const void *key, size_t size, HilenThreadFn destroy);
 
 HILEN_CALL HilenMonitor hilen_monitor_new(void);
 HILEN_CALL void hilen_monitor_drop(HilenMonitor monitor);

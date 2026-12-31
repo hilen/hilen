@@ -469,21 +469,22 @@ CEmitter {
         apart and program.files[f.site.file].prebuilt and specialized_function(program, f)
     }
 
+    parameter_type(param: I64) {
+        kind = type_name(program.locals[param].ty)
+        if changed(param) {
+            return "{kind} *"
+        }
+        if indirect.contains(param) {
+            return "const {kind} *"
+        }
+        kind
+    }
+
     signature(id: I64) -> Text {
         func = program.functions[id]
         params: [Text] = []
         for param in func.params {
-            pointer = if changed(param) or indirect.contains(param) {
-                "*"
-            } else {
-                ""
-            }
-            qualifier = if indirect.contains(param) and not changed(param) {
-                "const "
-            } else {
-                ""
-            }
-            params.append("{qualifier}{typed(type_name(program.locals[param].ty), pointer + local_symbol(param))}")
+            params.append(typed(parameter_type(param), local_symbol(param)))
         }
         args = params.join(", ")
         storage = if (symbols.contains(id) or function_names.contains(id)) and not stands_apart(id) {

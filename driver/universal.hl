@@ -228,11 +228,10 @@ compile_object(cc: Text, target: Text, folder: Text, flags: [Text]) -> Result<[U
 cpp_flags -> [Text] = ["-std=c++20" "-nostdinc++" "-fno-exceptions" "-fno-rtti" "-fno-threadsafe-statics"
     "-fvisibility=hidden" "-fvisibility-inlines-hidden" "-fdata-sections"]
 
-compile_cpp_library(cc: Text, target: Text, folder: Text, flags: [Text], source: Text) -> Result<[U8]> {
+compile_combined_library(cc: Text, target: Text, folder: Text, flags: [Text], source: Text, has_object: Bool) -> Result<[U8]> {
     main = "{target}-hilen.o"
-    native = "{target}-cpp.o"
-    _ = compile_unit(cc.clone(), target.clone(), folder.clone(), flags.clone(), "program.c", main.clone())?
-    _ = compile_unit(cc, target.clone(), folder.clone(), flags, source, native.clone())?
+    native = "{target}-native.o"
+    compile_unit(cc.clone(), target.clone(), folder.clone(), flags.clone(), "program.c", main.clone())?
     wasm = target == "wasm32"
     args = if wasm {
         ["-flavor" "wasm" "-r"]
@@ -240,7 +239,16 @@ compile_cpp_library(cc: Text, target: Text, folder: Text, flags: [Text], source:
         ["-flavor" "gnu" "-r" "--force-group-allocation"]
     }
     output = "{target}.o"
-    args += [main native "-o" output.clone()]
+    args.append(main)
+    if file_exists(join_path(folder, source.clone())) {
+        cpp = "{target}-cpp.o"
+        compile_unit(cc, target.clone(), folder.clone(), flags, source, cpp.clone())?
+        args.append(cpp)
+    }
+    if has_object {
+        args.append(native)
+    }
+    args += ["-o" output.clone()]
     if run_with("lld", args, folder, [:])? != 0 {
         return Err("cannot combine {target} objects with lld")
     }

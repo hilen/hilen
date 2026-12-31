@@ -24,6 +24,7 @@ Project {
     conditions: [Text] = []
     portable_c: [Text: Text] = [:]
     portable_cpp: [Text: Text] = [:]
+    portable_object: Text = ""
     build_version: Text = ""
     identity: Text = ""
     buffers: [Text: Text] = [:]
@@ -265,6 +266,9 @@ Project {
             add_sources(library, dependency.name.clone(), dependency.targets, "", dependency_conditions, errors)?
             if explicit_std {
                 for i = begin..files.count { files[i].explicit_std = true }
+            }
+            if not dependency.portable_object.is_empty {
+                return Err("{key}: use a compiled library for portable objects")
             }
             dependencies(library, dependency, begin, errors)?
             visiting[key.clone()] = false
@@ -518,6 +522,7 @@ read_project_configured(input: Text, buffers: [Text: Text], identity: Text, sour
     if manifest_exists {
         project.has_manifest = true
         manifest = project_manifest(folder, errors)?
+        project.portable_object = manifest.portable_object.clone()
         manifest.require_platform(folder.clone(), project.conditions)?
         selected = if script {
             ""
