@@ -543,6 +543,9 @@ CEmitter {
             else if path == "hilen_process.h" {
                 result += "#include \"std/process.h\"\n"
             }
+            else if path == "hilen_desktop.h" {
+                result += "#include \"std/hilen_desktop.h\"\n"
+            }
             else if path == "hilen_machine.h" {
                 result += "#include \"std/hilen_machine.h\"\n"
             }

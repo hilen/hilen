@@ -80,6 +80,7 @@ fly_app(folder: Text) -> Result<FlyApp> {
     } else {
         read_manifest(source_folder, "")?
     }
+    source.require_registry(source_folder, "an app release")?
     name = values.get("name").value_or(source.display_name.clone())
     bundle_id = values.get("bundle-id").value_or(source.apple.bundle_id.clone())
     if name.trim.is_empty {

@@ -253,6 +253,7 @@ LibraryView {
     pieces(name: Text) -> Result<[Text]> {
         declarations: [Text] = []
         methods: [Text] = []
+        layout = signatures and not exports.contains(name)
         limited = exports.contains("{name}.")
         generic = generic_owner(name)
         for file = 0..program.files.count {
@@ -281,7 +282,8 @@ LibraryView {
                     for i = 2..node.parts.count {
                         method = node.parts[i]
                         key = compiler.method_spelling(tree, tree.nodes[method].token)
-                        if limited and not exports.contains("{name}.{key}") {
+                        ownership = signatures and (key == "drop" or key == "clone")
+                        if not ownership and (layout or limited and not exports.contains("{name}.{key}")) {
                             continue
                         }
                         code = function(file, method, "    ", generic or specialized)?
@@ -318,7 +320,7 @@ LibraryView {
         Ok(declarations)
     }
 
-    complete_signatures(parts: [Text], layouts: [Text: Text]) -> Result<Text> {
+    complete_signatures(parts: [Text], layouts: Set<Text>) -> Result<Text> {
         pending = parts.join("\n\n")
         added = Set<Text>()
         while not pending.is_empty {
@@ -334,7 +336,7 @@ LibraryView {
                 }
                 name = tree.tokens[node.token].value
                 if layouts.contains(name) and added.insert(name.clone()) {
-                    more.append(layouts[name].clone())
+                    more += pieces(name.clone())?
                 }
             }
             pending = more.join("\n\n")
@@ -344,7 +346,7 @@ LibraryView {
     }
 
     public_text -> Result<Text> {
-        layouts: [Text: Text] = [:]
+        layouts = Set<Text>()
         for file = 0..program.files.count {
             if program.files[file].package != package {
                 continue
@@ -367,13 +369,11 @@ LibraryView {
                         entry = tree.nodes[node.parts[i]]
                         key = tree.tokens[entry.token].value
                         if not exports.contains(key) {
-                            layouts[key.clone()] = foreign_entry(file, node, entry)
+                            layouts.insert(key.clone());
                         }
                     }
                 } else if not exports.contains(name) and (node.kind == compiler.SyntaxKind.Structure or node.kind == compiler.SyntaxKind.Enumeration) {
-                    source = sources[program.files[file].path]
-                    start = tree.properties.get("{index}:declaration_start").value_or([token])[0]
-                    layouts[name.clone()] = source.part(tree.tokens[start].start.offset, tree.tokens[node.end - 1].end - 1).clone()
+                    layouts.insert(name.clone());
                 }
             }
         }
@@ -385,7 +385,7 @@ LibraryView {
             group = pieces(name.clone())?
             for piece in group { parts.append(piece.clone()) }
         }
-        if not layouts.keys.is_empty {
+        if not layouts.is_empty {
             return complete_signatures(parts, layouts)
         }
         Ok(parts.join("\n\n"))

@@ -80,6 +80,28 @@ HILEN_CALL void hl_pty_retain(HilenPty* pty);
 HILEN_CALL int32_t hl_pty_fd(HilenPty* pty, int32_t slave);
 HILEN_CALL int64_t hl_pty_read(HilenPty* pty, uint8_t* data, size_t count, int32_t timeout);
 HILEN_CALL int64_t hl_pty_write(HilenPty* pty, const uint8_t* data, size_t count);
+
+typedef struct TerminalPty {
+    _Atomic unsigned refs;
+    int fd;
+    int32_t pid;
+    int status;
+} TerminalPty;
+
+HILEN_CALL const char* hl_pty_child_error(void);
+HILEN_CALL TerminalPty* hl_pty_child_launch(int32_t master, int32_t slave, const char *folder,
+                               const uint8_t *args, size_t args_count,
+                               const uint8_t *names, size_t names_count,
+                               int32_t columns, int32_t rows);
+HILEN_CALL void hl_pty_child_retain(TerminalPty *pty);
+HILEN_CALL void hl_pty_child_drop(TerminalPty *pty);
+HILEN_CALL int64_t hl_pty_child_read(TerminalPty *pty, uint8_t *buffer, size_t size, int32_t wait);
+HILEN_CALL int64_t hl_pty_child_write(TerminalPty *pty, const uint8_t *bytes, size_t size, int64_t offset);
+HILEN_CALL int32_t hl_pty_child_resize(TerminalPty *pty, int32_t columns, int32_t rows,
+                            int32_t width, int32_t height);
+HILEN_CALL int32_t hl_pty_child_status(TerminalPty *pty);
+HILEN_CALL int32_t hl_pty_child_pid(TerminalPty *pty);
+
 HILEN_CALL int64_t hl_local_zone(int64_t stamp);
 HILEN_CALL const char* hl_date_format(int64_t stamp, int64_t zone, const char* format);
 

@@ -92,6 +92,14 @@ RUNTIME_SYNC_H = embed_text("../std/hilen_sync.h")
 RUNTIME_MEDIA_H = embed_text("../std/media.h")
 RUNTIME_GRAPHICS_H = embed_text("../std/graphics.h")
 RUNTIME_WINDOW_H = embed_text("../std/window.h")
+RUNTIME_HTTPS_POST_C = embed_text("../std/https_post.c")
+RUNTIME_DESKTOP_H = embed_text("../std/hilen_desktop.h")
+RUNTIME_HOTKEYS_C = embed_text("../std/hotkeys.c")
+RUNTIME_SCREENSHOT_C = embed_text("../std/screenshot.c")
+RUNTIME_SECRETS_C = embed_text("../std/secrets.c")
+RUNTIME_AUDIO_H = embed_text("../std/ha_device.h")
+RUNTIME_AUDIO_C = embed_text("../std/ha_device.c")
+RUNTIME_PTY_C = embed_text("../std/terminal_pty.c")
 RUNTIME_CLIPBOARD_H = embed_text("../std/clipboard.h")
 RUNTIME_CLIPBOARD_C = embed_text("../std/clipboard.c")
 RUNTIME_CLIP_WAYLAND_H = embed_text("../std/clip_wayland.h")
@@ -178,6 +186,14 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "media.h" code: RUNTIME_MEDIA_H }
         RuntimeFile { name: "graphics.h" code: RUNTIME_GRAPHICS_H }
         RuntimeFile { name: "window.h" code: RUNTIME_WINDOW_H }
+        RuntimeFile { name: "https_post.c" code: RUNTIME_HTTPS_POST_C }
+        RuntimeFile { name: "hilen_desktop.h" code: RUNTIME_DESKTOP_H }
+        RuntimeFile { name: "hotkeys.c" code: RUNTIME_HOTKEYS_C }
+        RuntimeFile { name: "screenshot.c" code: RUNTIME_SCREENSHOT_C }
+        RuntimeFile { name: "secrets.c" code: RUNTIME_SECRETS_C }
+        RuntimeFile { name: "ha_device.h" code: RUNTIME_AUDIO_H }
+        RuntimeFile { name: "ha_device.c" code: RUNTIME_AUDIO_C }
+        RuntimeFile { name: "terminal_pty.c" code: RUNTIME_PTY_C }
         RuntimeFile { name: "clipboard.h" code: RUNTIME_CLIPBOARD_H }
         RuntimeFile { name: "clipboard.c" code: RUNTIME_CLIPBOARD_C }
         RuntimeFile { name: "clip_wayland.h" code: RUNTIME_CLIP_WAYLAND_H }

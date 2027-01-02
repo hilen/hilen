@@ -481,7 +481,7 @@ read_project_report(input: Text, buffers: [Text: Text], identity: Text, sources:
     read_project_configured(input, buffers, identity, sources, binary, features, testing, source_only, errors, false)
 }
 
-read_project_configured(input: Text, buffers: [Text: Text], identity: Text, sources: Text, binary: Text, features: Text, testing: Bool, source_only: Bool, errors: [compiler.BuildError], read_only: Bool) -> Result<Project> {
+read_project_configured(input: Text, buffers: [Text: Text], identity: Text, sources: Text, binary: Text, features: Text, testing: Bool, source_only: Bool, errors: [compiler.BuildError], read_only: Bool, release: Bool = false) -> Result<Project> {
     directory = folder_exists(input)
     if not directory and not buffers.contains(input) and not file_exists(input) {
         return Err("{input}: file not found")
@@ -522,6 +522,9 @@ read_project_configured(input: Text, buffers: [Text: Text], identity: Text, sour
     if manifest_exists {
         project.has_manifest = true
         manifest = project_manifest(folder, errors)?
+        if release {
+            manifest.require_registry(folder, "a release build")?
+        }
         project.portable_object = manifest.portable_object.clone()
         manifest.require_platform(folder.clone(), project.conditions)?
         selected = if script {

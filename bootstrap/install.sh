@@ -103,9 +103,13 @@ install_hl() {
     home="$(cd "$(dirname "$destination")/.." && pwd)/lib/hilen"
     graphics=${4:-}
     if [ -d "$graphics" ]; then
-        for name in window gpu ui; do
+        for name in window gpu; do
             test -s "$graphics/libhilen_$name.a" || fail "missing $graphics/libhilen_$name.a"
         done
+        if [ ! -s "$graphics/libhilen_ui.a" ]; then
+            test "$(uname -sm)" = "Darwin arm64" && test -s "$graphics/libhilen_media.a" ||
+                fail "missing the UI or media runtime in $graphics"
+        fi
         if [ "$(uname -s)" = Linux ]; then
             cairo=$("$compiler" -print-file-name=libcairo.so.2)
             if [ ! -f "$cairo" ]; then

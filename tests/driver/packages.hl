@@ -224,6 +224,111 @@ database_package_case(driver: Driver) -> Result {
     check_static_packages(driver.path("app/target/app"))
 }
 
+test registry_only_release_dependencies {
+    driver_case([
+            "base/hilen.toml": "[package]\nname = 'base'\nversion = '1.0.0'\n"
+            "base/export.hl": "value\n"
+            "base/base.hl": "value -> I64 = 42\n"
+            "app/main.hl": "main \{ print(base.value()) }\n"
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nbase = \{ path = '../base' }\n"
+            "work/hilen.toml": "[workspace]\nmembers = ['reader']\n[dependencies]\nbase = \{ path = '../base' }\n"
+            "work/reader/hilen.toml": "[package]\nname = 'reader'\n[dependencies]\nbase\n"
+            "work/reader/main.hl": "main \{ print(base.value()) }\n"
+        ], registry_only_release_case)?
+}
+
+registry_only_release_case(driver: Driver) -> Result {
+    expect(package_success(driver, ["run" "app"])? == "42\n")
+    for folder in ["app" "work/reader"] {
+        result = package_run(driver, ["build" "--release" "-O0" folder.clone()])?
+        expect(result.code != 0 and result.errors.contains("registry") and result.errors.contains("base"))
+    }
+    package_success(driver, ["build" "-O0" "base"])?
+    header = "[package]\nname = 'app'\n[dependencies]\n"
+    driver.write("app/hilen.toml", header + "base = \{ lib = '../base/base.hllib' }\n")?
+    expect(package_success(driver, ["run" "app"])? == "42\n")
+    local = package_run(driver, ["run" "--release" "-O0" "app"])?
+    expect(local.code != 0 and local.errors.contains("registry") and local.errors.contains("base"))
+    driver.write("app/hilen.toml", header + "base = \{ path = '../base', test = true }\n")?
+    hidden = package_run(driver, ["build" "--release" "app"])?
+    expect(hidden.code != 0 and hidden.errors.contains("registry"))
+    package_success(driver, ["publish" "base"])?
+    driver.write("app/hilen.toml", header + "base = '1.0.0'\n")?
+    expect(package_success(driver, ["run" "--release" "-O0" "app"])? == "42\n")
+    driver.write("work/hilen.toml", "[workspace]\nmembers = ['reader']\n[dependencies]\nbase = '1.0.0'\n")?
+    expect(package_success(driver, ["run" "--release" "-O0" "work/reader"])? == "42\n")
+    Ok
+}
+
+[os: macos]
+
+test registry_only_app_publication {
+    driver_case([
+            "app/hilen.toml": `[package]
+            name = "app"
+            [dependencies]
+            base = { path = "../base" }
+            [app-store]
+            team = "ABCDE12345"
+            version = "1.0"
+            build = "1"
+            icon = "missing.png"
+            `
+        ], registry_only_app_case)?
+}
+
+registry_only_app_case(driver: Driver) -> Result {
+    result = package_run(driver, ["fly" "--archive-only" "app"])?
+    expect(result.code != 0 and result.errors.contains("registry") and result.errors.contains("base"))
+    expect(not folder_exists(driver.path("app/target/fly")))
+    Ok
+}
+
+[os: macos]
+
+test registry_only_fetched_dependencies {
+    driver_case([
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nbase = '1.0.0'\n"
+            "app/main.hl": "main \{}\n"
+            "registry/base/1.0.0/hilen.toml": `[package]
+            name = "base"
+            version = "1.0.0"
+            [dependencies]
+            hidden = { lib = "local.hllib", feature = "extra" }
+            `
+        ], registry_only_fetched_case)?
+}
+
+registry_only_fetched_case(driver: Driver) -> Result {
+    folder = "registry/base/1.0.0"
+    digest = capture("/usr/bin/openssl", ["dgst" "-sha256" "-r" driver.path("{folder}/hilen.toml")])?
+    expect(digest.code == 0)
+    hash = digest.output.split(" ")[0]
+    driver.write("{folder}/index", "{hash} hilen.toml\n{hash} universal.hllib\n")?
+    result = package_run(driver, ["build" "--release" "app"])?
+    expect(result.code != 0 and result.errors.contains("registry") and result.errors.contains("hidden"))
+    Ok
+}
+
+test registry_only_library_publication {
+    driver_case([
+            "lib/export.hl": "answer\n"
+            "lib/main.hl": "answer -> I64 = 42\n"
+        ], registry_only_library_case)?
+}
+
+registry_only_library_case(driver: Driver) -> Result {
+    for source in ["base = \{ path = '../base' }" "base = \{ lib = 'base.hllib' }" "base = \{ workspace = true }"] {
+        driver.write("lib/hilen.toml", "[package]\nname = 'demo'\nversion = '1.0.0'\n[dependencies]\n{source}\n")?
+        for words in [["publish" "lib"] ["publish" "--binary-only" "lib"]] {
+            result = package_run(driver, words)?
+            expect(result.code != 0 and result.errors.contains("registry") and result.errors.contains("base"))
+        }
+    }
+    expect(not folder_exists(driver.path("registry/demo")))
+    Ok
+}
+
 test database_source_with_a_path_dependency_cannot_be_published {
     driver_case([:], database_source_publish_case)!
 }

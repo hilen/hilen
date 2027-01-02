@@ -22,6 +22,13 @@ runtime_links(libraries: [Text], flags: [Text], target: Text) -> Result<[Text]> 
     required = false
     for lib in libraries {
         if lib == "hilen_media" and target == "macos" {
+            media = env("HILEN_GRAPHICS_RUNTIME").value_or("")
+            if not media.is_empty {
+                provider = join_path(media, "libhilen_media.a")
+                if file_exists(provider) {
+                    links += [resolve_path(provider)? "-lc++" "-framework" "Accelerate"]
+                }
+            }
             continue
         }
         if target == "android" and lib == "hilen_window" {

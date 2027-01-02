@@ -26,6 +26,18 @@ Manifest {
 }
 
 Manifest {
+    require_registry(folder: Text, action: Text) -> Result {
+        for key in paths.keys.sorted {
+            return Err("{folder}/hilen.toml: {action} needs versioned dependencies from the registry, replace the local dependency `{key}` with an exact version")
+        }
+        for key in inherited {
+            if not versions.contains(key) {
+                return Err("{folder}/hilen.toml: {action} needs versioned dependencies from the registry, set an exact version for `{key}`")
+            }
+        }
+        Ok
+    }
+
     supports_platform(os: Text) -> Bool = platforms.is_empty or platforms.contains(os)
 
     require_platform(folder: Text, conditions: [Text]) -> Result {

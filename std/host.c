@@ -6,9 +6,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/utsname.h>
+#include <syslog.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "hilen_desktop.h"
 #include "system.h"
 #include "time.h"
 #ifdef __APPLE__
@@ -16,6 +18,10 @@
 #include <math.h>
 
 /* Portable objects can call the Linux spelling for paired sine and cosine. */
+void sincos(double angle, double* sine, double* cosine) {
+    __sincos(angle, sine, cosine);
+}
+
 void sincosf(float angle, float* sine, float* cosine) {
     __sincosf(angle, sine, cosine);
 }
@@ -90,4 +96,11 @@ int64_t hilen_local(int year, int month, int day, int hour, int minute, int seco
         .tm_hour = hour, .tm_min = minute, .tm_sec = second, .tm_isdst = -1
     };
     return (int64_t)mktime(&parts) * 1000;
+}
+
+HILEN_CALL bool hl_system_log(int32_t level, const char *message) {
+    const int priorities[] = {LOG_DEBUG, LOG_DEBUG, LOG_INFO, LOG_WARNING, LOG_ERR};
+    if (level < 0 || level >= 5) return false;
+    syslog(LOG_USER | priorities[level], "%s", message);
+    return true;
 }

@@ -1,4 +1,4 @@
-GRAPHICS_ROOT ?= ..
+GRAPHICS_ROOT ?= $(if $(wildcard ../libs/speech/native/build.sh),../libs,..)
 GRAPHICS_HOST := $(shell uname -s)-$(shell uname -m)
 ifeq ($(GRAPHICS_HOST),Darwin-arm64)
 GRAPHICS_TARGET := macos-arm64
@@ -22,13 +22,23 @@ graphics-ios graphics-ios-simulator: graphics-%:
 	done
 
 graphics-runtime:
+ifeq ($(GRAPHICS_TARGET),macos-arm64)
+ifneq ($(wildcard $(GRAPHICS_ROOT)/speech/native/build.sh),)
+	$(MAKE) -C "$(GRAPHICS_ROOT)/speech" media
+	mkdir -p "$(GRAPHICS_RUNTIME)"
+	cp "$(GRAPHICS_ROOT)/speech/target/package/libhilen_media.a" "$(GRAPHICS_RUNTIME)/"
+	cp "$(GRAPHICS_ROOT)/speech/target/package/LICENSE.txt" "$(GRAPHICS_RUNTIME)/media-LICENSE.txt"
+endif
+endif
 ifneq ($(GRAPHICS_TARGET),)
 ifeq ($(words $(wildcard $(addprefix $(GRAPHICS_ROOT)/,window/Makefile gpu/Makefile ui/Makefile))),3)
 	$(MAKE) -C "$(GRAPHICS_ROOT)/window" package
 	$(MAKE) -C "$(GRAPHICS_ROOT)/gpu" package WINDOW=../window/target/package
+ifneq ($(wildcard $(GRAPHICS_ROOT)/ui/native/hilen_ui.h),)
 	$(MAKE) -C "$(GRAPHICS_ROOT)/ui" package WINDOW=../window/target/package GPU=../gpu/target/package
+endif
 	@set -eu; mkdir -p "$(GRAPHICS_RUNTIME)"; \
-	for name in window gpu ui; do \
+	for name in window gpu $(if $(wildcard $(GRAPHICS_ROOT)/ui/native/hilen_ui.h),ui); do \
 		src="$(GRAPHICS_ROOT)/$$name/target/package"; \
 		cp "$$src/libhilen_$$name.a" "$(GRAPHICS_RUNTIME)/"; \
 		cp "$$src/LICENSE.txt" "$(GRAPHICS_RUNTIME)/$$name-LICENSE.txt"; \

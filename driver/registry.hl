@@ -95,9 +95,7 @@ publish_package(folder: Text, official: Bool, binary_only: Bool) -> Result<U8> {
     if data.version.is_empty {
         return Err("publish needs a package version")
     }
-    if not data.paths.keys.is_empty {
-        return Err("publish needs versioned dependencies")
-    }
+    data.require_registry(folder, "publish")?
     registry = registry_root?
     remote = registry.starts_with("https://")
     if remote and not file_exists(registry_user?) {
@@ -278,13 +276,14 @@ Resolution {
         entries = release_index(index)?
         fetch_release(root, folder, "hilen.toml", entries["hilen.toml"].clone())?
         data = read_manifest(folder, name.clone())?
+        data.require_registry(key, "a published library")?
         conditions = build_conditions(identity.clone(), false)?
         data.require_platform(folder.clone(), conditions)?
         data.select_features(conditions, "")?
         if data.apple.push_notifications {
             push_notifications = true
         }
-        if data.version != version or not data.paths.keys.is_empty {
+        if data.version != version {
             return Err("{key}: invalid release manifest")
         }
         for child in data.versions.keys.sorted { resolve_package(child.clone(), data.versions[child].clone())? }

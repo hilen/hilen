@@ -33,4 +33,15 @@ HILEN_CALL bool hl_movie_video(HlMovie movie, const uint8_t *rgba, size_t count,
 HILEN_CALL bool hl_movie_audio(HlMovie movie, const uint8_t *samples, size_t count);
 HILEN_CALL bool hl_movie_finish(HlMovie movie, double seconds);
 HILEN_CALL void hl_movie_drop(HlMovie movie);
+
+struct VoskModel;
+struct VoskRecognizer;
+HILEN_CALL struct VoskModel* vosk_model_new(const char *path);
+HILEN_CALL void vosk_model_free(struct VoskModel *model);
+HILEN_CALL struct VoskRecognizer* vosk_recognizer_new(struct VoskModel *model, float rate);
+HILEN_CALL void vosk_recognizer_free(struct VoskRecognizer *recognizer);
+HILEN_CALL int vosk_recognizer_accept_waveform(struct VoskRecognizer *recognizer, const char *data, int length);
+HILEN_CALL const char* vosk_recognizer_partial_result(struct VoskRecognizer *recognizer);
+HILEN_CALL const char* vosk_recognizer_result(struct VoskRecognizer *recognizer);
+HILEN_CALL const char* vosk_recognizer_final_result(struct VoskRecognizer *recognizer);
 #endif

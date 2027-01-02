@@ -713,6 +713,15 @@ test portable_keeps_code_referenced_by_section_offset {
     expect((object_word(mach, 24, 4) and 8192) == 0)
 }
 
+test portable_paired_trigonometry {
+    folder = join_path(current_folder?, "target/portable-trigonometry")
+    make_folder(folder)?
+    write_file(join_path(folder, "hilen.toml"), "[package]\nname = 'angles'\n")?
+    write_file(join_path(folder, "export.hl"), "pair\n")?
+    write_file(join_path(folder, "angles.hl"), "import std.math\npair(x: F64) = sin(x) + cos(x)\n")?
+    expect(compile(["-O2" folder])? == 0)
+}
+
 test portable_complex_values {
     folder = join_path(current_folder?, "target/portable-complex-values")
     make_folder(folder)?
@@ -723,6 +732,31 @@ test portable_complex_values {
         (z * z / (1 + z)).log.exp.abs
     }`)?
     expect(compile(["-O0" folder])? == 0)
+}
+
+test portable_private_drop_layout {
+    root = join_path(current_folder?, "target/private-drop-layout")
+    folder = join_path(root, "store")
+    make_folder(folder)?
+    write_file(join_path(folder, "hilen.toml"), "[package]\nname = 'store'\n")?
+    write_file(join_path(folder, "export.hl"), "Entry\n")?
+    write_file(join_path(folder, "store.hl"), `Handle { id: I64 }
+    Handle { drop {} }
+    Entry { handle: Handle? value: I64 }
+    Entry { read = value }
+    `)?
+    expect(compile(["-O0" folder])? == 0)
+    write_file(join_path(root, "hilen.toml"), `[package]
+    name = "reader"
+    [dependencies]
+    store = { lib = "store/store.hllib" }
+    `)?
+    write_file(join_path(root, "main.hl"), `main {
+        entry = store.Entry { value: 42 }
+        expect(entry.read == 42)
+    }`)?
+    expect(compile(["build" "-O0" root.clone()])? == 0)
+    expect(capture(join_path(root, "target/reader"), [])?.code == 0)
 }
 
 test portable_dependency_field_name {

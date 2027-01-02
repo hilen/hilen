@@ -54,10 +54,17 @@ Run `hl build .` in the package folder, or pass its path to `hl build`.
 Put flags before the path, as in `hl build --release app`.
 Run a program package with `hl run app`.
 
+Local source paths and local library files are for development. Release
+builds, `hl fly` and `hl publish` require exact registry versions. This
+includes disabled features and test dependencies. A release executable
+can inherit a registry version from its workspace. A published library
+must declare each version in its own manifest. Publish dependencies first,
+refresh the lock file and verify a release build from a clean cache.
+
 Rebuild compiled libraries from source with the same compiler as the
 application. Rebuild dependencies first. The binary interface is unstable.
 If a registry release lacks a compatible universal binary, select a new
-release or use an explicit local source checkout.
+release. A development build can use a local source checkout.
 
 Hilen reads source files beside `hilen.toml` and in subfolders under `src`.
 All files share one package. Keep `export.hl` beside the manifest.
@@ -114,7 +121,7 @@ in files without an explicit standard library import.
 
 Build the library once with `hl build`. The resulting `.hllib` contains
 one compiled object per architecture, `arm64`, `x86_64` and `wasm32`.
-Use `lib = "libs/geo.hllib"` in the dependency entry to link a local binary.
+During development, use `lib = "libs/geo.hllib"` to link a local binary.
 
 The same `arm64` object can serve macOS, Linux, Windows, iOS and Android.
 The linker adapts its file format for Apple and Windows. Each system
@@ -218,15 +225,15 @@ rendering and view services for WebAssembly objects. The
 [graphics tests](roadmap/graphics.md#what-runs) use local binary-only
 releases. Check the registry separately for public availability.
 
-- [window](https://github.com/hilen/window) 0.3.0 provides windows, display sizes, pointer events and key presses and releases.
-- [gpu](https://github.com/hilen/gpu) 0.3.0 renders to a window or an offscreen texture.
+- [window](https://github.com/hilen/window) 0.3.3 provides windows, display sizes, pointer events and key presses and releases.
+- [gpu](https://github.com/hilen/gpu) 0.3.3 renders to a window or an offscreen texture.
   The [triangle](https://github.com/hilen/gpu/tree/main/examples/triangle) uses both packages.
 - [images](https://github.com/hilen/images) includes its codecs in the portable object.
   Run `make images` in its checkout to prepare the C source.
 - [typeset](https://github.com/hilen/typeset) uses images for bitmap glyphs.
   Stage images in the local registry first. Run `make typeset` to prepare
   the text layout and shaping sources.
-- [ui](https://github.com/hilen/ui) 0.2.0 provides views, layout, input, text, images and visual tests.
+- [ui](https://github.com/hilen/ui) 0.2.3 provides views, layout, input, text, images and visual tests.
   The [counter](https://github.com/hilen/ui/tree/main/examples/counter) depends only on `ui`.
   See [running view tests](https://github.com/hilen/ui#run-the-tests) for previews and screenshots.
 

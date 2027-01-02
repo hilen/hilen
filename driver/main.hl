@@ -333,7 +333,8 @@ compile(words: [Text]) -> Result<U8> {
             return Ok(status)
         }
     }
-    project = project_with_sources(input.clone(), [:], identity, "", binary.clone(), features.clone(), false)?
+    errors: [compiler.BuildError] = []
+    project = read_project_configured(input.clone(), [:], identity, "", binary.clone(), features.clone(), false, false, errors, false, release)?
     if not mobile.is_empty and (project.script or not project.has_manifest or not project.has_main) {
         return Err("a mobile app needs a project with main")
     }

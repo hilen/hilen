@@ -112,12 +112,15 @@ different code for the first build. See the [performance roadmap](roadmap/perfor
 
 ## Graphics toolchains
 
-With sibling checkouts of `window`, `gpu` and `ui`, the
-[graphics targets](../bootstrap/graphics.mk) build their native packages
-in that order on Apple silicon and Linux x86-64. `make install` copies
-the libraries beside the compiler under `lib/hilen/graphics`. The launcher
-uses its own location to find them. A checkout without these projects
-or a prepared graphics folder can still install the console compiler.
+On Apple silicon the [graphics targets](../bootstrap/graphics.mk) build
+the window, graphics and speech archives from sibling library checkouts.
+The view library uses the registry. The speech build verifies its source
+archives before compiling the recognizer. Use `GRAPHICS_ROOT` to select
+the library directory.
+
+`make install` copies the native archives and licenses under
+`lib/hilen/graphics`. The launcher finds them relative to its own location.
+A checkout without those projects can still build the console compiler.
 
 `make graphics-toolchain` produces an archive under `target`. Extract
 `bin` and `lib` under the same prefix and put its `bin` on the search
